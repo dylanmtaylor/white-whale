@@ -1,12 +1,13 @@
-//! ratatui rendering: the page dispatcher, layout helpers and the overview page (pages 2–8: `pages.rs`).
+//! ratatui rendering: the page dispatcher, layout helpers, the status bar, footer and help overlay (page 1:
+//! `overview.rs`, page 2: `tuner.rs`, pages 3–9: `pages.rs`).
 //!
 //! Layout rule: nothing is cut. Tables size their columns from the content and show whole columns only
 //! (the requests table scrolls sideways with `h`/`l`); titles pick the longest variant that fits; rows of
-//! label/value items wrap between items; the overview drops whole panels in a fixed priority order when
+//! label/value items wrap between items; the overview collapses and then drops whole blocks in a fixed order when
 //! the terminal is too small (docs/dashboard.md, "Layout"). Every header and title drawn is recorded
 //! (`drawn_labels`) so tests can check that each one appears uncut.
 use crate::app::{App, Page};
-use crate::client::{GpuState, Status};
+use crate::client::Status;
 use crate::metrics;
 use crate::pages;
 use crate::theme::Theme;
@@ -14,7 +15,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph, Sparkline, Wrap};
+use ratatui::widgets::{Block, Clear, Paragraph, Sparkline};
 use serde_json::Value;
 use std::cell::RefCell;
 
@@ -93,6 +94,17 @@ pub fn fmt_exact(v: f64) -> String {
     }
 }
 
+/// A token rate: one decimal below 10k (`128.3`, `0`), else `fmt_num`.
+pub fn fmt_rate(v: f64) -> String {
+    if v == 0.0 {
+        "0".into()
+    } else if v.abs() >= 1e4 {
+        fmt_num(v)
+    } else {
+        format!("{v:.1}")
+    }
+}
+
 pub fn fmt_opt(v: Option<f64>, unit: &str) -> String {
     v.map(|x| format!("{}{unit}", fmt_num(x)))
         .unwrap_or_else(|| "n/a".into())
@@ -164,19 +176,23 @@ pub fn item(label: &str, value: String, style: Style, th: Theme) -> Vec<Span<'st
 
 /// Lay items out left to right, wrapping between items (never inside one).
 pub fn flow(items: Vec<Vec<Span<'static>>>, width: usize) -> Vec<Line<'static>> {
-    const GAP: usize = 3;
+    flow_gap(items, width, 3)
+}
+
+/// `flow` with `gap` spaces between items.
+pub fn flow_gap(items: Vec<Vec<Span<'static>>>, width: usize, gap: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let mut cur: Vec<Span<'static>> = Vec::new();
     let mut cur_w = 0;
     for it in items {
         let iw: usize = it.iter().map(|s| tw(&s.content)).sum();
-        if cur_w > 0 && cur_w + GAP + iw > width {
+        if cur_w > 0 && cur_w + gap + iw > width {
             lines.push(Line::from(std::mem::take(&mut cur)));
             cur_w = 0;
         }
         if cur_w > 0 {
-            cur.push(Span::raw(" ".repeat(GAP)));
-            cur_w += GAP;
+            cur.push(Span::raw(" ".repeat(gap)));
+            cur_w += gap;
         }
         cur_w += iw;
         cur.extend(it);
@@ -643,7 +659,8 @@ pub fn draw(f: &mut Frame, app: &App) {
     ])
     .areas(area);
     match app.page {
-        Page::Overview => draw_overview(f, body, app),
+        Page::Overview => crate::overview::draw(f, body, app),
+        Page::Engine => crate::tuner::draw(f, body, app),
         Page::Requests => pages::requests(f, body, app),
         Page::Steps => pages::steps(f, body, app),
         Page::Gpus => pages::gpus(f, body, app),
@@ -664,7 +681,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
 }
 
-fn status_span(app: &App) -> Span<'static> {
+pub fn status_span(app: &App) -> Span<'static> {
     let th = app.theme;
     let st = app.status();
     let style = match st {
@@ -675,7 +692,7 @@ fn status_span(app: &App) -> Span<'static> {
     Span::styled(st.label(), style)
 }
 
-fn engine_name(app: &App) -> String {
+pub fn engine_name(app: &App) -> String {
     app.metrics()
         .and_then(|m| metrics::text(m, "engine"))
         .unwrap_or("?")
@@ -683,7 +700,7 @@ fn engine_name(app: &App) -> String {
 }
 
 /// `label @ short revision` of the image, when published.
-fn version(app: &App) -> Option<String> {
+pub fn version(app: &App) -> Option<String> {
     let m = app.metrics()?;
     let label = metrics::text(m, "image.label").or_else(|| metrics::text(m, "build.image_label"));
     let rev = metrics::text(m, "image.revision")
@@ -697,7 +714,7 @@ fn version(app: &App) -> Option<String> {
     }
 }
 
-fn uptime(app: &App) -> String {
+pub fn uptime(app: &App) -> String {
     match (app.uptime_s(), app.connected_since) {
         (Some(u), _) => format!("uptime {}", fmt_dur(u)),
         (None, Some(t)) => format!("watched {}", fmt_dur(t.elapsed().as_secs_f64())),
@@ -705,7 +722,7 @@ fn uptime(app: &App) -> String {
     }
 }
 
-/// One-line context bar above pages 2–8.
+/// One-line context bar above pages 2–9, the decode rate on the right.
 fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
     let th = app.theme;
     let mut items = vec![
@@ -725,7 +742,7 @@ fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
     }
     let sections = matches!(
         app.page,
-        Page::Steps | Page::Gpus | Page::Memory | Page::Errors
+        Page::Engine | Page::Steps | Page::Gpus | Page::Memory | Page::Errors
     );
     let max = app.page_scroll_max.get();
     if sections && max > 0 {
@@ -739,174 +756,23 @@ fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
         };
         items.push(vec![Span::styled(hint, th.warn())]);
     }
-    let mut lines = flow(items, area.width as usize);
+    // The decode rate stays on the right; the other items wrap away first.
+    let badge = decode_badge(app, "decode");
+    let bw: usize = badge.iter().map(|s| tw(&s.content)).sum();
+    let w = area.width as usize;
+    let mut lines = flow(items, w.saturating_sub(bw + 3));
     lines.truncate(1);
+    if let Some(l) = lines.first_mut() {
+        let lw = line_w(l);
+        if lw + bw < w {
+            l.spans.push(Span::raw(" ".repeat(w - lw - bw)));
+            l.spans.extend(badge);
+        }
+    }
     f.render_widget(Paragraph::new(lines), area);
 }
 
-// ---------------------------------------------------------------- overview
-
-/// Overview sparklines: (title, series colour key, accessor).
-type SeriesDef = (
-    &'static str,
-    &'static str,
-    fn(&metrics::Derived) -> Option<f64>,
-);
-const SERIES: [SeriesDef; 4] = [
-    ("decode tok/s", "decode", |d| d.decode_tok_s),
-    ("prompt tok/s", "prompt", |d| d.prompt_tok_s),
-    ("context tok/s (est.)", "context", |d| d.context_tok_s),
-    ("prefix reuse tok/s", "prefix", |d| d.prefix_reuse_tok_s),
-];
-
-fn series_title(app: &App, i: usize, width: usize) -> String {
-    let (label, _, get) = SERIES[i];
-    let vals: Vec<Option<f64>> = app.history.iter().map(get).collect();
-    if !vals.iter().any(Option::is_some) {
-        return if app.history.is_empty() {
-            format!(" {label} · waiting ")
-        } else {
-            format!(" {label} · not in /metrics ")
-        };
-    }
-    let (cur, max) = cur_max(&vals, width);
-    format!(" {label} {} · max {} ", fmt_opt(cur, ""), fmt_num(max))
-}
-
-/// The overview's panels, highest priority first (dropped from the end when space runs out).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum OvPanel {
-    Capacity,
-    Gpus,
-    Requests,
-    Sparklines,
-}
-
-pub const OVERVIEW_DROP_ORDER: [OvPanel; 4] = [
-    OvPanel::Sparklines,
-    OvPanel::Requests,
-    OvPanel::Gpus,
-    OvPanel::Capacity,
-];
-
-/// (label, used, limit, bytes, red above).
-type CapRow = (&'static str, Option<f64>, Option<f64>, bool, f64);
-
-fn capacity_rows(app: &App) -> Vec<CapRow> {
-    let Some(m) = app.metrics() else {
-        return Vec::new();
-    };
-    let n = |p: &str| metrics::num(m, p);
-    // (label, used, limit, bytes, red above): sequence slots full is normal (yellow only); a full swap tier
-    // is red; prefix tiers fill by design (yellow only).
-    let mut rows = vec![
-        ("resident", n("resident"), n("max_seqs"), false, 2.0),
-        ("live", n("logical_active"), n("max_live_seqs"), false, 2.0),
-        (
-            "swap RAM",
-            n("swap.ram_bytes"),
-            n("swap.ram_limit_bytes"),
-            true,
-            0.98,
-        ),
-        (
-            "swap disk",
-            n("swap.disk_bytes"),
-            n("swap.disk_limit_bytes"),
-            true,
-            0.98,
-        ),
-    ];
-    for r in [
-        (
-            "prefix RAM",
-            n("prefix_tier.ram_bytes"),
-            n("prefix_tier.ram_capacity"),
-            true,
-            2.0,
-        ),
-        (
-            "prefix disk",
-            n("prefix_tier.disk_bytes"),
-            n("prefix_tier.disk_capacity"),
-            true,
-            2.0,
-        ),
-        (
-            "experts",
-            n("expert_cache.resident_experts"),
-            n("expert_cache.capacity"),
-            false,
-            2.0,
-        ),
-    ] {
-        if r.1.is_some() {
-            rows.push(r);
-        }
-    }
-    rows
-}
-
-fn capacity_lines(app: &App, width: usize) -> Vec<Line<'static>> {
-    capacity_rows(app)
-        .into_iter()
-        .map(|(l, u, lim, b, err)| gauge(l, 11, u, lim, b, width, 0.90, err, app.theme))
-        .collect()
-}
-
-fn gpu_lines(app: &App) -> Vec<Line<'static>> {
-    let th = app.theme;
-    match app.gpus() {
-        GpuState::Ok(g) => g
-            .iter()
-            .map(|g| {
-                let vram = match (g.mem_used_mib, g.mem_total_mib) {
-                    (Some(u), Some(t)) => format!("{:.1}/{:.1} GiB", u / 1024.0, t / 1024.0),
-                    _ => "n/a".into(),
-                };
-                let vram_style = g
-                    .mem_ratio()
-                    .map(|r| th.ratio(r, 0.90, 2.0))
-                    .unwrap_or_default();
-                let power = match (g.power_w, g.power_limit_w) {
-                    (Some(p), Some(l)) => format!("{p:.0}/{l:.0} W"),
-                    (Some(p), None) => format!("{p:.0} W"),
-                    _ => "n/a W".into(),
-                };
-                Line::from(vec![
-                    Span::styled(format!("GPU{:<2}", g.index), th.bold()),
-                    Span::styled(" util ", th.dim()),
-                    Span::styled(
-                        g.util_pct
-                            .map(|u| format!("{u:>3.0}%"))
-                            .unwrap_or_else(|| " n/a".into()),
-                        if g.util_pct.unwrap_or(0.0) > 0.0 {
-                            th.ok()
-                        } else {
-                            th.dim()
-                        },
-                    ),
-                    Span::styled("  VRAM ", th.dim()),
-                    Span::styled(vram, vram_style),
-                    Span::styled("  ", th.dim()),
-                    Span::raw(power),
-                    Span::raw("  "),
-                    Span::styled(
-                        g.temp_c
-                            .map(|t| format!("{t:.0} C"))
-                            .unwrap_or_else(|| "n/a C".into()),
-                        temp_style(g.temp_c, th),
-                    ),
-                ])
-            })
-            .collect(),
-        GpuState::Err(e) => vec![Line::styled(e.clone(), th.warn())],
-        GpuState::Disabled => vec![Line::styled(
-            "GPU sampling off (--no-gpu or no nvidia-smi); page 4 shows the engine's view",
-            th.dim(),
-        )],
-    }
-}
+// ---------------------------------------------------------------- shared by the overview and status bar
 
 pub fn temp_style(t: Option<f64>, th: Theme) -> Style {
     match t {
@@ -917,339 +783,29 @@ pub fn temp_style(t: Option<f64>, th: Theme) -> Style {
     }
 }
 
-/// The overview's "now" row: in flight, waiting, rates, step time, TTFT, acceptance, errors.
-fn stats_items(app: &App) -> Vec<Vec<Span<'static>>> {
+/// The decode rate coloured by its trend: green within 10 % of the session max, yellow below 50 % of it.
+pub fn decode_style(app: &App) -> Style {
     let th = app.theme;
-    let d = &app.derived;
-    let zero_dim = |v: Option<f64>| match v {
-        Some(x) if x > 0.0 => Style::new(),
+    let max = app.decode_max;
+    match app.derived.decode_tok_s {
+        Some(v) if max > 0.0 && v >= 0.9 * max => th.ok().add_modifier(Modifier::BOLD),
+        Some(v) if max > 0.0 && v < 0.5 * max => th.warn().add_modifier(Modifier::BOLD),
+        Some(_) if max > 0.0 => th.bold(),
         _ => th.dim(),
-    };
-    let step_style = match (d.step_ms, d.step_p95_ms) {
-        (Some(s), Some(p)) if s > p => th.warn(),
-        (Some(_), _) => th.ok(),
-        _ => th.dim(),
-    };
-    let mut v = vec![
-        item(
-            "in flight",
-            fmt_opt(d.in_flight, ""),
-            zero_dim(d.in_flight),
-            th,
-        ),
-        item(
-            "waiting",
-            fmt_opt(d.waiting, ""),
-            match d.waiting {
-                Some(w) if w > 0.0 => th.warn(),
-                _ => th.dim(),
-            },
-            th,
-        ),
-        item(
-            "req/s",
-            fmt_opt(d.requests_per_s, ""),
-            zero_dim(d.requests_per_s),
-            th,
-        ),
-        item(
-            "steps/s",
-            fmt_opt(d.steps_per_s, ""),
-            zero_dim(d.steps_per_s),
-            th,
-        ),
-        item("step ms p50", fmt_opt(d.step_ms, ""), step_style, th),
-        item("p95", fmt_opt(d.step_p95_ms, ""), Style::new(), th),
-        item("TTFT", fmt_opt(d.ttft_ms, " ms"), Style::new(), th),
-        item(
-            "accept",
-            d.draft_acceptance
-                .map(|a| format!("{:.0}%", a * 100.0))
-                .unwrap_or_else(|| "n/a".into()),
-            Style::new(),
-            th,
-        ),
-    ];
-    if let Some(e) = d.errors_per_s {
-        v.push(item(
-            "errors/s",
-            fmt_num(e),
-            if e > 0.0 { th.err() } else { th.dim() },
-            th,
-        ));
-    }
-    v
-}
-
-fn header_lines(app: &App, width: usize) -> Vec<Line<'static>> {
-    let th = app.theme;
-    let model = app
-        .cur_ok
-        .as_ref()
-        .and_then(|s| s.model.clone())
-        .unwrap_or_else(|| "?".into());
-    let mut items = vec![vec![Span::styled(
-        engine_name(app),
-        th.bold().patch(th.accent()),
-    )]];
-    if let Some(v) = version(app) {
-        items.push(vec![Span::raw(v)]);
-    }
-    items.push(item("model", model, th.bold(), th));
-    items.push(vec![Span::raw(uptime(app))]);
-    items.push(vec![status_span(app)]);
-    if app.paused {
-        items.push(vec![Span::styled(
-            "PAUSED",
-            th.warn().add_modifier(Modifier::BOLD),
-        )]);
-    }
-    let mut lines = flow(items, width);
-    lines.extend(flow(
-        vec![
-            vec![Span::styled(app.base.clone(), th.dim())],
-            vec![Span::styled(app.key_mode.clone(), th.dim())],
-            vec![Span::styled(
-                format!("every {:.1}s", app.interval_s),
-                th.dim(),
-            )],
-        ],
-        width,
-    ));
-    lines
-}
-
-fn last_error_line(app: &App) -> Line<'static> {
-    let th = app.theme;
-    match app.last_error() {
-        Some(e) => Line::from(vec![
-            Span::styled("last error ", th.dim()),
-            Span::styled(format!("{} UTC  ", fmt_hms(e.unix_ms)), th.dim()),
-            Span::styled(e.text.clone(), th.err()),
-        ]),
-        None => Line::from(vec![
-            Span::styled("last error ", th.dim()),
-            Span::styled("none", th.ok()),
-        ]),
     }
 }
 
-fn top_request_table(app: &App, width: usize) -> Option<TableOut> {
-    app.metrics().and_then(metrics::requests)?;
-    let idx = [0usize, 2, 3, 6, 5];
-    let cols: Vec<Col> = idx
-        .iter()
-        .map(|i| col(REQ_COLS[*i].0, REQ_COLS[*i].1))
-        .collect();
-    let now = now_s(app);
-    let rows: Vec<TRow> = app
-        .top_requests(5)
-        .iter()
-        .map(|r| {
-            let phase = req_cell(r, 2, now);
-            TRow {
-                cells: idx.iter().map(|i| (req_cell(r, *i, now), None)).collect(),
-                style: app.theme.phase(&phase),
-            }
-        })
-        .collect();
-    let t = table(&cols, &rows, width, 0, 0, None, app.theme);
-    (t.hidden_right == 0).then_some(t)
-}
-
-pub fn draw_overview(f: &mut Frame, area: Rect, app: &App) {
-    let th = app.theme;
-    let w = area.width as usize;
-    let inner_w = w.saturating_sub(2);
-    let header = header_lines(app, inner_w);
-    let stats = flow(stats_items(app), inner_w);
-    let err_line = last_error_line(app);
-    let err_h = line_w(&err_line).div_ceil(w.max(1)).clamp(1, 2) as u16;
-    let fixed = header.len() as u16 + 2 + stats.len() as u16 + 2 + err_h;
-
-    // Candidate panels and their (height, fits-the-width) at this size.
-    let cap = capacity_lines(app, if w >= 120 { w / 2 - 2 } else { inner_w });
-    let gpus = gpu_lines(app);
-    let gpu_w = gpus.iter().map(line_w).max().unwrap_or(0);
-    let side_by_side = w >= 120 && gpu_w + 2 <= w - w / 2;
-    let req = top_request_table(app, inner_w);
-    let titles: Vec<String> = (0..4).map(|i| series_title(app, i, w / 4)).collect();
-    let tmax = titles.iter().map(|t| tw(t)).max().unwrap_or(0);
-    let spark_cols = if tmax + 2 <= w / 4 {
-        4
-    } else if tmax + 2 <= w / 2 {
-        2
-    } else {
-        0
-    };
-    let mut want: Vec<(OvPanel, u16)> = Vec::new();
-    if !cap.is_empty() {
-        want.push((OvPanel::Capacity, cap.len() as u16 + 2));
-    }
-    if gpu_w + 2 <= w {
-        want.push((OvPanel::Gpus, gpus.len() as u16 + 2));
-    }
-    if let Some(t) = &req {
-        want.push((OvPanel::Requests, (t.lines.len() as u16).max(2) + 2));
-    }
-    if spark_cols > 0 {
-        want.push((OvPanel::Sparklines, if spark_cols == 4 { 5 } else { 8 }));
-    }
-    // Keep panels in priority order while they fit; capacity and GPUs share rows when side by side.
-    let mut budget = area.height.saturating_sub(fixed);
-    let mut keep: Vec<OvPanel> = Vec::new();
-    let mut req_h = 0u16;
-    let (cap_h, gpu_h) = (cap.len() as u16 + 2, gpus.len() as u16 + 2);
-    for p in [
-        OvPanel::Capacity,
-        OvPanel::Gpus,
-        OvPanel::Requests,
-        OvPanel::Sparklines,
-    ] {
-        let Some((_, h)) = want.iter().find(|(q, _)| *q == p) else {
-            continue;
-        };
-        let cost = match p {
-            // Side by side, capacity reserves the row for both panels.
-            OvPanel::Capacity if side_by_side => cap_h.max(gpu_h),
-            OvPanel::Gpus if side_by_side && keep.contains(&OvPanel::Capacity) => 0,
-            // The requests panel shrinks to the rows that fit, down to three.
-            OvPanel::Requests if *h > budget && budget >= 6 => budget,
-            _ => *h,
-        };
-        if cost <= budget {
-            budget -= cost;
-            keep.push(p);
-            if p == OvPanel::Requests {
-                req_h = cost;
-            }
-        }
-    }
-    let has = |p: OvPanel| keep.contains(&p);
-    let mid_h = match (has(OvPanel::Capacity), has(OvPanel::Gpus), side_by_side) {
-        (true, true, true) => (cap.len().max(gpus.len()) + 2) as u16,
-        (c, g, _) => {
-            (if c { cap.len() + 2 } else { 0 } + if g { gpus.len() + 2 } else { 0 }) as u16
-        }
-    };
-    // Spare rows go to the sparklines.
-    let spark_h = if has(OvPanel::Sparklines) {
-        (if spark_cols == 4 { 5 } else { 8 }) + budget
-    } else {
-        0
-    };
-    if !has(OvPanel::Requests) {
-        req_h = 0;
-    }
-    let [h_area, mid, sp, st, rq, er] = Layout::vertical([
-        Constraint::Length(header.len() as u16 + 2),
-        Constraint::Length(mid_h),
-        Constraint::Length(spark_h),
-        Constraint::Length(stats.len() as u16 + 2),
-        Constraint::Length(req_h),
-        Constraint::Length(err_h),
-    ])
-    .areas(area);
-
-    let title = pick(
-        &[" ww-top · overview ".into(), " ww-top ".into()],
-        area.width,
-    )
-    .unwrap_or_default();
-    f.render_widget(Paragraph::new(header).block(panel(th, &title)), h_area);
-
-    let cap_title = " capacity ";
-    let gpu_title = " GPUs ";
-    match (has(OvPanel::Capacity), has(OvPanel::Gpus), side_by_side) {
-        (true, true, true) => {
-            let [a, b] =
-                Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
-                    .areas(mid);
-            let cap = capacity_lines(app, a.width.saturating_sub(2) as usize);
-            f.render_widget(Paragraph::new(cap).block(panel(th, cap_title)), a);
-            f.render_widget(Paragraph::new(gpus).block(panel(th, gpu_title)), b);
-        }
-        (c, g, _) => {
-            let [a, b] = Layout::vertical([
-                Constraint::Length(if c { cap.len() as u16 + 2 } else { 0 }),
-                Constraint::Length(if g { gpus.len() as u16 + 2 } else { 0 }),
-            ])
-            .areas(mid);
-            if c {
-                f.render_widget(Paragraph::new(cap).block(panel(th, cap_title)), a);
-            }
-            if g {
-                f.render_widget(Paragraph::new(gpus).block(panel(th, gpu_title)), b);
-            }
-        }
-    }
-
-    if has(OvPanel::Sparklines) {
-        let cells: Vec<Rect> = if spark_cols == 4 {
-            Layout::horizontal([Constraint::Ratio(1, 4); 4])
-                .split(sp)
-                .to_vec()
-        } else {
-            let [t, b] = Layout::vertical([Constraint::Ratio(1, 2); 2]).areas(sp);
-            let c = |r: Rect| Layout::horizontal([Constraint::Ratio(1, 2); 2]).split(r);
-            c(t).iter().chain(c(b).iter()).copied().collect()
-        };
-        for (i, cell) in cells.into_iter().enumerate() {
-            let (_, key, get) = SERIES[i];
-            let vals: Vec<Option<f64>> = app.history.iter().map(get).collect();
-            let title = series_title(app, i, cell.width.saturating_sub(2) as usize);
-            spark(f, cell, &title, &vals, th.series(key), th);
-        }
-    }
-
-    f.render_widget(Paragraph::new(stats).block(panel(th, " now ")), st);
-
-    if let (true, Some(t)) = (has(OvPanel::Requests), req) {
-        let n = app
-            .metrics()
-            .and_then(metrics::requests)
-            .map_or(0, Vec::len);
-        let shown = n.min(5).min((rq.height as usize).saturating_sub(3));
-        let title = pick(
-            &[
-                format!(" requests · top {shown} of {n} · page 2 for all "),
-                format!(" requests · top {shown} of {n} "),
-                " requests ".into(),
-            ],
-            rq.width,
-        )
-        .unwrap_or_default();
-        t.heads.iter().for_each(|h| note_label(h));
-        let mut lines = t.lines;
-        lines.truncate(1 + shown);
-        if lines.len() == 1 {
-            lines.push(Line::styled("no requests yet", th.dim()));
-        }
-        f.render_widget(Paragraph::new(lines).block(panel(th, &title)), rq);
-    }
-
-    let mut el = vec![err_line];
-    let dropped: Vec<&str> = OVERVIEW_DROP_ORDER
-        .iter()
-        .filter(|p| !has(**p))
-        .filter(|p| match p {
-            OvPanel::Requests => app.metrics().and_then(metrics::requests).is_some(),
-            _ => true,
-        })
-        .map(|p| match p {
-            OvPanel::Sparklines => "sparklines",
-            OvPanel::Requests => "top requests",
-            OvPanel::Gpus => "GPUs",
-            OvPanel::Capacity => "capacity",
-        })
-        .collect();
-    if !dropped.is_empty() && err_h == 1 {
-        let note = format!("   hidden at this size: {}", dropped.join(", "));
-        if line_w(&el[0]) + tw(&note) <= w {
-            el[0].spans.push(Span::styled(note, th.dim()));
-        }
-    }
-    f.render_widget(Paragraph::new(el).wrap(Wrap { trim: false }), er);
+/// `<label> 128.3 tok/s`: the compact decode rate of the overview header and the status bar.
+pub fn decode_badge(app: &App, label: &str) -> Vec<Span<'static>> {
+    let v = app
+        .derived
+        .decode_tok_s
+        .map(fmt_rate)
+        .unwrap_or_else(|| "n/a".into());
+    vec![
+        Span::styled(format!("{label} "), app.theme.dim()),
+        Span::styled(format!("{v} tok/s"), decode_style(app)),
+    ]
 }
 
 // ---------------------------------------------------------------- footer and help
@@ -1257,7 +813,7 @@ pub fn draw_overview(f: &mut Frame, area: Rect, app: &App) {
 fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
     let th = app.theme;
     let mut v = Vec::new();
-    for p in Page::ALL {
+    for p in app.mode.pages() {
         let text = if compact && p != app.page {
             format!(" {} ", p.number())
         } else {
@@ -1292,7 +848,7 @@ fn footer_keys(app: &App) -> Vec<&'static str> {
         _ => vec!["↑/↓ scroll", "s snapshot"],
     };
     k.extend([
-        "←/→ 1-8 pages",
+        "←/→ 1-9 pages",
         "? help",
         "p pause",
         "+/- interval",
@@ -1312,7 +868,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
         LABELS.with(|l| {
             let mut l = l.borrow_mut();
             let n = l.len();
-            l.truncate(n - 8);
+            l.truncate(n - Page::ALL.len());
         });
         tab_spans(app, true)
     };
@@ -1352,7 +908,10 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
 
 /// Every key, for the `?` overlay and docs/dashboard.md.
 pub const HELP_KEYS: [(&str, &str); 17] = [
-    ("1-8, Tab, Shift-Tab, ← / →", "switch page"),
+    (
+        "1-9, Tab, Shift-Tab, ← / →",
+        "switch page (tab order: --mode)",
+    ),
     ("?", "this help (Esc or ? closes)"),
     ("q, Ctrl-C", "quit (Esc too, unless a filter is set)"),
     ("p, space", "pause / resume polling"),
@@ -1376,7 +935,7 @@ pub const HELP_KEYS: [(&str, &str); 17] = [
     ("wide tables", "show whole columns only; h/l for the rest"),
     (
         "small terminals",
-        "overview drops sparklines, requests, GPUs",
+        "overview: summary lines, then drops requests",
     ),
 ];
 
@@ -1403,13 +962,25 @@ fn draw_help(f: &mut Frame, area: Rect, app: &App) {
         ]));
     }
     lines.push(Line::raw(""));
-    lines.push(Line::styled("keys", th.header()));
-    for (k, d) in HELP_KEYS {
-        lines.push(Line::from(vec![
-            Span::styled(pad(k, kw, false), th.accent()),
-            Span::raw("  "),
-            Span::raw(d),
-        ]));
+    if app.page == Page::Engine {
+        lines.push(Line::styled("terms on this page", th.header()));
+        for (k, d) in crate::tuner::GLOSSARY {
+            lines.push(Line::from(vec![
+                Span::styled(pad(k, kw, false), th.accent()),
+                Span::raw("  "),
+                Span::raw(d),
+            ]));
+        }
+        lines.push(Line::styled("every key: ? on any other page", th.dim()));
+    } else {
+        lines.push(Line::styled("keys", th.header()));
+        for (k, d) in HELP_KEYS {
+            lines.push(Line::from(vec![
+                Span::styled(pad(k, kw, false), th.accent()),
+                Span::raw("  "),
+                Span::raw(d),
+            ]));
+        }
     }
     let w = (lines.iter().map(line_w).max().unwrap_or(0) + 4) as u16;
     let h = lines.len() as u16 + 2;

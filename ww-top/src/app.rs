@@ -14,10 +14,11 @@ pub const HISTORY: usize = 600;
 /// Events kept for the errors page.
 pub const EVENTS: usize = 500;
 
-/// The dashboard pages, in tab order (`1`–`8`).
+/// The dashboard pages, by number (`1`–`9`). The tab order depends on the [`Mode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Overview,
+    Engine,
     Requests,
     Steps,
     Gpus,
@@ -28,8 +29,9 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::Overview,
+        Page::Engine,
         Page::Requests,
         Page::Steps,
         Page::Gpus,
@@ -49,6 +51,7 @@ impl Page {
     pub fn name(self) -> &'static str {
         match self {
             Page::Overview => "overview",
+            Page::Engine => "engine",
             Page::Requests => "requests",
             Page::Steps => "steps",
             Page::Gpus => "gpus",
@@ -61,7 +64,8 @@ impl Page {
     /// Help-overlay description.
     pub fn title(self) -> &'static str {
         match self {
-            Page::Overview => "Overview",
+            Page::Overview => "Overview (user)",
+            Page::Engine => "Engine (tuner summary)",
             Page::Requests => "Requests",
             Page::Steps => "Steps & speculation",
             Page::Gpus => "GPUs",
@@ -71,11 +75,45 @@ impl Page {
             Page::Errors => "Errors & events",
         }
     }
-    pub fn next(self) -> Page {
-        Page::from_number(self.number() % 8 + 1).unwrap()
+}
+
+/// Who the dashboard is for: sets the start page and the tab order. Every page is reachable in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Starts on the overview; tabs 1, 3, 5, 9 first.
+    User,
+    /// Starts on the engine summary; tabs 2, 4, 6, 7, 8 first.
+    Tuner,
+}
+
+impl Mode {
+    /// Page numbers in tab order.
+    pub fn tabs(self) -> [usize; 9] {
+        match self {
+            Mode::User => [1, 3, 5, 9, 2, 4, 6, 7, 8],
+            Mode::Tuner => [2, 4, 6, 7, 8, 1, 3, 5, 9],
+        }
     }
-    pub fn prev(self) -> Page {
-        Page::from_number((self.number() + 6) % 8 + 1).unwrap()
+    pub fn start(self) -> Page {
+        Page::from_number(self.tabs()[0]).unwrap()
+    }
+    /// Pages in tab order.
+    pub fn pages(self) -> Vec<Page> {
+        self.tabs()
+            .iter()
+            .map(|n| Page::from_number(*n).unwrap())
+            .collect()
+    }
+    /// The page after / before `p` in tab order (wrapping).
+    pub fn next(self, p: Page) -> Page {
+        let v = self.pages();
+        let i = v.iter().position(|q| *q == p).unwrap_or(0);
+        v[(i + 1) % v.len()]
+    }
+    pub fn prev(self, p: Page) -> Page {
+        let v = self.pages();
+        let i = v.iter().position(|q| *q == p).unwrap_or(0);
+        v[(i + v.len() - 1) % v.len()]
     }
 }
 
@@ -201,6 +239,9 @@ pub struct App {
     pub baseline: Option<Sample>,
     pub derived: Derived,
     pub history: VecDeque<Derived>,
+    pub mode: Mode,
+    /// Highest decode tok/s seen since start or the last baseline reset (the throughput line's trend).
+    pub decode_max: f64,
     /// Per GPU index, its time series.
     pub gpu_history: Vec<(String, VecDeque<GpuPoint>)>,
     /// Runtime-flag values first seen on this engine boot (the flags page's reference column).
@@ -240,6 +281,8 @@ impl App {
             baseline: None,
             derived: Derived::default(),
             history: VecDeque::new(),
+            mode: Mode::User,
+            decode_max: 0.0,
             gpu_history: Vec::new(),
             flags_first: None,
             events: VecDeque::new(),
@@ -327,6 +370,9 @@ impl App {
                 let dt = c.at.duration_since(p.at).as_secs_f64();
                 self.derived =
                     Derived::compute(p.metrics.as_ref().unwrap(), c.metrics.as_ref().unwrap(), dt);
+                if let Some(v) = self.derived.decode_tok_s {
+                    self.decode_max = self.decode_max.max(v);
+                }
                 self.history.push_back(self.derived.clone());
                 while self.history.len() > HISTORY {
                     self.history.pop_front();
@@ -410,6 +456,7 @@ impl App {
         self.baseline = self.cur_ok.clone();
         self.prev_ok = None;
         self.history.clear();
+        self.decode_max = 0.0;
         self.derived = Derived::default();
     }
 
@@ -631,7 +678,7 @@ impl App {
                 f.clear();
             }
             KeyCode::Char('?') => self.help = true,
-            KeyCode::Char(c @ '1'..='8') => {
+            KeyCode::Char(c @ '1'..='9') => {
                 self.set_page(Page::from_number(c as usize - '0' as usize).unwrap())
             }
             // Shift/Ctrl + arrows scroll the requests table sideways (before the plain arrows below).
@@ -639,8 +686,8 @@ impl App {
                 self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
             }
             KeyCode::Left if sideways => self.req_hscroll = self.req_hscroll.saturating_sub(1),
-            KeyCode::Tab | KeyCode::Right => self.set_page(self.page.next()),
-            KeyCode::BackTab | KeyCode::Left => self.set_page(self.page.prev()),
+            KeyCode::Tab | KeyCode::Right => self.set_page(self.mode.next(self.page)),
+            KeyCode::BackTab | KeyCode::Left => self.set_page(self.mode.prev(self.page)),
             KeyCode::Char('p') | KeyCode::Char(' ') => {
                 self.paused = !self.paused;
                 if !self.paused {

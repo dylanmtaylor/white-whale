@@ -41,16 +41,26 @@ pub struct Args {
     /// (stdin or stdout not a TTY) this is the default, at $COLUMNS x $LINES, else 120x40
     #[arg(long, value_name = "COLSxROWS")]
     screen: Option<String>,
-    /// Page to show first (live view) or to print (--screen): 1 overview, 2 requests, 3 steps, 4 gpus,
-    /// 5 memory, 6 counters, 7 flags, 8 errors
-    #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=8))]
-    page: u8,
+    /// Page to show first (live view) or to print (--screen): 1 overview (user), 2 engine (tuner summary),
+    /// 3 requests, 4 steps, 5 gpus, 6 memory, 7 counters, 8 flags, 9 errors [default: the mode's start page]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=9))]
+    page: Option<u8>,
+    /// Audience: `user` starts on page 1 (overview) and lists tabs 1, 3, 5, 9 first; `tuner` starts on page 2
+    /// (engine summary) and lists tabs 2, 4, 6, 7, 8 first. Every page is reachable in both
+    #[arg(long, value_enum, default_value_t = ModeArg::User)]
+    mode: ModeArg,
     /// No colours (also when $NO_COLOR is set and not empty); bold and reverse video stay
     #[arg(long)]
     no_color: bool,
     /// Append one CSV row per sample to FILE (header written when the file is empty)
     #[arg(long, value_name = "FILE")]
     log: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum ModeArg {
+    User,
+    Tuner,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -125,7 +135,14 @@ where
     let gpus = (!no_gpu).then(|| config::resolve_gpus(args.gpus.as_deref(), &env));
     let mut client = Client::new(base.clone(), key, gpus);
     let mut app = App::new(base, source.describe(), args.interval, !no_gpu);
-    app.page = Page::from_number(args.page as usize).unwrap_or(Page::Overview);
+    app.mode = match args.mode {
+        ModeArg::User => app::Mode::User,
+        ModeArg::Tuner => app::Mode::Tuner,
+    };
+    app.page = args
+        .page
+        .and_then(|n| Page::from_number(n as usize))
+        .unwrap_or(app.mode.start());
     app.theme.color = !args.no_color && env("NO_COLOR").is_none_or(|v| v.is_empty());
 
     if args.json || screen.is_some() {

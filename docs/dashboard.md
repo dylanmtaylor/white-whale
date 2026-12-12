@@ -1,8 +1,9 @@
 # Live engine dashboard (`white-whale top`)
 
 `white-whale top` is a terminal dashboard for a running White Whale engine. It polls `GET /metrics` (plus `nvidia-smi`)
-once per interval and shows capacity, throughput, GPU state, every counter with its rate, and the runtime flags
-on eight pages: an overview and seven detail pages ([Pages](#pages)).
+once per interval and shows throughput, requests, caches, GPU state, every counter with its rate, and the runtime
+flags on nine pages: a plain-language overview for users, a one-screen summary for engine tuners and seven detail
+pages ([Two audiences](#two-audiences), [Pages](#pages)).
 
 - Part of the engine binary, so every image has it. It touches no GPU, CUDA context or model: it runs beside a
   serving engine, from the image without one, or on another machine. The binary still loads the CUDA runtime
@@ -54,7 +55,8 @@ The setup variables are the same ones the harness and compose use (CONFIGURATION
 | `--no-gpu` | off; on when `nvidia-smi` is not on `PATH` | Skips `nvidia-smi` (other machines, containers without the tool). |
 | `--json` | off | Two samples one interval apart, prints the snapshot document, exits 0 (1 when the engine was not reachable). |
 | `--screen COLSxROWS` | off; the default without a terminal | Same two samples, prints one rendered frame of the `--page` page as text (no colour codes), exits. |
-| `--page N` | `1` | Page shown first in the live view, or printed by `--screen`: 1–8 as in [Pages](#pages). |
+| `--page N` | the `--mode` start page | Page shown first in the live view, or printed by `--screen`: 1–9 as in [Pages](#pages). |
+| `--mode user\|tuner` | `user` | Start page and tab order ([Two audiences](#two-audiences)): `user` starts on page 1, `tuner` on page 2. |
 | `--no-color` | off; on when `$NO_COLOR` is set and not empty | No colours; bold and reverse video stay, the text is the same ([Colours](#colours)). |
 | `--log FILE` | off | Appends one CSV row per sample; writes the header when the file is empty. GPU columns follow the GPU list of the first row. |
 
@@ -64,8 +66,8 @@ The `?` overlay lists the same keys.
 
 | Key | Action |
 |---|---|
-| `1`–`8`, `Tab` / `Shift-Tab`, `→` / `←` | Switch page ([Pages](#pages)); `Tab` and `→` go to the next page, `Shift-Tab` and `←` to the previous one, both wrap |
-| `?` | Help overlay; `Esc` or `?` closes it |
+| `1`–`9`, `Tab` / `Shift-Tab`, `→` / `←` | Switch page ([Pages](#pages)); `Tab` and `→` go to the next tab, `Shift-Tab` and `←` to the previous one, both wrap. The tab order follows `--mode` |
+| `?` | Help overlay; `Esc` or `?` closes it. On page 2 it lists the page's terms instead of the keys |
 | `q`, `Ctrl-C` | Quit. `Esc` quits too, except on the counters or flags page with a filter set, where it clears the filter |
 | `p`, space | Pause polling; resuming restarts the rate baseline (the gap would read as one long interval) |
 | `+` / `-` | Double / halve the interval |
@@ -78,24 +80,87 @@ The `?` overlay lists the same keys.
 | `h` / `l`, `Shift` or `Ctrl` + `←` / `→` | Requests page: scroll the columns sideways (the `id` column stays). `Ctrl` is for terminals that do not report `Shift` with the arrows |
 | `/` | Counters and flags pages: filter by substring (case-insensitive); `Enter` keeps it, `Esc` clears it |
 
+## Two audiences
+
+A user asks "how fast is it, what is it doing, is it healthy". An engine tuner asks "where does a step's time go, and
+what changed". Each gets its own first page:
+
+| Audience | Page | Language | Start with |
+|---|---|---|---|
+| User | 1 Overview ([blocks](#overview-page-1)) | Plain words, units on every number, no internal names | `--mode user` (the default) |
+| Engine tuner | 2 Engine ([sections](#engine-page-2)) | Internal names (`rows`, `clips`, hop waits); the `?` overlay explains each term | `--mode tuner` |
+
+- The mode sets the start page and the tab order: `user` lists tabs 1, 3, 5, 9 first, `tuner` lists 2, 4, 6, 7, 8
+  first. Every page is reachable in both, by number or `Tab`.
+- Pages 3–9 hold the detail for both audiences.
+
 ## Pages
 
-The footer shows the page tabs (active one highlighted) and the keys of the current page. Pages 2–8 have a
-one-line status bar on top: engine, connection status, uptime, page name and a "more below" hint when the page
-scrolls.
+The footer shows the page tabs (active one highlighted, in the `--mode` order) and the keys of the current page.
+Pages 2–9 have a one-line status bar on top: engine, connection status, uptime, page name, a "more below" hint when
+the page scrolls, and the decode rate (`decode N tok/s`) on the right.
 
 | # | Page | Shows | Source |
 |---|---|---|---|
-| 1 | Overview (default) | Header (engine, image label @ short revision, model, uptime, status, base URL, key source, interval), capacity bars, one line per GPU, four throughput sparklines, the "now" row (in flight, waiting, rates, step ms, TTFT, acceptance), the top 5 requests, the last error | [Derived series](#derived-series) |
-| 2 | Requests | All `requests[]` rows: id, wire, phase, context, generated, TTFT ms, tok/s, accepted %, prefix rows and kind, age, tag, think style. `s` sorts. A details pane shows every field of the selected row, draft accepted/proposed and age | `/metrics` `requests[]` |
-| 3 | Steps & speculation | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec_sampling`, `queue` |
-| 4 | GPUs | Per GPU: utilisation, VRAM, power, SM and memory clocks, temperature, PCIe link, uuid; sparklines of utilisation, VRAM and power. Without `nvidia-smi`: a note and the engine's own VRAM view | `nvidia-smi` (query in the notes below); `/metrics` `gpu[]` |
-| 5 | Memory & prefix | Prefix tier bars and counters, prefix stores, restores by kind, prefix share, own output, expert cache (hit ratio, hits, misses, evictions, cold fills), live-KV swap tier | `prefix_tier`, `prefix_store_*`, `prefix_grid`, `prefix_share`, `own_output`, `expert_cache`, `swap` |
-| 6 | Counters | Every numeric `/metrics` leaf (booleans as 0/1): value, change per second over the last interval, mean per second since the baseline; `/` filter | Flattened paths, e.g. `swap.ram_bytes`, `decode_arena_v2.classes[attention].allocs` |
-| 7 | Flags | Every runtime flag: first-seen value, live value, switchable, `changed` when they differ; generation in the title; `/` filter | `/metrics` `runtime_flags`, else `GET /admin/flags` |
-| 8 | Errors & events | Connection status, last `GET /health` (status, latency), every error-like counter, and this session's events: connects, disconnects, engine restarts, flag changes, increases of failure, error, timeout, OOM, Xid and capture counters | Consecutive samples |
+| 1 | Overview (user, the default) | Seven blocks: header, speed right now, trends, requests, efficiency, hardware, totals ([Overview](#overview-page-1)) | [Overview](#overview-page-1) |
+| 2 | Engine (tuner summary) | Step time and its split, speculation per round, expert cache, prefix restores by kind, prefill, hop waits, GPUs, changed flags, errors ([Engine page](#engine-page-2)) | [Engine page](#engine-page-2) |
+| 3 | Requests | All `requests[]` rows: id, wire, phase, context, generated, TTFT ms, tok/s, accepted %, prefix rows and kind, age, tag, think style. `s` sorts. A details pane shows every field of the selected row, draft accepted/proposed and age | `/metrics` `requests[]` |
+| 4 | Steps & speculation | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec_sampling`, `queue` |
+| 5 | GPUs | Per GPU: utilisation, VRAM, power, SM and memory clocks, temperature, PCIe link, uuid; sparklines of utilisation, VRAM and power. Without `nvidia-smi`: a note and the engine's own VRAM view | `nvidia-smi` (query in the notes below); `/metrics` `gpu[]` |
+| 6 | Memory & prefix | Prefix tier bars and counters, prefix stores, restores by kind, prefix share, own output, expert cache (hit ratio, hits, misses, evictions, cold fills), live-KV swap tier | `prefix_tier`, `prefix_store_*`, `prefix_grid`, `prefix_share`, `own_output`, `expert_cache`, `swap` |
+| 7 | Counters | Every numeric `/metrics` leaf (booleans as 0/1): value, change per second over the last interval, mean per second since the baseline; `/` filter | Flattened paths, e.g. `swap.ram_bytes`, `decode_arena_v2.classes[attention].allocs` |
+| 8 | Flags | Every runtime flag: first-seen value, live value, switchable, `changed` when they differ; generation in the title; `/` filter | `/metrics` `runtime_flags`, else `GET /admin/flags` |
+| 9 | Errors & events | Connection status, last `GET /health` (status, latency), every error-like counter, and this session's events: connects, disconnects, engine restarts, flag changes, increases of failure, error, timeout, OOM, Xid and capture counters | Consecutive samples |
 
-Notes on the data:
+### Overview (page 1)
+
+| Block | Answers | Shows | Source |
+|---|---|---|---|
+| 1 Header | Which engine and model; is it up and healthy; how busy | Engine, image label @ short revision, model, up time, healthy or not, active and waiting requests; base URL, key source, interval | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health`, `active`, `waiting` |
+| 2 Speed right now | How fast does it generate and read prompts now | Generation tok/s (total, per generating request, session max); prompt processing tok/s now and on the last big prompt; time to first token (last request, median of the last 20); tokens per step with its speculative-decoding gloss; acceptance | See [speed fields](#speed-fields) |
+| 3 Trends | Was it faster or slower in the last 5 minutes | Two sparklines: generation tok/s (samples while generating) and time to first token; min, avg, max under each | The history of the speed fields, bucketed to the width |
+| 4 Requests | What is running now | Up to 5 rows (in flight first, then the newest done): request, phase (reading prompt, generating, done, waiting), prompt and generated tokens, speed, first token, running for; "N more on page 3" | `requests[]` |
+| 5 Efficiency | How much do caching and speculation save; how full is it | Prompt cache share of the last 20 requests and tokens saved; drafted tokens accepted since start and now; request slots busy, peak, conversations held | `restored_prefix_tokens` / `prompt_tokens` of `requests[]`, `prefix_reused_tokens`, `draft_accepted` / `draft_proposed`, `active` / `max_seqs`, `peak_active`, `logical_active` / `max_live_seqs` |
+| 6 Hardware | Are the GPUs and cache tiers near their limits | Per GPU: busy %, memory used / total, power, temperature; cache tiers: prompt (prefix) cache RAM and disk, paused-conversation swap RAM and disk | `nvidia-smi`; `prefix_tier.*`, `swap.*` |
+| 7 Totals | What has it done since the engine started | Requests served, tokens generated, average generation speed of the last finished requests, first token average and p95, errors and the last error | `requests_completed`, `generated_tokens`, `requests[]`, `ttft_ms_sum` / `ttft_count`, `request_errors.total`, ww-top's event log |
+
+#### Speed fields
+
+| Field | Formula |
+|---|---|
+| Generation | Rate of `generated_tokens` (else the sum of `requests[].tok_s_recent` over decode rows); per request: divided by `decoding` (else the decode rows) |
+| Session max | The highest generation rate ww-top saw since it started or since `r` |
+| Prompt processing now | Rate of `prompt_tokens` |
+| Last big prompt | The newest `requests[]` row with at least 1,000 new tokens: (`prompt_tokens` − `restored_prefix_tokens`) / `ttft_ms` |
+| Time to first token | `ttft_ms` of the newest row; median of the newest 20 rows |
+| Tokens per step | Δ`generated_tokens` / Δ`batch_steps` / generating requests; without a step in the interval, the generating rows' `generated_tokens` / `steps` |
+| Acceptance | Δ`draft_accepted` / Δ`draft_proposed` |
+| Trends | Per sample: the generation rate; time to first token = Δ`ttft_ms_sum` / Δ`ttft_count` (only samples where a request got its first token) |
+
+Colours: generation green within 10 % of the session max, yellow below 50 % of it; time to first token green below
+500 ms, yellow below 1,500 ms, red above; GPU memory yellow above 90 %.
+
+### Engine (page 2)
+
+Per-step values divide interval deltas by Δ`batch_steps` (per round: also by the generating requests). A value marked
+`(boot)` falls back to totals since boot because the interval had no steps. `n/a (no metric)` marks a field `/metrics`
+does not publish yet.
+
+| Section | Shows | Source |
+|---|---|---|
+| engine | Engine, image, revision, uptime, boot time, `/health` | `image.*` / `build.*`, `uptime_s`, `boot_time_s`, `GET /health` |
+| decode step | p50, p95, max; forward, draft, finish, rows and sessions per step; tokens per step; steps/s; spec k multi / solo | `step_time_ms.*`; `step_timing.*` (`WW_STEP_TIMING=1`, multi-session steps only); `generated_tokens`; `batch_steps`; `spec_k`, `spec_k_solo` |
+| speculation | Proposed and accepted per round, acceptance; learned vs lookup; confidence-gate truncations | `draft_proposed`, `draft_accepted`; counters whose path contains `lookup` / `learned` or `gate` / `trunc` (none yet) |
+| expert cache (per step) | Hits, misses, fills, evictions per step; hit ratio; cold-from-cache vs cold-from-host share; resident / capacity | `expert_cache.*`, `decode_arena.decode_expert_fills` |
+| prefix restores / min | Grid (+ pow2), last compute / prefix, turn, own output, share, all, turn clips; tokens reused per minute | `prefix_grid.*`, `own_output.*restore*`, `prefix_share.restores`, `prefix_tier.restores`, `prefix_reused_tokens` |
+| prefill | Prompt tok/s now, context tok/s (estimate, as in [Derived series](#derived-series)), last big prompt rate and size, prefilling, idle tool prefill, prompt chunk | `prompt_tokens`, `processed_tokens`, `requests[]`, `prefilling`, `idle_tool_prefill_tokens`; runtime flags with `CHUNK` in the name (none yet) |
+| hop / peer waits | Mean wait (µs) and wait per step (ms) for the staging, tp and collect hops | `hop_fusion_<hop>_wait_us`, `hop_fusion_<hop>_waits` |
+| GPUs | Utilisation and VRAM per GPU; both busy: share of the sampled history with both GPUs at 50 % or more | `nvidia-smi` |
+| runtime flags | Count and list of flags whose live value differs from the boot (first-seen) value; generation | `runtime_flags` |
+| errors | Request errors, HTTP 5xx and 4xx, OOM retries, scratch recovery failures, Xid | `request_errors.total`, `errors.*`, `scratch_recovery_failures`; Xid counters once published (else `n/a`: the kernel log has them) |
+
+### Notes on the data
+
 
 - Prefix kind: `/metrics` `requests[]` has no restore kind yet. The column shows `restore_kind` (or `prefix_kind`,
   `restore_label`) once the engine publishes one, `n/a` for a restored row without it, `-` without a restore.
@@ -110,19 +175,21 @@ Notes on the data:
 
 ## Layout
 
-Nothing is cut at any size from 120 columns up:
+Nothing is cut at any size from 120 columns up; the overview also from 80 columns:
 
 | Element | Rule |
 |---|---|
 | Tables | Column widths come from the content (header and every value), values right-aligned with units. Only whole columns are drawn; a table wider than the terminal scrolls sideways with `h`/`l` or `Shift`+`←`/`→` (requests page), the title says how many columns are hidden on each side |
 | Titles | Each panel picks the longest title variant that fits its width |
 | Label/value rows | The header and "now" rows wrap between items, never inside one |
-| Section pages (3, 4, 5, 8) | Blocks are laid out in as many columns as fit and scroll with `j`/`k` |
-| Overview, small terminals | Panels are dropped whole in this order: sparklines, top requests, GPUs, capacity (the top requests first shrink to 3 rows). The header, "now" row, last error and footer stay; the last-error line names the hidden panels |
-| Sparklines | Four in a row when every title fits a quarter of the width, else two by two |
+| Section pages (2, 4, 5, 6, 9) | Blocks are laid out in as many columns as fit and scroll with `j`/`k` |
+| Overview from 120 columns | All seven blocks in full when the height allows; spare rows go to the trends |
+| Overview below 120 columns, or short | Trends, efficiency and hardware collapse into one summary line each; the requests show 3 rows |
+| Overview, still too short | The summary lines go in this order: hardware, efficiency, trends; then the requests. Header, speed and totals stay; the last totals line names the hidden blocks |
+| Generation speed | Never hidden: the speed block is on page 1 at every size, and pages 2–9 show `decode N tok/s` on the right of the status bar |
 
-The tests render every page at 120x40 and 200x60 and check that every header and title drawn appears whole
-(`ww-top/tests/pages.rs`).
+The tests render every page at 120x40 and 200x60, and the overview from 80 to 200 columns, and check that every
+header and title drawn appears whole (`ww-top/tests/pages.rs`).
 
 ## Colours
 
@@ -132,12 +199,12 @@ reverse video stay and the text is identical. `--screen` prints text only.
 | Colour | Meaning |
 |---|---|
 | Cyan (bold) | Panel titles, section headings, table headers, the active tab |
-| Green | Healthy or within budget: `CONNECTED`, `/health` 200, bars below their threshold, the decode phase |
-| Yellow | Warning: VRAM, prefix tier or sequence slots above 90 %, requests waiting, step ms above p95, a flag whose live value differs from its first-seen value, queued or draining requests |
-| Red (bold) | Error: disconnected or unauthorized, `/health` down, a non-zero error or failure counter, swap tier above 98 % |
+| Green | Healthy or within budget: `CONNECTED`, `healthy`, `/health` 200, bars below their threshold, the decode phase, generation within 10 % of the session max, first token below 500 ms |
+| Yellow | Warning: VRAM, prefix tier or sequence slots above 90 %, requests waiting, step ms above p95, a flag whose live value differs from its first-seen value, queued or draining requests, generation below 50 % of the session max, first token 500–1,500 ms |
+| Red (bold) | Error: disconnected or unauthorized, `/health` down, a non-zero error or failure counter, swap tier above 98 %, first token above 1,500 ms |
 | Dark grey | Idle, done requests, zero rates, unset flags, labels |
 | Light cyan | Counters that moved in the last interval |
-| Per series | Sparklines: decode green, prompt light blue, context magenta, prefix reuse light yellow; GPU utilisation cyan, VRAM light magenta, power light red |
+| Per series | Overview trends: generation green, time to first token light blue; steps page: decode green; GPU utilisation cyan, VRAM light magenta, power light red |
 | Magenta / yellow | Histogram bars / the p50 and p95 bucket marks |
 
 Selected rows are in reverse video. The help overlay dims the page behind it.
@@ -313,6 +380,9 @@ as the engine publishes them. `tests/fixtures/metrics-proposed.json` is the live
 
 ## Capture against the live engine
 
+The single-page layout this capture shows was replaced on 2026-12-11, first by the pages and then by the
+two-audience overview ([2026-12-11 capture](#capture-2026-12-11-two-audience-overview)).
+
 `ww-top --screen 150x50 --interval 6` on 2026-12-09 against the r82 production engine (idle, one 37-token chat
 request sent during the interval; GPU 1/2 hold the resident weights and KV pool):
 
@@ -369,6 +439,98 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
  q quit  p pause  +/- interval  j/k scroll  g GPUs  r reset rates  s snapshot
 ```
 
+### Capture 2026-12-11: two-audience overview
+
+`ww-top --screen 120x40 --page 1` and `--page 2` on 2026-12-11 against the engine on `:8001` (a benchmark session's
+`white-whale-bench` container, image `white-whale:70dfce5`, one agent request generating). `--screen` takes two
+samples, so each trend has one column.
+
+```
+ White Whale   rev 70dfce5   model DeepSeek V4.1 Flash   up 13m44s   healthy   1 active · 0 waiting
+ http://127.0.0.1:8001   key: LITELLM_MASTER_KEY from /home/theo/llm/models/.env   every 1.0s
+── Speed right now ─────────────────────────────────────────────────────────────────────────────────────────────────────
+ generation (decode)         204.6 tok/s   1 request   session max 205.0 tok/s
+ prompt processing (prefill) 0 tok/s now   last big prompt 4679 tok/s (1.6k new tokens in 0.35 s)
+ time to first token         64 ms last request   297 ms median of last 17
+ tokens per step             3.5   (speculative decoding: ~3.5 tokens accepted per model pass)   acceptance 67 %
+── generation speed while generating · last 5 min ─────────  ── time to first token · last 5 min ───────────────────────
+█
+█
+█
+█
+█
+█
+█
+█
+min 204.6 · avg 204.6 · max 204.6 tok/s                      no data yet
+── Requests · 1 active ─────────────────────────────────────────────────────────────────────────────────────────────────
+ request             phase          prompt  generated        speed  first token  running for
+ req_6b1c9e11000541  generating  37.9k tok   4.8k tok  211.8 tok/s        64 ms        0m23s
+ req_6b1c9e02000528  done        64.3k tok   3.5k tok  325.5 tok/s       352 ms        0m11s
+ req_6b1c9df900051b  done        62.7k tok   1.5k tok  313.6 tok/s      1698 ms        0m06s
+ req_6b1c9de10004fc  done        58.7k tok   3.9k tok  187.2 tok/s       676 ms        0m21s
+ req_6b1c9dc90004cf  done        54.4k tok   4.3k tok  193.5 tok/s      1997 ms        0m24s
+ 12 more on page 3 (requests)
+── Efficiency ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+ prompt cache         90 % of prompt tokens served from cache (last 17 requests)   tokens saved 1.53M since start
+ speculative decoding 66 % of drafted tokens accepted since start   now 67 %
+ concurrency          1 of 6 request slots busy   peak 1   1 of 32 conversations held
+── Hardware ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ GPU 1    busy 86 %   memory 93.8 / 95.6 GiB   power 347 W   44 C
+ GPU 2    busy 92 %   memory 93.6 / 95.6 GiB   power 377 W   44 C
+ cache tiers   prompt (prefix) cache 3.6 / 6.0 GiB RAM · 3.6 / 64.0 GiB disk
+ paused-conversation swap 0 B / 48.0 GiB RAM · 0 B / 128.0 GiB disk
+── Totals since the engine started (13m44s ago) ────────────────────────────────────────────────────────────────────────
+ requests served 36   tokens generated 136.3k   avg generation speed 192.6 tok/s per request (last 16 finished)
+ first token avg 695 ms (all 37)   p95 1895 ms (last 17)
+ errors 0   last error none
+ 1 overview  3 requests  5 gpus  9 errors  2 engine  4 steps  6 memory  7 counters  8 flags
+ s snapshot   ←/→ 1-9 pages   ? help   p pause   +/- interval   r reset rates   q quit
+```
+
+```
+ White Whale   CONNECTED   uptime 13m45s   Engine (tuner summary)                                     decode 186.6 tok/s
+engine                                 decode step                            speculation
+engine      White Whale                p50                  16.85 ms          proposed / round             2.88
+image               n/a                p95                  21.84 ms          accepted / round             2.05
+revision   70dfce517fc9                max                  23.14 ms          acceptance                 71.2 %
+uptime           13m45s                forward / step            n/a          learned / lookup  n/a (no metric)
+boot             77.2 s                draft / step              n/a          gate truncations  n/a (no metric)
+/health   200 in 0.2 ms                finish / step             n/a
+                                       rows / step               n/a          expert cache (per step)
+prefix restores / min                  sessions / step           n/a          hits                        658.14
+grid                     0.0           tokens / step            3.05          misses                        5.91
+last compute / prefix    0.0           steps/s                  61.2          fills                         5.91
+turn                     0.0           spec k multi / solo     7 / 9          evictions                     5.91
+own output               n/a                                                  hit ratio                   99.1 %
+share                    0.0           prefill                                cold from cache      50.1 % (boot)
+all (prefix tier)        0.0           prompt tok/s now                  0    cold from host       49.9 % (boot)
+turn clips               0.0           ctx tok/s (est.)              186.6    resident / capacity  12902 / 12902
+tokens reused / min        0           last prompt tok/s              4679
+                                       last prompt        1649 tok, 0.35 s    hop / peer waits
+GPUs                                   prefilling                        0    staging / wait  25.7 us
+GPU1 util / VRAM     91 % / 93.8 GiB   idle tool prefill                 0    staging / step  1.03 ms
+GPU2 util / VRAM     94 % / 93.6 GiB   prompt chunk        n/a (no metric)    tp / wait       34.8 us
+both busy         100 % of 2 samples                                          tp / step       6.13 ms
+                                       runtime flags                          collect / wait  19.7 us
+errors                                 changed since boot      0              collect / step  0.79 ms
+request errors            0            generation              0
+http 5xx                  0
+http 4xx                  0
+OOM retries              72
+scratch fails             0
+Xid             n/a (dmesg)
+
+
+
+
+
+
+
+ 1 overview  3 requests  5 gpus  9 errors  2 engine  4 steps  6 memory  7 counters  8 flags
+ ↑/↓ scroll   s snapshot   ←/→ 1-9 pages   ? help   p pause   +/- interval   r reset rates   q quit
+```
+
 ## Tests
 
 | Test | What it checks |
@@ -376,6 +538,6 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 | `metrics::tests` | Rates, counter resets clamped to 0, ratios, derived series from two samples, flattening, the proposed-schema fixture (fallbacks, histogram deltas), the engine-serializer fixture (`metrics-engine.json`: rates from the new totals, rows, histogram, unix ms) and the live fixture |
 | `gpu::tests` | The `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name; the `PATH` lookup behind the `--no-gpu` fallback |
 | `config::tests` | Base, key and GPU resolution order (including the in-container port and GPU defaults), the legacy prefix fallbacks, env-file order, the `serve --port` parser |
-| `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving the fixtures (`metrics-sample.json`, recorded from the live engine; `metrics-proposed.json`; `metrics-engine.json`, the engine's serializer); `--screen --page N` for every page, `--page` range, `--no-color`; 401 and connection-refused handling; the key never printed; the no-terminal fallback |
-| `tests/pages.rs` | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole; page keys and their arrow-key equivalents; requests sort, selection and sideways scroll; counters and flags filters; the help overlay; panel dropping on a small overview; colour on and off give the same text |
+| `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving the fixtures (`metrics-sample.json`, recorded from the live engine; `metrics-proposed.json`; `metrics-engine.json`, the engine's serializer); `--screen --page N` for pages 1–9, `--page 10` rejected, `--mode tuner` starts on page 2 and both modes' tab orders, `--no-color`; 401 and connection-refused handling; the key never printed; the no-terminal fallback |
+| `tests/pages.rs` | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole; page keys, both modes' tab orders and their arrow-key equivalents; every overview block's labels at 120 and 170 columns and no internal terms on page 1; the collapsed overview at 100 columns; the drop order at 80, 90 and 100 columns; the generation speed at 80–200 columns and the status-bar rate on pages 2–9; per-request split and colours; the engine page's labels at 120 and 170 columns and its `?` glossary; requests sort, selection and sideways scroll; counters and flags filters; the help overlay; colour on and off give the same text |
 | `tests/engine_top.rs` (root crate) | `white-whale top --json` and `--screen 120x40` against a stub with the key in `LITELLM_MASTER_KEY` (as in the container); the no-terminal fallback; `white-whale white-whale top` (image entrypoint) and global flags before `top`; help and errors under the `white-whale top` name; the engine's `--help` lists every subcommand. `cli_tests` in `src/main.rs` check the engine's clap arguments and the own-name stripping |

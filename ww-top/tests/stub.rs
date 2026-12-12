@@ -121,27 +121,31 @@ fn screen_pages_hide_proposed_panels_until_published() {
     let (code, live) = ww_top(&["--screen", "150x50", "--base", &live_base]);
     assert_eq!(code, 0);
     assert!(
-        live.contains("White Whale") && live.contains("capacity") && live.contains("6 counters")
+        live.contains("White Whale")
+            && live.contains("Speed right now")
+            && live.contains("prompt (prefix) cache")
+            && live.contains("7 counters"),
+        "{live}"
     );
-    assert!(!live.contains(" requests · top"), "{live}");
-    let (_, req) = ww_top(&["--screen", "150x50", "--page", "2", "--base", &live_base]);
+    assert!(live.contains("not published by this engine"), "{live}");
+    let (_, req) = ww_top(&["--screen", "150x50", "--page", "3", "--base", &live_base]);
     assert!(req.contains("requests[] is not in /metrics"), "{req}");
-    let (_, steps) = ww_top(&["--screen", "150x50", "--page", "3", "--base", &live_base]);
+    let (_, steps) = ww_top(&["--screen", "150x50", "--page", "4", "--base", &live_base]);
     assert!(steps.contains("not in /metrics (step_time_ms)"), "{steps}");
 
     let prop_base = stub(PROPOSED, None);
     let (code, prop) = ww_top(&["--screen", "150x56", "--base", &prop_base]);
     assert_eq!(code, 0);
-    assert!(prop.contains(" requests · top 3 of 3 "), "{prop}");
     assert!(
-        prop.contains("prefix RAM") && prop.contains("experts"),
+        prop.contains("Requests · ") && prop.contains("all shown; details on page 3"),
         "{prop}"
     );
+    assert!(prop.contains("prompt (prefix) cache"), "{prop}");
     assert!(
-        prop.contains("white-whale:latest @ 6c3a5e2") && prop.contains("uptime 1h23m"),
+        prop.contains("white-whale:latest @ 6c3a5e2") && prop.contains("up 1h23m"),
         "{prop}"
     );
-    let (_, req) = ww_top(&["--screen", "150x56", "--page", "2", "--base", &prop_base]);
+    let (_, req) = ww_top(&["--screen", "150x56", "--page", "3", "--base", &prop_base]);
     assert!(
         req.contains(" requests 3 ") && req.contains("req-00000016"),
         "{req}"
@@ -150,7 +154,7 @@ fn screen_pages_hide_proposed_panels_until_published() {
         req.contains("prefill") && req.contains("anthropic") && req.contains("65536/120034"),
         "{req}"
     );
-    let (_, steps) = ww_top(&["--screen", "150x56", "--page", "3", "--base", &prop_base]);
+    let (_, steps) = ww_top(&["--screen", "150x56", "--page", "4", "--base", &prop_base]);
     assert!(
         steps.contains("18.40 ms") && steps.contains("since boot, idle interval"),
         "{steps}"
@@ -161,7 +165,8 @@ fn screen_pages_hide_proposed_panels_until_published() {
 fn screen_renders_every_page() {
     let base = stub(ENGINE, None);
     let marks = [
-        "ww-top · overview",
+        "Speed right now",
+        "decode step",
         "requests 2",
         "step time (rolling window)",
         "GPU sampling is off",
@@ -170,7 +175,7 @@ fn screen_renders_every_page() {
         "runtime flags · generation 0",
         "events ·",
     ];
-    for (n, mark) in (1..=8).zip(marks) {
+    for (n, mark) in (1..=9).zip(marks) {
         let page = n.to_string();
         let (code, out) = ww_top(&["--screen", "120x40", "--page", &page, "--base", &base]);
         assert_eq!(code, 0, "page {n}: {out}");
@@ -188,8 +193,11 @@ fn screen_renders_every_page() {
         assert_eq!(code, 0);
         assert_eq!(plain.lines().count(), 40);
     }
-    let (code, _) = ww_top(&["--screen", "120x40", "--page", "9", "--base", &base]);
-    assert_eq!(code, 2, "--page takes 1 to 8");
+    let (code, out) = ww_top(&["--screen", "120x40", "--page", "9", "--base", &base]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("events ·"), "page 9 is errors & events\n{out}");
+    let (code, _) = ww_top(&["--screen", "120x40", "--page", "10", "--base", &base]);
+    assert_eq!(code, 2, "--page takes 1 to 9");
     let (code, _) = ww_top(&["--screen", "120x40", "--page", "0", "--base", &base]);
     assert_eq!(code, 2);
 }
@@ -206,7 +214,7 @@ fn no_terminal_falls_back_to_one_screen_frame() {
         .map_or(40, |n| n.max(20));
     assert_eq!(out.lines().count(), rows, "{out}");
     assert!(
-        out.contains("White Whale") && out.contains("6 counters"),
+        out.contains("White Whale") && out.contains("7 counters"),
         "{out}"
     );
 }
@@ -214,7 +222,7 @@ fn no_terminal_falls_back_to_one_screen_frame() {
 #[test]
 fn screen_renders_the_engine_serializer_sample() {
     let base = stub(ENGINE, None);
-    let (code, out) = ww_top(&["--screen", "150x56", "--page", "2", "--base", &base]);
+    let (code, out) = ww_top(&["--screen", "150x56", "--page", "3", "--base", &base]);
     assert_eq!(code, 0);
     assert!(out.contains(" requests 2 "), "{out}");
     assert!(
@@ -224,14 +232,14 @@ fn screen_renders_the_engine_serializer_sample() {
             && out.contains("agent-"),
         "{out}"
     );
-    let (_, steps) = ww_top(&["--screen", "150x56", "--page", "3", "--base", &base]);
+    let (_, steps) = ww_top(&["--screen", "150x56", "--page", "4", "--base", &base]);
     assert!(
         steps.contains("18.50 ms") && steps.contains("since boot, idle interval"),
         "{steps}"
     );
     let (_, out) = ww_top(&["--screen", "150x56", "--base", &base]);
     assert!(
-        out.contains("white-whale:test @ 1ba724c") && out.contains("uptime 1h23m"),
+        out.contains("white-whale:test @ 1ba724c") && out.contains("up 1h23m"),
         "{out}"
     );
     let (code, json) = ww_top(&["--json", "--base", &stub(ENGINE, None)]);
@@ -242,4 +250,36 @@ fn screen_renders_the_engine_serializer_sample() {
         "generated_tokens present: identical samples, zero rate"
     );
     assert_eq!(v["derived"]["step_ms"], 18.5);
+}
+
+#[test]
+fn mode_sets_the_start_page_and_tab_order() {
+    let base = stub(ENGINE, None);
+    let (code, user) = ww_top(&["--screen", "120x40", "--base", &base]);
+    assert_eq!(code, 0);
+    assert!(
+        user.contains("Speed right now"),
+        "user mode starts on page 1\n{user}"
+    );
+    assert!(
+        user.contains(" 1 overview  3 requests  5 gpus  9 errors  2 engine"),
+        "{user}"
+    );
+    let (code, tuner) = ww_top(&["--screen", "120x40", "--mode", "tuner", "--base", &base]);
+    assert_eq!(code, 0);
+    assert!(
+        tuner.contains("Engine (tuner summary)") && tuner.contains("decode step"),
+        "tuner mode starts on page 2\n{tuner}"
+    );
+    assert!(
+        tuner.contains(" 2 engine  4 steps  6 memory  7 counters  8 flags  1 overview"),
+        "{tuner}"
+    );
+    // --page wins over the mode's start page.
+    let (_, p1) = ww_top(&[
+        "--screen", "120x40", "--mode", "tuner", "--page", "1", "--base", &base,
+    ]);
+    assert!(p1.contains("Speed right now"), "{p1}");
+    let (code, _) = ww_top(&["--screen", "120x40", "--mode", "admin", "--base", &base]);
+    assert_eq!(code, 2);
 }

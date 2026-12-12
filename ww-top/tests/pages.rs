@@ -1,12 +1,13 @@
 //! The paged dashboard rendered in-process from recorded `/metrics` samples: page switching, every page at
 //! 120x40 and 200x60 with no header or title cut, filters, sorting, the help overlay and colour on/off.
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::Color;
 use serde_json::Value;
 use std::time::{Duration, Instant};
-use ww_top::app::{Action, App, Page, SortKey};
+use ww_top::app::{Action, App, Mode, Page, SortKey};
 use ww_top::client::{GpuState, Health, Sample, Status};
 use ww_top::gpu::Gpu;
-use ww_top::ui;
+use ww_top::{overview, ui};
 
 /// Production `/metrics` (2026-12-11, white-whale a4421c3): 17 requests, 336 counters, 60 runtime flags.
 const LIVE_V2: &str = include_str!("fixtures/metrics-v2-live.json");
@@ -118,18 +119,41 @@ fn page_switching_keys() {
         assert_eq!(app.handle_key(ch(c)), Action::None);
         assert_eq!(app.page, p);
     }
+    let order = |app: &mut App, start: char| {
+        app.handle_key(ch(start));
+        let mut seen = vec![app.page.number()];
+        for _ in 0..8 {
+            app.handle_key(key(KeyCode::Tab));
+            seen.push(app.page.number());
+        }
+        seen
+    };
+    // User mode (default): the user pages first.
+    assert_eq!(order(&mut app, '1'), [1, 3, 5, 9, 2, 4, 6, 7, 8]);
     app.handle_key(key(KeyCode::Tab));
-    assert_eq!(app.page, Page::Overview, "Tab wraps after page 8");
+    assert_eq!(app.page, Page::Overview, "Tab wraps after the last tab");
     app.handle_key(key(KeyCode::BackTab));
-    assert_eq!(app.page, Page::Errors, "Shift-Tab wraps before page 1");
-    app.handle_key(key(KeyCode::BackTab));
-    assert_eq!(app.page, Page::Flags);
+    assert_eq!(
+        app.page,
+        Page::Flags,
+        "Shift-Tab wraps before the first tab"
+    );
+    // Tuner mode: the tuner pages first.
+    app.mode = Mode::Tuner;
+    assert_eq!(order(&mut app, '2'), [2, 4, 6, 7, 8, 1, 3, 5, 9]);
+    assert_eq!(Mode::User.start(), Page::Overview);
+    assert_eq!(Mode::Tuner.start(), Page::Engine);
+    for m in [Mode::User, Mode::Tuner] {
+        for p in Page::ALL {
+            assert_eq!(m.prev(m.next(p)), p);
+        }
+    }
+    app.mode = Mode::User;
     for (i, p) in Page::ALL.iter().enumerate() {
         assert_eq!(Page::from_number(i + 1), Some(*p));
-        assert_eq!(p.next().prev(), *p);
     }
     assert_eq!(Page::from_number(0), None);
-    assert_eq!(Page::from_number(9), None);
+    assert_eq!(Page::from_number(10), None);
     assert_eq!(app.handle_key(ch('q')), Action::Quit);
     assert_eq!(app.handle_key(ch('+')), Action::Interval(2.0));
     assert_eq!(app.handle_key(ch('S')), Action::Snapshot);
@@ -169,55 +193,332 @@ fn every_page_renders_uncut_at_120x40_and_200x60() {
     }
 }
 
+/// Every block of the user overview, by its labels.
+const USER_BLOCKS: [(&str, &[&str]); 7] = [
+    (
+        "header",
+        &[
+            "White Whale",
+            "rev a4421c3",
+            "model DeepSeek V4.1 Flash",
+            "up 1h09m",
+            "healthy",
+            "1 active · 0 waiting",
+        ],
+    ),
+    (
+        "speed",
+        &[
+            "Speed right now",
+            "generation (decode)",
+            "100.0 tok/s",
+            "session max 100.0 tok/s",
+            "prompt processing (prefill)",
+            "100.0 tok/s now",
+            "last big prompt 8964 tok/s (17.2k new tokens in 1.91 s)",
+            "time to first token",
+            "98 ms last request",
+            "761 ms median of last 17",
+            "tokens per step",
+            "(speculative decoding: ~1.0 tokens accepted per model pass)",
+            "acceptance 100 %",
+        ],
+    ),
+    (
+        "trends",
+        &[
+            "generation speed while generating · last 5 min",
+            "time to first token · last 5 min",
+            "min 100.0 · avg 100.0 · max 100.0 tok/s",
+        ],
+    ),
+    (
+        "requests",
+        &[
+            "Requests · 1 active",
+            "request",
+            "phase",
+            "prompt",
+            "generated",
+            "speed",
+            "first token",
+            "running for",
+            "generating",
+            "37.9k tok",
+            "159.6 tok/s",
+            "12 more on page 3 (requests)",
+        ],
+    ),
+    (
+        "efficiency",
+        &[
+            "Efficiency",
+            "prompt cache",
+            "87 % of prompt tokens served from cache (last 17 requests)",
+            "tokens saved 12.42M since start",
+            "51 % of drafted tokens accepted since start",
+            "concurrency",
+            "1 of 6 request slots busy",
+            "1 of 32 conversations held",
+        ],
+    ),
+    (
+        "hardware",
+        &[
+            "Hardware",
+            "GPU 1",
+            "busy 85 %",
+            "memory 93.4 / 95.6 GiB",
+            "power 329 W",
+            "43 C",
+            "cache tiers",
+            "prompt (prefix) cache 6.0 / 6.0 GiB RAM · 62.9 / 64.0 GiB disk",
+            "paused-conversation swap 0 B / 48.0 GiB RAM · 0 B / 128.0 GiB disk",
+        ],
+    ),
+    (
+        "totals",
+        &[
+            "Totals since the engine started (1h09m ago)",
+            "requests served 243",
+            "tokens generated 622.4k",
+            "avg generation speed 168.3 tok/s per request (last 16 finished)",
+            "first token avg 728 ms (all 244)",
+            "p95 1825 ms (last 17)",
+            "errors 0",
+            "last error none",
+        ],
+    ),
+];
+
 #[test]
-fn overview_content_and_full_sparkline_titles() {
+fn user_overview_blocks_at_120_and_170_columns() {
     let app = app_with(LIVE_V2, true);
-    let t = render_checked(&app, 170, 45);
-    for s in [
-        "White Whale",
-        "rev a4421c3",
-        "model DeepSeek V4.1 Flash",
-        "uptime 1h09m",
-        "CONNECTED",
-        "key: test",
-        "every 1.0s",
-        " capacity ",
-        "prefix RAM",
-        "swap disk",
-        "GPU1",
-        "VRAM 93.4/95.6 GiB",
-        " decode tok/s 100 · max 100 ",
-        " prompt tok/s 100 · max 100 ",
-        " context tok/s (est.) 0 · max 0 ",
-        " prefix reuse tok/s 0 · max 0 ",
-        "in flight 1",
-        "TTFT",
-        " requests · top 5 of 17",
-        "last error none",
-    ] {
-        assert!(t.contains(s), "{s:?}\n{t}");
+    for (w, h) in [(120, 40), (170, 45)] {
+        let t = render_checked(&app, w, h);
+        for (block, labels) in USER_BLOCKS {
+            for l in labels {
+                assert!(t.contains(l), "{w}x{h} {block}: {l:?}\n{t}");
+            }
+        }
+        assert!(!t.contains("hidden at this size"), "{t}");
+        // Plain language: none of the engine page's internal terms.
+        for jargon in ["rows", "clips", "hop", "C1", "spec k", "batch_steps"] {
+            assert!(!t.contains(jargon), "{w}x{h}: {jargon:?} on page 1\n{t}");
+        }
+        // Five request rows.
+        assert_eq!(t.lines().filter(|l| l.contains(" req_")).count(), 5, "{t}");
     }
-    // The top-5 table: header plus five rows, the decoding row first.
-    let rows: Vec<&str> = t.lines().filter(|l| l.contains("│req_")).collect();
-    assert_eq!(rows.len(), 5, "{t}");
-    assert!(rows[0].contains("decode"), "{t}");
+}
+
+/// The panels the "hidden at this size" note names, in order.
+fn hidden(t: &str) -> Vec<String> {
+    t.lines()
+        .find_map(|l| l.split("hidden at this size: ").nth(1))
+        .map(|s| s.trim().split(", ").map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// Rows of the overview's request table (by their phase).
+fn request_rows(t: &str) -> usize {
+    t.lines()
+        .filter(|l| l.contains(" tok/s") && (l.contains(" done ") || l.contains(" generating ")))
+        .count()
 }
 
 #[test]
-fn overview_drops_panels_in_priority_order_when_small() {
+fn user_overview_collapses_below_120_columns() {
     let app = app_with(LIVE_V2, true);
+    let t = render_checked(&app, 100, 30);
+    // Blocks 1, 2, 4 (three rows) and 7 in full; 3, 5 and 6 as one summary line each.
+    for s in [
+        "Speed right now",
+        "generation (decode)",
+        "Requests · 1 active",
+        "14 more on page 3",
+        "Totals since the engine started",
+        "trends, last 5 min",
+        "generation avg 100.0 tok/s (max 100.0)",
+        "efficiency   prompt cache 87 %   drafts accepted 51 %   request slots busy 1 of 6",
+        "hardware   GPU 1 85 % 93.4/95.6 GiB   GPU 2 93 % 93.4/95.6 GiB   prefix cache 6.0/6.0 GiB RAM",
+    ] {
+        assert!(t.contains(s), "{s:?}\n{t}");
+    }
+    assert_eq!(request_rows(&t), 3, "{t}");
+    for full in ["Efficiency", "Hardware", "· last 5 min ─"] {
+        assert!(!t.contains(full), "{full:?} is collapsed\n{t}");
+    }
+    assert!(hidden(&t).is_empty(), "{t}");
+}
+
+#[test]
+fn user_overview_drop_order_when_short() {
+    assert_eq!(
+        overview::DROP_ORDER,
+        [
+            overview::Block::Hardware,
+            overview::Block::Efficiency,
+            overview::Block::Trends,
+            overview::Block::Requests,
+        ]
+    );
+    let app = app_with(LIVE_V2, true);
+    // 80x24: the summary lines go first; header, speed, three requests and the totals stay.
     let t = render_checked(&app, 80, 24);
-    assert!(t.contains("hidden at this size"), "{t}");
-    assert!(t.contains("sparklines"), "sparklines go first\n{t}");
-    assert!(t.contains(" now ") && t.contains("last error"), "{t}");
-    let big = render_checked(&app, 170, 45);
-    assert!(!big.contains("hidden at this size"), "{big}");
+    assert_eq!(hidden(&t), ["hardware", "efficiency", "trends"], "{t}");
+    assert_eq!(request_rows(&t), 3, "{t}");
+    assert!(
+        t.contains("Speed right now") && t.contains("Totals since"),
+        "{t}"
+    );
+    // 90x26: only the hardware line is hidden.
+    let t = render_checked(&app, 90, 26);
+    assert_eq!(hidden(&t), ["hardware"], "{t}");
+    // 100x18: the requests go last.
+    let t = render_checked(&app, 100, 18);
+    assert_eq!(
+        hidden(&t),
+        ["hardware", "efficiency", "trends", "requests"],
+        "{t}"
+    );
+    assert!(
+        t.contains("generation (decode)") && t.contains("tok/s"),
+        "{t}"
+    );
+}
+
+#[test]
+fn generation_speed_renders_at_every_width() {
+    let app = app_with(LIVE_V2, true);
+    for (w, h) in [(80, 24), (100, 30), (120, 40), (170, 45), (200, 60)] {
+        let t = render_checked(&app, w, h);
+        assert!(t.contains("decode") && t.contains("tok/s"), "{w}x{h}\n{t}");
+        assert!(
+            t.contains("generation (decode)         100.0 tok/s"),
+            "{w}x{h}\n{t}"
+        );
+        assert!(t.contains("tokens per step"), "{w}x{h}\n{t}");
+    }
+    // The header's right side from 170 columns.
+    let t = render_checked(&app, 170, 45);
+    assert!(
+        t.lines()
+            .next()
+            .unwrap()
+            .ends_with("generation 100.0 tok/s"),
+        "{t}"
+    );
+    // Pages 2-9: the status bar keeps the decode rate on the right.
+    let mut app = app;
+    for p in Page::ALL.into_iter().skip(1) {
+        app.page = p;
+        let t = render_checked(&app, 100, 30);
+        assert!(
+            t.lines().next().unwrap().ends_with("decode 100.0 tok/s"),
+            "{p:?}\n{t}"
+        );
+    }
+}
+
+#[test]
+fn generation_per_request_and_colours() {
+    // Three generating requests: the total is split per request.
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    v["decoding"] = Value::from(3);
+    let app = app_with(&v.to_string(), true);
+    let t = render_checked(&app, 120, 40);
+    assert!(t.contains("100.0 tok/s   = 3 requests × 33.3 tok/s"), "{t}");
+    // Trend: at the session max green, below half of it yellow; monochrome keeps the text.
+    let mut app = app_with(LIVE_V2, true);
+    assert_eq!(ui::decode_style(&app).fg, Some(Color::Green));
+    app.decode_max = 1000.0;
+    assert_eq!(ui::decode_style(&app).fg, Some(Color::Yellow));
+    for (w, h) in [(100, 30), (80, 24), (120, 40)] {
+        let on = ui::render_text(&app, w, h);
+        app.theme.color = false;
+        let off = ui::render_text(&app, w, h);
+        app.theme.color = true;
+        assert_eq!(on, off, "{w}x{h}");
+        assert!(on.contains("session max 1000.0 tok/s"), "{on}");
+    }
+    // First-token thresholds.
+    let th = app.theme;
+    assert_eq!(overview::ttft_style(Some(499.0), th).fg, Some(Color::Green));
+    assert_eq!(
+        overview::ttft_style(Some(1499.0), th).fg,
+        Some(Color::Yellow)
+    );
+    assert_eq!(overview::ttft_style(Some(1500.0), th).fg, Some(Color::Red));
+    assert_eq!(overview::plain_phase("prefill"), "reading prompt");
+    assert_eq!(overview::plain_phase("decode"), "generating");
+}
+
+#[test]
+fn engine_page_labels_at_120_and_170_columns() {
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Engine;
+    for (w, h) in [(120, 40), (170, 45)] {
+        let t = render_checked(&app, w, h);
+        for l in [
+            "Engine (tuner summary)",
+            "revision   a4421c335b8c",
+            "uptime",
+            "decode step",
+            "p50                  17.76 ms",
+            "p95",
+            "max",
+            "forward / step",
+            "draft / step",
+            "finish / step",
+            "rows / step",
+            "tokens / step",
+            "speculation",
+            "proposed / round",
+            "accepted / round",
+            "learned / lookup  n/a (no metric)",
+            "gate truncations",
+            "expert cache (per step)",
+            "hits",
+            "misses",
+            "fills",
+            "evictions",
+            "cold from cache",
+            "cold from host",
+            "prefix restores / min",
+            "grid",
+            "turn",
+            "own output",
+            "share",
+            "turn clips",
+            "prefill",
+            "last prompt tok/s",
+            "prompt chunk",
+            "ctx tok/s (est.)",
+            "hop / peer waits",
+            "tp / wait",
+            "GPUs",
+            "both busy",
+            "runtime flags",
+            "changed since boot",
+            "errors",
+            "Xid",
+        ] {
+            assert!(t.contains(l), "{w}x{h}: {l:?}\n{t}");
+        }
+    }
+    // The ? overlay explains the page's terms.
+    app.help = true;
+    let t = render_checked(&app, 120, 40);
+    assert!(
+        t.contains("terms on this page") && t.contains("both busy") && t.contains("hop wait"),
+        "{t}"
+    );
 }
 
 #[test]
 fn requests_sort_cycle_and_details() {
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('2'));
+    app.handle_key(ch('3'));
     assert_eq!(app.req_sort, SortKey::Newest);
     let ctx = |a: &App| -> Vec<f64> {
         a.request_rows()
@@ -303,7 +604,7 @@ fn requests_scroll_sideways_instead_of_cutting() {
 #[test]
 fn counters_filter_and_scroll() {
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('6'));
+    app.handle_key(ch('7'));
     let all = app.counter_rows_filtered().len();
     assert_eq!(all, app.counter_rows().len());
     assert!(all > 300);
@@ -350,7 +651,7 @@ fn counters_filter_and_scroll() {
 #[test]
 fn flags_filter_and_changed_values() {
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('7'));
+    app.handle_key(ch('8'));
     assert_eq!(app.flag_rows().len(), 60);
     app.handle_key(ch('/'));
     for c in "attn".chars() {
@@ -410,7 +711,7 @@ fn help_overlay_lists_pages_and_keys() {
         assert!(t.contains(k), "{k}\n{t}");
     }
     // Keys other than close and quit are ignored while help is open.
-    app.handle_key(ch('3'));
+    app.handle_key(ch('4'));
     assert_eq!(app.page, Page::Overview);
     app.handle_key(key(KeyCode::Esc));
     assert!(!app.help);
@@ -547,20 +848,20 @@ fn key_mod(c: KeyCode, m: KeyModifiers) -> KeyEvent {
 #[test]
 fn left_right_arrows_switch_pages_like_tab() {
     let mut app = app_with(LIVE_V2, true);
-    for p in Page::ALL.iter().skip(1) {
+    for p in app.mode.pages().into_iter().skip(1) {
         app.handle_key(key(KeyCode::Right));
-        assert_eq!(app.page, *p, "Right = Tab");
+        assert_eq!(app.page, p, "Right = Tab");
     }
     app.handle_key(key(KeyCode::Right));
-    assert_eq!(app.page, Page::Overview, "Right wraps after page 8");
+    assert_eq!(app.page, Page::Overview, "Right wraps after the last tab");
     app.handle_key(key(KeyCode::Left));
-    assert_eq!(app.page, Page::Errors, "Left wraps before page 1");
+    assert_eq!(app.page, Page::Flags, "Left wraps before the first tab");
     app.handle_key(key(KeyCode::Left));
-    assert_eq!(app.page, Page::Flags, "Left = Shift-Tab");
+    assert_eq!(app.page, Page::Counters, "Left = Shift-Tab");
     // On the requests page the plain arrows switch pages too (sideways scroll needs Shift or Ctrl).
-    app.handle_key(ch('2'));
+    app.handle_key(ch('3'));
     app.handle_key(key(KeyCode::Right));
-    assert_eq!(app.page, Page::Steps);
+    assert_eq!(app.page, Page::Gpus);
     app.handle_key(key(KeyCode::Left));
     app.handle_key(key(KeyCode::Left));
     assert_eq!(app.page, Page::Overview);
@@ -573,7 +874,7 @@ fn left_right_arrows_switch_pages_like_tab() {
 fn up_down_home_end_page_keys_scroll_every_list() {
     // Requests: the selection.
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('2'));
+    app.handle_key(ch('3'));
     render_checked(&app, 120, 40);
     app.handle_key(key(KeyCode::Down));
     app.handle_key(key(KeyCode::Down));
@@ -594,7 +895,7 @@ fn up_down_home_end_page_keys_scroll_every_list() {
     assert_eq!(app.req_sel, 0);
 
     // Counters and flags: the scroll offset.
-    for (page, n) in [(Page::Counters, '6'), (Page::Flags, '7')] {
+    for (page, n) in [(Page::Counters, '7'), (Page::Flags, '8')] {
         let mut app = app_with(LIVE_V2, true);
         app.handle_key(ch(n));
         assert_eq!(app.page, page);
@@ -623,7 +924,7 @@ fn up_down_home_end_page_keys_scroll_every_list() {
 
     // Section pages (steps): the page scroll, its range set while drawing.
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('3'));
+    app.handle_key(ch('4'));
     render_checked(&app, 120, 20);
     assert!(
         app.page_scroll_max.get() > 1,
@@ -669,13 +970,13 @@ fn footer_and_help_name_the_arrow_keys() {
     let mut app = app_with(LIVE_V2, true);
     app.page = Page::Requests;
     let t = render_checked(&app, 200, 60);
-    for s in ["↑/↓ select", "Shift-←/→ columns", "←/→ 1-8 pages"] {
+    for s in ["↑/↓ select", "Shift-←/→ columns", "←/→ 1-9 pages"] {
         assert!(t.contains(s), "{s}\n{t}");
     }
     app.page = Page::Steps;
     let t = render_checked(&app, 200, 60);
     assert!(
-        t.contains("↑/↓ scroll") && t.contains("←/→ 1-8 pages"),
+        t.contains("↑/↓ scroll") && t.contains("←/→ 1-9 pages"),
         "{t}"
     );
     app.handle_key(ch('?'));

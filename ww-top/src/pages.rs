@@ -1,4 +1,4 @@
-//! Pages 2–8 (docs/dashboard.md, "Pages"). Layout helpers and the overview live in `ui.rs`.
+//! Pages 3–9 (docs/dashboard.md, "Pages"). Layout helpers live in `ui.rs`, pages 1 and 2 in `overview.rs` and `tuner.rs`.
 use crate::app::{App, Level, event_level};
 use crate::client::GpuState;
 use crate::metrics::{self, CounterRow};

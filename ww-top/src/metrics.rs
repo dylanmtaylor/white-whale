@@ -208,6 +208,9 @@ pub struct Derived {
     /// Rows (sequences x tokens) per step under step timing.
     pub rows_per_step: Option<f64>,
     pub ttft_ms: Option<f64>,
+    /// Mean TTFT of the requests whose first token arrived in this interval (`Δttft_ms_sum / Δttft_count`);
+    /// None when none did.
+    pub ttft_new_ms: Option<f64>,
     pub draft_acceptance: Option<f64>,
     pub errors_per_s: Option<f64>,
     /// `decode_arena_v2` hits / (hits + fallbacks) over the interval.
@@ -260,6 +263,7 @@ impl Derived {
             ttft_ms: ratio(df(&TTFT_SUM), df(&TTFT_COUNT))
                 .or_else(|| first(cur, &["ttft_ms", "last_ttft_ms"]))
                 .or_else(|| mean_requests(cur, "ttft_ms")),
+            ttft_new_ms: ratio(df(&TTFT_SUM), df(&TTFT_COUNT)),
             draft_acceptance: ratio(df(&DRAFT_ACCEPTED), df(&DRAFT_PROPOSED)).or_else(|| {
                 ratio(
                     sum_requests(cur, "accepted_draft_tokens", None),
