@@ -1496,6 +1496,7 @@ impl RouterRead {
             len <= self.capacity && !self.host.is_null(),
             "uninitialized router read"
         );
+        crate::decode_graph::host_sync(crate::decode_graph::HostSync::RouteReadBack)?;
         cuda(unsafe { ds_moe_router_wait(self.ready) })?;
         Ok(unsafe { std::slice::from_raw_parts(self.host, len) })
     }
@@ -1521,6 +1522,7 @@ impl RouterDrain {
 }
 impl Drop for RouterDrain {
     fn drop(&mut self) {
+        crate::decode_graph::note_host_sync(crate::decode_graph::HostSync::RouteReadBack);
         unsafe { ds_moe_router_wait(self.0) };
     }
 }
@@ -2675,6 +2677,7 @@ impl DeviceCache {
     /// (resident full slots, device table entries that differ from the host map).
     fn slot_table_mismatches(&self) -> Result<(usize, usize)> {
         let mut host = vec![0u64; EXPERT_KEYS];
+        crate::decode_graph::host_sync(crate::decode_graph::HostSync::SlotTableRead)?;
         cuda(unsafe {
             ds_slot_table_read(
                 self.device,
@@ -7326,9 +7329,11 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
     // 3. Counts: ready as soon as the builders ran, long before the kernels end.
     let t = crate::runtime::phase::start();
     let mut pcnt = [0i32; 4];
+    crate::decode_graph::host_sync(crate::decode_graph::HostSync::BuilderCounts)?;
     cuda(unsafe { ds_desc_counts_wait(primary_id, pcnt.as_mut_ptr()) })?;
     let mut rcnt = [0i32; 4];
     if peer_desc.is_some() {
+        crate::decode_graph::host_sync(crate::decode_graph::HostSync::BuilderCounts)?;
         cuda(unsafe { ds_desc_counts_wait(peer_id, rcnt.as_mut_ptr()) })?;
     }
     crate::runtime::phase::add(crate::runtime::phase::ROUTER_WAIT, t);
@@ -8386,6 +8391,7 @@ pub fn prefetch_issue(rt: &mut Runtime, layer: usize) -> Result<()> {
         unsafe { ds_event_free(ready as *mut c_void) };
         return Ok(());
     }
+    crate::decode_graph::host_sync(crate::decode_graph::HostSync::LookaheadRoutes)?;
     cuda(unsafe { ds_event_wait_host(ready as *mut c_void) })?;
     unsafe { ds_event_free(ready as *mut c_void) };
     drop(packed);

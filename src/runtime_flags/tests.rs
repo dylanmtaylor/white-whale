@@ -233,8 +233,8 @@ const BOOT_ONLY: &[&str] = &[
     "WW_HOP_FUSION_COLLECT", "WW_HOP_FUSION_MODE", "WW_UPLOAD_STREAM", "WW_HC_SIDE_STREAM",
     "WW_DECODE_ARENA", "WW_DECODE_ARENA_MIB", "WW_PROMPT_BUFFER_RELEASE", "WW_MEMINFO_CACHE",
     "WW_FETCH_SPLIT", "WW_EARLY_STAGING", "WW_LAZY_CAPACITY", "WW_MOE_CACHE_GIB", "WW_DRAFTER",
-    "WW_SPEC_K", "WW_SPEC_K_SOLO", "WW_MOE_STATS", "WW_RES_ACQUIRE_LITE", "WW_DECODE_GRAPH",
-    "WW_MOE_CUDA_GRAPH", "WW_RESIDENT_NOWAIT", "WW_MAX_SEQS", "WW_TRANSIENT_POOL_MIB",
+    "WW_SPEC_K", "WW_SPEC_K_SOLO", "WW_MOE_STATS", "WW_RES_ACQUIRE_LITE",
+    "WW_MOE_CUDA_GRAPH", "WW_DECODE_GRAPH_BUCKETS", "WW_DECODE_GRAPH_MAX", "WW_RESIDENT_NOWAIT", "WW_MAX_SEQS", "WW_TRANSIENT_POOL_MIB",
     "WW_PREFILL_MX_TILES", "WW_FAST_ATTN", "WW_CP_INDEX", "WW_PEER_OUTPUT_RING",
 ];
 
@@ -288,6 +288,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_PREFIX_SHARE_MIN_TOKENS", &["1", "4096", "4097", "524288"]),
         ("WW_COLD_RESIDENT_FIRST", &["0", "1", "probe"]),
         ("WW_EXPERT_BALANCE_BIAS", &["-8", "-1", "0", "1", "2", "8"]),
+        ("WW_DECODE_GRAPH", &["0", "1", "2"]),
         ("WW_IDLE_OWN_OUTPUT", &["0", "1", "solo"]),
         ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", &["0", "1", "4096", "4097", "16384", "524288"]),
         ("WW_IDLE_OWN_OUTPUT_STEP_ROWS", &["0", "1", "1024", "4097", "12288", "524288"]),
@@ -374,6 +375,10 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", Some("100")), 100);
     assert_eq!(code("WW_PREFIX_OWN_OUTPUT_KV", None), 0);
     assert_eq!(code("WW_PREFIX_OWN_OUTPUT_KV", Some("1")), 1);
+    // `WW_DECODE_GRAPH`: unset is off, as in the environment.
+    assert_eq!(code("WW_DECODE_GRAPH", None), 0);
+    assert_eq!(code("WW_DECODE_GRAPH", Some("0")), 0);
+    assert_eq!(code("WW_DECODE_GRAPH", Some("2")), 2);
     for name in ["WW_EXPERT_FLAT", "WW_FETCH_EARLY", "WW_FETCH_LATE_ONE"] {
         assert_eq!(code(name, None), 0, "{name}");
         assert_eq!(code(name, Some("0")), 0, "{name}");
@@ -480,7 +485,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST, &FETCH_EARLY, &FETCH_LATE_ONE,
         &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
         &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK,
-        &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING,
+        &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING, &DECODE_GRAPH,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -1028,6 +1033,37 @@ fn conditions_refuse_unreachable_combinations() {
     let boot16: &'static [(&str, &str)] = &[("WW_PROMPT_LOOKUP", "1"), ("WW_LOOKUP_K", "16")];
     assert!(condition_refusal(&unset_k, view(boot16), None).unwrap().contains("WW_LOOKUP_K=32"));
     assert!(condition_refusal(&unset_k, view(&[("WW_PROMPT_LOOKUP", "1")]), None).is_none());
+    // Decode graphs: off, or the boot's own mode; never a mode the boot did
+    // not set up (arena, refusals of hop fusion and the upload stream).
+    let g2: &'static [(&str, &str)] = &[("WW_DECODE_GRAPH", "2")];
+    let off: &'static [(&str, &str)] = &[("WW_DECODE_GRAPH", "0")];
+    let unset: &'static [(&str, &str)] = &[("WW_DECODE_GRAPH", "")];
+    for v in [off, unset] {
+        assert!(condition_refusal(&view(v), view(g2), None).is_none(), "{v:?}");
+        assert!(condition_refusal(&view(v), view(&[]), None).is_none(), "{v:?} on a plain boot");
+    }
+    assert!(condition_refusal(&view(g2), view(g2), None).is_none());
+    let e = condition_refusal(&view(g2), view(&[]), None).unwrap();
+    assert!(e.contains("needs a boot with WW_DECODE_GRAPH=2"), "{e}");
+    assert!(condition_refusal(&view(&[("WW_DECODE_GRAPH", "1")]), view(g2), None).is_some());
+    assert!(condition_refusal(&view(g2), view(off), None).is_some());
+}
+
+/// `WW_DECODE_GRAPH` at runtime: the dispatch mode follows the cell (0 = the
+/// steps run eagerly) and a reset returns to the boot mode; the process
+/// guard no longer refuses changes because of decode graphs.
+#[test]
+fn decode_graph_switches_off_and_back_at_runtime() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = crate::decode_graph::mode();
+    assert_eq!(crate::decode_graph::active_mode(), boot);
+    DECODE_GRAPH.set(Some(0));
+    assert_eq!(crate::decode_graph::active_mode(), 0);
+    DECODE_GRAPH.set(Some(u64::from(boot)));
+    assert_eq!(crate::decode_graph::active_mode(), boot);
+    DECODE_GRAPH.set(None);
+    assert_eq!(crate::decode_graph::active_mode(), boot);
+    assert!(!graph_guard().is_some_and(|r| r.contains("WW_DECODE_GRAPH")));
 }
 
 /// `WW_PREFIX_SHARE*`: the merged configuration (`prefix_share::effective`),
