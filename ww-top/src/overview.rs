@@ -293,7 +293,36 @@ fn labelled(label: &str, lw: usize, value: Vec<Span<'static>>, th: Theme) -> Vec
 /// Width of the health field in the header (`unhealthy (/health 503)` fits; longer states are cut).
 const HEALTH_W: usize = 24;
 
-fn header(app: &App, width: usize) -> Vec<Line<'static>> {
+/// The header: the whale (`rows` tall, 1 or 2) in its fixed `whale::FIELD_W` field, the title text after it.
+/// Every header row starts with the field (blank below the whale), so the title column never moves.
+fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
+    let th = app.theme;
+    let fw = crate::whale::FIELD_W;
+    let whale = crate::whale::frame(app.anim_tick, rows);
+    let style = if th.color {
+        Style::new()
+            .fg(Color::White)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::new()
+    };
+    header_text(app, width.saturating_sub(fw + 1))
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut l)| {
+            let cell = match whale.get(i) {
+                Some(w) => Span::styled(w.clone(), style),
+                None => Span::raw(" ".repeat(fw)),
+            };
+            l.spans.insert(0, Span::raw(" "));
+            l.spans.insert(0, cell);
+            l
+        })
+        .collect()
+}
+
+fn header_text(app: &App, width: usize) -> Vec<Line<'static>> {
     let th = app.theme;
     let model = app
         .cur_ok
@@ -1385,7 +1414,7 @@ fn status_strip(app: &App, width: usize) -> Line<'static> {
 fn full_parts(app: &App, w: usize) -> (Vec<Line<'static>>, Vec<Line<'static>>, Vec<Line<'static>>) {
     let inner = w.saturating_sub(4);
     (
-        header(app, w.saturating_sub(1)),
+        header(app, w.saturating_sub(1), 2),
         efficiency_panel(app, inner),
         hardware_panel(app, inner),
     )
@@ -1534,7 +1563,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         b.extend(body);
         b
     };
-    let head = header(app, tw_);
+    let head = header(app, tw_, if h >= 35 { 2 } else { 1 });
     let speed_block = titled("Speed right now", speed(app, tw_));
     let req_title = requests_title(app, w);
     // Below the speed block: each block after one blank line; every height depends on the size only.

@@ -193,6 +193,8 @@ pub struct App {
     pub key_mode: String,
     pub interval_s: f64,
     pub paused: bool,
+    /// Frame of the header whale (advanced by the live view's own tick; 0 = the static first frame).
+    pub anim_tick: u64,
     /// nvidia-smi sampling is on (off with `--no-gpu` or without nvidia-smi).
     pub show_gpu: bool,
     pub theme: Theme,
@@ -243,6 +245,7 @@ impl App {
             key_mode,
             interval_s,
             paused: false,
+            anim_tick: 0,
             show_gpu,
             theme: Theme { color: true },
             page: Page::Overview,

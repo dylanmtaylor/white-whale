@@ -52,6 +52,10 @@ pub struct Args {
     /// No colours (also when $NO_COLOR is set and not empty); bold and reverse video stay
     #[arg(long)]
     no_color: bool,
+    /// Keep the header whale still (also when $WW_TOP_NO_ANIMATION is set and not 0); it is still without
+    /// colour and in --screen frames anyway
+    #[arg(long)]
+    no_animation: bool,
     /// Append one CSV row per sample to FILE (header written when the file is empty)
     #[arg(long, value_name = "FILE")]
     log: Option<PathBuf>,
@@ -177,7 +181,12 @@ where
     if let Some(n) = note {
         app.message = Some((n, Instant::now()));
     }
-    if let Err(e) = run_tui(client, app, args.log.as_deref()) {
+    let animate = crate::whale::enabled(
+        args.no_animation,
+        env("WW_TOP_NO_ANIMATION").as_deref(),
+        app.theme.color,
+    );
+    if let Err(e) = run_tui(client, app, args.log.as_deref(), animate) {
         eprintln!("{bin}: {e}");
         return ExitCode::from(1);
     }
@@ -250,7 +259,12 @@ fn save_snapshot(app: &App) -> String {
     }
 }
 
-fn run_tui(mut client: Client, mut app: App, log: Option<&Path>) -> std::io::Result<()> {
+fn run_tui(
+    mut client: Client,
+    mut app: App,
+    log: Option<&Path>,
+    animate: bool,
+) -> std::io::Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
     let interval_ms = Arc::new(AtomicU64::new((app.interval_s * 1000.0) as u64));
@@ -275,8 +289,17 @@ fn run_tui(mut client: Client, mut app: App, log: Option<&Path>) -> std::io::Res
     };
 
     let mut terminal = ratatui::init();
+    let tick = Duration::from_millis(crate::whale::TICK_MS);
+    let mut last_tick = Instant::now();
     let result = (|| -> std::io::Result<()> {
         loop {
+            // The whale's own frame clock (~4 fps), separate from the sampling interval; still while paused.
+            if animate && last_tick.elapsed() >= tick {
+                last_tick = Instant::now();
+                if !app.paused {
+                    app.anim_tick = app.anim_tick.wrapping_add(1);
+                }
+            }
             while let Ok(s) = rx.try_recv() {
                 app.push(s);
                 if let Some(p) = log {
@@ -284,7 +307,12 @@ fn run_tui(mut client: Client, mut app: App, log: Option<&Path>) -> std::io::Res
                 }
             }
             terminal.draw(|f| ui::draw(f, &app))?;
-            if !event::poll(Duration::from_millis(200))? {
+            let wait = if animate {
+                tick.saturating_sub(last_tick.elapsed())
+            } else {
+                Duration::from_millis(200)
+            };
+            if !event::poll(wait)? {
                 continue;
             }
             match event::read()? {

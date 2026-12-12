@@ -12,5 +12,6 @@ pub mod pages;
 pub mod theme;
 pub mod tuner;
 pub mod ui;
+pub mod whale;
 
 pub use cli::run;

@@ -58,6 +58,7 @@ The setup variables are the same ones the harness and compose use (CONFIGURATION
 | `--page N` | the `--mode` start page | Page shown first in the live view, or printed by `--screen`: 1–9 as in [Pages](#pages). |
 | `--mode user\|tuner` | `user` | Start page only ([Two audiences](#two-audiences)): `user` starts on page 1, `tuner` on page 2. The footer and the tab order are the same in both. |
 | `--no-color` | off; on when `$NO_COLOR` is set and not empty | No colours; bold and reverse video stay, the text is the same ([Colours](#colours)). |
+| `--no-animation` | off; on when `$WW_TOP_NO_ANIMATION` is set and not `0` | Keeps the page-1 header whale on its first frame. It is also still without colour, while paused and in `--screen` frames. |
 | `--log FILE` | off | Appends one CSV row per sample; writes the header when the file is empty. GPU columns follow the GPU list of the first row. |
 
 ## Keys
@@ -126,7 +127,7 @@ field and every panel has a constant height, so nothing moves between refreshes.
 
 | Panel | Answers | Shows | Source |
 |---|---|---|---|
-| Header (2 rows) | Which engine and model; is it up and healthy | Engine, image label @ short revision, model, up time, healthy or not, the generation rate on the right; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
+| Header (2 rows) | Which engine and model; is it up and healthy | The swimming whale in a fixed 14-cell field (white on cyan; 2 rows from 35 terminal rows, else 1): the tail flaps through 4 frames, the spout rises and falls, the whale bobs 0–2 cells, at ~4 frames per second on its own timer (not the sampling interval). Then the engine, image label @ short revision, model, up time, healthy or not, the generation rate on the right; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
 | Status strip (1 row) | Is anything wrong right now | `━━ OK` (green), `DEGRADED` (yellow: requests waiting, last first token from 500 ms, request slots above 90 %, a GPU at 75 C or above 90 % of its power limit) or `DOWN` (red: not connected or `/health` failing) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `GET /health` |
 | Generation (decode) · tok/s (5 rows) | How fast does it generate now | The rate in 3-row block digits (accent colour; same field as every tok/s value, `-` when unknown); generating requests and tok/s each; session max; trend arrow against the 1-minute average (`↑` green above +5 %, `↓` red below −5 %, `→` grey); gauge of the rate as a share of the session max | See [speed fields](#speed-fields) |
 | First token & prompt processing (5 rows) | How long until the first token; how fast are prompts read | First-token gauge on a 0–2 s scale filled to the last request, `\|` at the median of the last 20; the two values. Then 3 reserved rows: while any request is reading a prompt, prompt processing tok/s in block digits (cyan) with the number of prompts being read and the last big prompt rate; when idle, prompt processing tok/s now and the last big prompt (rate, new tokens, seconds) as text, the third row blank | See [speed fields](#speed-fields) |
@@ -138,6 +139,15 @@ field and every panel has a constant height, so nothing moves between refreshes.
 Below 120 columns, or with fewer than 36 rows, the page falls back to the compact text layout: header, "Speed right
 now" (generation, prompt processing, time to first token as labelled lines), and trends, efficiency and hardware as
 one summary line each, the requests with 3 rows ([Layout](#layout)).
+
+The whale's first four frames (2-row form; the tail changes every frame, the spout every 2, the bob every 4):
+
+```
+ \ .-'''-.        _ .-'''-.        / .-'''-. .     _ .-'''-. .
+ /(_    °  )     =(_    °  )      \(_    °  )     =(_    °  )
+```
+
+The 1-row form is `\(____°)` with the same tail, spout and bob.
 
 Moved off page 1 on 2026-12-12, to make it calmer:
 
@@ -494,46 +504,45 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 
 `ww-top --screen 120x40 --page 1` on 2026-12-12 against the engine on `:8001` (a benchmark session's
 `white-whale-bench` container, image `white-whale:70dfce5`, one agent request generating). `--screen` takes two
-samples, so each trend has one column and the first-token trend has no new request yet. The strip is
-`DEGRADED` because the last request's first token took 985 ms; the engine was idle between prompts, so the
-prompt-processing rows show the idle text form. In colour the gauge fills
-are solid, the phase is a badge and the strip is yellow.
+samples, so each trend has one column, and it shows the whale's first frame. The engine was idle between prompts,
+so the prompt-processing rows show the idle text form. In colour the whale is white on cyan, the gauge fills are
+solid, the phase is a badge and the strip is green.
 
 ```
- White Whale   rev 70dfce5   model DeepSeek V4.1 Flash   up 34m00s   healthy                     generation  141.1 tok/s
- http://127.0.0.1:8001
-━━ DEGRADED ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  \ .-'''-.     White Whale   rev 70dfce5   model DeepSeek V4.1 Flash   up 39m34s   healthy
+  /(_    °  )   http://127.0.0.1:8001
+━━ OK       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ╭ Generation (decode) · tok/s ─────────────────────────────╮╭ First token & prompt processing ─────────────────────────╮
-│        ▀█ █ █  ▀█    ▀█  1 generating, each 141.1 tok/s  ││ first token [###|###########...............] 0-2 s       │
-│         █ ▀▀█   █     █ session max        141.1 tok/s   ││   985 ms last request     196 ms median of last 17       │
-│         ▀   ▀   ▀ ▀   ▀ → 1-min avg        141.1 tok/s   ││ prompt processing    0.0 tok/s now                       │
-│ of session max [####################] 100 %              ││ last big prompt   8274 tok/s (  17.5k new in   2.12 s)   │
+│       ▀▀█ █▀▀ █▀█    ▀█  1 generating, each 250.1 tok/s  ││ first token [###|..........................] 0-2 s       │
+│       █▀▀ ▀▀█ █ █     █ session max        250.1 tok/s   ││   264 ms last request     184 ms median of last 17       │
+│       ▀▀▀ ▀▀▀ ▀▀▀ ▀   ▀ → 1-min avg        250.1 tok/s   ││ prompt processing    0.0 tok/s now                       │
+│ of session max [####################] 100 %              ││ last big prompt   4131 tok/s (   1.1k new in   0.26 s)   │
 │                                                          ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
-╭ Generation · last 5 min ·  141.1 tok/s ──────────────────╮╭ First token · last 5 min ·   985 ms ─────────────────────╮
+╭ Generation · last 5 min ·  250.1 tok/s ──────────────────╮╭ First token · last 5 min ·   264 ms ─────────────────────╮
 │█                                                         ││                                                          │
 │█                                                         ││                                                          │
 │█                                                         ││                                                          │
 │█                                                         ││                                                          │
-│ min  141.1 · avg  141.1 · max  141.1 tok/s               ││ min     n/a · avg     n/a · max     n/a ms               │
+│ min  250.1 · avg  250.1 · max  250.1 tok/s               ││ min     n/a · avg     n/a · max     n/a ms               │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
 ╭ Active requests ·  1 generating ·  0 reading prompt ·  0 waiting ────────────────────────────────────────────────────╮
 │ request             phase               prompt   generated          speed  first token  running for                  │
-│ req_6b1cb0f600185e  generating       37.9k tok     556 tok    120.7 tok/s       985 ms        0m04s                  │
-│ req_6b1cb0c200181d  done             54.4k tok    8.2k tok    165.8 tok/s      2117 ms        0m51s                  │
-│ req_6b1cb08d0017e1  done             46.1k tok    8.2k tok    163.8 tok/s      1256 ms        0m51s                  │
-│ req_6b1cb05400179f  done             37.9k tok    8.2k tok    150.4 tok/s        96 ms        0m54s                  │
-│ req_6b1cb02400175e  done             47.6k tok    8.2k tok    175.9 tok/s        75 ms        0m46s                  │
+│ req_6b1cb223001a02  generating       47.6k tok    7.3k tok    251.7 tok/s       264 ms        0m39s                  │
+│ req_6b1cb21d0019f7  done             46.9k tok     619 tok    168.1 tok/s       188 ms        0m03s                  │
+│ req_6b1cb2190019ef  done             46.6k tok     273 tok    175.7 tok/s      1208 ms        0m02s                  │
+│ req_6b1cb1e50019b3  done             38.3k tok    8.2k tok    156.7 tok/s       184 ms        0m52s                  │
+│ req_6b1cb1e40019ae  done             38.2k tok      54 tok    186.5 tok/s        75 ms        0m00s                  │
 │  12 more on page 3 (requests)                                                                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Efficiency ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ drafts accepted [########....]  63 %   prompt cache [###########.]  93 %   request slots [##..........]  1 of  6     │
-│ tokens saved   4.77M since start   accepted now  62 %   peak slots  1     1 of  32 conversations held                │
+│ drafts accepted [########....]  63 %   prompt cache [############]  98 %   request slots [##..........]  1 of  6     │
+│ tokens saved   5.70M since start   accepted now  66 %   peak slots  1     1 of  32 conversations held                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Hardware ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ GPU 1    busy [########..]  79 %   memory [##########]  98 % 94.0/95.6 GiB   power [#####.....]  53 %    42 C        │
-│ GPU 2    busy [#########.]  85 %   memory [##########]  96 % 91.5/95.6 GiB   power [######....]  58 %    41 C        │
-│ prompt (prefix) cache      RAM [############]  99 %   5.9/6.0 GiB   disk [#...........]  12 %  7.6/64.0 GiB          │
+│ GPU 1    busy [#########.]  88 %   memory [##########]  98 % 94.0/95.6 GiB   power [######....]  61 %    44 C        │
+│ GPU 2    busy [#########.]  94 %   memory [##########]  98 % 93.9/95.6 GiB   power [#######...]  67 %    44 C        │
+│ prompt (prefix) cache      RAM [############]  99 %   5.9/6.0 GiB   disk [##..........]  13 %  8.5/64.0 GiB          │
 │ paused-conversation swap   RAM [............]   0 %  0 B/48.0 GiB   disk [............]   0 % 0 B/128.0 GiB          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -742,7 +751,7 @@ Xid             n/a (dmesg)
 | `config::tests` | Base, key and GPU resolution order (including the in-container port and GPU defaults), the legacy prefix fallbacks, env-file order, the `serve --port` parser |
 | `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving the fixtures (`metrics-sample.json`, recorded from the live engine; `metrics-proposed.json`; `metrics-engine.json`, the engine's serializer); `--screen --page N` for pages 1–9, `--page 10` rejected, `--mode tuner` starts on page 2 with the same numeric footer as `user`, `--no-color`; 401 and connection-refused handling; the key never printed; the no-terminal fallback |
 | `tests/pages.rs`: pages | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole; page keys, numeric tab order in both modes and its arrow-key equivalents; the footer tab row at 120 columns (both modes) and numbers-only at 80; the `?` page list in numeric order; requests sort, selection and sideways scroll; counters and flags filters; the help overlay; colour on and off give the same text |
-| `tests/pages.rs`: overview | Every panel's labels and gauges at 120 and 170 columns; the same text with colour on and off and no colour at all with `--no-color`; hero, gauge-fill, badge, strip and border colours; the status strip states; fixed-width gauge text and block digits; no internal terms and none of the moved fields on page 1; the collapsed overview at 100 columns; the drop order at 80, 90 and 100 columns; the generation speed at 80–200 columns and the status-bar rate on pages 2–9; per-request split and colours |
+| `tests/pages.rs`: overview | Every panel's labels and gauges at 120 and 170 columns; three whale animation ticks move the whale but no label (`whale.rs` unit tests: every frame 14 cells wide, the animation switches; `tests/stub.rs`: `--screen` with and without `--no-animation` shows frame 0); the same text with colour on and off and no colour at all with `--no-color`; hero, gauge-fill, badge, strip and border colours; the status strip states; fixed-width gauge text and block digits; no internal terms and none of the moved fields on page 1; the collapsed overview at 100 columns; the drop order at 80, 90 and 100 columns; the generation speed at 80–200 columns and the status-bar rate on pages 2–9; per-request split and colours |
 | `tests/pages.rs`: stability | `user_overview_labels_never_move`: page 1 at 120x40 from a small snapshot (no requests) and a large one (five requests, 12,345.6 tok/s); every label at the same row and column in both frames |
 | `tests/pages.rs`: pages 2 and 9 | The engine page's labels (API key source, session totals) at 120 and 170 columns and its `?` glossary; page 9's request error count and last error |
 | `tests/engine_top.rs` (root crate) | `white-whale top --json` and `--screen 120x40` against a stub with the key in `LITELLM_MASTER_KEY` (as in the container); the no-terminal fallback; `white-whale white-whale top` (image entrypoint) and global flags before `top`; help and errors under the `white-whale top` name; the engine's `--help` lists every subcommand. `cli_tests` in `src/main.rs` check the engine's clap arguments and the own-name stripping |
