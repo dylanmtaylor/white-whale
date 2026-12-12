@@ -70,7 +70,7 @@ The `?` overlay lists the same keys.
 | `?` | Help overlay; `Esc` or `?` closes it. On page 2 it lists the page's terms instead of the keys |
 | `q`, `Ctrl-C` | Quit. `Esc` quits too, except on the counters or flags page with a filter set, where it clears the filter |
 | `p`, space | Pause polling; resuming restarts the rate baseline (the gap would read as one long interval) |
-| `+` / `-` | Double / halve the interval |
+| `+` / `-` | Double / halve the refresh interval (how often `/metrics` is polled); the footer shows it as `refresh 1.0 s (+/-)` |
 | `r` | Reset rate baselines: `avg/s` and the time series restart from the current sample |
 | `s` | Save the snapshot document as `ww-top-snapshot-<unix_ms>.json` in the working directory. On the requests page `s` cycles the sort instead |
 | `S` | Save the snapshot document on every page |
@@ -96,7 +96,8 @@ what changed". Each gets its own first page:
 
 ## Pages
 
-The footer shows the page tabs in numeric order, the active one highlighted, and the keys of the current page:
+The footer shows the page tabs in numeric order, the active one highlighted, and the keys of the current page with
+the refresh interval (`refresh 1.0 s (+/-)`):
 
 | Width | Tab row (page 1 active) |
 |---|---|
@@ -122,10 +123,10 @@ the page scrolls, and the decode rate (`decode N tok/s`) on the right.
 
 | Block | Answers | Shows | Source |
 |---|---|---|---|
-| 1 Header (2 rows) | Which engine and model; is it up and healthy; how busy | Engine, image label @ short revision, model, up time, healthy or not, active and waiting requests; base URL, interval, a reserved `PAUSED` field | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health`, `active`, `waiting` |
+| 1 Header (2 rows) | Which engine and model; is it up and healthy | Engine, image label @ short revision, model, up time, healthy or not; base URL, a reserved `PAUSED` field. The request counts are in the requests block title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
 | 2 Speed right now (3 rows) | How fast does it generate and read prompts now | Generation tok/s (total, generating requests × tok/s each, session max); prompt processing tok/s now and on the last big prompt; time to first token (last request, median of the last 20) | See [speed fields](#speed-fields) |
 | 3 Trends (6 rows) | Was it faster or slower in the last 5 minutes | Two sparklines, 4 rows high: generation tok/s (samples while generating) and time to first token; min, avg, max under each | The history of the speed fields, bucketed to the width |
-| 4 Requests (8 rows) | What is running now | Always 5 table rows (in flight first, then the newest done; blank rows when fewer, "no requests yet" when none): request, phase (reading prompt, generating, done, waiting), prompt and generated tokens, speed, first token, running for; "N more on page 3" | `requests[]` |
+| 4 Requests (8 rows) | What is running now | Title `Active requests · N generating · N reading prompt · N waiting` (fixed-width counts; shorter wording below 68 columns). Always 5 table rows (in flight first, then the newest done; blank rows when fewer, "no requests yet" when none): request, phase (reading prompt, generating, done, waiting), prompt and generated tokens, speed, first token, running for; "N more on page 3" | `requests[]`; title: `decoding` (else `decode` rows), `prefill` rows, `waiting` |
 | 5 Efficiency (4 rows) | How much do caching and speculation save; how full is it | Prompt cache share of the last 20 requests and tokens saved; drafted tokens accepted since start and now; request slots busy, peak, conversations held | `restored_prefix_tokens` / `prompt_tokens` of `requests[]`, `prefix_reused_tokens`, `draft_accepted` / `draft_proposed`, `active` / `max_seqs`, `peak_active`, `logical_active` / `max_live_seqs` |
 | 6 Hardware (5 rows at 120 columns) | Are the GPUs and cache tiers near their limits | Per GPU: busy %, memory used / total, power, temperature (2 GPU rows reserved, also while sampling is off); cache tiers: prompt (prefix) cache RAM and disk, paused-conversation swap RAM and disk | `nvidia-smi`; `prefix_tier.*`, `swap.*` |
 
@@ -458,6 +459,10 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 
 ### Capture 2026-12-12: calm overview
 
+Changed since: the footer lists the tabs 1–9 in numeric order in both modes ([Pages](#pages)); the header has no
+`active · waiting` field (the counts are in the `Active requests` title) and no `every 1.0s` (the footer shows
+`refresh 1.0 s (+/-)`).
+
 `ww-top --screen 120x40 --page 1` and `--page 2` on 2026-12-12 against the engine on `:8001` (a benchmark session's
 `white-whale-bench` container, image `white-whale:70dfce5`, one agent request generating). Page 1 without the key
 source, tokens per step and totals; fixed-width fields; one blank line between blocks. `--screen` takes two samples,
@@ -502,7 +507,7 @@ min   173.7 · avg   173.7 · max   173.7 tok/s                min     n/a · av
 
 
 
- 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
+ 1 overview  3 requests  5 gpus  9 errors  2 engine  4 steps  6 memory  7 counters  8 flags
  s snapshot   ←/→ 1-9 pages   ? help   p pause   +/- interval   r reset rates   q quit
 ```
 
@@ -545,7 +550,7 @@ Xid             n/a (dmesg)
 
 
 
- 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
+ 1 overview  3 requests  5 gpus  9 errors  2 engine  4 steps  6 memory  7 counters  8 flags
  ↑/↓ scroll   s snapshot   ←/→ 1-9 pages   ? help   p pause   +/- interval   r reset rates   q quit
 ```
 
@@ -596,7 +601,7 @@ min 204.6 · avg 204.6 · max 204.6 tok/s                      no data yet
  requests served 36   tokens generated 136.3k   avg generation speed 192.6 tok/s per request (last 16 finished)
  first token avg 695 ms (all 37)   p95 1895 ms (last 17)
  errors 0   last error none
- 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
+ 1 overview  3 requests  5 gpus  9 errors  2 engine  4 steps  6 memory  7 counters  8 flags
  s snapshot   ←/→ 1-9 pages   ? help   p pause   +/- interval   r reset rates   q quit
 ```
 
@@ -639,7 +644,7 @@ Xid             n/a (dmesg)
 
 
 
- 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
+ 1 overview  3 requests  5 gpus  9 errors  2 engine  4 steps  6 memory  7 counters  8 flags
  ↑/↓ scroll   s snapshot   ←/→ 1-9 pages   ? help   p pause   +/- interval   r reset rates   q quit
 ```
 

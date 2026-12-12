@@ -205,7 +205,6 @@ const USER_BLOCKS: [(&str, &[&str]); 6] = [
             "model DeepSeek V4.1 Flash",
             "up  1h09m",
             "healthy",
-            " 1 active ·  0 waiting",
         ],
     ),
     (
@@ -235,7 +234,7 @@ const USER_BLOCKS: [(&str, &[&str]); 6] = [
     (
         "requests",
         &[
-            "Requests ·  1 active",
+            "Active requests ·  1 generating ·  0 reading prompt ·  0 waiting",
             "request",
             "phase",
             "prompt",
@@ -338,7 +337,7 @@ fn user_overview_collapses_below_120_columns() {
     for s in [
         "Speed right now",
         "generation (decode)",
-        "Requests ·  1 active",
+        "Active requests ·  1 generating ·  0 reading prompt ·  0 waiting",
         " 14 more on page 3",
         "trends, last 5 min",
         "generation avg   100.0 tok/s (max   100.0)",
@@ -897,9 +896,6 @@ fn small_and_large() -> (App, App) {
 /// Labels of page 1 that must not move when the numbers change.
 const FIXED_LABELS: [&str; 44] = [
     "model",
-    "active ·",
-    "waiting",
-    "every",
     "Speed right now",
     "generation (decode)",
     "generating ×",
@@ -917,7 +913,10 @@ const FIXED_LABELS: [&str; 44] = [
     "min ",
     "· avg",
     "· max",
-    "Requests ·",
+    "Active requests ·",
+    "generating ·",
+    "reading prompt ·",
+    "waiting",
     "phase",
     "generated",
     "running for",
@@ -1221,4 +1220,28 @@ fn help_overlay_lists_pages_in_numeric_order() {
             .unwrap_or_else(|| panic!("{p:?} missing or out of order\n{t}"));
         at += i;
     }
+}
+
+#[test]
+fn overview_header_has_no_counts_or_interval_and_footer_names_the_refresh() {
+    let app = app_with(LIVE_V2, true);
+    let t = ui::render_text(&app, 120, 40);
+    let lines: Vec<&str> = t.lines().collect();
+    // Header: rows 0-1; no active / waiting line and no bare interval.
+    for l in &lines[..2] {
+        assert!(
+            !l.contains("active") && !l.contains("waiting") && !l.contains("every"),
+            "{l}"
+        );
+    }
+    assert!(!t.contains("every 1.0s"), "{t}");
+    // The counts are in the requests title, the interval in the footer key row.
+    assert!(t.contains("── Active requests ·  1 generating ·"), "{t}");
+    let keys = lines[lines.len() - 1];
+    assert!(keys.contains(" refresh 1.0 s (+/-) "), "{keys}");
+    // Narrow frames shorten the title instead of cutting it.
+    let n = ui::render_text(&app, 60, 40);
+    assert!(n.contains("── Active requests ·  1 generating ·  0 prompt ·  0 waiting"), "{n}");
+    let n = ui::render_text(&app, 50, 40);
+    assert!(n.contains("── Active ·  1 gen ·  0 prompt ·  0 wait"), "{n}");
 }

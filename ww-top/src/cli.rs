@@ -308,5 +308,5 @@ fn run_tui(mut client: Client, mut app: App, log: Option<&Path>) -> std::io::Res
 fn set_interval(app: &mut App, interval_ms: &AtomicU64, factor: f64) {
     app.interval_s = (app.interval_s * factor).clamp(0.25, 60.0);
     interval_ms.store((app.interval_s * 1000.0) as u64, Ordering::Relaxed);
-    app.message = Some((format!("interval {:.2}s", app.interval_s), Instant::now()));
+    app.message = Some((format!("refresh {:.2} s", app.interval_s), Instant::now()));
 }

@@ -137,7 +137,7 @@ fn screen_pages_hide_proposed_panels_until_published() {
     let (code, prop) = ww_top(&["--screen", "150x56", "--base", &prop_base]);
     assert_eq!(code, 0);
     assert!(
-        prop.contains("Requests · ") && prop.contains("  0 more on page 3 (requests)"),
+        prop.contains("Active requests · ") && prop.contains("  0 more on page 3 (requests)"),
         "{prop}"
     );
     assert!(prop.contains("prompt (prefix) cache"), "{prop}");

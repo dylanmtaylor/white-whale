@@ -279,8 +279,6 @@ const HEALTH_W: usize = 24;
 
 fn header(app: &App, width: usize) -> Vec<Line<'static>> {
     let th = app.theme;
-    let m = app.metrics();
-    let n = |k: &str| m.and_then(|m| metrics::num(m, k));
     let model = app
         .cur_ok
         .as_ref()
@@ -320,20 +318,6 @@ fn header(app: &App, width: usize) -> Vec<Line<'static>> {
         }
     };
     items.push(vec![health]);
-    let waiting = n("waiting");
-    items.push(vec![
-        Span::raw(f_int(n("active"), 2)),
-        Span::styled(" active · ", th.dim()),
-        Span::styled(
-            f_int(waiting, 2),
-            if waiting.unwrap_or(0.0) > 0.0 {
-                th.warn()
-            } else {
-                Style::new()
-            },
-        ),
-        Span::styled(" waiting", th.dim()),
-    ]);
     let mut lines = flow_gap(items, width, GAP);
     // The generation rate on the right of the first line, when the fixed-width fields leave room for it.
     let badge = vec![
@@ -352,10 +336,6 @@ fn header(app: &App, width: usize) -> Vec<Line<'static>> {
     lines.extend(flow_gap(
         vec![
             vec![Span::styled(app.base.clone(), th.dim())],
-            vec![Span::styled(
-                format!("every {:.1}s", app.interval_s),
-                th.dim(),
-            )],
             // Reserved so pausing never reflows the line.
             vec![Span::styled(
                 if app.paused { "PAUSED" } else { "      " },
@@ -597,6 +577,29 @@ fn req_set(width: usize) -> Vec<usize> {
         .find(|s| w(s) <= width)
         .unwrap_or(&sets[3])
         .clone()
+}
+
+/// The requests block title with the in-flight counts in fixed-width fields (the header has no separate
+/// active / waiting line): generating, reading prompt, waiting. Shorter wording when `width` is narrow.
+pub fn requests_title(app: &App, width: usize) -> String {
+    let m = app.metrics();
+    let rows = m.and_then(metrics::requests);
+    let gen_ = Some(generating(app) as f64);
+    let prefill = rows.map(|r| {
+        r.iter()
+            .filter(|r| r.get("phase").and_then(Value::as_str) == Some("prefill"))
+            .count() as f64
+    });
+    let waiting = m.and_then(|m| metrics::num(m, "waiting"));
+    let (g, p, w) = (f_int(gen_, 2), f_int(prefill, 2), f_int(waiting, 2));
+    [
+        format!("Active requests · {g} generating · {p} reading prompt · {w} waiting"),
+        format!("Active requests · {g} generating · {p} prompt · {w} waiting"),
+        format!("Active · {g} gen · {p} prompt · {w} wait"),
+    ]
+    .into_iter()
+    .find(|t| tw(t) + 4 <= width)
+    .unwrap_or_else(|| format!("Active · {g} gen · {p} prompt · {w} wait"))
 }
 
 /// The active-requests table: the column header, exactly `max_rows` rows (blank when there are fewer requests)
@@ -1063,8 +1066,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     };
     let head = header(app, tw_);
     let speed_block = titled("Speed right now", speed(app, tw_));
-    let n_act = app.metrics().and_then(|m| metrics::num(m, "active"));
-    let req_title = format!("Requests · {} active", f_int(n_act, 2));
+    let req_title = requests_title(app, w);
     // Below the speed block: each block after one blank line; every height depends on the size only.
     // Bodies first (titles are added once a block is kept, so only drawn headings are recorded as labels):
     // (block, part, heading or "").

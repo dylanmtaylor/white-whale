@@ -833,7 +833,7 @@ fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
 }
 
 /// Keys shown in the footer for the current page (the full list is in the `?` overlay).
-fn footer_keys(app: &App) -> Vec<&'static str> {
+fn footer_keys(app: &App) -> Vec<String> {
     let mut k: Vec<&'static str> = match app.page {
         Page::Requests => vec![
             "↑/↓ select",
@@ -847,14 +847,11 @@ fn footer_keys(app: &App) -> Vec<&'static str> {
         Page::Overview => vec!["s snapshot"],
         _ => vec!["↑/↓ scroll", "s snapshot"],
     };
-    k.extend([
-        "←/→ 1-9 pages",
-        "? help",
-        "p pause",
-        "+/- interval",
-        "r reset rates",
-        "q quit",
-    ]);
+    k.extend(["←/→ 1-9 pages", "? help"]);
+    let mut k: Vec<String> = k.into_iter().map(String::from).collect();
+    // The poll interval, named so it reads as what it is.
+    k.push(format!("refresh {:.1} s (+/-)", app.interval_s));
+    k.extend(["p pause".into(), "r reset rates".into(), "q quit".into()]);
     k
 }
 
