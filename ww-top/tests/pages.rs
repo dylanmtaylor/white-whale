@@ -539,3 +539,162 @@ fn gpu_page_and_no_gpu_note() {
         "{t}"
     );
 }
+
+fn key_mod(c: KeyCode, m: KeyModifiers) -> KeyEvent {
+    KeyEvent::new(c, m)
+}
+
+#[test]
+fn left_right_arrows_switch_pages_like_tab() {
+    let mut app = app_with(LIVE_V2, true);
+    for p in Page::ALL.iter().skip(1) {
+        app.handle_key(key(KeyCode::Right));
+        assert_eq!(app.page, *p, "Right = Tab");
+    }
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(app.page, Page::Overview, "Right wraps after page 8");
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!(app.page, Page::Errors, "Left wraps before page 1");
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!(app.page, Page::Flags, "Left = Shift-Tab");
+    // On the requests page the plain arrows switch pages too (sideways scroll needs Shift or Ctrl).
+    app.handle_key(ch('2'));
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(app.page, Page::Steps);
+    app.handle_key(key(KeyCode::Left));
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!(app.page, Page::Overview);
+    // Shift/Ctrl + arrows outside the requests page still switch pages.
+    app.handle_key(key_mod(KeyCode::Right, KeyModifiers::SHIFT));
+    assert_eq!(app.page, Page::Requests);
+}
+
+#[test]
+fn up_down_home_end_page_keys_scroll_every_list() {
+    // Requests: the selection.
+    let mut app = app_with(LIVE_V2, true);
+    app.handle_key(ch('2'));
+    render_checked(&app, 120, 40);
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.req_sel, 2, "Down = j");
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.req_sel, 1, "Up = k");
+    app.handle_key(key(KeyCode::End));
+    assert_eq!(app.req_sel, 16, "End = G");
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.req_sel, 16, "clamped at the last row");
+    app.handle_key(key(KeyCode::Home));
+    assert_eq!(app.req_sel, 0, "Home = g");
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.req_sel, 0, "clamped at the first row");
+    app.handle_key(key(KeyCode::PageDown));
+    assert!(app.req_sel > 1, "PgDn moves one screen");
+    app.handle_key(key(KeyCode::PageUp));
+    assert_eq!(app.req_sel, 0);
+
+    // Counters and flags: the scroll offset.
+    for (page, n) in [(Page::Counters, '6'), (Page::Flags, '7')] {
+        let mut app = app_with(LIVE_V2, true);
+        app.handle_key(ch(n));
+        assert_eq!(app.page, page);
+        render_checked(&app, 120, 20);
+        let pos = |a: &App| match page {
+            Page::Counters => a.counter_scroll,
+            _ => a.flag_scroll,
+        };
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(pos(&app), 1, "{page:?}: Down");
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(pos(&app), 0, "{page:?}: Up");
+        app.handle_key(key(KeyCode::End));
+        let bottom = pos(&app);
+        assert!(bottom > 1, "{page:?}: End");
+        app.handle_key(ch('g'));
+        app.handle_key(ch('G'));
+        assert_eq!(pos(&app), bottom, "{page:?}: End = G");
+        app.handle_key(key(KeyCode::Home));
+        assert_eq!(pos(&app), 0, "{page:?}: Home");
+        app.handle_key(key(KeyCode::PageDown));
+        assert_eq!(pos(&app), app.viewport.get(), "{page:?}: PgDn");
+        app.handle_key(key(KeyCode::PageUp));
+        assert_eq!(pos(&app), 0, "{page:?}: PgUp");
+    }
+
+    // Section pages (steps): the page scroll, its range set while drawing.
+    let mut app = app_with(LIVE_V2, true);
+    app.handle_key(ch('3'));
+    render_checked(&app, 120, 20);
+    assert!(
+        app.page_scroll_max.get() > 1,
+        "steps page scrolls at 120x20"
+    );
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.page_scroll, 1);
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.page_scroll, 0);
+    app.handle_key(key(KeyCode::End));
+    assert_eq!(app.page_scroll, app.page_scroll_max.get());
+    app.handle_key(key(KeyCode::Home));
+    assert_eq!(app.page_scroll, 0);
+}
+
+#[test]
+fn shift_or_ctrl_arrows_scroll_requests_sideways() {
+    for m in [KeyModifiers::SHIFT, KeyModifiers::CONTROL] {
+        let mut app = app_with(LIVE_V2, true);
+        app.page = Page::Requests;
+        render_checked(&app, 90, 30);
+        assert!(app.req_hscroll_max.get() > 1);
+        app.handle_key(key_mod(KeyCode::Right, m));
+        app.handle_key(key_mod(KeyCode::Right, m));
+        assert_eq!(app.page, Page::Requests, "{m:?}: stays on the page");
+        assert_eq!(app.req_hscroll, 2, "{m:?}+Right = l");
+        app.handle_key(key_mod(KeyCode::Left, m));
+        assert_eq!(app.req_hscroll, 1, "{m:?}+Left = h");
+        for _ in 0..50 {
+            app.handle_key(key_mod(KeyCode::Right, m));
+        }
+        assert_eq!(app.req_hscroll, app.req_hscroll_max.get(), "clamped");
+        for _ in 0..50 {
+            app.handle_key(key_mod(KeyCode::Left, m));
+        }
+        assert_eq!(app.req_hscroll, 0);
+        assert_eq!(app.page, Page::Requests);
+    }
+}
+
+#[test]
+fn footer_and_help_name_the_arrow_keys() {
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Requests;
+    let t = render_checked(&app, 200, 60);
+    for s in ["↑/↓ select", "Shift-←/→ columns", "←/→ 1-8 pages"] {
+        assert!(t.contains(s), "{s}\n{t}");
+    }
+    app.page = Page::Steps;
+    let t = render_checked(&app, 200, 60);
+    assert!(
+        t.contains("↑/↓ scroll") && t.contains("←/→ 1-8 pages"),
+        "{t}"
+    );
+    app.handle_key(ch('?'));
+    let t = render_checked(&app, 120, 40);
+    for s in [
+        "Tab, Shift-Tab, ← / →",
+        "j / k, ↑ / ↓",
+        "Shift or Ctrl + ← / →",
+    ] {
+        assert!(t.contains(s), "{s}\n{t}");
+    }
+    // Arrows do nothing while help is open; Esc still closes it.
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(app.page, Page::Steps);
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.help);
+    assert_eq!(
+        app.handle_key(key(KeyCode::Esc)),
+        Action::Quit,
+        "Esc keeps its meaning"
+    );
+}

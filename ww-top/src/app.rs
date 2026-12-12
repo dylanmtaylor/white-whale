@@ -614,6 +614,9 @@ impl App {
             return Action::None;
         }
         let page_rows = self.viewport.get().max(1);
+        let sideways = self.page == Page::Requests
+            && k.modifiers
+                .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL);
         match k.code {
             KeyCode::Char('q') => return Action::Quit,
             KeyCode::Esc => {
@@ -631,8 +634,13 @@ impl App {
             KeyCode::Char(c @ '1'..='8') => {
                 self.set_page(Page::from_number(c as usize - '0' as usize).unwrap())
             }
-            KeyCode::Tab => self.set_page(self.page.next()),
-            KeyCode::BackTab => self.set_page(self.page.prev()),
+            // Shift/Ctrl + arrows scroll the requests table sideways (before the plain arrows below).
+            KeyCode::Right if sideways => {
+                self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
+            }
+            KeyCode::Left if sideways => self.req_hscroll = self.req_hscroll.saturating_sub(1),
+            KeyCode::Tab | KeyCode::Right => self.set_page(self.page.next()),
+            KeyCode::BackTab | KeyCode::Left => self.set_page(self.page.prev()),
             KeyCode::Char('p') | KeyCode::Char(' ') => {
                 self.paused = !self.paused;
                 if !self.paused {
@@ -662,10 +670,10 @@ impl App {
             KeyCode::PageUp => self.scroll(-(page_rows as isize)),
             KeyCode::Char('g') | KeyCode::Home => self.scroll(isize::MIN),
             KeyCode::Char('G') | KeyCode::End => self.scroll(isize::MAX),
-            KeyCode::Char('l') | KeyCode::Right if self.page == Page::Requests => {
+            KeyCode::Char('l') if self.page == Page::Requests => {
                 self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
             }
-            KeyCode::Char('h') | KeyCode::Left if self.page == Page::Requests => {
+            KeyCode::Char('h') if self.page == Page::Requests => {
                 self.req_hscroll = self.req_hscroll.saturating_sub(1)
             }
             _ => {}
