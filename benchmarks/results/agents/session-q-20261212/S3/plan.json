@@ -1,0 +1,47 @@
+{
+ "arms": [
+  {
+   "name": "E1",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_DECODE_GRAPH": "0"
+   },
+   "phases": null
+  },
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  },
+  {
+   "name": "E2",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_DECODE_GRAPH": "0"
+   },
+   "phases": null
+  },
+  {
+   "name": "C2",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  }
+ ],
+ "phases": [
+  "c6",
+  "c1",
+  "25k",
+  "plan1",
+  "needle"
+ ],
+ "warnings": [
+  "E1: no control on one side -> verdict 'no-bracket' (recommended order C / X1 / X2 / C / X3 / X4 / C)",
+  "the first warm arm is not a control: it also absorbs any first-arm-after-prime effect"
+ ]
+}

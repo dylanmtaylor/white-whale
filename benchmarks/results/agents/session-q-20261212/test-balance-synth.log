@@ -1,0 +1,149 @@
+start 2026-12-11T22:46:42-08:00 xid=519
+WW_BALANCE_PLAN=/tmp/balance-synth.json
+WW_TP2_PREFILL=1
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 3 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running unittests src/main.rs (target/release/build/white-whale/fa612971457e3286/out/white_whale-fa612971457e3286)
+
+running 1 test
+test model::tests::cuda_expert_balance_identity ... speculation width: WW_SPEC_K_SOLO=9 when one session verifies in a step, WW_SPEC_K=7 when two or more do (drafter width up to 9)
+confidence policy: fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 (solo steps: fixed:0.4+survival:0.2; multi-session steps: fixed:0.5+survival:0.2 (replaces WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA)); traced as policy=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2
+spec sampling: on for temperature > 0 (exact rule on learned drafts, draft temperature x1)
+spec sampling verification: split, 64 residual blocks per row (bit-identical)
+prefix grid: on (restore at chunk multiples; idle tool prefill on the grid)
+meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait
+split argmax: on (greedy and sampled rows select from per-half candidates)
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)
+cold plan: 4900 experts (60.8 GiB) pinned in 26 s from /home/theo/llm/white-whale/plans/cold-local.json
+balance plan: 320 hot experts replicated on their second device and pinned (4.0 GiB in total); 0 cold-plan experts of the plan skipped
+hot set: 10460 experts loaded and pinned in 42 s; device 0: 5373 pinned (66.6 GiB), device 1: 5407 pinned (67.1 GiB)
+cuBLAS workspace: engine-owned, tracked, legacy 32 MiB / side 32 MiB per context; cuBLAS default pool CUBLAS_WORKSPACE_CONFIG=:64:1 (WW_CUBLAS_WORKSPACE_MIB)
+dense context: device=0 role=legacy cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=legacy cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+fused residual boundaries: hyper-connection projection and mix update on a side stream (WW_HC_SIDE_STREAM=1)
+dense context: device=0 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+upload stream: attn,route (ring 96 x 32 KiB pinned + device per GPU, non-blocking copy stream)
+embedding table pinned: 1.23 GiB in 0.3 s
+prefix tier: disk off, ram 1024 MiB
+prefix share: on (followers wait up to 2000 ms per leader chunk; at least 2048 shared tokens; chunk 2048)
+prefix turn steps: on (cold prefill also ends a step at assistant starts in the last chunk, min gap 1024 rows; snapshots in the turn-step namespace)
+prompt rebalance: WW_PREFIX_STORE_ASYNC=1
+prompt buffer release: on, buffers above 128 MiB are freed after 1 step(s) with no prompt in progress
+prompt rebalance: WW_PROMPT_PEER_WORK=1
+prompt rebalance: WW_ENGRAM_RETURN_SLICED=1
+prompt index v2: score mode 8, 48 MiB per tile
+prefill tokens=3576 reused=0 seconds=1.446
+prompt buffers released: tp_staging=256 dense=411 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=215 MiB (total 0.86 GiB)
+meminfo cache: device=1 new max underestimate 121634816 bytes (estimate below the driver at a resync)
+balance arm None (3576 prompt tokens): 768 tokens in 201 steps, pos 4343; since boot: 0 passes, 0 movable / 0 moved jobs
+speculative source=learned rounds=198 proposed=779 accepted=569 solo_width=9 solo_rounds=198 solo_proposed=779 solo_accepted=569
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.058
+meminfo cache: device=0 new max cross-step underestimate 75497472 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max cross-step underestimate 98566144 bytes (estimate below the driver at a resync)
+balance arm None (3576 prompt tokens): 768 tokens in 223 steps, pos 4343; since boot: 0 passes, 0 movable / 0 moved jobs
+speculative source=learned rounds=217 proposed=657 accepted=431 solo_width=9 solo_rounds=217 solo_proposed=657 solo_accepted=431
+speculative source=lookup rounds=5 proposed=125 accepted=114
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.057
+balance arm Some(1) (3576 prompt tokens): 768 tokens in 223 steps, pos 4343; since boot: 8880 passes, 4063 movable / 1762 moved jobs
+speculative source=learned rounds=217 proposed=657 accepted=431 solo_width=9 solo_rounds=217 solo_proposed=657 solo_accepted=431
+speculative source=lookup rounds=5 proposed=125 accepted=114
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.057
+balance arm Some(-2) (3576 prompt tokens): 768 tokens in 223 steps, pos 4343; since boot: 17760 passes, 8126 movable / 3854 moved jobs
+speculative source=learned rounds=217 proposed=657 accepted=431 solo_width=9 solo_rounds=217 solo_proposed=657 solo_accepted=431
+speculative source=lookup rounds=5 proposed=125 accepted=114
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.058
+balance arm None (3576 prompt tokens): 768 tokens in 223 steps, pos 4343; since boot: 17760 passes, 8126 movable / 3854 moved jobs
+speculative source=learned rounds=217 proposed=657 accepted=431 solo_width=9 solo_rounds=217 solo_proposed=657 solo_accepted=431
+speculative source=lookup rounds=5 proposed=125 accepted=114
+prefix tier=ram tokens=2048
+prefix grid restore=pow2 tokens=2048 prompt=34706 rows_saved=0
+prefix DSpark tokens=2048
+TP2 prompt index active on owner 0 and peer 1
+prefill tokens=34706 reused=2048 seconds=2.834
+prompt buffers released: tp_staging=200 dense=411 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=214 MiB (total 0.81 GiB)
+balance arm None (34706 prompt tokens): 768 tokens in 236 steps, pos 35473; since boot: 17760 passes, 8126 movable / 3854 moved jobs
+speculative source=learned rounds=215 proposed=751 accepted=516 solo_width=9 solo_rounds=215 solo_proposed=751 solo_accepted=516
+speculative source=lookup rounds=3 proposed=46 accepted=32
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.040
+meminfo cache: device=0 new max cross-step underestimate 100663296 bytes (estimate below the driver at a resync)
+balance arm None (34706 prompt tokens): 768 tokens in 220 steps, pos 35473; since boot: 17760 passes, 8126 movable / 3854 moved jobs
+speculative source=learned rounds=215 proposed=751 accepted=516 solo_width=9 solo_rounds=215 solo_proposed=751 solo_accepted=516
+speculative source=lookup rounds=3 proposed=46 accepted=32
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.039
+balance arm Some(1) (34706 prompt tokens): 768 tokens in 220 steps, pos 35473; since boot: 26520 passes, 12543 movable / 5843 moved jobs
+speculative source=learned rounds=215 proposed=751 accepted=516 solo_width=9 solo_rounds=215 solo_proposed=751 solo_accepted=516
+speculative source=lookup rounds=3 proposed=46 accepted=32
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.039
+balance arm Some(-2) (34706 prompt tokens): 768 tokens in 220 steps, pos 35473; since boot: 35280 passes, 16960 movable / 8186 moved jobs
+speculative source=learned rounds=215 proposed=751 accepted=516 solo_width=9 solo_rounds=215 solo_proposed=751 solo_accepted=516
+speculative source=lookup rounds=3 proposed=46 accepted=32
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.039
+balance arm None (34706 prompt tokens): 768 tokens in 220 steps, pos 35473; since boot: 35280 passes, 16960 movable / 8186 moved jobs
+speculative source=learned rounds=215 proposed=751 accepted=516 solo_width=9 solo_rounds=215 solo_proposed=751 solo_accepted=516
+speculative source=lookup rounds=3 proposed=46 accepted=32
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 801 filtered out; finished in 119.05s
+
+     Running tests/engine_top.rs (target/release/build/white-whale/12b357a2fd781a9d/out/engine_top-12b357a2fd781a9d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/hop_fusion_stage0.rs (target/release/build/white-whale/1237f9f6a46c2733/out/hop_fusion_stage0-1237f9f6a46c2733)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
+=== cuda_expert_balance_identity (balance-synth) rc=0
+end 2026-12-11T22:48:46-08:00 xid=519

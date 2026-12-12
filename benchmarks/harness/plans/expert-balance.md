@@ -1,6 +1,6 @@
 # Decode expert balance: replica stats, identity, warm bracket (plan, 2026-12-12)
 
-**Status: not run.** Built on `feature/expert-balance` (CPU tests only, flags default off). Design, measurements and
+**Status: run in [session Q](../../reports/session-q-20261212.md) (2026-12-12): exact; job share 0.111 / 0.131; speed gate missed at seed 1000 (−0.13 / −0.14 ms): not promoted.** Built on `feature/expert-balance` (CPU tests only, flags default off). Design, measurements and
 the kill rule: [expert-balance note](../../../docs/notes/expert-balance-2026-12-12.md).
 
 **What is known.**

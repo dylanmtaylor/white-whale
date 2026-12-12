@@ -1,0 +1,5 @@
+warm bracket IMG-70dfce5: image white-whale:70dfce5 prime cold (425.2 s, restored=False) boot 84 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    18.74    38.29    43.82    745.5     6.10      6.7     8514      ok    0  control
+C2            2    18.72    38.47    43.51    750.8     6.10      6.7     7953      ok    0  control
+control spread: c1_step_ms 0.11%, c6_ms 0.48%, k25_tok_s 0.71%

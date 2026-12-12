@@ -1,0 +1,27 @@
+2026-12-11T23:18:18-08:00 holding; xid=519
+2026-12-11T23:18:18-08:00 flip g1-W: {'WW_DECODE_GRAPH': '0', 'WW_SPEC_SAMPLING': '1', 'WW_PREFIX_TURN_STEPS': '0'}
+2026-12-11T23:18:18-08:00 start t1-A-g1-s1000-0-W
+2026-12-11T23:21:25-08:00 end t1-A-g1-s1000-0-W rc=0 tok/s 138.37 tps 2.83 hashes {'plan-configurator-state': '2662b298f7a5', 'plan-rust-async': '73d28697f251'}
+2026-12-11T23:21:25-08:00 start t1-B-g1-s1000-0-W
+2026-12-11T23:26:25-08:00 end t1-B-g1-s1000-0-W rc=0 tok/s 133.09 tps 2.698 hashes {'plan-fastapi-review': '22d3dcf193e9', 'plan-dashboard-spec': '730a530e7766'}
+2026-12-11T23:26:26-08:00 flip g1-s1000-1-E: {'WW_DECODE_GRAPH': '0', 'WW_SPEC_SAMPLING': '1', 'WW_PREFIX_TURN_STEPS': '0'}
+2026-12-11T23:26:26-08:00 start t1-A-g1-s1000-1-E
+2026-12-11T23:29:17-08:00 end t1-A-g1-s1000-1-E rc=0 tok/s 141.33 tps 2.837 hashes {'plan-configurator-state': '2662b298f7a5', 'plan-rust-async': '73d28697f251'}
+2026-12-11T23:29:17-08:00 start t1-B-g1-s1000-1-E
+2026-12-11T23:33:57-08:00 end t1-B-g1-s1000-1-E rc=0 tok/s 135.63 tps 2.701 hashes {'plan-fastapi-review': '22d3dcf193e9', 'plan-dashboard-spec': '730a530e7766'}
+2026-12-11T23:33:58-08:00 flip g1-s1000-2-C: {'WW_DECODE_GRAPH': '2', 'WW_SPEC_SAMPLING': '1', 'WW_PREFIX_TURN_STEPS': '0'}
+2026-12-11T23:33:58-08:00 start disc-g1-s1000-2-C
+2026-12-11T23:36:09-08:00 end disc-g1-s1000-2-C rc=0 tok/s 142.55 tps 3.071 hashes {'plan-configurator-state': 'bd69ad3e1899'}
+2026-12-11T23:36:09-08:00 start t1-A-g1-s1000-2-C
+2026-12-11T23:39:12-08:00 end t1-A-g1-s1000-2-C rc=0 tok/s 131.54 tps 2.837 hashes {'plan-configurator-state': '2662b298f7a5', 'plan-rust-async': '73d28697f251'}
+2026-12-11T23:39:12-08:00 start t1-B-g1-s1000-2-C
+2026-12-11T23:44:13-08:00 end t1-B-g1-s1000-2-C rc=0 tok/s 126.17 tps 2.701 hashes {'plan-fastapi-review': '22d3dcf193e9', 'plan-dashboard-spec': '730a530e7766'}
+2026-12-11T23:44:14-08:00 flip g1-s1000-3-E: {'WW_DECODE_GRAPH': '0', 'WW_SPEC_SAMPLING': '1', 'WW_PREFIX_TURN_STEPS': '0'}
+2026-12-11T23:44:14-08:00 start t1-A-g1-s1000-3-E
+2026-12-11T23:47:05-08:00 end t1-A-g1-s1000-3-E rc=0 tok/s 141.32 tps 2.837 hashes {'plan-configurator-state': '2662b298f7a5', 'plan-rust-async': '73d28697f251'}
+2026-12-11T23:47:05-08:00 start t1-B-g1-s1000-3-E
+2026-12-11T23:51:45-08:00 end t1-B-g1-s1000-3-E rc=0 tok/s 136.13 tps 2.701 hashes {'plan-fastapi-review': '22d3dcf193e9', 'plan-dashboard-spec': '730a530e7766'}
+2026-12-11T23:51:45-08:00 identity ok: plan-configurator-state=2662b298f7a5 plan-rust-async=73d28697f251
+2026-12-11T23:51:45-08:00 identity ok: plan-dashboard-spec=730a530e7766 plan-fastapi-review=22d3dcf193e9
+2026-12-11T23:51:45-08:00 flip g2-W: {'WW_DECODE_GRAPH': '0', 'WW_SPEC_SAMPLING': '1', 'WW_PREFIX_TURN_STEPS': '0'}
+2026-12-11T23:51:45-08:00 start t1-A-g2-s20261210-0-W

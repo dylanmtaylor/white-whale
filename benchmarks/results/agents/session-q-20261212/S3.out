@@ -1,0 +1,43 @@
+  E1         arm          {"WW_DECODE_GRAPH": "0"}
+  C1         control      {}
+  E2         arm          {"WW_DECODE_GRAPH": "0"}
+  C2         control      {}
+WARNING E1: no control on one side -> verdict 'no-bracket' (recommended order C / X1 / X2 / C / X3 / X4 / C)
+WARNING the first warm arm is not a control: it also absorbs any first-arm-after-prime effect
+2026-12-11T22:53:55-08:00 session start: 4 warm arms, phases c6,c1,25k,plan1,needle, prime cold
+2026-12-11T22:57:05-08:00 prime prime: 189.5 s, hashes ok, prefix_reused_tokens=0
+2026-12-11T23:00:46-08:00 prime prime-coding: 221.3 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-11T23:01:16-08:00 prime prime-25k: 29.8 s, hashes ok, prefix_reused_tokens=276480
+2026-12-11T23:03:39-08:00 prime prime-plan1: 142.4 s, hashes ok, prefix_reused_tokens=221184
+2026-12-11T23:03:40-08:00 arm E1: generation 2, set {"WW_DECODE_GRAPH": "0"}
+2026-12-11T23:04:22-08:00   c6: 42.0 s, hashes 18/18, step_ms=52.56, forward_ms=46.659, tokens_per_step=23.0, fills=28665
+2026-12-11T23:04:35-08:00   c1: 13.1 s, hashes 3/3, step_ms=22.42, tokens_per_step=6.19, fills=2252
+2026-12-11T23:05:00-08:00   25k: 25.3 s, hashes 2/2, forward_ms=46.73, tok_s=687.8, tokens_per_step=38.54, fills=4377
+2026-12-11T23:07:02-08:00   plan1: 121.9 s, hashes 1/1, tok_s=153.76, tokens_per_step=3.071, fills=54385
+2026-12-11T23:07:22-08:00   needle: 19.0 s, hashes 2/2, fills=1691
+2026-12-11T23:07:23-08:00 arm C1: generation 3, set {}
+2026-12-11T23:08:05-08:00   c6: 42.8 s, hashes 18/18, step_ms=54.28, forward_ms=48.282, tokens_per_step=23.04, fills=25659
+2026-12-11T23:08:19-08:00   c1: 13.3 s, hashes 3/3, step_ms=23.66, tokens_per_step=6.19, fills=2124
+2026-12-11T23:08:45-08:00   25k: 26.1 s, hashes 2/2, forward_ms=48.771, tok_s=661.4, tokens_per_step=38.71, fills=4216
+2026-12-11T23:10:57-08:00   plan1: 131.3 s, hashes 1/1, tok_s=142.52, tokens_per_step=3.071, fills=56396
+2026-12-11T23:11:01-08:00   needle: 4.0 s, hashes 2/2, fills=2230
+2026-12-11T23:11:02-08:00 arm E2: generation 5, set {"WW_DECODE_GRAPH": "0"}
+2026-12-11T23:11:44-08:00   c6: 42.1 s, hashes 18/18, step_ms=53.05, forward_ms=46.42, tokens_per_step=23.04, fills=29848
+2026-12-11T23:11:57-08:00   c1: 13.1 s, hashes 3/3, step_ms=22.22, tokens_per_step=6.19, fills=2284
+2026-12-11T23:12:23-08:00   25k: 25.5 s, hashes 2/2, forward_ms=47.108, tok_s=675.1, tokens_per_step=38.38, fills=4615
+2026-12-11T23:14:25-08:00   plan1: 122.3 s, hashes 1/1, tok_s=153.33, tokens_per_step=3.071, fills=55682
+2026-12-11T23:14:29-08:00   needle: 3.8 s, hashes 2/2, fills=2221
+2026-12-11T23:14:30-08:00 arm C2: generation 6, set {}
+2026-12-11T23:15:14-08:00   c6: 43.6 s, hashes 18/18, step_ms=54.82, forward_ms=49.134, tokens_per_step=23.0, fills=33466
+2026-12-11T23:15:27-08:00   c1: 13.8 s, hashes 3/3, step_ms=24.0, tokens_per_step=6.19, fills=2786
+2026-12-11T23:15:54-08:00   25k: 26.4 s, hashes 2/2, forward_ms=48.915, tok_s=650.5, tokens_per_step=38.3, fills=4426
+2026-12-11T23:18:05-08:00   plan1: 131.3 s, hashes 1/1, tok_s=142.58, tokens_per_step=3.071, fills=55748
+2026-12-11T23:18:09-08:00   needle: 4.0 s, hashes 2/2, fills=2247
+warm bracket S3: image white-whale:cc596d8 prime cold (583.0 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+E1            2    22.42    46.66    52.56    687.8     6.19      6.4    28665      ok    0     153.8  no-bracket
+C1            3    23.66    48.28    54.28    661.4     6.19      6.4    25659      ok    0     142.5  control
+E2            5    22.22    46.42    53.05    675.1     6.19      6.4    29848      ok    0     153.3  beats both neighbouring controls  [c1_step_ms:-6.8% c6_ms:-4.7% k25_tok_s:+2.9% plan1_tok_s:+7.6%]
+C2            6    24.00    49.13    54.82    650.5     6.19      6.4    33466      ok    0     142.6  control
+control spread: c1_step_ms 1.43%, c6_ms 1.75%, k25_tok_s 1.66%, plan1_tok_s 0.04%
+cold nsys gate for GE2: run `env -u SHELLOPTS bash /home/theo/llm/white-whale/benchmarks/results/agents/session-q-20261212/S3/gate_cmds.sh` (not started; one profiled boot per arm, production restored at the end)

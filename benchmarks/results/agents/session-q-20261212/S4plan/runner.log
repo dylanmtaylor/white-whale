@@ -1,0 +1,24 @@
+2026-12-12T00:06:26-08:00 session start: 3 warm arms, phases c6,c1,25k,plan1, prime warm
+2026-12-12T00:09:40-08:00 prime prime: 194.0 s, hashes ok, prefix_reused_tokens=0
+2026-12-12T00:13:16-08:00 prime prime-coding: 216.1 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-12T00:13:44-08:00 prime prime-25k: 27.1 s, hashes ok, prefix_reused_tokens=276480
+2026-12-12T00:15:41-08:00 prime prime-plan1: 117.9 s, hashes ok, prefix_reused_tokens=221184
+2026-12-12T00:15:43-08:00 arm C1: generation 1, set {}
+2026-12-12T00:16:19-08:00   c6: 36.9 s, hashes 18/18, step_ms=44.19, forward_ms=38.554, tokens_per_step=23.0, fills=20389
+2026-12-12T00:16:31-08:00   c1: 11.7 s, hashes 3/3, step_ms=19.41, tokens_per_step=6.19, fills=2959
+2026-12-12T00:16:55-08:00   25k: 23.4 s, hashes 2/2, forward_ms=42.853, tok_s=740.8, tokens_per_step=38.3, fills=5169
+2026-12-12T00:18:40-08:00   plan1: 105.7 s, hashes 1/1, tok_s=177.83, tokens_per_step=3.071, fills=60967
+2026-12-12T00:18:42-08:00 arm B: generation 3, set {"WW_EXPERT_BALANCE": "1"}
+2026-12-12T00:19:18-08:00   c6: 36.7 s, hashes 18/18, step_ms=44.19, forward_ms=38.485, tokens_per_step=22.96, fills=23380
+2026-12-12T00:19:30-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.5, tokens_per_step=6.19, fills=3343
+2026-12-12T00:19:54-08:00   25k: 23.2 s, hashes 2/2, forward_ms=42.555, tok_s=746.6, tokens_per_step=38.3, fills=5424
+2026-12-12T00:21:39-08:00   plan1: 105.4 s, hashes 1/1, tok_s=178.43, tokens_per_step=3.071, fills=60395
+2026-12-12T00:21:40-08:00 arm C2: generation 4, set {}
+2026-12-12T00:22:17-08:00   c6: 36.9 s, hashes 18/18, step_ms=44.71, forward_ms=38.796, tokens_per_step=23.0, fills=23317
+2026-12-12T00:22:29-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.54, tokens_per_step=6.19, fills=3372
+2026-12-12T00:22:53-08:00   25k: 23.4 s, hashes 2/2, forward_ms=42.836, tok_s=741.0, tokens_per_step=38.3, fills=5436
+2026-12-12T00:24:38-08:00   plan1: 105.6 s, hashes 1/1, tok_s=177.98, tokens_per_step=3.071, fills=60164
+2026-12-12T00:24:38-08:00 holding the engine (touch /home/theo/llm/white-whale/benchmarks/results/agents/session-q-20261212/S4plan/RELEASE to finish)
+2026-12-12T01:49:08-08:00 hold ended after 5060 s (released)
+2026-12-12T01:49:16-08:00 restoring production
+2026-12-12T01:50:32-08:00 restored: white-whale white-whale:latest

@@ -3261,7 +3261,7 @@ default = "unset (off: one block per verify row)"
 status = "experimental"
 source = "src/spec_verify_split.rs"
 doc = "WW_SPEC_SAMPLING's verification (min(1, p/q) acceptance, residual and bonus draws) spread over this many GPU blocks per verify row instead of one, in 1..=256; empty or 0 = the single-block kernel. Outputs are bit-identical to the single-block kernel at every value: the softmax normalisers keep the kernel's per-thread summation order and the draws are reduced with an order-independent tie rule. /metrics spec_sampling verify_split_rounds."
-note = "Read once per verification. The single-block kernel is 0.617 ms of the planning T = 1 step at ~3.4 rows (session O); the split runs three launches (normalisers as 16 one-warp blocks per row, the residual over N blocks per row, a per-row finish). Bracket: benchmarks/harness/plans/planning-gap-round.md step 3; docs/notes/planning-gap-ledger-2026-12-12.md section 10."
+note = "Read once per verification. The single-block kernel is 0.617 ms of the planning T = 1 step at ~3.4 rows (session O); the split runs three launches (normalisers as 16 one-warp blocks per row, the residual over N blocks per row, a per-row finish). Bracket: benchmarks/harness/plans/planning-gap-round.md step 3; docs/notes/planning-gap-ledger-2026-12-12.md section 10. This installation: 64 since 2026-12-12, session Q (deploy/profiles/tp2-prefill.yml, production.env, the workstation's rotation template): planning C1 T = 1 step -0.32 to -0.40 ms (+2.0 to +2.5 % tok/s) at seeds 1000 and 20261210 with identical texts; 16 / 32 / 64 gave -0.28 / -0.33 / -0.36 ms on half A (benchmarks/reports/session-q-20261212.md)."
 
 [flags.WW_SPEC_SAMPLING_DEVICE]
 group = "draft"

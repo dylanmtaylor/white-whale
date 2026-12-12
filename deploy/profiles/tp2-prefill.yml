@@ -136,6 +136,10 @@ services:
       # Session C (2026-12-10): speculative sampling for temperature > 0 requests (exact rule, sampled learned drafts);
       # T = 1 planning +3.4/+6.7 %, default set +7.1/+10.8 %, C2 +1.6 %, C3 flat in the control spread; greedy byte-identical.
       WW_SPEC_SAMPLING: "${WW_SPEC_SAMPLING:-1}"
+      # Session Q (2026-12-12): the sampled verification over 64 blocks per verify row instead of one (bit-identical
+      # outputs; same T = 1 texts at both seeds); planning C1 T = 1 step -0.32 to -0.40 ms, +2.0 to +2.5 % tok/s at
+      # seeds 1000 and 20261210; greedy guards (C1 / C6 404k, 25k, plan1, needle) unchanged.
+      WW_SPEC_VERIFY_SPLIT: "${WW_SPEC_VERIFY_SPLIT:-64}"
       # Session D (2026-12-10): prefix restores at the chunk multiples below the last full chunk (boot-only; snapshots
       # in a separate g1- namespace beside the legacy ones, one LRU). App fixture: crossing-turn TTFT 2.86 -> 1.88/1.90 s,
       # other turns flat, all 47 request hashes and the cold re-sends identical. benchmarks/reports/session-d-20261210.md
@@ -180,12 +184,11 @@ services:
       # Pass-throughs, not production settings: the sampling draft temperature (engine default 1), the adaptive draft
       # threshold (unset = off: pure sampled draft; adaptive-draft-bracket.md) and the opt-in lossy typical acceptance
       # (API.md "Lenient acceptance (opt-in)"; default exact = today's verification; EPS/DELTA unset = engine defaults
-      # 0.09 / 0.3), the split verification (unset = off: one block per verify row; bit-identical either way) and the
-      # sampling device feed (unset = off: the drawn draft ids are read back before the verify forward); both
-      # planning-gap-round.md step 3. All seven are also runtime-switchable via /admin/flags.
+      # 0.09 / 0.3) and the sampling device feed (unset = off: the drawn draft ids are read back before the verify
+      # forward; measured in session Q, not promoted: -0.04 / -0.02 ms over the split). All six are also
+      # runtime-switchable via /admin/flags.
       WW_SPEC_SAMPLING_DRAFT_TEMP:
       WW_SPEC_SAMPLING_ADAPTIVE_TAU:
-      WW_SPEC_VERIFY_SPLIT:
       WW_SPEC_SAMPLING_DEVICE:
       WW_SPEC_ACCEPT: "${WW_SPEC_ACCEPT:-exact}"
       WW_SPEC_ACCEPT_EPS:

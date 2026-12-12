@@ -1,0 +1,50 @@
+2026-12-12T00:24:48-08:00 holding; xid=519
+2026-12-12T00:24:49-08:00 flip k-C: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T00:24:49-08:00 start k-plan1-C
+2026-12-12T00:26:34-08:00 end k-plan1-C rc=0 tok/s 178.93 agg None hashes {'plan-configurator-state': 'bd69ad3e1899'}
+2026-12-12T00:26:34-08:00 flip k-B: {'WW_EXPERT_BALANCE': '1', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T00:26:34-08:00 start k-plan1-B
+2026-12-12T00:28:19-08:00 end k-plan1-B rc=0 tok/s 179.67 agg None hashes {'plan-configurator-state': 'bd69ad3e1899'}
+2026-12-12T00:28:19-08:00 identity ok: plan-configurator-state=bd69ad3e1899
+2026-12-12T00:28:19-08:00 job share (B, plan1 greedy): 0.1114 movable=454258 moved=230553 jobs=4079114 dev0=2010575 dev1=2068539 passes=238920
+2026-12-12T00:28:20-08:00 flip m-C: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T00:28:20-08:00 start m-c2-C
+2026-12-12T00:33:51-08:00 end m-c2-C rc=0 tok/s None agg 253.85 hashes {'plan-configurator-state': 'bd69ad3e1899', 'plan-rust-async': '2c10e19dcca4', 'plan-rust-async@sync-cli-async-2': 'd087c383c3d3', 'plan-configurator-state@configurator-plan-2': '7623a9185f38'}
+2026-12-12T00:33:51-08:00 flip m-B: {'WW_EXPERT_BALANCE': '1', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T00:33:51-08:00 start m-c2-B
+2026-12-12T00:38:51-08:00 end m-c2-B rc=0 tok/s None agg 279.8 hashes {'plan-configurator-state': 'bd69ad3e1899', 'plan-rust-async': '2c10e19dcca4', 'plan-rust-async@sync-cli-async-2': 'd087c383c3d3', 'plan-configurator-state@configurator-plan-2': '7623a9185f38'}
+2026-12-12T00:38:51-08:00 identity ok: plan-configurator-state=bd69ad3e1899 plan-configurator-state@configurator-plan-2=7623a9185f38 plan-rust-async=2c10e19dcca4 plan-rust-async@sync-cli-async-2=d087c383c3d3
+2026-12-12T00:38:52-08:00 flip g1-W: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T00:38:52-08:00 start t1-A-g1-s1000-0-W
+2026-12-12T00:41:33-08:00 end t1-A-g1-s1000-0-W rc=0 tok/s 163.76 agg None hashes {'plan-configurator-state': '2662b298f7a5', 'plan-rust-async': '73d28697f251'}
+2026-12-12T00:41:33-08:00 start t1-B-g1-s1000-0-W
+2026-12-12T00:45:55-08:00 end t1-B-g1-s1000-0-W rc=0 tok/s 154.77 agg None hashes {'plan-fastapi-review': '22d3dcf193e9', 'plan-dashboard-spec': '730a530e7766'}
+2026-12-12T00:45:56-08:00 flip g1-s1000-1-C: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T00:45:56-08:00 start t1-A-g1-s1000-1-C
+2026-12-12T00:48:24-08:00 end t1-A-g1-s1000-1-C rc=0 tok/s 165.47 agg None hashes {'plan-configurator-state': '2662b298f7a5', 'plan-rust-async': '73d28697f251'}
+2026-12-12T00:48:24-08:00 start t1-B-g1-s1000-1-C
+2026-12-12T00:52:27-08:00 end t1-B-g1-s1000-1-C rc=0 tok/s 156.71 agg None hashes {'plan-fastapi-review': '22d3dcf193e9', 'plan-dashboard-spec': '730a530e7766'}
+2026-12-12T00:52:28-08:00 flip g1-s1000-2-B: {'WW_EXPERT_BALANCE': '1', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T00:52:28-08:00 start t1-A-g1-s1000-2-B
+2026-12-12T00:54:56-08:00 end t1-A-g1-s1000-2-B rc=0 tok/s 166.05 agg None hashes {'plan-configurator-state': '2662b298f7a5', 'plan-rust-async': '73d28697f251'}
+2026-12-12T00:54:56-08:00 start t1-B-g1-s1000-2-B
+2026-12-12T00:58:57-08:00 end t1-B-g1-s1000-2-B rc=0 tok/s 158.26 agg None hashes {'plan-fastapi-review': '22d3dcf193e9', 'plan-dashboard-spec': '730a530e7766'}
+2026-12-12T00:58:58-08:00 flip g1-s1000-3-C: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T00:58:58-08:00 start t1-A-g1-s1000-3-C
+2026-12-12T01:01:26-08:00 end t1-A-g1-s1000-3-C rc=0 tok/s 165.97 agg None hashes {'plan-configurator-state': '2662b298f7a5', 'plan-rust-async': '73d28697f251'}
+2026-12-12T01:01:26-08:00 start t1-B-g1-s1000-3-C
+2026-12-12T01:05:26-08:00 end t1-B-g1-s1000-3-C rc=0 tok/s 158.68 agg None hashes {'plan-fastapi-review': '22d3dcf193e9', 'plan-dashboard-spec': '730a530e7766'}
+2026-12-12T01:05:27-08:00 flip g1-s1000-4-B2: {'WW_EXPERT_BALANCE': '1', 'WW_EXPERT_BALANCE_BIAS': '0', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T01:05:27-08:00 start t1-A-g1-s1000-4-B2
+2026-12-12T01:07:54-08:00 end t1-A-g1-s1000-4-B2 rc=0 tok/s 167.28 agg None hashes {'plan-configurator-state': '2662b298f7a5', 'plan-rust-async': '73d28697f251'}
+2026-12-12T01:07:54-08:00 start t1-B-g1-s1000-4-B2
+2026-12-12T01:11:52-08:00 end t1-B-g1-s1000-4-B2 rc=0 tok/s 159.99 agg None hashes {'plan-fastapi-review': '22d3dcf193e9', 'plan-dashboard-spec': '730a530e7766'}
+2026-12-12T01:11:53-08:00 flip g1-s1000-5-C: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T01:11:53-08:00 start t1-A-g1-s1000-5-C
+2026-12-12T01:14:21-08:00 end t1-A-g1-s1000-5-C rc=0 tok/s 166.19 agg None hashes {'plan-configurator-state': '2662b298f7a5', 'plan-rust-async': '73d28697f251'}
+2026-12-12T01:14:21-08:00 start t1-B-g1-s1000-5-C
+2026-12-12T01:18:20-08:00 end t1-B-g1-s1000-5-C rc=0 tok/s 159.42 agg None hashes {'plan-fastapi-review': '22d3dcf193e9', 'plan-dashboard-spec': '730a530e7766'}
+2026-12-12T01:18:20-08:00 identity ok: plan-configurator-state=2662b298f7a5 plan-rust-async=73d28697f251
+2026-12-12T01:18:20-08:00 identity ok: plan-dashboard-spec=730a530e7766 plan-fastapi-review=22d3dcf193e9
+2026-12-12T01:18:21-08:00 flip g2-W: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T01:18:21-08:00 start t1-A-g2-s20261210-0-W

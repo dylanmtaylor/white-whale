@@ -1,0 +1,16 @@
+2026-12-12T01:19:24-08:00 holding; xid=519
+2026-12-12T01:19:24-08:00 flip c3-s1000-1-W: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T01:19:24-08:00 start c3-A-c3-s1000-1-W
+2026-12-12T01:26:53-08:00 end c3-A-c3-s1000-1-W rc=0 tok/s None agg 249.31 hashes {'plan-configurator-state': '7fcf7f30f848', 'plan-rust-async': '17fc8c066001', 'plan-rust-async@sync-cli-async-2': 'fbbdc118f0ac', 'plan-configurator-state@configurator-plan-2': '67bce95e0c71', 'plan-configurator-state@configurator-plan-3': '20aa5680dbb2', 'plan-rust-async@sync-cli-async-3': '83a33df24bb8'}
+2026-12-12T01:26:53-08:00 flip c3-s1000-2-C: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T01:26:53-08:00 start c3-A-c3-s1000-2-C
+2026-12-12T01:33:50-08:00 end c3-A-c3-s1000-2-C rc=0 tok/s None agg 250.15 hashes {'plan-configurator-state': '27aff30faac1', 'plan-rust-async': '17fc8c066001', 'plan-rust-async@sync-cli-async-2': 'b2da3cba05be', 'plan-configurator-state@configurator-plan-2': 'd8bd4cf22950', 'plan-configurator-state@configurator-plan-3': 'eeae1155093a', 'plan-rust-async@sync-cli-async-3': 'bb460623373f'}
+2026-12-12T01:33:51-08:00 flip c3-s1000-3-B: {'WW_EXPERT_BALANCE': '1', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T01:33:51-08:00 start c3-A-c3-s1000-3-B
+2026-12-12T01:41:14-08:00 end c3-A-c3-s1000-3-B rc=0 tok/s None agg 263.91 hashes {'plan-configurator-state': '2ed1661dece9', 'plan-rust-async': '9c8eedc636b6', 'plan-rust-async@sync-cli-async-2': '01e3b717f9b5', 'plan-configurator-state@configurator-plan-2': '1eb9a1b744bb', 'plan-configurator-state@configurator-plan-3': 'eeae1155093a', 'plan-rust-async@sync-cli-async-3': '30427b56cd58'}
+2026-12-12T01:41:15-08:00 flip c3-s1000-4-C: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T01:41:15-08:00 start c3-A-c3-s1000-4-C
+2026-12-12T01:49:00-08:00 end c3-A-c3-s1000-4-C rc=0 tok/s None agg 271.72 hashes {'plan-configurator-state': 'f1b60e43504f', 'plan-rust-async': '36b24276b97e', 'plan-rust-async@sync-cli-async-2': 'ad06be85c0a1', 'plan-configurator-state@configurator-plan-2': 'f0ce41232cc1', 'plan-configurator-state@configurator-plan-3': '046971356dce', 'plan-rust-async@sync-cli-async-3': '83a33df24bb8'}
+2026-12-12T01:49:00-08:00 flip end: {'WW_EXPERT_BALANCE': '', 'WW_EXPERT_BALANCE_BIAS': '', 'WW_BALANCE_PLAN': None, 'WW_SPEC_SAMPLING': '1'}
+2026-12-12T01:49:00-08:00 fatal-grep lines: 0; xid=519
+2026-12-12T01:49:00-08:00 release: all runs done

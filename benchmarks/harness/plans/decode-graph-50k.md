@@ -1,6 +1,6 @@
 # Decode graphs at planning contexts: same-boot bracket and go / kill (plan, 2026-12-12)
 
-**Status: not run.** GPU plan for the [decode-graph note](../../../docs/notes/decode-graph-50k-2026-12-12.md): measure what
+**Status: steps 0 and 1 run in [session Q](../../reports/session-q-20261212.md) (2026-12-12): identity passes once the test discards its first pass; the graph arm is +1.5 ms per step: killed. Step 2 not run (no promotion possible).** GPU plan for the [decode-graph note](../../../docs/notes/decode-graph-50k-2026-12-12.md): measure what
 `WW_DECODE_GRAPH=2` (L2 without the production wires) is worth on the solo planning step at ~50k before anyone builds
 the production-compatible L2 (10–12 days). Nothing here has used a GPU.
 

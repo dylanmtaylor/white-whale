@@ -5659,6 +5659,8 @@ mod tests {
         };
         let result = (|| -> Result<()> {
             for ids in [&short, &long] {
+                // One discarded control pass first (see cuda_e2e_decode_graph_identity).
+                run(&mut model, ids, None)?;
                 let mut control = None;
                 for arm in [None, Some(crate::moe::BALANCE_BIAS_DEFAULT), Some(-2), None] {
                     let (out, steps, target, draft, moved) = run(&mut model, ids, arm)?;
@@ -5768,6 +5770,12 @@ mod tests {
         };
         let result = (|| -> Result<()> {
             for ids in [&short, &long] {
+                // One discarded eager pass first: the first request after
+                // `Model::open` runs without the server's boot warm-up (cold
+                // caches and first-use paths) and its greedy text can differ
+                // from every later pass (session Q, 2026-12-12: arm 0 drifted
+                // between boots while the later arms repeated exactly).
+                run(&mut model, ids.as_slice(), 0)?;
                 let mut control = None;
                 for (arm, mode) in [0u64, 2, 2, 0].into_iter().enumerate() {
                     if arm == 2 {

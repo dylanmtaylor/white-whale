@@ -1,0 +1,21 @@
+active=0 queue={'depth': 0, 'wait_ms_p50': None, 'wait_ms_max': None} live=0 recent=0
+320 replicas -> /tmp/balance-synth.json: replicas 320, synthetic 8
+2026-12-11T22:27:44-08:00 [tests] balance-synth rc=101
+2026-12-11T22:27:44-08:00 [tests] balance-prod rc=99
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-11T22:29:00-08:00 [tests] production: white-whale white-whale:latest Up About a minute (healthy)
+2026-12-11T22:29:00-08:00 [tests] done; production: white-whale white-whale:latest
+active=0 queue={'depth': 0, 'wait_ms_p50': None, 'wait_ms_max': None} live=0 recent=0
+2026-12-12T00:03:02-08:00 [stats] s4_stats rc=6
+2026-12-12T00:04:42-08:00 [stats] done; production: white-whale white-whale:latest
+active=0 queue={'depth': 0, 'wait_ms_p50': None, 'wait_ms_max': None} live=0 recent=0
+2026-12-12T01:18:51-08:00 [plan] s4_hold rc=143
+2026-12-12T01:38:52-08:00 [plan] done; production: 
+active=0 queue={'depth': 0, 'wait_ms_p50': None, 'wait_ms_max': None} live=0 recent=0
+2026-12-12T01:57:18-08:00 [noplan] done; production: white-whale white-whale:latest

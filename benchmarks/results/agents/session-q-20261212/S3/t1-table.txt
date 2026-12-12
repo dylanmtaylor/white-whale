@@ -1,0 +1,15 @@
+run                      halves  tokens  steps   tok/s tok/st  step ms  hashes
+g1-s1000-0-W             A+B      59101  21526  135.02  2.746   20.335  configurator-state=2662b298f7a5 dashboard-spec=730a530e7766 fastapi-review=22d3dcf193e9 rust-async=73d28697f251
+g1-s1000-1-E             A+B      59101  21490  137.71  2.750   19.971  configurator-state=2662b298f7a5 dashboard-spec=730a530e7766 fastapi-review=22d3dcf193e9 rust-async=73d28697f251
+g1-s1000-2-C             A+B      59101  21490  128.13  2.750   21.464  configurator-state=2662b298f7a5 dashboard-spec=730a530e7766 fastapi-review=22d3dcf193e9 rust-async=73d28697f251
+g1-s1000-3-E             A+B      59101  21490  138.03  2.750   19.925  configurator-state=2662b298f7a5 dashboard-spec=730a530e7766 fastapi-review=22d3dcf193e9 rust-async=73d28697f251
+
+spec_sampling counter deltas:
+  g1-s1000-0-W             steps=20789 verify_split_rounds=20789 host_roundtrips=20789 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=60870 accepted=37290 residual_resamples=12705
+  g1-s1000-1-E             steps=20789 verify_split_rounds=20789 host_roundtrips=20789 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=60870 accepted=37290 residual_resamples=12705
+  g1-s1000-2-C             steps=20789 verify_split_rounds=20789 host_roundtrips=20789 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=60870 accepted=37290 residual_resamples=12705
+  g1-s1000-3-E             steps=20789 verify_split_rounds=20789 host_roundtrips=20789 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=60870 accepted=37290 residual_resamples=12705
+
+Against the opening / closing control of the group (step ms difference, tok/s %):
+  g1-s1000: controls 19.971 / 19.925 ms, 137.71 / 138.03 tok/s (spread -0.046 ms, +0.23 %)
+    g1-s1000-2-C           +1.493 / +1.539 ms   -6.96 / -7.17 %

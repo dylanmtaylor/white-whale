@@ -1,0 +1,42 @@
+active=0 queue={'depth': 0, 'wait_ms_p50': 0.2386309951543808, 'wait_ms_max': 0.3336620032787323} live=0 recent=0
+2026-12-11T19:30:45-08:00 tests: split (stopping production)
+2026-12-11T19:32:49-08:00 tests split rc=99
+2026-12-11T19:32:49-08:00 split tests failed: restoring production
+tools/ww: line 16: command: No such file or directory
+tools/ww: line 16: ww: run and use a White Whale server from this checkout (Python 3 standard library only).
+
+    ww up [--profile tp2|base] [--bundled-cuda] [-f FILE]... [--no-wait] [--timeout S]
+    ww down [--timeout S]
+    ww status [--json]
+    ww logs [-f] [--tail N]
+    ww env [--json]
+    ww client claude|codex|pi|omp|opencode [--base URL] [--model ID] [--json]
+    ww top [ARGS...]
+    ww switch-image TAG
+    ww rollback [--dry-run]
+
+Every subcommand wraps Docker Compose with this checkout's compose.yml (plus deploy/profiles/tp2-prefill.yml for the
+default tp2 profile), or plain docker / HTTP calls;  shows the details and docs/operate.md the
+day-to-day use. Setup variables (CONFIGURATION.md, Setup: File name too long
+tools/ww: line 22: import: command not found
+tools/ww: line 23: import: command not found
+tools/ww: line 24: import: command not found
+tools/ww: line 25: import: command not found
+tools/ww: line 26: import: command not found
+tools/ww: line 27: import: command not found
+tools/ww: line 28: import: command not found
+tools/ww: line 29: import: command not found
+tools/ww: line 30: import: command not found
+tools/ww: line 31: from: command not found
+tools/ww: line 32: from: command not found
+tools/ww: line 33: from: command not found
+tools/ww: line 34: from: command not found
+tools/ww: line 36: syntax error near unexpected token `('
+tools/ww: line 36: `TOOLS = Path(__file__).resolve().parent'
+--- relaunch 2026-12-11T19:33:16-08:00
+active=0 queue={'depth': 0, 'wait_ms_p50': 0.2386309951543808, 'wait_ms_max': 0.3336620032787323} live=0 recent=0
+2026-12-11T19:33:16-08:00 tests: split (stopping production)
+2026-12-11T19:36:08-08:00 tests split rc=0
+2026-12-11T19:36:08-08:00 bracket boot
+2026-12-11T21:40:26-08:00 s2_hold rc=0
+2026-12-11T21:42:06-08:00 bracket done rc=0; production: white-whale white-whale:latest

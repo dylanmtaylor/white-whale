@@ -1,0 +1,34 @@
+  C1         control      {}
+  X1         arm          {"WW_SPEC_VERIFY_SPLIT": "32", "WW_SPEC_SAMPLING_DEVICE": "1"}
+  C2         control      {}
+2026-12-11T19:37:33-08:00 session start: 3 warm arms, phases c6,c1,25k,plan1,needle, prime cold
+2026-12-11T19:37:33-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-11T19:40:42-08:00 prime prime: 188.9 s, hashes ok, prefix_reused_tokens=0
+2026-12-11T19:44:09-08:00 prime prime-coding: 207.7 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-11T19:44:37-08:00 prime prime-25k: 27.2 s, hashes ok, prefix_reused_tokens=276480
+2026-12-11T19:47:00-08:00 prime prime-plan1: 142.9 s, hashes ok, prefix_reused_tokens=74752
+2026-12-11T19:47:01-08:00 arm C1: generation 1, set {}
+2026-12-11T19:47:37-08:00   c6: 36.5 s, hashes 18/18, step_ms=44.94, forward_ms=39.571, tokens_per_step=23.83, fills=21097
+2026-12-11T19:47:50-08:00   c1: 12.7 s, hashes 3/3, step_ms=19.35, tokens_per_step=6.1, fills=2950
+2026-12-11T19:48:13-08:00   25k: 23.3 s, hashes 2/2, forward_ms=42.855, tok_s=740.5, tokens_per_step=38.46, fills=4768
+2026-12-11T19:50:26-08:00   plan1: 132.8 s, hashes 1/1, tok_s=185.57, tokens_per_step=3.154, fills=58717
+2026-12-11T19:50:46-08:00   needle: 19.4 s, hashes 2/2, fills=1449
+2026-12-11T19:50:47-08:00 arm X1: generation 3, set {"WW_SPEC_VERIFY_SPLIT": "32", "WW_SPEC_SAMPLING_DEVICE": "1"}
+2026-12-11T19:51:23-08:00   c6: 36.4 s, hashes 18/18, step_ms=44.56, forward_ms=39.639, tokens_per_step=23.83, fills=16308
+2026-12-11T19:51:35-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.28, tokens_per_step=6.1, fills=2454
+2026-12-11T19:51:59-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.013, tok_s=742.8, tokens_per_step=38.3, fills=4486
+2026-12-11T19:54:12-08:00   plan1: 132.7 s, hashes 1/1, tok_s=185.68, tokens_per_step=3.154, fills=58012
+2026-12-11T19:54:15-08:00   needle: 3.4 s, hashes 2/2, fills=2701
+2026-12-11T19:54:16-08:00 arm C2: generation 4, set {}
+2026-12-11T19:54:53-08:00   c6: 37.0 s, hashes 18/18, step_ms=45.44, forward_ms=40.103, tokens_per_step=23.92, fills=20994
+2026-12-11T19:55:05-08:00   c1: 11.9 s, hashes 3/3, step_ms=19.41, tokens_per_step=6.1, fills=3094
+2026-12-11T19:55:29-08:00   25k: 23.4 s, hashes 2/2, forward_ms=42.915, tok_s=742.2, tokens_per_step=38.46, fills=4822
+2026-12-11T19:57:41-08:00   plan1: 132.6 s, hashes 1/1, tok_s=185.83, tokens_per_step=3.154, fills=57772
+2026-12-11T19:57:45-08:00   needle: 3.4 s, hashes 2/2, fills=2563
+warm bracket S2: image white-whale:cc596d8 prime cold (566.7 s, restored=False) boot 83 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.35    39.57    44.94    740.5     6.10      6.7    21097      ok    0     185.6  control
+X1            3    19.28    39.64    44.56    742.8     6.10      6.8    16308      ok    0     185.7  beats both neighbouring controls  [c1_step_ms:-0.5% c6_ms:-0.5% k25_tok_s:+0.2% plan1_tok_s:-0.0%]
+C2            4    19.41    40.10    45.44    742.2     6.10      6.7    20994      ok    0     185.8  control
+control spread: c1_step_ms 0.31%, c6_ms 1.34%, k25_tok_s 0.23%, plan1_tok_s 0.14%
+cold nsys gate for GX1: run `env -u SHELLOPTS bash /home/theo/llm/white-whale/benchmarks/results/agents/session-q-20261212/S2/gate_cmds.sh` (not started; one profiled boot per arm, production restored at the end)

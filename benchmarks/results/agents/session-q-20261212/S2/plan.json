@@ -1,0 +1,36 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  },
+  {
+   "name": "X1",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_SPEC_VERIFY_SPLIT": "32",
+    "WW_SPEC_SAMPLING_DEVICE": "1"
+   },
+   "phases": null
+  },
+  {
+   "name": "C2",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  }
+ ],
+ "phases": [
+  "c6",
+  "c1",
+  "25k",
+  "plan1",
+  "needle"
+ ],
+ "warnings": []
+}

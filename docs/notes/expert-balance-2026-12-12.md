@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: Decode expert balance (planning-gap ledger rank 4). Session O traces: the two GPUs run equal expert work per step (3.40 / 3.51 ms, 291 / 291 jobs) but split each layer pass unevenly (|jobs difference| 2.95 of 14.7, 79 % per step, 21 % per layer); the chains end 49 us apart per pass (1.93 ms per traced step), 1.22 ms of it with the layer's combine waiting on the peer. The hot set is partitioned by expert parity, nothing is movable today. Static re-partition (-0.12 ms ideal) and owner swap (-0.09) are below the kill line and not bit-exact (prompt batches pre-reduce the peer's rows, FP16). Built: replicated hot experts placed per pass (WW_BALANCE_PLAN boot-only + WW_EXPERT_BALANCE runtime), exact by the rank-slot combine; modelled -0.20 / -0.34 ms per traced step at a 10 / 20 % movable job share. GPU pending: stats, identity test, bracket.
+<!-- status: measured
+conclusion: Decode expert balance (planning-gap ledger rank 4). Session O traces: the two GPUs run equal expert work per step (3.40 / 3.51 ms, 291 / 291 jobs) but split each layer pass unevenly (|jobs difference| 2.95 of 14.7, 79 % per step, 21 % per layer); the chains end 49 us apart per pass (1.93 ms per traced step), 1.22 ms of it with the layer's combine waiting on the peer. The hot set is partitioned by expert parity, nothing is movable today. Static re-partition (-0.12 ms ideal) and owner swap (-0.09) are below the kill line and not bit-exact (prompt batches pre-reduce the peer's rows, FP16). Built: replicated hot experts placed per pass (WW_BALANCE_PLAN boot-only + WW_EXPERT_BALANCE runtime), exact by the rank-slot combine; modelled -0.20 / -0.34 ms per traced step at a 10 / 20 % movable job share. GPU pending: stats, identity test, bracket. Measured in session Q (2026-12-12, §7): exact (identity test passes on the event and the fused-collect path; two concurrent sessions hash-equal; every bracket hash equal); planning-decode stats give a 0.172 route share at 1 GiB per GPU and a 0.111 / 0.131 job share (greedy / T = 1), but planning C1 T = 1 gains only -0.13 / -0.14 ms (bias 1 / 0) against one neighbouring control and +0.03 / -0.08 ms against the other (control drift 0.21 ms): below the -0.15 ms gate at seed 1000, not promoted; C3 inconclusive.
 link: ../../benchmarks/harness/plans/expert-balance.md
 -->
 # Decode expert balance across the two GPUs (2026-12-12)
@@ -177,3 +177,27 @@ routes) watch for extra fills.
   a clear regression on C1 404k, C6 or 25k: reject.
 - **Trace check (the ledger's kill rule):** if the owner-wait sum (Σ lag > 0) falls by less than 30 % in a traced
   "on" step, the waits are not imbalance-driven; record it and stop.
+
+## 7. Measured: session Q (2026-12-12)
+
+[Session Q report §4](../../benchmarks/reports/session-q-20261212.md#4-decode-expert-balance-ww_balance_plan-ww_expert_balance),
+image `white-whale:cc596d8`.
+
+| Item | Result |
+|---|---|
+| `cuda_expert_balance_identity` | pass with `production.env` exported and one discarded first pass (as written it compared every arm with the cold first request, which differs by itself); synthetic plan, event collect and the production fused collect |
+| Two concurrent sessions (planning greedy `--clients 2`) | hash-equal under C and B on the production collect path |
+| Stats (planning T = 1 halves A + B, seed 1000; no 25k wave) | 160 replicas at 1 GiB per GPU, route share 0.172 |
+| Job share (engine counters) | 0.111 on `plan1` greedy, 0.131 at planning T = 1, 0.089 at C3: the kill check (≥ 0.10) passes at C1 |
+| Planning C1 T = 1, seed 1000 (same text) | B −0.130 / +0.025 ms, B2 (bias 0) −0.138 / −0.079 ms against the neighbouring controls; controls drift −0.21 ms over the group |
+| Greedy guards on the plan boot | flat: C1 404k 19.41 / 19.50 / 19.54 ms, C6 forward 38.55 / 38.48 / 38.80 ms, 25k 740.8 / 746.6 / 741.0 tok/s (C B C) |
+| C3 T = 1 | inside the control spread (8.6 %, texts differ): no verdict |
+
+- **Verdict: not promoted** (gate −0.15 ms or +1.5 % against both neighbours at both seeds: missed at seed 1000).
+  The model's −0.20 ms at a 10 % share (−0.25 ms at 13 %) is not reached: about half of it, inside the drift.
+- The no-plan production control (review M1) ran with phases c6, c1, 25k only, so its expert-cache state differs from
+  the plan boot's (whose arms also ran `plan1`): C1 404k 18.71 / 18.68 ms, C6 forward 37.18 / 37.20 ms, 25k 752.8 /
+  747.9 tok/s, against 19.41–19.54 / 38.48–38.80 / 740.8–746.6 on the plan boot. The difference is confounded with
+  the planning phase's cache churn (C6 fills 8.2k against 20–23k) and is not a measured replica cost.
+- Reopen only with a larger movable share (a 2 GiB plan needs the M1 control first, run with the plan boot's phases)
+  or with a trace showing the owner wait falls (the note's trace check), since the measured gain is half the model's.

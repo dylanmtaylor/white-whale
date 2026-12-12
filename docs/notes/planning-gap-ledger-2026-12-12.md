@@ -537,6 +537,24 @@ The lever table's original second half ("verify per GPU half, exchange the accep
 - `/metrics` `spec_sampling`: `verify_split_rounds`; `host_roundtrips`, `device_feed_steps`, `device_feed_stalls`,
   `device_feed_eager` ([API.md](../../API.md), Sampling).
 
+## 11. Measured: session Q (2026-12-12)
+
+[Session Q report](../../benchmarks/reports/session-q-20261212.md), image `white-whale:cc596d8`, one held boot with
+production settings (turn steps on). Identical committed text in every arm of a group (T = 1 per-task hashes and the
+`spec_sampling` counters equal).
+
+| Lever (§10) | Modelled | Measured (step ms against the two controls) | Verdict |
+|---|---:|---|---|
+| `WW_SPEC_VERIFY_SPLIT` 16 / 32 / 64 (half A, seed 1000) | −0.5 to −0.58 | −0.28 / −0.33 / −0.36 (control mean) | 64 best |
+| `WW_SPEC_VERIFY_SPLIT=64`, halves A + B | −0.5 to −0.58 | seed 1000 −0.40 / −0.32 (+2.47 / +1.99 %); seed 20261210 −0.39 / −0.36 (+2.32 / +2.13 %) | **promoted** (≥ +1.5 % at both seeds) |
+| `WW_SPEC_SAMPLING_DEVICE=1` on top | −0.03 to −0.08 | −0.042 (seed 1000), −0.020 (seed 20261210) | not promoted (bar −0.03 at both seeds) |
+
+- Planning C1 T = 1 on this boot: 160.9 → 164.5 tok/s (seed 1000), 159.4 → 163.0 (seed 20261210), against vLLM 188.
+- About 0.15–0.25 ms of the modelled saving did not appear: the remaining cost of the split is unmeasured (no trace);
+  the normaliser's serial 505-entry fold per lane is the plan's suspect. N above 64 was not tried.
+- Lever 5 (decode graphs at planning contexts) was measured in the same session and killed: +1.5 ms per step
+  ([decode-graph note §9](decode-graph-50k-2026-12-12.md#9-measured-session-q-2026-12-12)).
+
 ## Raw data
 
 [results/agents/planning-gap-20261212/](../../benchmarks/results/agents/planning-gap-20261212/):

@@ -1,0 +1,85 @@
+start 2026-12-11T22:30:04-08:00 xid=519
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 3 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.06s
+     Running unittests src/main.rs (target/release/build/white-whale/fa612971457e3286/out/white_whale-fa612971457e3286)
+
+running 1 test
+test model::tests::cuda_e2e_decode_graph_identity ... speculation width: WW_SPEC_K_SOLO=9 when one session verifies in a step, WW_SPEC_K=7 when two or more do (drafter width up to 9)
+confidence policy: fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 (solo steps: fixed:0.4+survival:0.2; multi-session steps: fixed:0.5+survival:0.2 (replaces WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA)); traced as policy=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2
+spec sampling: on for temperature > 0 (exact rule on learned drafts, draft temperature x1)
+spec sampling verification: split, 64 residual blocks per row (bit-identical)
+meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait
+split argmax: on (greedy and sampled rows select from per-half candidates)
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)
+cold plan: 4900 experts (60.8 GiB) pinned in 26 s from /home/theo/llm/white-whale/plans/cold-local.json
+hot set: 10460 experts loaded and pinned in 41 s; device 0: 5219 pinned (64.7 GiB), device 1: 5241 pinned (65.0 GiB)
+cuBLAS workspace: engine-owned, tracked, legacy 32 MiB / side 32 MiB per context; cuBLAS default pool CUBLAS_WORKSPACE_CONFIG=:64:1 (WW_CUBLAS_WORKSPACE_MIB)
+dense context: device=0 role=legacy cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=legacy cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+fused residual boundaries: hyper-connection projection and mix update on a side stream (WW_HC_SIDE_STREAM=1)
+dense context: device=0 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+hop fusion: off (WW_DECODE_GRAPH="2": a captured poller would replay a stale sequence number)
+upload stream: off (WW_DECODE_GRAPH="2": decode graphs keep their own fixed descriptor tables)
+embedding table pinned: 1.23 GiB in 0.3 s
+prefix tier: disk off, ram 1024 MiB
+prefix share: requested but inert: needs an active WW_PREFIX_GRID (restores only at chunk multiples, where cold prefill ends a step)
+prefix turn steps: requested (min gap 1024) but inert: needs an active WW_PREFIX_GRID
+prompt rebalance: WW_PREFIX_STORE_ASYNC=1
+prompt buffer release: WW_PROMPT_BUFFER_RELEASE=1 refused: WW_DECODE_GRAPH="2" (decode graphs capture scratch addresses not tracked by every epoch)
+prompt rebalance: WW_PROMPT_PEER_WORK=1
+prompt rebalance: WW_ENGRAM_RETURN_SLICED=1
+prompt index v2: score mode 8, 48 MiB per tile
+prefill tokens=3576 reused=0 seconds=1.432
+meminfo cache: device=1 new max underestimate 121634816 bytes (estimate below the driver at a resync)
+decode MoE entry: route/x staging before the shared expert, on the link's stage stream (WW_EARLY_STAGING=1)
+decode graph arm 0 (3576 prompt tokens): 2048 tokens in 600 steps, replays 0 captures 0 capture host syncs 0 failures 0
+speculative source=learned rounds=588 proposed=2074 accepted=1380 solo_width=9 solo_rounds=588 solo_proposed=2074 solo_accepted=1380
+speculative source=lookup rounds=8 proposed=165 accepted=70
+prefix tier=ram tokens=3520
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.066
+decode graph arena on device 0: 20 MiB for 36 rows
+meminfo cache: device=0 new max cross-step underestimate 73400320 bytes (estimate below the driver at a resync)
+decode graph arena on device 1: 20 MiB for 36 rows
+meminfo cache: device=1 new max cross-step overestimate 16777216 bytes (estimate above the driver at a resync)
+decode graph arm 2 (3576 prompt tokens): 2048 tokens in 632 steps, replays 49440 captures 400 capture host syncs 0 failures 0
+speculative source=learned rounds=618 proposed=2037 accepted=1365 solo_width=9 solo_rounds=618 solo_proposed=2037 solo_accepted=1365
+speculative source=lookup rounds=13 proposed=145 accepted=51
+runtime flags: generation=1 reset to boot values: WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 WW_FAST_ATTN_V3_MIN_ROWS=16 WW_EXPAND_PREPARE_V2=1 WW_STABLE_DOT_WS=1 WW_STABLE_DOT_WS_R=8 WW_STABLE_DOT_WS_TB=4 WW_ROUTE_TOPK_V2=1 WW_EXPERT_EPILOGUE_FUSE=<unset> WW_DRAFT_EXPERT_GROUP=<unset> WW_EXPERT_FLAT=<unset> WW_DECODE_INDEX_MMA=3 WW_INDEX_SCORE_EPILOGUE=2 WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_INDEX_SELECT_BATCH_MIB=<unset> WW_QKV_PREP_FUSE=1 WW_EXPERT_GRID_FIT=1 WW_FETCH_EARLY=<unset> WW_FETCH_LATE_ONE=<unset> WW_DENSE_GROUPED=<unset> WW_HEAD_TOKEN_TILES=8 WW_HEAD_ROW_TILES=1 WW_VERIFY_MX_TILES=4 WW_VERIFY_MX_TILES_UPTO=48 WW_SPLIT_ARGMAX=1 WW_CONFIDENCE_THRESHOLD=0.4 WW_CONFIDENCE_BATCH_DELTA=0.1 WW_TREE_LOWCONF=<unset> WW_TREE_LOWCONF_WIDTH=<unset> WW_TREE_LOWCONF_DEPTH=<unset> WW_TREE_LOWCONF_MAX_CONF=<unset> WW_GATE_MIN_CHAIN=<unset> WW_DRAFT_SKIP=<unset> WW_DRAFT_SKIP_AFTER=<unset> WW_DRAFT_SKIP_PROBE_EVERY=<unset> WW_SPEC_SAMPLING=1 WW_SPEC_SAMPLING_DRAFT_TEMP=<unset> WW_SPEC_SAMPLING_ADAPTIVE_TAU=<unset> WW_SPEC_SAMPLING_DEVICE=<unset> WW_SPEC_VERIFY_SPLIT=64 WW_SPEC_ACCEPT=<unset> WW_SPEC_ACCEPT_EPS=<unset> WW_SPEC_ACCEPT_DELTA=<unset> WW_THINKING_TEMPERATURE=<unset> WW_THINK_STYLE=none WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=<unset> WW_IDLE_OWN_OUTPUT=<unset> WW_IDLE_OWN_OUTPUT_MAX_ROWS=<unset> WW_IDLE_OWN_OUTPUT_FIRST=<unset> WW_IDLE_OWN_OUTPUT_STEP_ROWS=<unset> WW_IDLE_OWN_OUTPUT_RAM_WATERMARK=<unset> WW_PREFIX_OWN_OUTPUT_KV=<unset> WW_STEP_TIMING=<unset> WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_POLICY_SOLO=<unset> WW_CONFIDENCE_TRACE=<unset> WW_IDLE_TOOL_PREFILL_MAX_TOKENS=32768 WW_PROMPT_LOOKUP=1 WW_LOOKUP_K=128 WW_ADAPTIVE_LOOKUP=1 WW_OUTPUT_LOOKUP=repeated WW_C1_OUTPUT_CONSENSUS=1 WW_EXTEND_REPETITION=1 WW_HEAD_PARALLEL_PREFILL=1 WW_HEAD_PARALLEL_MIXED=1 WW_PREFIX_SHARE=1 WW_PREFIX_SHARE_WINDOW_MS=<unset> WW_PREFIX_SHARE_MIN_TOKENS=<unset> WW_COLD_RESIDENT_FIRST=1 WW_EXPERT_BALANCE=<unset> WW_EXPERT_BALANCE_BIAS=<unset> WW_EXPERT_BALANCE_TIMING=<unset> WW_DECODE_GRAPH=2
+Error: 3576 tokens, arm 1 (mode 2): committed tokens differ (first at Some(113))
+FAILED
+
+failures:
+
+failures:
+    model::tests::cuda_e2e_decode_graph_identity
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 801 filtered out; finished in 97.42s
+
+error: test failed, to rerun pass `--bin white-whale`
+=== cuda_e2e_decode_graph_identity rc=101
+end 2026-12-11T22:31:46-08:00 xid=519

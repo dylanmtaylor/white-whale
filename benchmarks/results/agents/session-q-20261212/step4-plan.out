@@ -1,0 +1,1 @@
+Terminated                 env -u SHELLOPTS bash "$S/s4_hold.sh" "$S/S4plan" > "$S/s4_hold.out" 2>&1

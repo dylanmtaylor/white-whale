@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: Decode graphs at planning contexts (~50k): the per-step host decision points, what each needs to leave the graphed region, four coverage levels with modelled ms per step (L2 = F9 stage B/C made production-compatible, -0.31 to -0.38 ms at ~50k, 2.7x its 404k value; L3 full step -1.1 to -1.4 with PDL), and a same-boot measurement kit (WW_DECODE_GRAPH runtime-switchable 0 <-> boot mode, flag-change recapture, host-sync guard and inventory test, per-step counters, LRU shape cache). Build L2 only if the kit's bracket and a PDL-era replay both clear -0.25 ms.
+<!-- status: rejected
+conclusion: Decode graphs at planning contexts (~50k): the per-step host decision points, what each needs to leave the graphed region, four coverage levels with modelled ms per step (L2 = F9 stage B/C made production-compatible, -0.31 to -0.38 ms at ~50k, 2.7x its 404k value; L3 full step -1.1 to -1.4 with PDL), and a same-boot measurement kit (WW_DECODE_GRAPH runtime-switchable 0 <-> boot mode, flag-change recapture, host-sync guard and inventory test, per-step counters, LRU shape cache). Build L2 only if the kit's bracket and a PDL-era replay both clear -0.25 ms. Measured in session Q (2026-12-12, §9): bit-identical (identity test passes once its first pass is discarded; every bracket hash equal) but slower: on a WW_DECODE_GRAPH=2 boot the graph arm costs +1.49 / +1.54 ms per planning T = 1 step and +1.55 ms on plan1 greedy against the runtime-eager arm (kill rule > -0.15 ms): graphs at planning contexts killed, L2 not built.
 link: ../../benchmarks/harness/plans/decode-graph-50k.md
 -->
 # Decode graphs at planning contexts: host decision points, coverage levels and a measurement kit (2026-12-12)
@@ -280,3 +280,28 @@ production decode path): greedy ~2k and ~34k prompts, up to 2,048 tokens, arms r
 flag change / `=0` on one model. Each arm must commit the first arm's tokens over ≥ 200 decode steps and leave the same
 attention snapshot; graph arms must replay with `capture_host_syncs` and failed recordings at 0; the flag change must
 drop the graphs. Command: [`tools/test_gpu.sh`](../../tools/test_gpu.sh), decode-graph section.
+
+## 9. Measured: session Q (2026-12-12)
+
+[Session Q report §3](../../benchmarks/reports/session-q-20261212.md#3-decode-graphs-at-planning-contexts-upper-bound),
+image `white-whale:cc596d8`.
+
+- **Identity test (§8):** as written it could not run (the 2,048-token chunk needs `WW_TP2_PREFILL=1`; with only that,
+  no segment was captured). Under `production.env` it compared every arm with the first request after `Model::open`,
+  which runs cold (no boot warm-up, prompt not restored) and differs by itself (the expert-balance test failed the same
+  way). With one discarded eager pass per prompt (`src/model.rs`, session Q) it **passes**: 633 / 668 steps in every arm,
+  49,280 / 52,400 replays, no host sync inside a recording, the flag change dropped the graphs.
+- **Same-boot bracket** (`production.env` + `WW_DECODE_GRAPH=2`, arms `E C E C`, `E` = runtime 0): every hash equal;
+  graphs slower in every phase (C1 404k +1.2 to +1.8 ms, C6 forward +1.6 to +2.7 ms, 25k −2 to −5 %), captures a small
+  share of each phase.
+
+| Measure (identical text) | E (eager) | C (graphs) | C − E |
+|---|---:|---:|---:|
+| `plan1` greedy step ms | 20.0 | 21.55 | **+1.55** |
+| Planning T = 1 seed 1000, halves A + B, step ms | 19.97 / 19.93 | 21.46 | **+1.49 / +1.54** |
+
+- Visible costs: bucket padding (padded rows 14.7 % above real), descriptor table uploads every replayed step.
+- **Verdict:** kill (> −0.15 ms). The bracket is an upper bound for L2 on production wires (§5), so L2 is not built.
+  The `=2` boot's eager arm is itself 17 % below production on `plan1` (153.8 against 185.6 tok/s: no hop fusion, no
+  upload stream). Reopen only with a design whose replay is cheaper than the eager launches it replaces (a trace of a
+  replayed step first).

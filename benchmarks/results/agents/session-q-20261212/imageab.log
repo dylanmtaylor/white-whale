@@ -1,0 +1,6 @@
+active=0 queue={'depth': 0, 'wait_ms_p50': None, 'wait_ms_max': None} live=0 recent=0
+2026-12-11T21:42:36-08:00 boot 70dfce5
+2026-12-11T21:55:04-08:00 70dfce5 rc=0; production: white-whale white-whale:latest
+active=0 queue={'depth': 0, 'wait_ms_p50': None, 'wait_ms_max': None} live=0 recent=0
+2026-12-11T21:55:04-08:00 boot cc596d8
+2026-12-11T22:07:38-08:00 cc596d8 rc=0; production: white-whale white-whale:latest

@@ -1,0 +1,5 @@
+warm bracket S4noplan: image white-whale:cc596d8 prime warm (63.4 s, restored=True) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    18.71    37.18    42.54    752.8     6.19      6.4     8189      ok    0  control
+C2            2    18.68    37.20    42.41    747.9     6.19      6.4     7725      ok    0  control
+control spread: c1_step_ms 0.16%, c6_ms 0.04%, k25_tok_s 0.65%

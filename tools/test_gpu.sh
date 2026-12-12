@@ -26,27 +26,23 @@
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_e2e_tree_lowconf -- --nocapture
 #
 # Decode expert balance (WW_BALANCE_PLAN + WW_EXPERT_BALANCE, docs/notes/expert-balance-2026-12-12.md): end-to-end
-#   identity on the checkpoint (~2k and ~34k prompts; arms off / on / on bias -2 / off on one model: tokens over >= 200
-#   decode steps, attention and drafter snapshots, moved jobs > 0). Needs the pinned hot set, a balance plan
-#   (tools/make_balance_plan.py; --synthetic 8 when no stats file exists) and the production decode path above:
+#   identity on the checkpoint (~2k and ~34k prompts; one discarded control pass, then arms off / on / on bias -2 / off on
+#   one model: tokens over >= 200 decode steps, attention and drafter snapshots, moved jobs > 0). Needs the pinned hot
+#   set, a balance plan (tools/make_balance_plan.py; --synthetic 8 when no stats file exists) and production.env
+#   exported (the test opens a 2,048-token chunk, which needs WW_TP2_PREFILL=1; session Q, 2026-12-12):
 #     python3 tools/make_balance_plan.py --synthetic 8 --cold plans/cold-local.json --out /tmp/balance-synth.json
-#     WW_HOT_PIN=1 WW_COLD_PLAN=$PWD/plans/cold-local.json WW_COLD_PROMPT=1 WW_BALANCE_PLAN=/tmp/balance-synth.json \
-#     WW_EXPERT_PARALLEL=1 WW_EXPERT_STAGED=1 WW_GPU_DISPATCH=1 WW_GPU_SLOT_TABLE=1 WW_FAST_BUILD=1 WW_EXPERT_GRID_FIT=1 \
-#     WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1 WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 \
-#     WW_FAST_ATTN_V3_MIN_ROWS=16 WW_GPU_INDEX=1 WW_GPU_COMPRESS=1 WW_DECODE_DEVICE_PAIRS=1 WW_PREFILL_GPU_POOL_PAIRS=1 \
-#     WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_DECODE_INDEX_MMA=3 WW_QKV_PREP_FUSE=1 WW_SPLIT_ARGMAX=1 \
-#     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=9 \
+#     set -a; . benchmarks/harness/production.env; set +a; unset WW_PREFIX_DIR WW_SWAP_DIR
+#     WW_COLD_PLAN=$PWD/plans/cold-local.json WW_BALANCE_PLAN=/tmp/balance-synth.json \
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_expert_balance_identity -- --nocapture
+#   (session Q also ran it with WW_FETCH_SPLIT, WW_HOP_FUSION*, WW_EARLY_STAGING unset: the event collect path)
 #
 # Decode graphs (WW_DECODE_GRAPH=2, docs/notes/decode-graph-50k-2026-12-12.md section 8): end-to-end identity on the
-#   checkpoint (~2k and ~34k prompts, >= 200 greedy decode steps per arm; arms eager / graphs / graphs after a runtime
-#   flag change / eager on one model, tokens + attention snapshot equal, graphs replayed, no host sync inside a
-#   recording). Boot environment WW_DECODE_GRAPH=2 plus the production decode path (the tree section's flags):
-#     WW_DECODE_GRAPH=2 WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1 WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 \
-#     WW_FAST_ATTN_V3_MIN_ROWS=16 WW_GPU_INDEX=1 WW_GPU_COMPRESS=1 WW_DECODE_DEVICE_PAIRS=1 WW_PREFILL_GPU_POOL_PAIRS=1 \
-#     WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_DECODE_INDEX_MMA=3 WW_QKV_PREP_FUSE=1 WW_SPLIT_ARGMAX=1 \
-#     WW_FUSE_RESIDUAL=1 WW_GPU_DISPATCH=1 WW_GPU_SLOT_TABLE=1 WW_TP_DENSE=1 WW_DECODE_ARENA=2 \
-#     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=9 \
+#   checkpoint (~2k and ~34k prompts, >= 200 greedy decode steps per arm; one discarded eager pass, then arms eager /
+#   graphs / graphs after a runtime flag change / eager on one model, tokens + attention snapshot equal, graphs replayed,
+#   no host sync inside a recording). Boot environment: production.env exported plus WW_DECODE_GRAPH=2 (the 2,048-token
+#   chunk needs WW_TP2_PREFILL=1; with only the decode flags no segment is captured; session Q, 2026-12-12):
+#     set -a; . benchmarks/harness/production.env; set +a; unset WW_PREFIX_DIR WW_SWAP_DIR
+#     WW_COLD_PLAN=$PWD/plans/cold-local.json WW_DECODE_GRAPH=2 \
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_e2e_decode_graph_identity -- --nocapture
 #
 # Speculative sampling (WW_SPEC_SAMPLING, docs/notes/spec-sampling-2026-12-10.md): one GPU, no checkpoint;
@@ -70,6 +66,7 @@
 #     WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_DECODE_INDEX_MMA=3 WW_QKV_PREP_FUSE=1 WW_SPLIT_ARGMAX=1 \
 #     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=9 \
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_spec_sampling_verify_split_matches -- --nocapture
+#   (review F2: session Q ran it with production.env exported instead, as for the decode-graph test above: passed)
 #
 # Lenient acceptance (WW_SPEC_ACCEPT=typical, src/spec_accept.rs): one GPU, no checkpoint; ds4_spec_typical vs the CPU
 # reference (<= 1 % of rows may differ near the threshold), own tokens equal to ds4_argmax / ds4_sample:
