@@ -68,6 +68,16 @@ Replaces the open list of the retired TODO (`git show 57a1834:TODO.md`, §c). No
     `FIRST=1` = E (the alone exception needs proof). Next: `MAX_ROWS` 24,576, a fixture whose first turns end in
     tool calls, a request-matched session criterion; separately the turn after a length stop restores at 36,864 on
     both arms (~1 s).
+  - **Round 4 built** (2026-12-11, branch `feature/own-output-r4`, CPU only, not merged;
+    [note §12](../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md#12-round-4-built-branch-featureown-output-r4-2026-12-11-cpu-only)):
+    `WW_IDLE_OWN_OUTPUT_MAX_ROWS` 24,576; the prompt proof (a conversation whose first finished prompt already shows a
+    re-sent reasoning in a tool-call turn is credited before any re-send is checked; Codex never shows one; at most one
+    wasted replay per linking conversation, and since review r4 F1 at most one unresolved hint engine-wide, so a
+    client whose requests never link gets one; `/metrics` `own_output.prompt_proofs`); `app_build.py --tasks planning-tools`; the
+    Codex-like client drops the frozen history's reasoning too; `turn_ttft.py closed-pair --matched` (per-request
+    matched criterion). The restore at 36,864 after a length stop is the chunk grid (the next prompt crosses 49,152;
+    its cold step [36,864, 49,152) has no end at the previous `last_prefix`), not a missing store; the replay covers it
+    under the new cap. GPU bracket: [plan §7](harness/plans/turn-ttft-round2.md#7-round-4-separate-session-after-its-build).
   - Also open: G-b3 disk writes +46 % from end-clip stores at six sessions (session P: +46 % again, 8.6 → 12.6 GB).
   - **(a) `WW_PREFIX_OWN_OUTPUT_KV` not run:** blocked by review H1 (derived chains never re-enter the exact domain:
     a miss after k derived turns recomputes all k); fix (exact idle replay of the derived span, or a chain cap) and

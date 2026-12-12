@@ -1928,8 +1928,8 @@ kind = "bool"
 default = "0 (wait for proof)"
 status = "experimental"
 source = "src/own_output.rs"
-doc = "WW_IDLE_OWN_OUTPUT: whether a conversation's response is replayed before any re-send of that conversation proved that its client re-sends what the engine renders. 0 = wait for proof (the conversation's first turn is never replayed; its second turn's admission checks the prediction without a replay), 1 = replay the first turn too (a client whose re-sends never match then pays for one replay)."
-note = "0, 1 or unset; other values fail boot (src/own_output.rs@@pub(crate) fn parse_first(v: Option<&str>) -> Result<bool> {@@). Read when a response finishes; runtime-switchable via /admin/flags at any time. Not replayed for this reason: /metrics own_output skipped_by_reason.unproven."
+doc = "WW_IDLE_OWN_OUTPUT: whether a conversation's response is replayed before any re-send of that conversation proved that its client re-sends what the engine renders. 0 = wait for proof (the conversation's first turn is never replayed; its second turn's admission checks the prediction without a replay), 1 = replay the first turn too (a client whose re-sends never match then pays for one replay). Independent of this flag (round 4), a conversation whose first finished prompt already shows a re-sent reasoning in a tool-call turn of its history (<｜Assistant｜><think>, a non-empty reasoning, </think>, a tool-call block, <｜end▁of▁sentence｜>) is credited as if proven until its first re-send is checked: its first turn replays, long steps included while alone; at most one such credited conversation waits for its first check at a time, engine-wide (a client whose requests never link to their conversation gets one wasted replay, not one per request). Codex-like clients (reasoning dropped) never show one."
+note = "0, 1 or unset; other values fail boot (src/own_output.rs@@pub(crate) fn parse_first(v: Option<&str>) -> Result<bool> {@@). Read when a response finishes; runtime-switchable via /admin/flags at any time. Not replayed for this reason: /metrics own_output skipped_by_reason.unproven; conversations credited by the round 4 prompt proof: own_output.prompt_proofs (src/own_output.rs@@pub(crate) fn resent_reasoning_in_tool_turn(prompt: &[u32], t: Tokens) -> bool {@@)."
 
 [flags.WW_IDLE_OWN_OUTPUT_STEP_ROWS]
 group = "prefix"
@@ -1937,7 +1937,7 @@ kind = "int"
 default = "1024"
 status = "experimental"
 source = "src/own_output.rs"
-doc = "WW_IDLE_OWN_OUTPUT: the largest replay step (rows) that may run while another client could arrive during it. The replay runs the next prompt's cold steps, which are never split, so a replay whose largest step is above the bound starts only while its conversation is alone (it is proven, it finished with no other session resident or waiting and nothing was admitted since); otherwise it is skipped. 0 = no bound. Session N measured 135-195 ms per step up to 896 rows and 1,243 ms at 12,288."
+doc = "WW_IDLE_OWN_OUTPUT: the largest replay step (rows) that may run while another client could arrive during it. The replay runs the next prompt's cold steps, which are never split, so a replay whose largest step is above the bound starts only while its conversation is alone (it is proven or credited by the round 4 prompt proof, it finished with no other session resident or waiting and nothing was admitted since); otherwise it is skipped. 0 = no bound. Session N measured 135-195 ms per step up to 896 rows and 1,243 ms at 12,288."
 note = "0..=524288, else boot fails (src/own_output.rs@@pub(crate) fn parse_step_rows(v: Option<&str>) -> Result<usize> {@@); empty = 1024. Read when a replay is admitted (the steps are computed as the replay will run them: src/model.rs@@fn replay_step_rows(pos: usize, prompt: usize, points: &[usize], clips: &[usize], rule: StepRule, until: usize) -> Vec<usize> {@@); runtime-switchable via /admin/flags at any time. Skips: /metrics own_output skipped_by_reason.step_rows."
 
 [flags.WW_IDLE_OWN_OUTPUT_RAM_WATERMARK]
@@ -1952,11 +1952,11 @@ note = "0..=100, else boot fails (src/own_output.rs@@pub(crate) fn parse_waterma
 [flags.WW_IDLE_OWN_OUTPUT_MAX_ROWS]
 group = "prefix"
 kind = "int"
-default = "16384"
+default = "24576"
 status = "experimental"
 source = "src/own_output.rs"
-doc = "WW_IDLE_OWN_OUTPUT: the most rows one idle replay may prefill, from where its admission restored up to the response's end block. A replay over the cap is skipped (counted as replays_capped). 0 = no cap. The session length does not matter: an own-output replay prefills only what its next prompt would compute above its best restore."
-note = "0..=524288, else boot fails (src/own_output.rs@@pub(crate) fn parse_max_rows(v: Option<&str>) -> Result<usize> {@@); empty = 16384. Read when a replay is admitted; runtime-switchable via /admin/flags at any time (no key or schedule depends on it)."
+doc = "WW_IDLE_OWN_OUTPUT: the most rows one idle replay may prefill, from where its admission restored up to the response's end block. A replay over the cap is skipped (counted as replays_capped). 0 = no cap. The session length does not matter: an own-output replay prefills only what its next prompt would compute above its best restore. WW_IDLE_OWN_OUTPUT_STEP_ROWS still applies per cold step within the cap. Round 4 raised the default from 16,384: after an 8,192-token length stop whose next prompt crosses a chunk multiple the replay restores at the chunk multiple below the previous prompt (session P: ~17.6k rows from 36,864)."
+note = "0..=524288, else boot fails (src/own_output.rs@@pub(crate) fn parse_max_rows(v: Option<&str>) -> Result<usize> {@@); empty = 24576. Read when a replay is admitted; runtime-switchable via /admin/flags at any time (no key or schedule depends on it)."
 
 [flags.WW_IDLE_TOOL_PREFILL_MAX_TOKENS]
 group = "prefix"

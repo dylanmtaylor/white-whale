@@ -12,7 +12,9 @@ the history prefix is restored. Greedy (temperature 0) by default, so every task
 --temperature > 0 is a measurement only (no seed is sent unless --seed-base: then each request carries a fixed seed derived from
 --seed-base, the project and the request's turn and index, so two arms send the same seeds request for request). Task sets (--tasks): `default` (five app-building
 tasks, warm_bracket's `app` phase) and `planning` (four tasks whose turns ask for architecture, trade-off and design
-reasoning before any code, one with a ~1.8k-token module to review): the low-acceptance free-form planning regime. History is
+reasoning before any code, one with a ~1.8k-token module to review): the low-acceptance free-form planning regime;
+`planning-tools` (the planning tasks with a first instruction to look at the workspace with the run tool, so every task's
+first request ends in a tool call: WW_IDLE_OWN_OUTPUT round 4). History is
 replayed with the driver's own tool-call ids (never the server's), so the prompts of a rerun are byte-identical.
 
 Records (JSONL on stdout): one per task, then one summary record (`"summary": true`):
@@ -505,13 +507,25 @@ PLANNING_TASKS: list[dict[str, Any]] = [
          tests=["Error: expected 300 markers to update within 16 ms, took 81 ms\n Test Files  1 failed | 3 passed (4)",
                 "✓ Compiled successfully\n Test Files  4 passed (4)\n      Tests  27 passed (27)"]),
 ]
+# The planning-tools set (`--tasks planning-tools`; WW_IDLE_OWN_OUTPUT round 4, plans/turn-ttft-round2.md section 7):
+# the planning tasks, their first user turn prefixed with an instruction to look at the workspace with the run tool
+# first, so a task's first request ends in a tool call (a short output) and its tool-result continuation is the
+# conversation's first re-send. In session P half the planning user turns were a conversation's first re-send (turn 0
+# ends in a length stop, no tool round trip), which only proves the conversation; here the proof comes from the short
+# tool round trip before the long answer. Own project names (distinct prompts); turns 1-2, canned results unchanged.
+TOOLS_FIRST = ("First look at the workspace: call the run tool with `ls -la` and nothing else, and wait for its output "
+               "before you plan. ")
+PLANNING_TOOLS_TASKS: list[dict[str, Any]] = [
+    dict(t, id=f"{t['id']}-tools", project=f"{t['project']}-tools", turns=[TOOLS_FIRST + t["turns"][0], *t["turns"][1:]])
+    for t in PLANNING_TASKS]
 TASK_IDS = [t["id"] for t in TASKS]  # the default set (warm_bracket's `app` phase)
 PLANNING_IDS = [t["id"] for t in PLANNING_TASKS]
-ALL_TASKS = TASKS + PLANNING_TASKS
+PLANNING_TOOLS_IDS = [t["id"] for t in PLANNING_TOOLS_TASKS]
+ALL_TASKS = TASKS + PLANNING_TASKS + PLANNING_TOOLS_TASKS
 TASK_BY_ID = {t["id"]: t for t in ALL_TASKS}
 # --tasks accepts these set names (and task ids, mixed): default = the five app-building tasks, planning = the four
-# design-reasoning tasks
-TASK_SETS = {"default": TASK_IDS, "planning": PLANNING_IDS}
+# design-reasoning tasks, planning-tools = the same four, first turn ending in a tool call
+TASK_SETS = {"default": TASK_IDS, "planning": PLANNING_IDS, "planning-tools": PLANNING_TOOLS_IDS}
 # Thinking-token counter for servers whose usage lacks reasoning_tokens (set by main from --tokenizer, if loadable).
 COUNT_TOKENS = None
 TEST_WORDS = re.compile(r"\b(test|pytest|vitest|build|tsc|cargo (check|test|build|run)|npm run|python -m)\b")
@@ -1191,6 +1205,17 @@ def resent_reasoning(reasoning: str, mode: str = "exact") -> dict[str, str]:
     return {"reasoning_content": " "} if mode == "space-reasoning" else {}
 
 
+def resent_history(history: list[dict[str, Any]], mode: str = "exact") -> list[dict[str, Any]]:
+    """The frozen history as a client of re-send mode `mode` sends it: `drop-reasoning` (Codex) never sends a
+    reasoning, so the history's assistant turns lose theirs too (WW_IDLE_OWN_OUTPUT round 4: otherwise the history
+    would show a re-sent reasoning in a tool-call turn that a Codex-like client never sends, and the engine's prompt
+    proof would credit the conversation); `exact` and `space-reasoning` send it unchanged (every reasoning of the
+    generated history is non-empty)."""
+    if mode != "drop-reasoning":
+        return history
+    return [{k: v for k, v in m.items() if k != "reasoning_content"} for m in history]
+
+
 def run_task(task, args, key, transcript_dir=None, do_request=request, session=None):
     """Drive one task's conversation. Returns the task record (without engine-log fields). With a session history the
     system prompt names the shared workspace /work/projects and the first user turn names the task's project."""
@@ -1793,8 +1818,9 @@ def main(argv=None):
 
     def client(c):
         sampler = (lambda: metrics(args.base, key)) if c1 else None
-        session = new_session(app_history.generate(args.history, args.history_seed + c), sampler)
-        session["resend"] = client_resend(args.resend, c)
+        mode = client_resend(args.resend, c)
+        session = new_session(resent_history(app_history.generate(args.history, args.history_seed + c), mode), sampler)
+        session["resend"] = mode
         for task in jobs[c]:
             try:
                 one(task, c, session)

@@ -20,7 +20,9 @@ const EOS: u32 = 1;
 const USER: u32 = 3;
 const OPEN: u32 = 4;
 const CLOSE: u32 = 5;
-const TOK: Tokens = Tokens { assistant: Some(A), eos: Some(EOS), user: Some(USER), open: Some(OPEN), close: Some(CLOSE) };
+const DSML: u32 = 8;
+const TOK: Tokens =
+    Tokens { assistant: Some(A), eos: Some(EOS), user: Some(USER), open: Some(OPEN), close: Some(CLOSE), dsml: Some(DSML) };
 const M: Meta = Meta { conv: None, alone: false, arrivals: 0 };
 
 fn floor64(x: usize) -> usize {
@@ -55,6 +57,8 @@ fn flags_parse_strictly() {
         assert_eq!(encode_replay(Some(["0", "1", "solo"][code as usize])), code);
         assert_eq!(decode_replay(code), [Replay::Off, Replay::Any, Replay::Solo][code as usize]);
     }
+    // Round 4: two 12,288-row chunks (an 8,192-token length stop across a chunk multiple).
+    assert_eq!(MAX_ROWS_DEFAULT, 24_576);
     assert_eq!(parse_max_rows(None).unwrap(), MAX_ROWS_DEFAULT);
     assert_eq!(parse_max_rows(Some("")).unwrap(), MAX_ROWS_DEFAULT);
     assert_eq!(parse_max_rows(Some("0")).unwrap(), 0);
@@ -492,13 +496,18 @@ impl Engine {
     }
     /// `Model::record_prediction`: returns (id, eligible with first off, with first on).
     fn finish(&mut self, id: Option<u64>, prompt: &[u32], output: &[u32]) -> (u64, bool, bool) {
+        let s = self.standing(id, prompt, output);
+        (s.id, eligible(s.proof, s.proven, s.hinted, false).is_ok(), eligible(s.proof, s.proven, s.hinted, true).is_ok())
+    }
+    /// The same, with the round 4 prompt proof over the finished prompt.
+    fn standing(&mut self, id: Option<u64>, prompt: &[u32], output: &[u32]) -> Standing {
         let v = virtual_next(prompt, output, TOK).unwrap();
         let (anchor, end) = (floor64(prompt.len() - 1), replay_end(&v));
         let mut at = vec![anchor, end];
         at.dedup();
         let keys = self.keys(&v, &at);
-        let (id, proof, proven) = self.convs.finish(id, prompt.len(), keys[0], *keys.last().unwrap());
-        (id, eligible(proof, proven, false).is_ok(), eligible(proof, proven, true).is_ok())
+        let hint = || resent_reasoning_in_tool_turn(prompt, TOK);
+        self.convs.finish(id, prompt.len(), keys[0], *keys.last().unwrap(), hint)
     }
 }
 
@@ -620,12 +629,233 @@ fn conversations_sharing_an_anchor_keep_their_own_predictions() {
 
 #[test]
 fn eligibility_follows_the_proof_and_the_first_turn_policy() {
-    assert_eq!(eligible(Proof::Unknown, false, false), Err(Skip::Unproven));
-    assert_eq!(eligible(Proof::Unknown, false, true), Ok(()));
-    assert_eq!(eligible(Proof::Matches, true, false), Ok(()));
-    assert_eq!(eligible(Proof::Mismatches(1), false, true), Err(Skip::Mismatch), "never proven");
-    assert_eq!(eligible(Proof::Mismatches(1), true, false), Ok(()), "one miss after proof");
-    assert_eq!(eligible(Proof::Mismatches(MISS_LIMIT), true, true), Err(Skip::Mismatch));
+    assert_eq!(eligible(Proof::Unknown, false, false, false), Err(Skip::Unproven));
+    assert_eq!(eligible(Proof::Unknown, false, false, true), Ok(()));
+    assert_eq!(eligible(Proof::Matches, true, false, false), Ok(()));
+    assert_eq!(eligible(Proof::Mismatches(1), false, false, true), Err(Skip::Mismatch), "never proven");
+    assert_eq!(eligible(Proof::Mismatches(1), true, false, false), Ok(()), "one miss after proof");
+    assert_eq!(eligible(Proof::Mismatches(MISS_LIMIT), true, false, true), Err(Skip::Mismatch));
+    // Round 4: the prompt proof credits an unknown conversation only.
+    assert_eq!(eligible(Proof::Unknown, false, true, false), Ok(()));
+    assert_eq!(eligible(Proof::Mismatches(1), false, true, false), Err(Skip::Mismatch), "the first check decides");
+}
+
+// ---- Round 4: the prompt proof, the length-stop restore ------------------------
+
+/// A history assistant turn as the chat template renders it (src/chat.rs):
+/// `<｜Assistant｜><think>` reasoning `</think>` text, a tool-call block
+/// (`｜DSML｜` control tokens around the calls) or none, `<｜end▁of▁sentence｜>`,
+/// then the next message's `<｜User｜>` and text.
+fn history_turn(seed: u32, reasoning: usize, calls: bool) -> Vec<u32> {
+    let mut out = vec![A, OPEN];
+    out.extend(tokens(seed, reasoning));
+    out.push(CLOSE);
+    out.extend(tokens(seed + 1, 20));
+    if calls {
+        out.extend([DSML, 900, 901, DSML, 902, DSML, 903]);
+    }
+    out.extend([EOS, USER]);
+    out.extend(tokens(seed + 2, 30));
+    out
+}
+
+/// The prompt proof (`resent_reasoning_in_tool_turn`): a history tool-call
+/// turn with a non-empty reasoning, closed by its end token. Not: an empty
+/// reasoning (Codex, tools offered), thinking off (`</think>` only), a
+/// reasoning in a turn without calls, the generation prompt at the end, a
+/// tool-call token outside the assistant turn, a missing `｜DSML｜` id.
+#[test]
+fn the_prompt_proof_reads_a_resent_reasoning_in_a_tool_call_turn() {
+    let system = tokens(60, 500);
+    let gen = vec![A, OPEN];
+    let prompt = |turns: &[Vec<u32>]| [vec![system.clone()], turns.to_vec(), vec![gen.clone()]].concat().concat();
+    let exact = prompt(&[history_turn(61, 40, true)]);
+    assert!(resent_reasoning_in_tool_turn(&exact, TOK), "Claude Code / omp: reasoning re-sent in a tool-call turn");
+    // Later turns too: one qualifying turn anywhere in the history suffices.
+    assert!(resent_reasoning_in_tool_turn(&prompt(&[history_turn(62, 0, true), history_turn(63, 9, true)]), TOK));
+    let codex = prompt(&[history_turn(64, 0, true), history_turn(65, 0, true)]);
+    assert!(!resent_reasoning_in_tool_turn(&codex, TOK), "Codex: <think></think>");
+    let mut off = prompt(&[history_turn(66, 40, true)]);
+    let i = off.iter().position(|&t| t == OPEN).unwrap();
+    off.remove(i); // thinking off: <｜Assistant｜></think>
+    assert!(!resent_reasoning_in_tool_turn(&off, TOK), "no <think> after <｜Assistant｜>");
+    assert!(!resent_reasoning_in_tool_turn(&prompt(&[history_turn(67, 40, false)]), TOK), "no tool call");
+    // The generation prompt at the end, even followed by tokens of a
+    // continuation, has no end token: not a history turn.
+    let open_end = [system.clone(), vec![A, OPEN], tokens(68, 50), vec![CLOSE], vec![DSML, 1000]].concat();
+    assert!(!resent_reasoning_in_tool_turn(&open_end, TOK));
+    // A tool-call token after the end (in the next message) does not count.
+    let mut late = prompt(&[history_turn(69, 40, false)]);
+    let user_at = late.iter().position(|&t| t == USER).unwrap();
+    late.insert(user_at + 1, DSML);
+    assert!(!resent_reasoning_in_tool_turn(&late, TOK));
+    // A turn cut by a <｜User｜> before its end does not count either.
+    let mut cut = [system.clone(), vec![A, OPEN], tokens(70, 9), vec![CLOSE, DSML, USER, EOS]].concat();
+    assert!(!resent_reasoning_in_tool_turn(&cut, TOK));
+    cut.retain(|&t| t != USER);
+    assert!(resent_reasoning_in_tool_turn(&cut, TOK));
+    assert!(!resent_reasoning_in_tool_turn(&exact, Tokens { dsml: None, ..TOK }), "inert without the token");
+}
+
+/// The prompt proof in the state machine: a conversation whose first
+/// finished prompt shows a re-sent reasoning in a tool-call turn replays its
+/// first finish with `FIRST=0` and is credited for the long-step exception;
+/// its first checked re-send decides from then on (a miss: no more replays
+/// until a match; a match: proven). A Codex-like client's prompts never
+/// hint, so it still replays never.
+#[test]
+fn the_prompt_proof_credits_a_conversations_first_finish_only() {
+    let history = [tokens(71, 3000), history_turn(72, 60, true)].concat();
+    for (client, hinted_history, pattern) in [
+        ("exact", true, [true, true, true, true]),
+        ("hinted, then misses", true, [false, false, true, true]),
+        ("codex", false, [false; 4]),
+    ] {
+        let mut e = Engine::new();
+        let start = if hinted_history { history.clone() } else { [tokens(71, 3000), history_turn(72, 0, true)].concat() };
+        let mut prompt = [start, vec![A, OPEN]].concat();
+        let (mut id, mut replays, mut credited) = (None, Vec::new(), Vec::new());
+        for (turn, &exact) in pattern.iter().enumerate() {
+            e.admit(&prompt);
+            let output = output_of(73, turn, 200 + 40 * turn, true);
+            let s = e.standing(id, &prompt, &output);
+            id = Some(s.id);
+            replays.push(eligible(s.proof, s.proven, s.hinted, false).is_ok());
+            credited.push(alone_at_finish(false, s.credited()));
+            prompt = resend(&prompt, &output, exact, 200 + turn as u32);
+        }
+        let want = match client {
+            "exact" => vec![true; 4],
+            // Turn 0 replays on the hint; its re-send misses (never proven): no
+            // replay at turn 1; turn 1's re-send misses again; turn 2's matches.
+            "hinted, then misses" => vec![true, false, false, true],
+            _ => vec![false; 4],
+        };
+        assert_eq!(replays, want, "{client}");
+        assert_eq!(credited, want, "{client}: the long-step exception follows the credit");
+    }
+    // The scan runs while the conversation is unknown and not yet hinted.
+    let mut e = Engine::new();
+    let prompt = [tokens(74, 2000), vec![A, OPEN]].concat();
+    let out = output_of(74, 0, 100, true);
+    let calls = std::cell::Cell::new(0);
+    let v = virtual_next(&prompt, &out, TOK).unwrap();
+    let at = [floor64(prompt.len() - 1), replay_end(&v)];
+    let keys = e.keys(&v, &at);
+    let mut finish = |id| {
+        e.convs.finish(id, prompt.len(), keys[0], keys[1], || {
+            calls.set(calls.get() + 1);
+            true
+        })
+    };
+    let first = finish(None);
+    let again = finish(Some(first.id));
+    assert!(first.hinted && again.hinted && calls.get() == 1, "{}", calls.get());
+}
+
+/// Review r4 F1: a client that re-sends the reasoning but changes earlier
+/// tokens (prunes old tool results, moves a system block) never links to its
+/// conversation, so every request opens a new unknown conversation whose
+/// prompt passes the proof. Only one unresolved hinted conversation is
+/// credited at a time: three such requests replay exactly once. Once the
+/// outstanding hint is resolved (its conversation's re-send was checked),
+/// another conversation can be credited.
+#[test]
+fn a_client_that_never_links_gets_one_hinted_replay() {
+    let mut e = Engine::new();
+    let mut replays = 0;
+    for request in 0..3u32 {
+        // Each request starts with another first block (a pruned history).
+        let prompt = [tokens(90 + request, 3000), history_turn(95, 60, true), vec![A, OPEN]].concat();
+        assert_eq!(e.admit(&prompt).id, None, "request {request} does not link");
+        let output = output_of(96, request as usize, 200, true);
+        let s = e.standing(None, &prompt, &output);
+        replays += usize::from(eligible(s.proof, s.proven, s.hinted, false).is_ok());
+        assert_eq!(s.credited(), request == 0, "request {request}");
+    }
+    assert_eq!(replays, 1);
+    // Two resumed sessions at once: the second is not credited while the
+    // first's hint is outstanding...
+    let mut e = Engine::new();
+    let a = [tokens(100, 3000), history_turn(101, 60, true), vec![A, OPEN]].concat();
+    let b = [tokens(102, 3000), history_turn(103, 60, true), vec![A, OPEN]].concat();
+    let (out_a, out_b) = (output_of(104, 0, 200, true), output_of(105, 0, 200, true));
+    let sa = e.standing(None, &a, &out_a);
+    let sb = e.standing(None, &b, &out_b);
+    assert!(sa.hinted && !sb.hinted);
+    // ...and is once the first is resolved by its checked re-send (a match
+    // or a miss): the cap defers, it does not forbid.
+    assert_eq!(e.admit(&resend(&a, &out_a, false, 106)).matched, Some(false));
+    assert!(e.standing(Some(sb.id), &b, &out_b).hinted);
+    let c = [tokens(107, 3000), history_turn(108, 60, true), vec![A, OPEN]].concat();
+    assert!(!e.standing(None, &c, &output_of(109, 0, 200, true)).hinted, "b is outstanding now");
+}
+
+/// Item (3) of round 4, session P's "restore at 36,864 after a length stop"
+/// (both arms, ~1 s): not a missing store at the length-stopped end and not
+/// the `</think>` the template appends (the rendering is re-sent token for
+/// token), but the chunk grid. Session P W `ud1`, plan-configurator-state:
+/// prompts 37,944 → 46,221 → 54,477 (two 8,192-token length stops while
+/// thinking, chunk 12,288, gap 1,024). Turn 1 keeps 36,864 as its last full
+/// chunk: turn 0's `last_prefix` 37,888 is a clip of it and turn 1 restores
+/// there (`restore=turn tokens=37888`). Turn 2 crosses 49,152: its cold
+/// schedule runs [36,864, 49,152) as one full-chunk step, so turn 1's
+/// `last_prefix` 46,208 (and every clip below 49,152) is no cold step end
+/// and the furthest restorable point is 36,864 (`restore=grid
+/// tokens=36864`). With `WW_IDLE_OWN_OUTPUT` the replay of turn 1's rendering
+/// runs exactly those cold steps from 36,864 to its end block 54,400:
+/// 17,536 rows, over the round 3 cap 16,384, within round 4's 24,576; its
+/// 12,288-row step is above `WW_IDLE_OWN_OUTPUT_STEP_ROWS`, so it starts only
+/// for a conversation that is alone.
+#[test]
+fn the_restore_after_a_length_stop_is_the_chunk_grid() {
+    let (chunk, gap) = (12288, 1024);
+    let p0 = [tokens(81, 37_942), vec![A, OPEN]].concat();
+    let out0 = output_of(81, 0, 8192, false);
+    let mut p1 = virtual_next(&p0, &out0, TOK).unwrap();
+    p1.extend(tokens(82, 80));
+    p1.extend([A, OPEN]);
+    let out1 = output_of(81, 1, 8192, false);
+    let v1 = virtual_next(&p1, &out1, TOK).unwrap();
+    let mut p2 = v1.clone();
+    p2.extend(tokens(83, 59));
+    p2.extend([A, OPEN]);
+    assert_eq!((p0.len(), p1.len(), p2.len()), (37_944, 46_221, 54_477));
+    // The length-stopped output is re-sent with the appended `</think>`.
+    assert_eq!(v1[p1.len() + 8192], CLOSE);
+    assert_eq!(&p2[..v1.len()], &v1[..]);
+    let cold_ends = |p: &[u32], ends: bool| -> Vec<usize> {
+        let clips = clips_with(p, chunk, gap, A, ends.then_some(EOS));
+        let mut points = checkpoints(p.len(), chunk);
+        points.extend(clips.iter().copied().filter(|&c| ends && is_end_clip(p, c, Some(EOS))));
+        points.sort_unstable();
+        points.dedup();
+        schedule(p.len(), 0, &points, &clips, rule(chunk, true), usize::MAX).iter().map(|q| q.pos + q.n).collect()
+    };
+    for ends in [false, true] {
+        // Turn 1: same last full chunk as turn 0, its last_prefix is a cold step end.
+        assert!(cold_ends(&p1, ends).contains(&floor64(p0.len() - 1)), "turn 1 restores at 37,888");
+        // Turn 2: crosses 49,152; no cold step end between 36,864 and 49,152.
+        let e2 = cold_ends(&p2, ends);
+        let last_prefix_1 = floor64(p1.len() - 1);
+        assert_eq!(last_prefix_1, 46_208);
+        assert!(!e2.contains(&last_prefix_1) && !e2.contains(&37_888));
+        assert_eq!(e2.iter().copied().filter(|&at| at <= last_prefix_1).max(), Some(36_864), "ends {ends}");
+        assert!(e2.contains(&49_152));
+    }
+    // The own-output replay of turn 1 (end clips on): from 36,864 to E.
+    let end = replay_end(&v1);
+    assert_eq!(end, 54_400);
+    let clips_v = clips_with(&v1, chunk, gap, A, Some(EOS));
+    assert!(end_is_clip(end, chunk, &clips_v, gap), "E is an end clip of turn 2");
+    let ends_v: Vec<usize> = clips_v.iter().copied().filter(|&c| is_end_clip(&v1, c, Some(EOS))).collect();
+    let points = own_replay_points(36_864, v1.len(), chunk, &ends_v);
+    let rows = replay_step_rows(36_864, v1.len(), &points, &clips_v, rule(chunk, true), end);
+    assert_eq!(rows.iter().sum::<usize>(), 17_536);
+    assert_eq!(rows.iter().copied().max(), Some(12_288));
+    let total = end - 36_864;
+    assert!(total > 16_384 && total <= MAX_ROWS_DEFAULT, "capped in round 3, not in round 4");
+    assert!(!step_allowed(12_288, STEP_ROWS_DEFAULT, false) && step_allowed(12_288, STEP_ROWS_DEFAULT, true));
 }
 
 /// `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK`: replay snapshots waiting for their

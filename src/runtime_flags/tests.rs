@@ -368,7 +368,7 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_IDLE_OWN_OUTPUT", None), 0);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT", Some("1")), 1);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT", Some("solo")), 2);
-    assert_eq!(code("WW_IDLE_OWN_OUTPUT_MAX_ROWS", None), 16384);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT_MAX_ROWS", None), 24576);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT_MAX_ROWS", Some("0")), 0);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT_FIRST", None), 0);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT_FIRST", Some("1")), 1);
@@ -969,7 +969,7 @@ fn own_output_flags_switch_at_runtime() {
     assert_eq!((max_rows(), kv_on()), (4096, true));
     assert!(matches!(adopt_global(&[("WW_IDLE_OWN_OUTPUT_MAX_ROWS", ""), ("WW_PREFIX_OWN_OUTPUT_KV", "0")], true),
         Outcome::Applied { .. }));
-    assert_eq!((max_rows(), kv_on()), (16384, false));
+    assert_eq!((max_rows(), kv_on()), (24576, false));
     for (name, bad) in [("WW_IDLE_OWN_OUTPUT", "any"), ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", "524289"), ("WW_PREFIX_OWN_OUTPUT_KV", "2")] {
         let e = global().parse(&set(&[(name, bad)])).unwrap_err();
         assert!(e.starts_with(&format!("{name}={bad:?} is invalid")), "{e}");
