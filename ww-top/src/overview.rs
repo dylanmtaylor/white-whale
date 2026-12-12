@@ -1429,42 +1429,97 @@ fn hardware_panel(app: &App, width: usize, tiers: bool) -> Vec<Line<'static>> {
     out
 }
 
-/// Overall state for the status strip: down, degraded (requests waiting, first token from 500 ms, request
-/// slots above 90 %, a GPU at 75 C or above 90 % of its power limit) or OK.
-pub fn overall_state(app: &App) -> (&'static str, Style) {
+/// Cells of the status strip's reason field (`first token 180 s +2`); longer reasons are cut.
+pub const REASON_W: usize = 28;
+
+/// Overall state for the status strip, with the reason: `DOWN` (red; not connected or `/health` failing), else
+/// `DEGRADED` (yellow) when any of these holds, the most severe first and `+N` for the rest: requests waiting,
+/// request slots above 90 %, last first token from 500 ms, a GPU at 75 C or more, a GPU above 90 % of its power
+/// limit; else `OK` (green, no reason).
+pub fn overall_state(app: &App) -> (&'static str, String, Style) {
+    use crate::client::Status;
     let th = app.theme;
-    let up =
-        matches!(app.status(), crate::client::Status::Ok) && app.health().is_some_and(|h| h.ok());
-    if !up {
-        return ("DOWN", th.err());
+    // The first part of an error, lower case, without the parenthesised detail.
+    let short = |e: &str| {
+        let e = e.split(" (").next().unwrap_or(e).trim();
+        e.to_lowercase()
+    };
+    let down = match app.status() {
+        Status::Ok => match app.health() {
+            Some(h) if h.ok() => None,
+            Some(h) => Some(match (h.code, &h.error) {
+                (Some(c), _) => format!("health {c}"),
+                (None, Some(e)) => format!("health {}", short(e)),
+                (None, None) => "health unreachable".into(),
+            }),
+            None => Some("health not checked yet".into()),
+        },
+        Status::Unauthorized => Some("unauthorized".into()),
+        Status::Disconnected(e) | Status::Error(e) => Some(short(&e)),
+    };
+    if let Some(r) = down {
+        return ("DOWN", r, th.err());
     }
     let m = app.metrics();
     let n = |k: &str| m.and_then(|m| metrics::num(m, k));
-    let last = recent(app).iter().find_map(|r| num(r, "ttft_ms"));
-    let gpu_hot = match app.gpus() {
-        GpuState::Ok(g) => g.iter().any(|g| {
-            g.temp_c.is_some_and(|t| t >= 75.0)
-                || metrics::ratio(g.power_w, g.power_limit_w).is_some_and(|r| r > 0.9)
-        }),
-        _ => false,
-    };
-    let degraded = n("waiting").is_some_and(|w| w > 0.0)
-        || last.is_some_and(|v| v >= 500.0)
-        || metrics::ratio(n("active"), n("max_seqs")).is_some_and(|r| r > 0.9)
-        || gpu_hot;
-    if degraded {
-        ("DEGRADED", th.warn())
-    } else {
-        ("OK", th.ok())
+    let mut reasons: Vec<String> = Vec::new();
+    if let Some(w) = n("waiting").filter(|w| *w > 0.0) {
+        reasons.push(format!("{w:.0} waiting"));
+    }
+    if metrics::ratio(n("active"), n("max_seqs")).is_some_and(|r| r > 0.9) {
+        reasons.push(format!(
+            "slots {:.0} of {:.0}",
+            n("active").unwrap_or(0.0),
+            n("max_seqs").unwrap_or(0.0)
+        ));
+    }
+    if let Some(v) = recent(app)
+        .iter()
+        .find_map(|r| num(r, "ttft_ms"))
+        .filter(|v| *v >= 500.0)
+    {
+        let t = if v >= 10_000.0 {
+            format!("{:.0} s", v / 1000.0)
+        } else {
+            format!("{v:.0} ms")
+        };
+        reasons.push(format!("first token {t}"));
+    }
+    if let GpuState::Ok(g) = app.gpus() {
+        for g in g {
+            if let Some(t) = g.temp_c.filter(|t| *t >= 75.0) {
+                reasons.push(format!("GPU {} {t:.0} °C", g.index));
+            }
+        }
+        for g in g {
+            if let Some(r) = metrics::ratio(g.power_w, g.power_limit_w).filter(|r| *r > 0.9) {
+                reasons.push(format!("GPU {} power {:.0} %", g.index, r * 100.0));
+            }
+        }
+    }
+    match reasons.len() {
+        0 => ("OK", String::new(), th.ok()),
+        1 => ("DEGRADED", reasons.remove(0), th.warn()),
+        k => ("DEGRADED", format!("{} +{}", reasons[0], k - 1), th.warn()),
     }
 }
 
-fn status_strip(app: &App, width: usize) -> Line<'static> {
-    let (word, style) = overall_state(app);
-    let head = format!("━━ {word:<8} ");
+/// `━━ OK ━━━…`, or `━━ DEGRADED · <reason>   ━━━…` with the reason in a `REASON_W` field, so the strip never
+/// shifts between refreshes.
+pub fn strip_text(word: &str, reason: &str, width: usize) -> String {
+    let head = if reason.is_empty() {
+        format!("━━ {word} ")
+    } else {
+        format!("━━ {word:<8} · {} ", fit(reason, REASON_W, false))
+    };
     let rest = width.saturating_sub(tw(&head));
+    format!("{head}{}", "━".repeat(rest))
+}
+
+fn status_strip(app: &App, width: usize) -> Line<'static> {
+    let (word, reason, style) = overall_state(app);
     Line::from(Span::styled(
-        format!("{head}{}", "━".repeat(rest)),
+        strip_text(word, &reason, width),
         style.add_modifier(Modifier::BOLD),
     ))
 }

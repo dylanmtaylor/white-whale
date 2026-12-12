@@ -205,7 +205,7 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
             "DeepSeek V4.1 Flash",
             "up  1h09m",
             "healthy",
-            "━━ OK       ━━━",
+            "━━ OK ━━━",
         ],
     ),
     (
@@ -938,7 +938,7 @@ const FIXED_LABELS: [&str; 46] = [
     "Active requests ·",
     "generating ·",
     "reading prompt ·",
-    "waiting",
+    "waiting ─",
     "phase",
     "generated",
     "running for",
@@ -1446,7 +1446,7 @@ fn overview_gauges_and_colours_keep_the_text() {
     v["waiting"] = Value::from(2);
     let app = app_with(&v.to_string(), true);
     assert_eq!(overview::overall_state(&app).0, "DEGRADED");
-    assert!(ui::render_text(&app, 120, 40).contains("━━ DEGRADED ━━"));
+    assert!(ui::render_text(&app, 120, 40).contains("━━ DEGRADED · 2 waiting "));
     assert_eq!(overview::overall_state(&app_with(LIVE_V2, true)).0, "OK");
 }
 
@@ -1653,4 +1653,92 @@ fn panels_fill_the_rows() {
             "{w}x{h}: blank last body row\n{t}"
         );
     }
+}
+
+#[test]
+fn status_strip_says_why() {
+    let set = |f: &dyn Fn(&mut Value)| {
+        let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+        f(&mut v);
+        app_with(&v.to_string(), true)
+    };
+    let reason = |app: &App| {
+        let (w, r, _) = overview::overall_state(app);
+        (w, r)
+    };
+    // OK alone.
+    let app = app_with(LIVE_V2, true);
+    assert_eq!(reason(&app), ("OK", String::new()));
+    assert!(overview::strip_text("OK", "", 30).starts_with("━━ OK ━━"));
+    // Each DEGRADED reason on its own.
+    let app = set(&|v| v["waiting"] = 2.into());
+    assert_eq!(reason(&app), ("DEGRADED", "2 waiting".to_string()));
+    let app = set(&|v| v["active"] = 6.into());
+    assert_eq!(reason(&app), ("DEGRADED", "slots 6 of 6".to_string()));
+    let app = set(&|v| {
+        let rows = v["requests"].as_array_mut().unwrap();
+        for r in rows.iter_mut() {
+            r["ttft_ms"] = 180_000.0.into();
+        }
+    });
+    assert_eq!(reason(&app), ("DEGRADED", "first token 180 s".to_string()));
+    let app = set(&|v| {
+        let rows = v["requests"].as_array_mut().unwrap();
+        for r in rows.iter_mut() {
+            r["ttft_ms"] = 750.0.into();
+        }
+    });
+    assert_eq!(reason(&app), ("DEGRADED", "first token 750 ms".to_string()));
+    // GPU temperature and power: from the nvidia-smi sample.
+    let gpu_app = |temp: f64, power: f64| {
+        let mut app = app_with(LIVE_V2, true);
+        if let Some(s) = app.last.as_mut() {
+            if let ww_top::client::GpuState::Ok(g) = &mut s.gpus {
+                g[1].temp_c = Some(temp);
+                g[0].power_w = Some(power);
+            }
+        }
+        app
+    };
+    assert_eq!(
+        reason(&gpu_app(78.0, 300.0)),
+        ("DEGRADED", "GPU 2 78 °C".to_string())
+    );
+    assert_eq!(
+        reason(&gpu_app(43.0, 552.0)),
+        ("DEGRADED", "GPU 1 power 92 %".to_string())
+    );
+    // DOWN: the health code, or the connection error's first part.
+    let mut app = app_with(LIVE_V2, true);
+    if let Some(s) = app.last.as_mut() {
+        s.health = Some(ww_top::client::Health {
+            code: Some(503),
+            ms: 1.0,
+            error: None,
+        });
+    }
+    assert_eq!(reason(&app), ("DOWN", "health 503".to_string()));
+    if let Some(s) = app.last.as_mut() {
+        s.status =
+            ww_top::client::Status::Disconnected("io: Connection refused (os error 111)".into());
+    }
+    assert_eq!(reason(&app), ("DOWN", "io: connection refused".to_string()));
+    assert!(
+        ui::render_text(&app, 120, 40).contains("━━ DOWN     · io: connection refused       ━━"),
+        "{}",
+        ui::render_text(&app, 120, 40)
+    );
+    // Several: the most severe first, +N for the rest.
+    let app = set(&|v| {
+        v["waiting"] = 2.into();
+        v["active"] = 6.into();
+    });
+    assert_eq!(reason(&app), ("DEGRADED", "2 waiting +1".to_string()));
+    // The reason field has a fixed width: the strip's ━ fill starts at the same column for every reason.
+    let at = |r: &str| overview::strip_text("DEGRADED", r, 80).find(" ━").unwrap();
+    assert_eq!(at("2 waiting"), at("first token 180 s +3"));
+    assert_eq!(
+        overview::strip_text("DEGRADED", "2 waiting", 60),
+        format!("━━ DEGRADED · {:<28} {}", "2 waiting", "━".repeat(60 - 43))
+    );
 }

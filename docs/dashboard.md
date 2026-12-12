@@ -148,7 +148,7 @@ free), then the request table grows up to 8 rows, then the sparklines grow up to
 | Panel | Answers | Shows | Source |
 |---|---|---|---|
 | Header (3 rows from 20 terminal rows; text only below) | Which engine and model; is it up and healthy | The swimming blue whale in a fixed field (a Braille silhouette, `--whale ascii` for fonts without Braille; bold white body, cyan eye cell, light-blue spout, on the default background; 20 cells x 3 rows, then one gap cell, in every layout from 20 terminal rows; below 20 rows no whale, since a 1-row whale is not recognisable): the tail flukes flap up and down every frame, the spout goes small, tall, none (one step every 2 frames), the whale bobs 0–2 cells (every 4 frames), at ~4 frames per second on its own timer (not the sampling interval). The whale replaces the title text (the engine name leads the footer tab row on every page, `White Whale · 1 overview …`, so it appears once on page 1 and in `--screen` text). Then the image label @ short revision, the model name (no `model` label), up time, healthy or not; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
-| Status strip (beside the whale on the header's third row, else its own row) | Is anything wrong right now | `━━ OK` (green), `DEGRADED` (yellow: requests waiting, last first token from 500 ms, request slots above 90 %, a GPU at 75 C or above 90 % of its power limit) or `DOWN` (red: not connected or `/health` failing) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `GET /health` |
+| Status strip (beside the whale on the header's third row, else its own row) | Is anything wrong right now, and why | `━━ OK` (green), `DEGRADED · <reason>` (yellow) or `DOWN     · <reason>` (red); the state word and the reason sit in fixed fields (8 and 28 cells) ([strip rules](#status-strip-rules)) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `GET /health` |
 | Generation (decode) · tok/s (5 rows) | How fast does it generate now | The rate in 3-row block digits (accent colour; same field as every tok/s value, `-` when unknown); generating requests and tok/s each; session max; trend arrow against the 1-minute average (`↑` green above +5 %, `↓` red below −5 %, `→` grey); gauge of the rate as a share of the session max | See [speed fields](#speed-fields) |
 | First token & prompt processing (5 rows) | How long until the first token; how fast are prompts read | First-token gauge on a 0–2 s scale filled to the last request, `\|` at the median of the last 20; the two values. Then 3 reserved rows: while any request is reading a prompt, prompt processing tok/s in block digits (cyan) with the number of prompts being read and the last big prompt rate; when idle, prompt processing tok/s now and the last big prompt (rate, new tokens, seconds) as text, the third row blank | See [speed fields](#speed-fields) |
 | Generation / First token · last 5 min (5 or 3 rows each) | Was it faster or slower recently | Filled sparklines (generation green, first token magenta), the window maximum bar in cyan / yellow; current value in the title; min, avg, max under each (max in the marker colour) | The history of the speed fields, bucketed to the width |
@@ -281,6 +281,23 @@ Selected rows are in reverse video. The help overlay dims the page behind it.
 Text never depends on a background colour (16-colour palettes differ: a "cyan" background can be bright purple).
 Backgrounds are used only for the selected row (reverse video), the active tab (bold black on cyan) and gauge fills
 (cells, not text); the whale, phase badges and footer key hints are coloured text on the default background.
+
+### Status strip rules
+
+The strip names its state and, for `DEGRADED` and `DOWN`, the reason. When several `DEGRADED` conditions hold, the
+first in this order is shown and `+N` counts the rest (`2 waiting +1`). The reason is padded to 28 cells, so the
+strip never shifts.
+
+| State | Condition | Reason text |
+|---|---|---|
+| `DOWN` (red) | `/health` not 200 | `health 503` (`health <error>` when unreachable) |
+| `DOWN` | `/metrics` not reachable, not JSON or not authorized | the error's first part, lower case: `io: connection refused`, `unauthorized` |
+| `DEGRADED` (yellow) 1 | requests waiting (`waiting` > 0) | `2 waiting` |
+| `DEGRADED` 2 | request slots above 90 % (`active` / `max_seqs`) | `slots 6 of 6` |
+| `DEGRADED` 3 | the last request's first token from 500 ms | `first token 750 ms`, `first token 180 s` (seconds from 10 s) |
+| `DEGRADED` 4 | a GPU at 75 °C or more | `GPU 2 78 °C` |
+| `DEGRADED` 5 | a GPU above 90 % of its power limit | `GPU 1 power 92 %` |
+| `OK` (green) | none of the above | none: `━━ OK ━━━…` |
 
 Gauges are text, `[#####.....]  52 %` (`|` marks a second value), so `--screen` and `--no-color` show them in
 full; in colour the filled cells are solid blocks of the gauge colour and the empty ones dark grey.
