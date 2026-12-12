@@ -998,6 +998,24 @@ fn user_overview_labels_never_move() {
         assert_eq!(label_at(&a, l), label_at(&c, l), "{l:?} moved\n{a}\n{c}");
     }
     assert_eq!(a.lines().count(), c.lines().count());
+    // Two animation ticks: the whale moves (tail, spout, bob) but no label does.
+    for tick in [3u64, 6, 9] {
+        let (mut s2, _) = small_and_large();
+        s2.anim_tick = tick;
+        let d = render_checked(&s2, w, h);
+        assert_ne!(
+            a.lines().next(),
+            d.lines().next(),
+            "tick {tick}: the whale did not move"
+        );
+        for l in FIXED_LABELS.iter().chain(["White Whale", "http://"].iter()) {
+            assert_eq!(
+                label_at(&a, l),
+                label_at(&d, l),
+                "{l:?} moved at tick {tick}\n{a}\n{d}"
+            );
+        }
+    }
     // Every heading and column header drawn in both frames sits in the same place.
     for l in la.iter().filter(|l| lb.contains(l)) {
         assert_eq!(label_at(&a, l), label_at(&b, l), "{l:?} moved\n{a}\n{b}");

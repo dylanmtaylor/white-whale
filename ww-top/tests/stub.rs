@@ -284,3 +284,26 @@ fn mode_sets_only_the_start_page() {
     let (code, _) = ww_top(&["--screen", "120x40", "--mode", "admin", "--base", &base]);
     assert_eq!(code, 2);
 }
+
+#[test]
+fn screen_shows_the_first_whale_frame_with_or_without_animation() {
+    let base = stub(ENGINE, None);
+    let (code, plain) = ww_top(&["--screen", "120x40", "--base", &base]);
+    assert_eq!(code, 0);
+    let (code, still) = ww_top(&["--screen", "120x40", "--no-animation", "--base", &base]);
+    assert_eq!(code, 0);
+    let whale = ww_top::whale::frame(0, 2);
+    for out in [&plain, &still] {
+        let first = out.lines().next().unwrap();
+        assert!(first.starts_with(&format!(" {}", whale[0])), "{out}");
+        assert!(first.contains("White Whale"), "{out}");
+    }
+    // Frames differ only in the sampled values; the whale field is the same.
+    let field = |t: &str| -> Vec<String> {
+        t.lines()
+            .take(2)
+            .map(|l| l.chars().take(1 + ww_top::whale::FIELD_W).collect())
+            .collect()
+    };
+    assert_eq!(field(&plain), field(&still));
+}
