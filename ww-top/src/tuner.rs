@@ -471,6 +471,14 @@ pub fn sections(app: &App) -> Vec<Section> {
             app.derived.prompt_tok_s.map(fmt_num).unwrap_or_else(na),
             Style::new(),
         ),
+        // Since ww-top started or `r`, like the generation session max.
+        kv(
+            "session max",
+            (app.prompt_max > 0.0)
+                .then(|| fmt_num(app.prompt_max))
+                .unwrap_or_else(na),
+            th.series("prompt"),
+        ),
         // Growth of the live sessions' context: misses requests that start and end between samples.
         kv(
             "ctx tok/s (est.)",

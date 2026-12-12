@@ -1000,7 +1000,9 @@ fn user_overview_labels_never_move() {
     let c = render_checked(&pre, w, h);
     let big = overview::big_rate(Some(13_034.0));
     assert!(
-        c.contains(&big[0]) && c.contains(" 1 reading prompt") && c.contains(" 13034 tok/s"),
+        c.contains(&big[0])
+            && c.contains(" 1 reading · prompt tok/s")
+            && c.contains("session max  13034 tok/s"),
         "{c}"
     );
     let idle_only = [
@@ -1954,4 +1956,31 @@ fn done_requests_keep_their_average_speed() {
     let t = ui::render_text(&app, 200, 40);
     let line = t.lines().find(|l| l.contains(&id)).unwrap();
     assert!(line.contains("123.4"), "{line}");
+}
+
+#[test]
+fn prompt_processing_session_max() {
+    // Idle: the third reserved row of the first-token panel carries the prompt session max.
+    let app = app_with(LIVE_V2, true);
+    assert_eq!(app.prompt_max, 100.0);
+    let t = ui::render_text(&app, 120, 40);
+    assert!(t.contains("│ session max        100.0 tok/s"), "{t}");
+    // Reading a prompt: next to the big number.
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    v["requests"].as_array_mut().unwrap()[0]["phase"] = "prefill".into();
+    let pre = app_delta(v, 13_034.0, true);
+    let t = ui::render_text(&pre, 120, 40);
+    assert!(t.contains("session max  13034 tok/s"), "{t}");
+    // Page 2 prefill section and page 4a tokens.
+    let mut app = app_delta(serde_json::from_str(LIVE_V2).unwrap(), 13_034.0, true);
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    assert!(t.contains("session max") && t.contains("13034"), "{t}");
+    app.page = Page::Steps;
+    app.sub = 0;
+    let t = render_checked(&app, 170, 45);
+    assert!(t.contains("prompt session max"), "{t}");
+    // `r` resets it with the generation max.
+    app.reset_baseline();
+    assert_eq!(app.prompt_max, 0.0);
 }
