@@ -132,25 +132,22 @@ fn page_switching_keys() {
         }
         seen
     };
-    // User mode (default): the user pages first.
-    assert_eq!(order(&mut app, '1'), [1, 3, 5, 9, 2, 4, 6, 7, 8]);
-    app.handle_key(key(KeyCode::Tab));
-    assert_eq!(app.page, Page::Overview, "Tab wraps after the last tab");
-    app.handle_key(key(KeyCode::BackTab));
-    assert_eq!(
-        app.page,
-        Page::Flags,
-        "Shift-Tab wraps before the first tab"
-    );
-    // Tuner mode: the tuner pages first.
-    app.mode = Mode::Tuner;
-    assert_eq!(order(&mut app, '2'), [2, 4, 6, 7, 8, 1, 3, 5, 9]);
+    // Numeric order in both modes; the mode only picks the start page.
+    let numeric: Vec<usize> = (1..=9).collect();
+    for m in [Mode::User, Mode::Tuner] {
+        app.mode = m;
+        assert_eq!(order(&mut app, '1'), numeric, "{m:?}");
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.page, Page::Overview, "Tab wraps after page 9");
+        app.handle_key(key(KeyCode::BackTab));
+        assert_eq!(app.page, Page::Errors, "Shift-Tab wraps before page 1");
+        assert_eq!(order(&mut app, '2'), [2, 3, 4, 5, 6, 7, 8, 9, 1], "{m:?}");
+    }
     assert_eq!(Mode::User.start(), Page::Overview);
     assert_eq!(Mode::Tuner.start(), Page::Engine);
-    for m in [Mode::User, Mode::Tuner] {
-        for p in Page::ALL {
-            assert_eq!(m.prev(m.next(p)), p);
-        }
+    for p in Page::ALL {
+        assert_eq!(p.prev().next(), p);
+        assert_eq!(p.next().number(), p.number() % 9 + 1);
     }
     app.mode = Mode::User;
     for (i, p) in Page::ALL.iter().enumerate() {
@@ -197,9 +194,9 @@ fn every_page_renders_uncut_at_120x40_and_200x60() {
     }
 }
 
-/// Every block of the user overview, by its labels.
+/// Every panel of the user overview (full layout), by its labels.
 /// Values sit in fixed-width, right-aligned fields, hence the inner padding.
-const USER_BLOCKS: [(&str, &[&str]); 6] = [
+const USER_BLOCKS: [(&str, &[&str]); 7] = [
     (
         "header",
         &[
@@ -208,37 +205,41 @@ const USER_BLOCKS: [(&str, &[&str]); 6] = [
             "model DeepSeek V4.1 Flash",
             "up  1h09m",
             "healthy",
-            " 1 active ·  0 waiting",
+            "━━ OK       ━━━",
         ],
     ),
     (
-        "speed",
+        "generation",
         &[
-            "Speed right now",
-            "generation (decode)",
-            "  100.0 tok/s",
-            " 1 generating ×   100.0 tok/s each",
-            "session max   100.0 tok/s",
-            "prompt processing (prefill)",
-            "  100.0 tok/s now",
-            "last big prompt  8964.0 tok/s (  17.2k new tokens in   1.91 s)",
-            "time to first token",
-            "   98 ms last request",
-            "  761 ms median of last 17",
+            "Generation (decode) · tok/s",
+            " 1 generating ×  100.0 tok/s each",
+            "session max      100.0 tok/s",
+            "→ 1-min avg      100.0 tok/s",
+            "of session max [####################] 100 %",
+        ],
+    ),
+    (
+        "first token",
+        &[
+            "First token & prompt processing",
+            "first token [#..........|..................] 0-2 s",
+            "   98 ms last request     761 ms median of last 17",
+            "prompt processing   100.0 tok/s now",
+            "last big prompt  8964.0 tok/s (  17.2k new in   1.91 s)",
         ],
     ),
     (
         "trends",
         &[
-            "generation speed while generating · last 5 min",
-            "time to first token · last 5 min",
+            "Generation · last 5 min ·   100.0 tok/s",
+            "First token · last 5 min ·    98 ms",
             "min   100.0 · avg   100.0 · max   100.0 tok/s",
         ],
     ),
     (
         "requests",
         &[
-            "Requests ·  1 active",
+            "Active requests ·  1 generating ·  0 reading prompt ·  0 waiting",
             "request",
             "phase",
             "prompt",
@@ -256,12 +257,12 @@ const USER_BLOCKS: [(&str, &[&str]); 6] = [
         "efficiency",
         &[
             "Efficiency",
-            "prompt cache",
-            " 87 % of prompt tokens served from cache (last 17 requests)",
+            "drafts accepted [######......]  51 %",
+            "prompt cache [##########..]  87 %",
+            "request slots [##..........]  1 of  6",
             "tokens saved  12.42M since start",
-            " 51 % of drafted tokens accepted since start",
-            "concurrency",
-            " 1 of  6 request slots busy",
+            "accepted now 100 %",
+            "peak slots  6",
             "  1 of  32 conversations held",
         ],
     ),
@@ -270,13 +271,13 @@ const USER_BLOCKS: [(&str, &[&str]); 6] = [
         &[
             "Hardware",
             "GPU 1",
-            "busy  85 %",
-            "memory 93.4 / 95.6 GiB",
-            "power 329 W",
+            "busy [#########.]  85 %",
+            "memory [##########]  98 % 93.4/95.6 GiB",
+            "power [#####.....]  55 %",
             " 43 C",
-            "cache tiers",
-            "prompt (prefix) cache       6.0 / 6.0 GiB RAM ·     62.9 / 64.0 GiB disk",
-            "paused-conversation swap      0 B / 48.0 GiB RAM ·     0 B / 128.0 GiB disk",
+            "prompt (prefix) cache      RAM [############] 100 %   6.0/6.0 GiB",
+            "disk [############]  98 % 62.9/64.0 GiB",
+            "paused-conversation swap   RAM [............]   0 %  0 B/48.0 GiB",
         ],
     ),
 ];
@@ -341,7 +342,7 @@ fn user_overview_collapses_below_120_columns() {
     for s in [
         "Speed right now",
         "generation (decode)",
-        "Requests ·  1 active",
+        "Active requests ·  1 generating ·  0 reading prompt ·  0 waiting",
         " 14 more on page 3",
         "trends, last 5 min",
         "generation avg   100.0 tok/s (max   100.0)",
@@ -399,10 +400,19 @@ fn generation_speed_renders_at_every_width() {
     for (w, h) in [(80, 24), (100, 30), (120, 40), (170, 45), (200, 60)] {
         let t = render_checked(&app, w, h);
         assert!(t.contains("decode") && t.contains("tok/s"), "{w}x{h}\n{t}");
-        assert!(
-            t.contains("generation (decode)           100.0 tok/s"),
-            "{w}x{h}\n{t}"
-        );
+        if w >= 120 {
+            // Full layout: the hero number in block digits under the generation panel title.
+            let big = overview::big_rate(Some(100.0));
+            assert!(
+                t.contains("Generation (decode) · tok/s") && t.contains(&big[0]),
+                "{w}x{h}\n{t}"
+            );
+        } else {
+            assert!(
+                t.contains("generation (decode)           100.0 tok/s"),
+                "{w}x{h}\n{t}"
+            );
+        }
     }
     // The header's right side from 170 columns.
     let t = render_checked(&app, 170, 45);
@@ -432,10 +442,7 @@ fn generation_per_request_and_colours() {
     v["decoding"] = Value::from(3);
     let app = app_with(&v.to_string(), true);
     let t = render_checked(&app, 120, 40);
-    assert!(
-        t.contains("100.0 tok/s    3 generating ×    33.3 tok/s each"),
-        "{t}"
-    );
+    assert!(t.contains(" 3 generating ×   33.3 tok/s each"), "{t}");
     // Trend: at the session max green, below half of it yellow; monochrome keeps the text.
     let mut app = app_with(LIVE_V2, true);
     assert_eq!(ui::decode_style(&app).fg, Some(Color::Green));
@@ -447,7 +454,10 @@ fn generation_per_request_and_colours() {
         let off = ui::render_text(&app, w, h);
         app.theme.color = true;
         assert_eq!(on, off, "{w}x{h}");
-        assert!(on.contains("session max  1000.0 tok/s"), "{on}");
+        assert!(
+            on.contains("session max  1000.0 tok/s") || on.contains("session max     1000.0 tok/s"),
+            "{on}"
+        );
     }
     // First-token thresholds.
     let th = app.theme;
@@ -483,7 +493,8 @@ fn engine_page_labels_at_120_and_170_columns() {
             "speculation",
             "proposed / round",
             "accepted / round",
-            "learned / lookup  n/a (no metric)",
+            "learned / lookup",
+            "n/a (no metric)",
             "gate truncations",
             "expert cache (per step)",
             "hits",
@@ -898,42 +909,45 @@ fn small_and_large() -> (App, App) {
 }
 
 /// Labels of page 1 that must not move when the numbers change.
-const FIXED_LABELS: [&str; 44] = [
+const FIXED_LABELS: [&str; 47] = [
     "model",
-    "active ·",
-    "waiting",
-    "every",
-    "Speed right now",
-    "generation (decode)",
+    "━━",
+    "Generation (decode) · tok/s",
     "generating ×",
     "tok/s each",
     "session max",
-    "prompt processing (prefill)",
-    "tok/s now",
-    "last big prompt",
-    "new tokens in",
-    "time to first token",
+    "1-min avg",
+    "of session max",
+    "First token & prompt processing",
+    "first token [",
+    "0-2 s",
     "last request",
     "median of last",
-    "generation speed while generating",
-    "time to first token · last 5 min",
-    "min ",
+    "prompt processing",
+    "tok/s now",
+    "last big prompt",
+    "new in",
+    "Generation · last 5 min",
+    "First token · last 5 min",
+    " min ",
     "· avg",
     "· max",
-    "Requests ·",
+    "Active requests ·",
+    "generating ·",
+    "reading prompt ·",
+    "waiting",
     "phase",
     "generated",
     "running for",
     "more on page 3 (requests)",
     "Efficiency",
-    "of prompt tokens served from cache (last",
+    "drafts accepted",
+    "prompt cache",
+    "request slots",
     "tokens saved",
     "since start",
-    "speculative decoding",
-    "of drafted tokens accepted",
-    "concurrency",
-    "request slots busy",
-    "peak",
+    "accepted now",
+    "peak slots",
     "conversations held",
     "Hardware",
     "GPU 1",
@@ -941,7 +955,7 @@ const FIXED_LABELS: [&str; 44] = [
     "busy",
     "memory",
     "power",
-    "cache tiers",
+    "prompt (prefix) cache",
     "paused-conversation swap",
 ];
 
@@ -1013,23 +1027,23 @@ fn key_mod(c: KeyCode, m: KeyModifiers) -> KeyEvent {
 #[test]
 fn left_right_arrows_switch_pages_like_tab() {
     let mut app = app_with(LIVE_V2, true);
-    for p in app.mode.pages().into_iter().skip(1) {
+    for p in Page::ALL.into_iter().skip(1) {
         app.handle_key(key(KeyCode::Right));
         assert_eq!(app.page, p, "Right = Tab");
     }
     app.handle_key(key(KeyCode::Right));
-    assert_eq!(app.page, Page::Overview, "Right wraps after the last tab");
+    assert_eq!(app.page, Page::Overview, "Right wraps after page 9");
     app.handle_key(key(KeyCode::Left));
-    assert_eq!(app.page, Page::Flags, "Left wraps before the first tab");
+    assert_eq!(app.page, Page::Errors, "Left wraps before page 1");
     app.handle_key(key(KeyCode::Left));
-    assert_eq!(app.page, Page::Counters, "Left = Shift-Tab");
+    assert_eq!(app.page, Page::Flags, "Left = Shift-Tab");
     // On the requests page the plain arrows switch pages too (sideways scroll needs Shift or Ctrl).
     app.handle_key(ch('3'));
     app.handle_key(key(KeyCode::Right));
-    assert_eq!(app.page, Page::Gpus);
+    assert_eq!(app.page, Page::Steps);
     app.handle_key(key(KeyCode::Left));
     app.handle_key(key(KeyCode::Left));
-    assert_eq!(app.page, Page::Overview);
+    assert_eq!(app.page, Page::Engine);
     // Shift/Ctrl + arrows outside the requests page still switch pages.
     app.handle_key(key_mod(KeyCode::Right, KeyModifiers::SHIFT));
     assert_eq!(app.page, Page::Requests);
@@ -1163,4 +1177,195 @@ fn footer_and_help_name_the_arrow_keys() {
         Action::Quit,
         "Esc keeps its meaning"
     );
+}
+
+/// The footer's tab row (second-to-last line of the frame).
+fn tab_row(app: &App, w: u16) -> String {
+    let t = ui::render_text(app, w, 40);
+    let lines: Vec<&str> = t.lines().collect();
+    lines[lines.len() - 2].to_string()
+}
+
+#[test]
+fn footer_lists_pages_in_numeric_order_in_both_modes() {
+    let full = " 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors";
+    for m in [Mode::User, Mode::Tuner] {
+        for p in [Page::Overview, Page::Engine, Page::Gpus, Page::Errors] {
+            let mut app = app_with(LIVE_V2, true);
+            app.mode = m;
+            app.page = p;
+            assert_eq!(tab_row(&app, 120), full, "{m:?} {p:?}");
+        }
+    }
+}
+
+#[test]
+fn footer_shows_numbers_only_at_80_columns() {
+    for m in [Mode::User, Mode::Tuner] {
+        let mut app = app_with(LIVE_V2, true);
+        app.mode = m;
+        app.page = Page::Overview;
+        assert_eq!(
+            tab_row(&app, 80),
+            " 1 overview  2  3  4  5  6  7  8  9",
+            "{m:?}"
+        );
+        app.page = Page::Gpus;
+        assert_eq!(
+            tab_row(&app, 80),
+            " 1  2  3  4  5 GPUs  6  7  8  9",
+            "{m:?}"
+        );
+        app.page = Page::Errors;
+        assert_eq!(
+            tab_row(&app, 80),
+            " 1  2  3  4  5  6  7  8  9 errors",
+            "{m:?}"
+        );
+    }
+}
+
+#[test]
+fn help_overlay_lists_pages_in_numeric_order() {
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Requests;
+    app.handle_key(ch('?'));
+    let t = ui::render_text(&app, 120, 40);
+    let mut at = 0;
+    for p in Page::ALL {
+        let i = t[at..]
+            .find(p.title())
+            .unwrap_or_else(|| panic!("{p:?} missing or out of order\n{t}"));
+        at += i;
+    }
+}
+
+#[test]
+fn overview_header_has_no_counts_or_interval_and_footer_names_the_refresh() {
+    let app = app_with(LIVE_V2, true);
+    let t = ui::render_text(&app, 120, 40);
+    let lines: Vec<&str> = t.lines().collect();
+    // Header: rows 0-1; no active / waiting line and no bare interval.
+    for l in &lines[..2] {
+        assert!(
+            !l.contains("active") && !l.contains("waiting") && !l.contains("every"),
+            "{l}"
+        );
+    }
+    assert!(!t.contains("every 1.0s"), "{t}");
+    // The counts are in the requests title, the interval in the footer key row.
+    assert!(t.contains("╭ Active requests ·  1 generating ·"), "{t}");
+    let keys = lines[lines.len() - 1];
+    assert!(keys.contains(" refresh 1.0 s (+/-) "), "{keys}");
+    // Narrow frames shorten the title instead of cutting it.
+    let n = ui::render_text(&app, 60, 40);
+    assert!(
+        n.contains("── Active requests ·  1 generating ·  0 prompt ·  0 waiting"),
+        "{n}"
+    );
+    let n = ui::render_text(&app, 50, 40);
+    assert!(
+        n.contains("── Active ·  1 gen ·  0 prompt ·  0 wait"),
+        "{n}"
+    );
+}
+
+/// Cell styles of a rendered frame: `(symbol, style)` by row.
+fn styled_cells(app: &App, w: u16, h: u16) -> Vec<Vec<(String, ratatui::style::Style)>> {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    term.draw(|f| ui::draw(f, app)).unwrap();
+    let buf = term.backend().buffer();
+    (0..h)
+        .map(|y| {
+            (0..w)
+                .map(|x| {
+                    let c = &buf[(x, y)];
+                    (c.symbol().to_string(), c.style())
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The style of the first cell of `needle` in the frame.
+fn style_at(cells: &[Vec<(String, ratatui::style::Style)>], needle: &str) -> ratatui::style::Style {
+    for row in cells {
+        let text: String = row.iter().map(|c| c.0.as_str()).collect();
+        if let Some(b) = text.find(needle) {
+            return row[text[..b].chars().count()].1;
+        }
+    }
+    panic!("{needle:?} not drawn");
+}
+
+#[test]
+fn overview_gauges_and_colours_keep_the_text() {
+    let mut app = app_with(LIVE_V2, true);
+    // Colour on and off give the same text at every full-layout size, gauges included.
+    for (w, h) in [(120, 40), (170, 45), (200, 60)] {
+        let on = ui::render_text(&app, w, h);
+        app.theme.color = false;
+        let off = ui::render_text(&app, w, h);
+        app.theme.color = true;
+        assert_eq!(on, off, "{w}x{h}");
+        assert!(on.contains("drafts accepted [######......]  51 %"), "{on}");
+    }
+    let cells = styled_cells(&app, 120, 40);
+    // Hero number in the accent colour; gauge fills solid (background = foreground); phase badges.
+    let big = overview::big_rate(Some(100.0));
+    let hero = style_at(&cells, big[0].trim());
+    assert_eq!(hero.fg, Some(Color::Cyan));
+    let row = cells
+        .iter()
+        .find(|r| {
+            r.iter()
+                .map(|c| c.0.as_str())
+                .collect::<String>()
+                .contains("drafts accepted [")
+        })
+        .unwrap();
+    let hash = row.iter().find(|c| c.0 == "#").unwrap().1;
+    assert_eq!(hash.fg, Some(Color::Green));
+    assert_eq!(hash.bg, Some(Color::Green));
+    let badge = style_at(&cells, "generating  ");
+    assert_eq!(badge.bg, Some(Color::Green));
+    assert_eq!(style_at(&cells, "━━ OK").fg, Some(Color::Green));
+    assert_eq!(style_at(&cells, "╭ Efficiency").fg, Some(Color::Cyan));
+    // Without colour: no colours anywhere on the page.
+    app.theme.color = false;
+    for row in styled_cells(&app, 120, 40) {
+        for (_, st) in row {
+            let plain = |c: Option<Color>| matches!(c, None | Some(Color::Reset));
+            assert!(plain(st.fg) && plain(st.bg), "{st:?}");
+        }
+    }
+    // Status strip: requests waiting make it DEGRADED, a down engine DOWN.
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    v["waiting"] = Value::from(2);
+    let app = app_with(&v.to_string(), true);
+    assert_eq!(overview::overall_state(&app).0, "DEGRADED");
+    assert!(ui::render_text(&app, 120, 40).contains("━━ DEGRADED ━━"));
+    assert_eq!(overview::overall_state(&app_with(LIVE_V2, true)).0, "OK");
+}
+
+#[test]
+fn gauge_text_is_fixed_width() {
+    assert_eq!(ui::gauge_text(Some(0.52), 10, None), "[#####.....]");
+    assert_eq!(ui::gauge_text(None, 4, None), "[....]");
+    assert_eq!(ui::gauge_text(Some(2.0), 4, None), "[####]");
+    assert_eq!(ui::gauge_text(Some(0.2), 10, Some(0.5)), "[##...|....]");
+    assert_eq!(ui::gauge_text(Some(1.0), 10, Some(1.0)), "[#########|]");
+    for v in [
+        None,
+        Some(0.0),
+        Some(7.3),
+        Some(100.0),
+        Some(9999.9),
+        Some(12345.6),
+    ] {
+        let b = overview::big_rate(v);
+        for r in &b {
+            assert_eq!(r.chars().count(), 21, "{v:?} {b:?}");
+        }
+    }
 }

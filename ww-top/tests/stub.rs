@@ -122,7 +122,7 @@ fn screen_pages_hide_proposed_panels_until_published() {
     assert_eq!(code, 0);
     assert!(
         live.contains("White Whale")
-            && live.contains("Speed right now")
+            && live.contains("Generation (decode) · tok/s")
             && live.contains("prompt (prefix) cache")
             && live.contains("7 counters"),
         "{live}"
@@ -137,7 +137,7 @@ fn screen_pages_hide_proposed_panels_until_published() {
     let (code, prop) = ww_top(&["--screen", "150x56", "--base", &prop_base]);
     assert_eq!(code, 0);
     assert!(
-        prop.contains("Requests · ") && prop.contains("  0 more on page 3 (requests)"),
+        prop.contains("Active requests · ") && prop.contains("  0 more on page 3 (requests)"),
         "{prop}"
     );
     assert!(prop.contains("prompt (prefix) cache"), "{prop}");
@@ -165,7 +165,7 @@ fn screen_pages_hide_proposed_panels_until_published() {
 fn screen_renders_every_page() {
     let base = stub(ENGINE, None);
     let marks = [
-        "Speed right now",
+        "Generation (decode) · tok/s",
         "decode step",
         "requests 2",
         "step time (rolling window)",
@@ -252,19 +252,20 @@ fn screen_renders_the_engine_serializer_sample() {
     assert_eq!(v["derived"]["step_ms"], 18.5);
 }
 
+/// The footer tabs at 120 columns, in numeric order whatever the mode.
+const FULL_TABS: &str =
+    " 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors";
+
 #[test]
-fn mode_sets_the_start_page_and_tab_order() {
+fn mode_sets_only_the_start_page() {
     let base = stub(ENGINE, None);
     let (code, user) = ww_top(&["--screen", "120x40", "--base", &base]);
     assert_eq!(code, 0);
     assert!(
-        user.contains("Speed right now"),
+        user.contains("Generation (decode) · tok/s"),
         "user mode starts on page 1\n{user}"
     );
-    assert!(
-        user.contains(" 1 overview  3 requests  5 gpus  9 errors  2 engine"),
-        "{user}"
-    );
+    assert!(user.contains(FULL_TABS), "{user}");
     let (code, tuner) = ww_top(&["--screen", "120x40", "--mode", "tuner", "--base", &base]);
     assert_eq!(code, 0);
     assert!(
@@ -272,14 +273,14 @@ fn mode_sets_the_start_page_and_tab_order() {
         "tuner mode starts on page 2\n{tuner}"
     );
     assert!(
-        tuner.contains(" 2 engine  4 steps  6 memory  7 counters  8 flags  1 overview"),
-        "{tuner}"
+        tuner.contains(FULL_TABS),
+        "same numeric footer in both modes\n{tuner}"
     );
     // --page wins over the mode's start page.
     let (_, p1) = ww_top(&[
         "--screen", "120x40", "--mode", "tuner", "--page", "1", "--base", &base,
     ]);
-    assert!(p1.contains("Speed right now"), "{p1}");
+    assert!(p1.contains("Generation (decode) · tok/s"), "{p1}");
     let (code, _) = ww_top(&["--screen", "120x40", "--mode", "admin", "--base", &base]);
     assert_eq!(code, 2);
 }

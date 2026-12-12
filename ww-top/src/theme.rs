@@ -102,6 +102,48 @@ impl Theme {
             self.ok()
         }
     }
+    /// A colour that disappears with `--no-color`.
+    pub fn color(self, c: Color) -> Style {
+        self.fg(c)
+    }
+    /// Panel borders: a dim accent.
+    pub fn border(self) -> Style {
+        self.fg(Color::Cyan).add_modifier(Modifier::DIM)
+    }
+    /// `style` as a solid fill (background = foreground) for gauge cells; plain without colour.
+    pub fn solid(self, style: Style) -> Style {
+        match (self.color, style.fg) {
+            (true, Some(c)) => style.bg(c),
+            _ => style,
+        }
+    }
+    /// A ratio where higher is better (acceptance, cache share): green from 50 %, yellow from 20 %, else red.
+    pub fn good(self, r: Option<f64>) -> Style {
+        match r {
+            Some(r) if r >= 0.5 => self.ok(),
+            Some(r) if r >= 0.2 => self.warn(),
+            Some(_) => self.err(),
+            None => self.dim(),
+        }
+    }
+    /// A request phase as a badge: black on the phase colour (`done` dim, no background).
+    pub fn badge(self, phase: &str) -> Style {
+        if !self.color {
+            return Style::new();
+        }
+        let bg = match phase {
+            "decode" => Color::Green,
+            "prefill" => Color::Cyan,
+            "queued" | "waiting" | "draining" => Color::Yellow,
+            "swapped" => Color::Magenta,
+            "failed" | "error" => Color::Red,
+            _ => return self.dim(),
+        };
+        Style::new()
+            .fg(Color::Black)
+            .bg(bg)
+            .add_modifier(Modifier::BOLD)
+    }
     /// A request phase.
     pub fn phase(self, p: &str) -> Style {
         match p {

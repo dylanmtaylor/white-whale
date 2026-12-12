@@ -1,8 +1,10 @@
 //! Page 1, the user overview (docs/dashboard.md, "Two audiences"): plain-language answers to "how fast is it,
-//! what is it doing, is it healthy". Six blocks top to bottom, one blank line apart: header, speed right now,
-//! trends, requests, efficiency, hardware. From 120 columns every block is drawn in full; below that (or when
-//! the terminal is short) trends, efficiency and hardware collapse into one summary line each and the requests
-//! show three rows. Pages 2–9 hold the detail (session totals: page 2; errors: page 9).
+//! what is it doing, is it healthy". From 120 columns (and enough rows) a panel layout: header, status strip,
+//! generation (block-digit hero number) beside first token & prompt processing, the two trend sparklines,
+//! requests, efficiency gauges, hardware gauges. Below that (or when the terminal is short) the compact text
+//! layout: trends, efficiency and hardware collapse into one summary line each and the requests show three rows.
+//! Gauges are text (`[####....]`), so colour on and off render the same characters. Pages 2–9 hold the detail
+//! (session totals: page 2; errors: page 9).
 //!
 //! Layout rule of this page: nothing moves when the numbers change. Every value is drawn in a fixed-width,
 //! right-aligned field (`n/a` padded the same way), every block has a constant height (the request table
@@ -13,14 +15,14 @@ use crate::client::GpuState;
 use crate::metrics;
 use crate::theme::Theme;
 use crate::ui::{
-    Col, Kv, TRow, col, decode_style, flow_gap, fmt_bytes, fmt_dur, fmt_hms, fmt_num, fmt_rate,
-    item, kv, line_w, note_label, now_s, pad, table, tw,
+    Kv, decode_style, flow_gap, fmt_bytes, fmt_dur, fmt_hms, fmt_num, fmt_rate, gauge_spans, item,
+    kv, line_w, note_label, now_s, pad, tw,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Sparkline};
+use ratatui::widgets::{Block as Panel, BorderType, Padding, Paragraph, Sparkline, SparklineBar};
 use serde_json::Value;
 
 /// Width from which every block is drawn in full.
@@ -279,8 +281,6 @@ const HEALTH_W: usize = 24;
 
 fn header(app: &App, width: usize) -> Vec<Line<'static>> {
     let th = app.theme;
-    let m = app.metrics();
-    let n = |k: &str| m.and_then(|m| metrics::num(m, k));
     let model = app
         .cur_ok
         .as_ref()
@@ -320,20 +320,6 @@ fn header(app: &App, width: usize) -> Vec<Line<'static>> {
         }
     };
     items.push(vec![health]);
-    let waiting = n("waiting");
-    items.push(vec![
-        Span::raw(f_int(n("active"), 2)),
-        Span::styled(" active · ", th.dim()),
-        Span::styled(
-            f_int(waiting, 2),
-            if waiting.unwrap_or(0.0) > 0.0 {
-                th.warn()
-            } else {
-                Style::new()
-            },
-        ),
-        Span::styled(" waiting", th.dim()),
-    ]);
     let mut lines = flow_gap(items, width, GAP);
     // The generation rate on the right of the first line, when the fixed-width fields leave room for it.
     let badge = vec![
@@ -352,10 +338,6 @@ fn header(app: &App, width: usize) -> Vec<Line<'static>> {
     lines.extend(flow_gap(
         vec![
             vec![Span::styled(app.base.clone(), th.dim())],
-            vec![Span::styled(
-                format!("every {:.1}s", app.interval_s),
-                th.dim(),
-            )],
             // Reserved so pausing never reflows the line.
             vec![Span::styled(
                 if app.paused { "PAUSED" } else { "      " },
@@ -474,20 +456,6 @@ pub fn speed(app: &App, width: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// `min a · avg b · max c <unit>` in fixed-width fields.
-fn stat_text(s: Option<(f64, f64, f64)>, unit: &str, prec: usize) -> String {
-    let (a, b, c) = match s {
-        Some((a, b, c)) => (Some(a), Some(b), Some(c)),
-        None => (None, None, None),
-    };
-    format!(
-        "min {} · avg {} · max {} {unit}",
-        fx(a, 7, prec),
-        fx(b, 7, prec),
-        fx(c, 7, prec)
-    )
-}
-
 /// `avg b <unit> (max c)`, the collapsed form.
 fn stat_short(s: Option<(f64, f64, f64)>, unit: &str, prec: usize) -> String {
     format!(
@@ -522,56 +490,6 @@ fn trends_line(app: &App, width: usize) -> Vec<Line<'static>> {
     )
 }
 
-/// Rows of the full trends block: heading, sparkline, stats line.
-const TRENDS_H: usize = 1 + SPARK_H + 1;
-
-fn draw_trends(f: &mut Frame, area: Rect, app: &App) {
-    let th = app.theme;
-    let (g, t) = trend_values(app);
-    let [a, _, b] = Layout::horizontal([
-        Constraint::Fill(1),
-        Constraint::Length(2),
-        Constraint::Fill(1),
-    ])
-    .areas(area);
-    let per = |w: u16| trend_samples(app).div_ceil(w.max(1) as usize);
-    for (r, title, vals, max, style, stats) in [
-        (
-            a,
-            "generation speed while generating · last 5 min",
-            &g,
-            false,
-            th.series("decode"),
-            stat_text(gen_stats(&g), "tok/s", 1),
-        ),
-        (
-            b,
-            "time to first token · last 5 min",
-            &t,
-            true,
-            th.series("prompt"),
-            stat_text(ttft_stats(&t), "ms", 0),
-        ),
-    ] {
-        let [h, s, l] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(SPARK_H as u16),
-            Constraint::Length(1),
-        ])
-        .areas(r);
-        f.render_widget(Paragraph::new(heading(title, r.width as usize, th)), h);
-        let cols = buckets(vals, per(s.width), s.width as usize, max);
-        let top = cols.iter().flatten().copied().fold(0.0f64, f64::max);
-        let scale = if top > 0.0 { 1000.0 / top } else { 1.0 };
-        let data: Vec<u64> = cols
-            .iter()
-            .map(|v| (v.unwrap_or(0.0) * scale).round().max(0.0) as u64)
-            .collect();
-        f.render_widget(Sparkline::default().data(&data).max(1000).style(style), s);
-        f.render_widget(Paragraph::new(Line::styled(stats, th.dim())), l);
-    }
-}
-
 /// Request table columns: header, cell width, right-aligned.
 const REQ_COLS: [(&str, usize, bool); 7] = [
     ("request", 18, false),
@@ -599,8 +517,55 @@ fn req_set(width: usize) -> Vec<usize> {
         .clone()
 }
 
+/// The requests block title with the in-flight counts in fixed-width fields (the header has no separate
+/// active / waiting line): generating, reading prompt, waiting. Shorter wording when `width` is narrow.
+pub fn requests_title(app: &App, width: usize) -> String {
+    let m = app.metrics();
+    let rows = m.and_then(metrics::requests);
+    let gen_ = Some(generating(app) as f64);
+    let prefill = rows.map(|r| {
+        r.iter()
+            .filter(|r| r.get("phase").and_then(Value::as_str) == Some("prefill"))
+            .count() as f64
+    });
+    let waiting = m.and_then(|m| metrics::num(m, "waiting"));
+    let (g, p, w) = (f_int(gen_, 2), f_int(prefill, 2), f_int(waiting, 2));
+    [
+        format!("Active requests · {g} generating · {p} reading prompt · {w} waiting"),
+        format!("Active requests · {g} generating · {p} prompt · {w} waiting"),
+        format!("Active · {g} gen · {p} prompt · {w} wait"),
+    ]
+    .into_iter()
+    .find(|t| tw(t) + 4 <= width)
+    .unwrap_or_else(|| format!("Active · {g} gen · {p} prompt · {w} wait"))
+}
+
+/// A request's speed: the recent decode rate while generating, else generated tokens over generating time.
+fn row_speed(r: &Value, now: Option<f64>) -> Option<f64> {
+    match (
+        r.get("phase").and_then(Value::as_str),
+        num(r, "tok_s_recent"),
+    ) {
+        (Some("decode"), Some(v)) => Some(v),
+        _ => match (num(r, "generated_tokens"), gen_seconds(r, now)) {
+            (Some(g), Some(s)) if s > 0.0 && g > 0.0 => Some(g / s),
+            _ => None,
+        },
+    }
+}
+
+/// A speed against the session max: green from 90 %, yellow below 50 %.
+fn speed_style(v: Option<f64>, max: f64, th: Theme) -> Style {
+    match v {
+        Some(v) if max > 0.0 && v >= 0.9 * max => th.ok(),
+        Some(v) if max > 0.0 && v < 0.5 * max => th.warn(),
+        _ => Style::new(),
+    }
+}
+
 /// The active-requests table: the column header, exactly `max_rows` rows (blank when there are fewer requests)
-/// and the "N more" line. Returns the lines and the column headers.
+/// and the "N more" line. Returns the lines and the column headers. Column widths are fixed (`REQ_COLS`); the
+/// phase is a coloured badge, speed and first token are coloured, the newest request is bold, done rows dim.
 fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Vec<String>) {
     let th = app.theme;
     let all = app
@@ -627,13 +592,9 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
             3 => n("generated_tokens")
                 .map(|v| format!("{} tok", fmt_tok(v)))
                 .unwrap_or("-".into()),
-            4 => match (r.get("phase").and_then(Value::as_str), n("tok_s_recent")) {
-                (Some("decode"), Some(v)) => format!("{v:.1} tok/s"),
-                _ => match (n("generated_tokens"), gen_seconds(r, now)) {
-                    (Some(g), Some(s)) if s > 0.0 && g > 0.0 => format!("{:.1} tok/s", g / s),
-                    _ => "-".into(),
-                },
-            },
+            4 => row_speed(r, now)
+                .map(|v| format!("{v:.1} tok/s"))
+                .unwrap_or("-".into()),
             5 => n("ttft_ms").map(|v| f_ms(Some(v))).unwrap_or("-".into()),
             6 => match (
                 n("started_at"),
@@ -646,42 +607,66 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
         }
     };
     let set = req_set(width);
-    // Headers padded to the column width, so the table's content-based sizing is constant.
-    let cols: Vec<Col> = set
-        .iter()
-        .map(|i| {
-            let (head, w, right) = REQ_COLS[*i];
-            col(&fit(head, w, right), right)
-        })
-        .collect();
-    let mut trows: Vec<TRow> = rows
-        .iter()
-        .map(|r| {
-            let phase = r.get("phase").and_then(Value::as_str).unwrap_or("");
-            TRow {
-                cells: set
-                    .iter()
-                    .map(|i| {
-                        let (_, w, right) = REQ_COLS[*i];
-                        let st = (*i == 5).then(|| ttft_style(num(r, "ttft_ms"), th));
-                        (fit(cell(r, *i).trim(), w, right), st)
-                    })
-                    .collect(),
-                style: th.phase(phase),
-            }
-        })
-        .collect();
-    while trows.len() < max_rows {
-        trows.push(TRow {
-            cells: set
-                .iter()
-                .map(|i| (" ".repeat(REQ_COLS[*i].1), None))
-                .collect(),
-            style: Style::new(),
-        });
+    let mut head: Vec<Span<'static>> = Vec::new();
+    for (k, i) in set.iter().enumerate() {
+        let (h, w, right) = REQ_COLS[*i];
+        if k > 0 {
+            head.push(Span::raw("  "));
+        }
+        head.push(Span::styled(fit(h, w, right), th.header()));
     }
-    let t = table(&cols, &trows, width, 0, 0, None, th);
-    let mut lines = t.lines;
+    let mut lines = vec![Line::from(head)];
+    let started = |r: &Value| num(r, "started_at").unwrap_or(0.0);
+    let newest = rows
+        .iter()
+        .enumerate()
+        .max_by(|a, b| {
+            started(a.1)
+                .partial_cmp(&started(b.1))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(i, _)| i);
+    for (ri, r) in rows.iter().enumerate() {
+        let phase = r.get("phase").and_then(Value::as_str).unwrap_or("");
+        let mut base = if phase == "done" {
+            th.dim()
+        } else {
+            Style::new()
+        };
+        if newest == Some(ri) {
+            base = base.add_modifier(Modifier::BOLD);
+        }
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        for (k, i) in set.iter().enumerate() {
+            let (_, w, right) = REQ_COLS[*i];
+            if k > 0 {
+                spans.push(Span::raw("  "));
+            }
+            let text = fit(cell(r, *i).trim(), w, right);
+            match *i {
+                1 => {
+                    // The phase word as a badge, the padding plain.
+                    let word = text.trim_end().to_string();
+                    let rest = w - tw(&word);
+                    spans.push(Span::styled(word, th.badge(phase)));
+                    spans.push(Span::raw(" ".repeat(rest)));
+                }
+                4 => spans.push(Span::styled(
+                    text,
+                    base.patch(speed_style(row_speed(r, now), app.decode_max, th)),
+                )),
+                5 => spans.push(Span::styled(
+                    text,
+                    base.patch(ttft_style(num(r, "ttft_ms"), th)),
+                )),
+                _ => spans.push(Span::styled(text, base)),
+            }
+        }
+        lines.push(Line::from(spans));
+    }
+    while lines.len() < max_rows + 1 {
+        lines.push(Line::raw(""));
+    }
     // An empty table says why in its first (otherwise blank) row.
     if rows.is_empty() && max_rows > 0 {
         let msg = if published {
@@ -699,7 +684,8 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
     (lines, heads)
 }
 
-fn efficiency(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
+/// The collapsed efficiency line.
+fn efficiency(app: &App, width: usize) -> Vec<Line<'static>> {
     let th = app.theme;
     let m = app.metrics();
     let n = |k: &str| m.and_then(|m| metrics::num(m, k));
@@ -712,87 +698,16 @@ fn efficiency(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
     let share = (prompt > 0.0).then(|| cached / prompt);
     let accept = metrics::ratio(n("draft_accepted"), n("draft_proposed"));
     let slots = format!("{} of {}", f_int(n("active"), 2), f_int(n("max_seqs"), 2));
-    if collapsed {
-        return flow_gap(
-            vec![
-                vec![Span::styled("efficiency", th.title())],
-                item("prompt cache", f_pct(share), Style::new(), th),
-                item("drafts accepted", f_pct(accept), Style::new(), th),
-                item("request slots busy", slots, Style::new(), th),
-            ],
-            width,
-            GAP,
-        );
-    }
-    let lw = if width >= 60 {
-        tw("speculative decoding")
-    } else {
-        0
-    };
-    let mut out = Vec::new();
-    out.extend(flow_gap(
+    flow_gap(
         vec![
-            labelled(
-                "prompt cache",
-                lw,
-                vec![
-                    Span::styled(f_pct(share), th.bold()),
-                    Span::styled(" of prompt tokens served from cache (last ", th.dim()),
-                    Span::raw(f_int(Some(rec.len() as f64), 2)),
-                    Span::styled(" requests)", th.dim()),
-                ],
-                th,
-            ),
-            vec![
-                Span::styled("tokens saved ", th.dim()),
-                Span::raw(f_tok(n("prefix_reused_tokens"))),
-                Span::styled(" since start", th.dim()),
-            ],
+            vec![Span::styled("efficiency", th.title())],
+            item("prompt cache", f_pct(share), Style::new(), th),
+            item("drafts accepted", f_pct(accept), Style::new(), th),
+            item("request slots busy", slots, Style::new(), th),
         ],
         width,
         GAP,
-    ));
-    out.extend(flow_gap(
-        vec![
-            labelled(
-                "speculative decoding",
-                lw,
-                vec![
-                    Span::styled(f_pct(accept), th.bold()),
-                    Span::styled(" of drafted tokens accepted since start", th.dim()),
-                ],
-                th,
-            ),
-            item("now", f_pct(app.derived.draft_acceptance), Style::new(), th),
-        ],
-        width,
-        GAP,
-    ));
-    out.extend(flow_gap(
-        vec![
-            labelled(
-                "concurrency",
-                lw,
-                vec![
-                    Span::styled(slots, th.bold()),
-                    Span::styled(" request slots busy", th.dim()),
-                ],
-                th,
-            ),
-            item("peak", f_int(n("peak_active"), 2), Style::new(), th),
-            vec![
-                Span::raw(format!(
-                    "{} of {}",
-                    f_int(n("logical_active"), 3),
-                    f_int(n("max_live_seqs"), 3)
-                )),
-                Span::styled(" conversations held", th.dim()),
-            ],
-        ],
-        width,
-        GAP,
-    ));
-    out
+    )
 }
 
 /// `used / capacity` in a fixed field (`6.0 / 6.0 GiB`, `512.0 MiB / 6.0 GiB`): 19 cells, 13 compact.
@@ -816,117 +731,46 @@ fn f_pair(u: Option<f64>, c: Option<f64>, compact: bool) -> String {
     }
 }
 
-fn hardware(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
+/// The collapsed hardware line: per GPU busy and memory, the prompt cache RAM.
+fn hardware(app: &App, width: usize) -> Vec<Line<'static>> {
     let th = app.theme;
     let m = app.metrics();
     let n = |k: &str| m.and_then(|m| metrics::num(m, k));
-    let mem_style = |r: Option<f64>| match r {
-        Some(r) if r > 0.90 => th.warn(),
-        _ => Style::new(),
-    };
-    let mut gpu_items: Vec<Vec<Vec<Span<'static>>>> = Vec::new();
-    let mut note = None;
+    let mut items = vec![vec![Span::styled("hardware", th.title())]];
     match app.gpus() {
         GpuState::Ok(g) => {
             for g in g {
                 // The used field is as wide as the card's (constant) total, so it never moves.
                 let total = fx(g.mem_total_mib.map(|t| t / 1024.0), 0, 1);
                 let mem = format!(
-                    "{} / {total} GiB",
+                    "{}/{total} GiB",
                     fx(g.mem_used_mib.map(|u| u / 1024.0), tw(&total), 1)
                 );
-                let busy = format!("{} %", f_int(g.util_pct, 3));
-                gpu_items.push(if collapsed {
-                    vec![vec![
-                        Span::styled(format!("GPU {} ", g.index), th.bold()),
-                        Span::raw(format!("{busy} ")),
-                        Span::styled(mem.replace(" / ", "/"), mem_style(g.mem_ratio())),
-                    ]]
-                } else {
-                    vec![
-                        vec![Span::styled(format!("GPU {:<2}", g.index), th.bold())],
-                        item("busy", busy, Style::new(), th),
-                        item("memory", mem, mem_style(g.mem_ratio()), th),
-                        item(
-                            "power",
-                            format!("{} W", f_int(g.power_w, 3)),
-                            Style::new(),
-                            th,
-                        ),
-                        vec![Span::styled(
-                            format!("{} C", f_int(g.temp_c, 3)),
-                            crate::ui::temp_style(g.temp_c, th),
-                        )],
-                    ]
-                });
+                items.push(vec![
+                    Span::styled(format!("GPU {} ", g.index), th.bold()),
+                    Span::raw(format!("{} % ", f_int(g.util_pct, 3))),
+                    Span::styled(
+                        mem,
+                        match g.mem_ratio() {
+                            Some(r) if r > 0.90 => th.warn(),
+                            _ => Style::new(),
+                        },
+                    ),
+                ]);
             }
         }
-        GpuState::Err(e) => note = Some(Span::styled(e.clone(), th.warn())),
-        GpuState::Disabled => {
-            note = Some(Span::styled(
-                "GPU sampling off (--no-gpu or no nvidia-smi); page 5 shows the engine's view",
-                th.dim(),
-            ))
-        }
+        _ => items.push(vec![Span::styled("GPU sampling off", th.dim())]),
     }
-    let prefix_ram = |c| f_pair(n("prefix_tier.ram_bytes"), n("prefix_tier.ram_capacity"), c);
-    if collapsed {
-        let mut items = vec![vec![Span::styled("hardware", th.title())]];
-        for g in gpu_items {
-            items.extend(g);
-        }
-        if note.is_some() {
-            items.push(vec![Span::styled("GPU sampling off", th.dim())]);
-        }
-        items.push(vec![
-            Span::styled("prefix cache ", th.dim()),
-            Span::raw(prefix_ram(true)),
-            Span::styled(" RAM", th.dim()),
-        ]);
-        return flow_gap(items, width, GAP);
-    }
-    let mut out = Vec::new();
-    for g in gpu_items {
-        out.extend(flow_gap(g, width, GAP));
-    }
-    if let Some(s) = note {
-        out.push(Line::from(s));
-    }
-    // Constant height: the GPU rows stay reserved while sampling is off or failing.
-    while out.len() < GPU_ROWS {
-        out.push(Line::raw(""));
-    }
-    let tier = |label: &str, ram: String, disk: String| {
-        vec![
-            Span::styled(format!("{label} "), th.dim()),
-            Span::raw(ram),
-            Span::styled(" RAM · ", th.dim()),
-            Span::raw(disk),
-            Span::styled(" disk", th.dim()),
-        ]
-    };
-    out.extend(flow_gap(
-        vec![
-            vec![Span::styled("cache tiers", th.bold())],
-            tier(
-                "prompt (prefix) cache",
-                prefix_ram(false),
-                f_pair(
-                    n("prefix_tier.disk_bytes"),
-                    n("prefix_tier.disk_capacity"),
-                    false,
-                ),
-            ),
-            tier(
-                "paused-conversation swap",
-                f_pair(n("swap.ram_bytes"), n("swap.ram_limit_bytes"), false),
-                f_pair(n("swap.disk_bytes"), n("swap.disk_limit_bytes"), false),
-            ),
-        ],
-        width,
-        GAP,
-    ));
-    out
+    items.push(vec![
+        Span::styled("prefix cache ", th.dim()),
+        Span::raw(f_pair(
+            n("prefix_tier.ram_bytes"),
+            n("prefix_tier.ram_capacity"),
+            true,
+        )),
+        Span::styled(" RAM", th.dim()),
+    ]);
+    flow_gap(items, width, GAP)
 }
 
 /// Session totals (page 2; they used to close the overview): requests, tokens, average speed, first token
@@ -1014,6 +858,589 @@ pub fn last_error_text(app: &App, w: usize) -> Option<String> {
     })
 }
 
+// ---------------------------------------------------------------- full layout: panels, gauges, hero number
+
+/// Gauge cells inside the brackets: efficiency and cache tiers, GPUs, the hero's share of the session max.
+const GAUGE_W: usize = 12;
+const GPU_GAUGE_W: usize = 10;
+/// The first-token gauge: 0 to `TTFT_SCALE_MS`, `TTFT_GAUGE_W` cells.
+pub const TTFT_SCALE_MS: f64 = 2000.0;
+const TTFT_GAUGE_W: usize = 30;
+/// Panel heights (borders included).
+const HERO_H: usize = 2 + 4;
+const TREND_PANEL_H: usize = 2 + SPARK_H + 1;
+
+/// A rounded panel with a dim-accent border and a bold coloured title (recorded as a label).
+fn rpanel(th: Theme, title: Vec<Span<'static>>, padded: bool) -> Panel<'static> {
+    let text: String = title.iter().map(|s| s.content.to_string()).collect();
+    note_label(&text);
+    let mut spans = vec![Span::raw(" ")];
+    spans.extend(title);
+    spans.push(Span::raw(" "));
+    let b = Panel::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(th.border())
+        .title(Line::from(spans));
+    if padded {
+        b.padding(Padding::horizontal(1))
+    } else {
+        b
+    }
+}
+
+fn title_spans(t: &str, th: Theme) -> Vec<Span<'static>> {
+    vec![Span::styled(t.to_string(), th.title())]
+}
+
+/// 3-row block-digit glyphs (3 cells wide; the decimal point 1).
+fn glyph(c: char) -> [&'static str; 3] {
+    match c {
+        '0' => ["█▀█", "█ █", "▀▀▀"],
+        '1' => [" ▀█", "  █", "  ▀"],
+        '2' => ["▀▀█", "█▀▀", "▀▀▀"],
+        '3' => ["▀▀█", " ▀█", "▀▀▀"],
+        '4' => ["█ █", "▀▀█", "  ▀"],
+        '5' => ["█▀▀", "▀▀█", "▀▀▀"],
+        '6' => ["█▀▀", "█▀█", "▀▀▀"],
+        '7' => ["▀▀█", "  █", "  ▀"],
+        '8' => ["█▀█", "█▀█", "▀▀▀"],
+        '9' => ["█▀█", "▀▀█", "▀▀▀"],
+        '.' => [" ", " ", "▀"],
+        '-' => ["   ", "▀▀▀", "   "],
+        _ => ["   ", "   ", "   "],
+    }
+}
+
+/// A rate (one decimal, up to 9999.9) in 3-row block digits; always 21 cells wide (`-.-` when unknown).
+pub fn big_rate(v: Option<f64>) -> [String; 3] {
+    let s = match v {
+        Some(x) if x.is_finite() && (0.0..9999.95).contains(&x) => format!("{x:>6.1}"),
+        _ => "   -.-".into(),
+    };
+    let mut rows = [String::new(), String::new(), String::new()];
+    for (i, c) in s.chars().enumerate() {
+        let g = glyph(c);
+        for (r, row) in rows.iter_mut().enumerate() {
+            if i > 0 {
+                row.push(' ');
+            }
+            row.push_str(g[r]);
+        }
+    }
+    rows
+}
+
+/// Mean generation tok/s over the last minute of samples (while generating).
+fn minute_avg(app: &App) -> Option<f64> {
+    let n = (60.0 / app.interval_s.max(0.1)).round().max(1.0) as usize;
+    let v: Vec<f64> = app
+        .history
+        .iter()
+        .rev()
+        .take(n)
+        .filter_map(|d| d.decode_tok_s)
+        .filter(|x| *x > 0.0)
+        .collect();
+    (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+}
+
+/// `↑` (green) above the 1-minute average by more than 5 %, `↓` (red) below it by more than 5 %, else `→`.
+fn trend_arrow(cur: Option<f64>, avg: Option<f64>, th: Theme) -> Span<'static> {
+    match (cur, avg) {
+        (Some(c), Some(a)) if a > 0.0 && c > 1.05 * a => Span::styled("↑", th.ok()),
+        (Some(c), Some(a)) if a > 0.0 && c < 0.95 * a => Span::styled("↓", th.err()),
+        _ => Span::styled("→", th.dim()),
+    }
+}
+
+/// `[gauge]  NN %` for a ratio.
+fn gauge_pct(r: Option<f64>, w: usize, style: Style, th: Theme) -> Vec<Span<'static>> {
+    let mut v = gauge_spans(r, w, None, style, th);
+    v.push(Span::styled(format!(" {}", f_pct(r)), style));
+    v
+}
+
+fn labelled_gauge(
+    label: &str,
+    r: Option<f64>,
+    w: usize,
+    style: Style,
+    th: Theme,
+) -> Vec<Span<'static>> {
+    let mut v = vec![Span::styled(format!("{label} "), th.dim())];
+    v.extend(gauge_pct(r, w, style, th));
+    v
+}
+
+/// Generation panel: the hero number, per-request rate, session max, trend vs the 1-minute average, and the
+/// share of the session max.
+fn hero_lines(app: &App) -> Vec<Line<'static>> {
+    let th = app.theme;
+    let d = &app.derived;
+    let n = generating(app);
+    let per_req = d
+        .decode_tok_s
+        .filter(|v| *v > 0.0 && n > 0)
+        .map(|v| v / n as f64);
+    let max = (app.decode_max > 0.0).then_some(app.decode_max);
+    let avg = minute_avg(app);
+    let big = big_rate(d.decode_tok_s);
+    let hero = th.accent().add_modifier(Modifier::BOLD);
+    let right: [Vec<Span<'static>>; 3] = [
+        vec![
+            Span::raw(f_int(Some(n as f64), 2)),
+            Span::styled(" generating × ", th.dim()),
+            Span::raw(fx(per_req, 6, 1)),
+            Span::styled(" tok/s each", th.dim()),
+        ],
+        vec![
+            Span::styled("session max     ", th.dim()),
+            Span::raw(fx(max, 6, 1)),
+            Span::styled(" tok/s", th.dim()),
+        ],
+        vec![
+            trend_arrow(d.decode_tok_s, avg, th),
+            Span::styled(" 1-min avg     ", th.dim()),
+            Span::raw(fx(avg, 6, 1)),
+            Span::styled(" tok/s", th.dim()),
+        ],
+    ];
+    let mut out: Vec<Line<'static>> = big
+        .into_iter()
+        .zip(right)
+        .map(|(b, r)| {
+            let mut s = vec![Span::styled(b, hero), Span::raw("  ")];
+            s.extend(r);
+            Line::from(s)
+        })
+        .collect();
+    let share = d.decode_tok_s.zip(max).map(|(c, m)| c / m);
+    let style = match share {
+        Some(r) if r >= 0.9 => th.ok(),
+        Some(r) if r < 0.5 => th.warn(),
+        Some(_) => th.accent(),
+        None => th.dim(),
+    };
+    let mut g = vec![Span::styled("of session max ", th.dim())];
+    g.extend(gauge_pct(share, 20, style, th));
+    out.push(Line::from(g));
+    out
+}
+
+/// First token and prompt panel: the first-token gauge (last request filled, median marked `|`), the two
+/// first-token values, prompt processing now and on the last big prompt.
+fn latency_lines(app: &App) -> Vec<Line<'static>> {
+    let th = app.theme;
+    let rec = recent(app);
+    let last = rec.iter().find_map(|r| num(r, "ttft_ms"));
+    let ttfts: Vec<f64> = rec.iter().filter_map(|r| num(r, "ttft_ms")).collect();
+    let k = ttfts.len();
+    let med = percentile(ttfts, 0.5);
+    let mut g = vec![Span::styled("first token ", th.dim())];
+    g.extend(gauge_spans(
+        last.map(|v| v / TTFT_SCALE_MS),
+        TTFT_GAUGE_W,
+        med.map(|v| v / TTFT_SCALE_MS),
+        ttft_style(last, th),
+        th,
+    ));
+    g.push(Span::styled(" 0-2 s", th.dim()));
+    let big = last_big_prompt(app);
+    vec![
+        Line::from(g),
+        Line::from(vec![
+            Span::styled(
+                f_ms(last),
+                ttft_style(last, th).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" last request   ", th.dim()),
+            Span::styled(f_ms(med), ttft_style(med, th)),
+            Span::styled(" median of last ", th.dim()),
+            Span::raw(f_int(Some(k as f64), 2)),
+        ]),
+        Line::from(vec![
+            Span::styled("prompt processing ", th.dim()),
+            Span::styled(
+                f_rate(app.derived.prompt_tok_s),
+                th.color(Color::LightBlue).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" tok/s now", th.dim()),
+        ]),
+        Line::from(vec![
+            Span::styled("last big prompt ", th.dim()),
+            Span::styled(f_rate(big.map(|b| b.2)), th.color(Color::LightBlue)),
+            Span::styled(" tok/s (", th.dim()),
+            Span::raw(f_tok(big.map(|b| b.0))),
+            Span::styled(" new in ", th.dim()),
+            Span::raw(fx(big.map(|b| b.1), 6, 2)),
+            Span::styled(" s)", th.dim()),
+        ]),
+    ]
+}
+
+/// A trend panel: a filled sparkline in `style`, its maximum bar in `max_style`, min / avg / max under it,
+/// the current value in the title.
+#[allow(clippy::too_many_arguments)]
+fn trend_panel(
+    f: &mut Frame,
+    area: Rect,
+    app: &App,
+    name: &str,
+    cur: String,
+    vals: &[Option<f64>],
+    use_max: bool,
+    style: Style,
+    max_style: Style,
+    stats: Option<(f64, f64, f64)>,
+    unit: &str,
+    prec: usize,
+) {
+    let th = app.theme;
+    let mut title = title_spans(&format!("{name} · last 5 min · "), th);
+    title.push(Span::styled(cur, style.add_modifier(Modifier::BOLD)));
+    let block = rpanel(th, title, false);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let [s, l] =
+        Layout::vertical([Constraint::Length(SPARK_H as u16), Constraint::Length(1)]).areas(inner);
+    let per = trend_samples(app).div_ceil(s.width.max(1) as usize);
+    let cols = buckets(vals, per, s.width as usize, use_max);
+    let top = cols.iter().flatten().copied().fold(0.0f64, f64::max);
+    let scale = if top > 0.0 { 1000.0 / top } else { 1.0 };
+    let imax = cols
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| v.map(|v| (i, v)))
+        .fold(None, |acc: Option<(usize, f64)>, (i, v)| match acc {
+            Some((_, m)) if m >= v => acc,
+            _ => Some((i, v)),
+        })
+        .map(|(i, _)| i);
+    let data: Vec<SparklineBar> = cols
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let b = SparklineBar::from((v.unwrap_or(0.0) * scale).round().max(0.0) as u64);
+            if Some(i) == imax {
+                b.style(Some(max_style))
+            } else {
+                b
+            }
+        })
+        .collect();
+    f.render_widget(Sparkline::default().data(data).max(1000).style(style), s);
+    let (a, b, c) = match stats {
+        Some((a, b, c)) => (Some(a), Some(b), Some(c)),
+        None => (None, None, None),
+    };
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(" min ", th.dim()),
+            Span::raw(fx(a, 7, prec)),
+            Span::styled(" · avg ", th.dim()),
+            Span::raw(fx(b, 7, prec)),
+            Span::styled(" · max ", th.dim()),
+            Span::styled(fx(c, 7, prec), max_style.add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" {unit}"), th.dim()),
+        ])),
+        l,
+    );
+}
+
+/// Efficiency panel: three gauges (drafts accepted, prompt cache share, request slots), then the totals.
+fn efficiency_panel(app: &App, width: usize) -> Vec<Line<'static>> {
+    let th = app.theme;
+    let m = app.metrics();
+    let n = |k: &str| m.and_then(|m| metrics::num(m, k));
+    let rec = recent(app);
+    let prompt: f64 = rec.iter().filter_map(|r| num(r, "prompt_tokens")).sum();
+    let cached: f64 = rec
+        .iter()
+        .filter_map(|r| num(r, "restored_prefix_tokens"))
+        .sum();
+    let share = (prompt > 0.0).then(|| cached / prompt);
+    let accept = metrics::ratio(n("draft_accepted"), n("draft_proposed"));
+    let slots = metrics::ratio(n("active"), n("max_seqs"));
+    let mut sl = vec![Span::styled("request slots ", th.dim())];
+    let slot_style = th.ratio(slots.unwrap_or(0.0), 0.9, 2.0);
+    sl.extend(gauge_spans(slots, GAUGE_W, None, slot_style, th));
+    sl.push(Span::styled(
+        format!(" {} of {}", f_int(n("active"), 2), f_int(n("max_seqs"), 2)),
+        slot_style,
+    ));
+    let mut out = flow_gap(
+        vec![
+            labelled_gauge("drafts accepted", accept, GAUGE_W, th.good(accept), th),
+            labelled_gauge("prompt cache", share, GAUGE_W, th.good(share), th),
+            sl,
+        ],
+        width,
+        GAP,
+    );
+    out.extend(flow_gap(
+        vec![
+            vec![
+                Span::styled("tokens saved ", th.dim()),
+                Span::raw(f_tok(n("prefix_reused_tokens"))),
+                Span::styled(" since start", th.dim()),
+            ],
+            item(
+                "accepted now",
+                f_pct(app.derived.draft_acceptance),
+                th.good(app.derived.draft_acceptance),
+                th,
+            ),
+            item("peak slots", f_int(n("peak_active"), 2), Style::new(), th),
+            vec![
+                Span::raw(format!(
+                    "{} of {}",
+                    f_int(n("logical_active"), 3),
+                    f_int(n("max_live_seqs"), 3)
+                )),
+                Span::styled(" conversations held", th.dim()),
+            ],
+        ],
+        width,
+        GAP,
+    ));
+    out
+}
+
+/// Hardware panel: one gauge row per GPU (busy, memory, power, temperature), then the cache tiers.
+fn hardware_panel(app: &App, width: usize) -> Vec<Line<'static>> {
+    let th = app.theme;
+    let m = app.metrics();
+    let n = |k: &str| m.and_then(|m| metrics::num(m, k));
+    let mut out = Vec::new();
+    match app.gpus() {
+        GpuState::Ok(g) => {
+            for g in g {
+                let total = fx(g.mem_total_mib.map(|t| t / 1024.0), 0, 1);
+                let mem = format!(
+                    "{}/{total} GiB",
+                    fx(g.mem_used_mib.map(|u| u / 1024.0), tw(&total), 1)
+                );
+                let busy = g.util_pct.map(|u| u / 100.0);
+                let power = metrics::ratio(g.power_w, g.power_limit_w);
+                let mut memg =
+                    labelled_gauge("memory", g.mem_ratio(), GPU_GAUGE_W, th.accent(), th);
+                memg.push(Span::raw(format!(" {mem}")));
+                out.extend(flow_gap(
+                    vec![
+                        vec![Span::styled(format!("GPU {:<2}", g.index), th.bold())],
+                        labelled_gauge("busy", busy, GPU_GAUGE_W, th.ok(), th),
+                        memg,
+                        labelled_gauge(
+                            "power",
+                            power,
+                            GPU_GAUGE_W,
+                            th.ratio(power.unwrap_or(0.0), 0.9, 2.0),
+                            th,
+                        ),
+                        vec![Span::styled(
+                            format!("{} C", f_int(g.temp_c, 3)),
+                            crate::ui::temp_style(g.temp_c, th).add_modifier(Modifier::BOLD),
+                        )],
+                    ],
+                    width,
+                    GAP,
+                ));
+            }
+        }
+        GpuState::Err(e) => out.push(Line::styled(e.clone(), th.warn())),
+        GpuState::Disabled => out.push(Line::styled(
+            "GPU sampling off (--no-gpu or no nvidia-smi); page 5 shows the engine's view",
+            th.dim(),
+        )),
+    }
+    while out.len() < GPU_ROWS {
+        out.push(Line::raw(""));
+    }
+    let tier = |label: &str,
+                ram: (&str, &str),
+                disk: (&str, &str),
+                style: &dyn Fn(Option<f64>) -> Style| {
+        let part = |name: &str, (u, c): (&str, &str)| {
+            let (u, c) = (n(u), n(c));
+            let r = metrics::ratio(u, c);
+            let mut v = labelled_gauge(name, r, GAUGE_W, style(r), th);
+            v.push(Span::raw(format!(" {}", f_pair(u, c, true))));
+            v
+        };
+        flow_gap(
+            vec![
+                vec![Span::styled(pad(label, 24, false), th.dim())],
+                part("RAM", ram),
+                part("disk", disk),
+            ],
+            width,
+            GAP,
+        )
+    };
+    // A full prompt cache is normal (it evicts); the swap tier warns above 90 %.
+    out.extend(tier(
+        "prompt (prefix) cache",
+        ("prefix_tier.ram_bytes", "prefix_tier.ram_capacity"),
+        ("prefix_tier.disk_bytes", "prefix_tier.disk_capacity"),
+        &|_| th.accent(),
+    ));
+    out.extend(tier(
+        "paused-conversation swap",
+        ("swap.ram_bytes", "swap.ram_limit_bytes"),
+        ("swap.disk_bytes", "swap.disk_limit_bytes"),
+        &|r| th.ratio(r.unwrap_or(0.0), 0.9, 2.0),
+    ));
+    out
+}
+
+/// Overall state for the status strip: down, degraded (requests waiting, first token from 500 ms, request
+/// slots above 90 %, a GPU at 75 C or above 90 % of its power limit) or OK.
+pub fn overall_state(app: &App) -> (&'static str, Style) {
+    let th = app.theme;
+    let up =
+        matches!(app.status(), crate::client::Status::Ok) && app.health().is_some_and(|h| h.ok());
+    if !up {
+        return ("DOWN", th.err());
+    }
+    let m = app.metrics();
+    let n = |k: &str| m.and_then(|m| metrics::num(m, k));
+    let last = recent(app).iter().find_map(|r| num(r, "ttft_ms"));
+    let gpu_hot = match app.gpus() {
+        GpuState::Ok(g) => g.iter().any(|g| {
+            g.temp_c.is_some_and(|t| t >= 75.0)
+                || metrics::ratio(g.power_w, g.power_limit_w).is_some_and(|r| r > 0.9)
+        }),
+        _ => false,
+    };
+    let degraded = n("waiting").is_some_and(|w| w > 0.0)
+        || last.is_some_and(|v| v >= 500.0)
+        || metrics::ratio(n("active"), n("max_seqs")).is_some_and(|r| r > 0.9)
+        || gpu_hot;
+    if degraded {
+        ("DEGRADED", th.warn())
+    } else {
+        ("OK", th.ok())
+    }
+}
+
+fn status_strip(app: &App, width: usize) -> Line<'static> {
+    let (word, style) = overall_state(app);
+    let head = format!("━━ {word:<8} ");
+    let rest = width.saturating_sub(tw(&head));
+    Line::styled(
+        format!("{head}{}", "━".repeat(rest)),
+        style.add_modifier(Modifier::BOLD),
+    )
+}
+
+/// Rows the full layout needs at `width` (the flowed panels may wrap on odd widths).
+fn full_parts(app: &App, w: usize) -> (Vec<Line<'static>>, Vec<Line<'static>>, Vec<Line<'static>>) {
+    let inner = w.saturating_sub(4);
+    (
+        header(app, w.saturating_sub(1)),
+        efficiency_panel(app, inner),
+        hardware_panel(app, inner),
+    )
+}
+
+fn draw_full(f: &mut Frame, area: Rect, app: &App) {
+    let th = app.theme;
+    let w = area.width as usize;
+    let inner = w.saturating_sub(4);
+    let (head, eff, hw) = full_parts(app, w);
+    let (req, heads) = requests(app, inner, REQ_ROWS);
+    heads.iter().for_each(|h| note_label(h));
+    let req_title = requests_title(app, w.saturating_sub(2));
+    let [h, strip, top, mid, rq, ef, hwr, _] = Layout::vertical([
+        Constraint::Length(head.len() as u16),
+        Constraint::Length(1),
+        Constraint::Length(HERO_H as u16),
+        Constraint::Length(TREND_PANEL_H as u16),
+        Constraint::Length(req.len() as u16 + 2),
+        Constraint::Length(eff.len() as u16 + 2),
+        Constraint::Length(hw.len() as u16 + 2),
+        Constraint::Min(0),
+    ])
+    .areas(area);
+    let margin = |lines: Vec<Line<'static>>| -> Vec<Line<'static>> {
+        lines
+            .into_iter()
+            .map(|mut l| {
+                l.spans.insert(0, Span::raw(" "));
+                l
+            })
+            .collect()
+    };
+    f.render_widget(Paragraph::new(margin(head)), h);
+    f.render_widget(Paragraph::new(status_strip(app, w)), strip);
+    let [a, b] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(top);
+    f.render_widget(
+        Paragraph::new(hero_lines(app)).block(rpanel(
+            th,
+            title_spans("Generation (decode) · tok/s", th),
+            true,
+        )),
+        a,
+    );
+    f.render_widget(
+        Paragraph::new(latency_lines(app)).block(rpanel(
+            th,
+            title_spans("First token & prompt processing", th),
+            true,
+        )),
+        b,
+    );
+    let [a, b] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(mid);
+    let (g, t) = trend_values(app);
+    trend_panel(
+        f,
+        a,
+        app,
+        "Generation",
+        format!("{} tok/s", f_rate(app.derived.decode_tok_s)),
+        &g,
+        false,
+        th.color(Color::Green),
+        th.color(Color::Cyan),
+        gen_stats(&g),
+        "tok/s",
+        1,
+    );
+    let last = recent(app).iter().find_map(|r| num(r, "ttft_ms"));
+    trend_panel(
+        f,
+        b,
+        app,
+        "First token",
+        f_ms(last),
+        &t,
+        true,
+        th.color(Color::Magenta),
+        th.color(Color::Yellow),
+        ttft_stats(&t),
+        "ms",
+        0,
+    );
+    f.render_widget(
+        Paragraph::new(req).block(rpanel(th, title_spans(&req_title, th), true)),
+        rq,
+    );
+    f.render_widget(
+        Paragraph::new(eff).block(rpanel(th, title_spans("Efficiency", th), true)),
+        ef,
+    );
+    f.render_widget(
+        Paragraph::new(hw).block(rpanel(th, title_spans("Hardware", th), true)),
+        hwr,
+    );
+}
+
+/// Rows of the full layout at `width`.
+fn full_height(app: &App, w: usize) -> usize {
+    let (head, eff, hw) = full_parts(app, w);
+    head.len() + 1 + HERO_H + TREND_PANEL_H + (REQ_ROWS + 2 + 2) + eff.len() + 2 + hw.len() + 2
+}
+
 // ---------------------------------------------------------------- layout
 
 /// Optional blocks, dropped in this order when even the collapsed layout does not fit.
@@ -1035,8 +1462,6 @@ pub const DROP_ORDER: [Block; 4] = [
 /// One vertical part of the page.
 enum Part {
     Lines(Vec<Line<'static>>),
-    /// The drawn trends block (`TRENDS_H` rows).
-    Trends,
     /// The blank line between blocks.
     Gap,
 }
@@ -1045,7 +1470,6 @@ impl Part {
     fn height(&self) -> usize {
         match self {
             Part::Lines(l) => l.len(),
-            Part::Trends => TRENDS_H,
             Part::Gap => 1,
         }
     }
@@ -1056,6 +1480,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let w = area.width as usize;
     let tw_ = w.saturating_sub(1);
     let h = area.height as usize;
+    if w >= FULL_WIDTH && full_height(app, w) <= h {
+        return draw_full(f, area, app);
+    }
     let titled = |title: &str, body: Vec<Line<'static>>| {
         let mut b = vec![heading(title, w, th)];
         b.extend(body);
@@ -1063,8 +1490,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     };
     let head = header(app, tw_);
     let speed_block = titled("Speed right now", speed(app, tw_));
-    let n_act = app.metrics().and_then(|m| metrics::num(m, "active"));
-    let req_title = format!("Requests · {} active", f_int(n_act, 2));
+    let req_title = requests_title(app, w);
     // Below the speed block: each block after one blank line; every height depends on the size only.
     // Bodies first (titles are added once a block is kept, so only drawn headings are recorded as labels):
     // (block, part, heading or "").
@@ -1076,25 +1502,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
                 .map(|(_, p, t)| 1 + p.height() + usize::from(!t.is_empty()))
                 .sum::<usize>()
     };
-    let (full_req, full_heads) = requests(app, tw_, REQ_ROWS);
-    let full_blocks = vec![
-        (Block::Trends, Part::Trends, String::new()),
-        (Block::Requests, Part::Lines(full_req), req_title.clone()),
-        (
-            Block::Efficiency,
-            Part::Lines(efficiency(app, tw_, false)),
-            "Efficiency".into(),
-        ),
-        (
-            Block::Hardware,
-            Part::Lines(hardware(app, tw_, false)),
-            "Hardware".into(),
-        ),
-    ];
     let mut hidden: Vec<&str> = Vec::new();
-    let (blocks, req_heads) = if w >= FULL_WIDTH && need(&full_blocks) <= h {
-        (full_blocks, full_heads)
-    } else {
+    let (blocks, req_heads) = {
         let (r, heads) = requests(app, tw_, REQ_ROWS_SHORT);
         let mut bs = vec![
             (
@@ -1105,12 +1514,12 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
             (Block::Requests, Part::Lines(r), req_title.clone()),
             (
                 Block::Efficiency,
-                Part::Lines(efficiency(app, tw_, true)),
+                Part::Lines(efficiency(app, tw_)),
                 String::new(),
             ),
             (
                 Block::Hardware,
-                Part::Lines(hardware(app, tw_, true)),
+                Part::Lines(hardware(app, tw_)),
                 String::new(),
             ),
         ];
@@ -1169,7 +1578,6 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
                     .collect();
                 f.render_widget(Paragraph::new(lines), r);
             }
-            Part::Trends => draw_trends(f, r, app),
             Part::Gap => {}
         }
     }

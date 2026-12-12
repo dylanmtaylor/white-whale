@@ -42,11 +42,11 @@ pub struct Args {
     #[arg(long, value_name = "COLSxROWS")]
     screen: Option<String>,
     /// Page to show first (live view) or to print (--screen): 1 overview (user), 2 engine (tuner summary),
-    /// 3 requests, 4 steps, 5 gpus, 6 memory, 7 counters, 8 flags, 9 errors [default: the mode's start page]
+    /// 3 requests, 4 steps, 5 GPUs, 6 memory, 7 counters, 8 flags, 9 errors [default: the mode's start page]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=9))]
     page: Option<u8>,
-    /// Audience: `user` starts on page 1 (overview) and lists tabs 1, 3, 5, 9 first; `tuner` starts on page 2
-    /// (engine summary) and lists tabs 2, 4, 6, 7, 8 first. Every page is reachable in both
+    /// Audience: sets only the start page, `user` page 1 (overview), `tuner` page 2 (engine summary). The tabs
+    /// are always listed and cycled in numeric order 1-9
     #[arg(long, value_enum, default_value_t = ModeArg::User)]
     mode: ModeArg,
     /// No colours (also when $NO_COLOR is set and not empty); bold and reverse video stay
@@ -308,5 +308,5 @@ fn run_tui(mut client: Client, mut app: App, log: Option<&Path>) -> std::io::Res
 fn set_interval(app: &mut App, interval_ms: &AtomicU64, factor: f64) {
     app.interval_s = (app.interval_s * factor).clamp(0.25, 60.0);
     interval_ms.store((app.interval_s * 1000.0) as u64, Ordering::Relaxed);
-    app.message = Some((format!("interval {:.2}s", app.interval_s), Instant::now()));
+    app.message = Some((format!("refresh {:.2} s", app.interval_s), Instant::now()));
 }

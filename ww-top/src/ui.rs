@@ -507,6 +507,68 @@ pub fn bar_line(
     Line::from(spans)
 }
 
+/// The text of a fixed-width gauge: `[#####.....]` with `w` cells inside the brackets, filled to `r` (0..=1,
+/// `None` = empty), and an optional `|` marker at ratio `marker`. The same text with and without colour.
+pub fn gauge_text(r: Option<f64>, w: usize, marker: Option<f64>) -> String {
+    let cell = |x: f64| ((x.clamp(0.0, 1.0) * w as f64).round() as usize).min(w);
+    let fill = r.map_or(0, cell);
+    let m = marker.map(|x| cell(x).min(w.saturating_sub(1)));
+    let mut s = String::from("[");
+    for i in 0..w {
+        s.push(if m == Some(i) {
+            '|'
+        } else if i < fill {
+            '#'
+        } else {
+            '.'
+        });
+    }
+    s.push(']');
+    s
+}
+
+/// [`gauge_text`] as spans: filled cells solid in `style`'s colour, empty cells dim, the marker bold.
+pub fn gauge_spans(
+    r: Option<f64>,
+    w: usize,
+    marker: Option<f64>,
+    style: Style,
+    th: Theme,
+) -> Vec<Span<'static>> {
+    let text = gauge_text(r, w, marker);
+    let kind = |c: char| match c {
+        '#' => 1,
+        '.' => 2,
+        '|' => 3,
+        _ => 0,
+    };
+    let mut out: Vec<Span<'static>> = Vec::new();
+    let mut run = String::new();
+    let mut cur = 0;
+    let flush = |run: &mut String, k: i32, out: &mut Vec<Span<'static>>| {
+        if run.is_empty() {
+            return;
+        }
+        let st = match k {
+            1 => th.solid(style),
+            2 => th.dim(),
+            3 => th.bold().patch(th.color(Color::White)),
+            _ => th.dim(),
+        };
+        out.push(Span::styled(std::mem::take(run), st));
+    };
+    for c in text.chars() {
+        let k = kind(c);
+        if k != cur {
+            flush(&mut run, cur, &mut out);
+            cur = k;
+        }
+        run.push(c);
+    }
+    flush(&mut run, cur, &mut out);
+    out
+}
+
 /// A sparkline of `vals` (missing samples as 0) in `area` under `title`; the newest samples on the right.
 pub fn spark(
     f: &mut Frame,
@@ -813,7 +875,7 @@ pub fn decode_badge(app: &App, label: &str) -> Vec<Span<'static>> {
 fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
     let th = app.theme;
     let mut v = Vec::new();
-    for p in app.mode.pages() {
+    for p in Page::ALL {
         let text = if compact && p != app.page {
             format!(" {} ", p.number())
         } else {
@@ -833,7 +895,7 @@ fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
 }
 
 /// Keys shown in the footer for the current page (the full list is in the `?` overlay).
-fn footer_keys(app: &App) -> Vec<&'static str> {
+fn footer_keys(app: &App) -> Vec<String> {
     let mut k: Vec<&'static str> = match app.page {
         Page::Requests => vec![
             "↑/↓ select",
@@ -847,14 +909,11 @@ fn footer_keys(app: &App) -> Vec<&'static str> {
         Page::Overview => vec!["s snapshot"],
         _ => vec!["↑/↓ scroll", "s snapshot"],
     };
-    k.extend([
-        "←/→ 1-9 pages",
-        "? help",
-        "p pause",
-        "+/- interval",
-        "r reset rates",
-        "q quit",
-    ]);
+    k.extend(["←/→ 1-9 pages", "? help"]);
+    let mut k: Vec<String> = k.into_iter().map(String::from).collect();
+    // The poll interval, named so it reads as what it is.
+    k.push(format!("refresh {:.1} s (+/-)", app.interval_s));
+    k.extend(["p pause".into(), "r reset rates".into(), "q quit".into()]);
     k
 }
 
@@ -910,7 +969,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
 pub const HELP_KEYS: [(&str, &str); 17] = [
     (
         "1-9, Tab, Shift-Tab, ← / →",
-        "switch page (tab order: --mode)",
+        "switch page (numeric order 1-9, wraps)",
     ),
     ("?", "this help (Esc or ? closes)"),
     ("q, Ctrl-C", "quit (Esc too, unless a filter is set)"),
