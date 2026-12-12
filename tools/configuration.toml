@@ -1179,7 +1179,7 @@ default = "1"
 status = "experimental"
 source = "src/moe/balance.rs"
 doc = "Jobs the primary GPU (the layer owner, whose expert chain starts first) may carry above the peer when WW_EXPERT_BALANCE places the replicated experts; -8..=8. The default 1 matches session O's ~11 us later start of the peer chain (about one job)."
-note = "Invalid values fall back to 1 at boot; /admin/flags refuses them (400). Runtime-switchable via /admin/flags (src/moe/balance.rs@@pub(crate) fn valid_bias(v: &str) -> bool {@@)."
+note = "Invalid values fall back to 1 at boot; /admin/flags refuses them (400). Runtime-switchable via /admin/flags on an idle engine only (it moves a balanced pass's experts like WW_EXPERT_BALANCE) (src/moe/balance.rs@@pub(crate) fn valid_bias(v: &str) -> bool {@@)."
 
 [flags.WW_EXPERT_BALANCE_TIMING]
 group = "observability"

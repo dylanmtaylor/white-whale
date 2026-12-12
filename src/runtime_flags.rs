@@ -1019,12 +1019,13 @@ pub(crate) static FLAGS: [Flag; 72] = [
     // layer; the replicas are loaded at boot (`WW_BALANCE_PLAN`, boot-only),
     // so the switch owns no state. Idle only until the GPU identity test and
     // bracket have shown that placement leaves every output bit unchanged,
-    // so no session mixes two placements.
+    // so no session mixes two placements. The bias also changes the
+    // placement of a balanced pass, so it is idle-only for the same reason.
     Flag { name: "WW_EXPERT_BALANCE", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&EXPERT_BALANCE), idle_only: true },
     Flag { name: "WW_EXPERT_BALANCE_BIAS", accepts: "an integer in -8..=8", valid: crate::moe::valid_balance_bias,
            encode: crate::moe::encode_balance_bias,
-           target: Target::Cell(&EXPERT_BALANCE_BIAS), idle_only: false },
+           target: Target::Cell(&EXPERT_BALANCE_BIAS), idle_only: true },
     Flag { name: "WW_EXPERT_BALANCE_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&EXPERT_BALANCE_TIMING), idle_only: false },
 ];

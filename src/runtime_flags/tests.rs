@@ -1070,8 +1070,13 @@ fn expert_balance_flags_switch_at_runtime() {
     assert!(matches!(adopt_global(&[("WW_EXPERT_BALANCE", "1"), ("WW_EXPERT_BALANCE_BIAS", "-2")], false),
         Outcome::Applied { .. }));
     assert_eq!((now().0, now().1), (true, -2));
-    assert!(matches!(adopt_global(&[("WW_EXPERT_BALANCE_BIAS", ""), ("WW_EXPERT_BALANCE_TIMING", "1")], true),
-        Outcome::Applied { .. }), "bias and timing are not idle-only");
+    // The bias moves a balanced pass's experts too: idle-only like the switch.
+    let out = adopt_global(&[("WW_EXPERT_BALANCE_BIAS", "3")], true);
+    assert!(matches!(&out, Outcome::Busy(m) if m.starts_with("WW_EXPERT_BALANCE_BIAS")), "{out:?}");
+    assert_eq!(now().1, -2);
+    assert!(matches!(adopt_global(&[("WW_EXPERT_BALANCE_TIMING", "1")], true), Outcome::Applied { .. }),
+        "timing is not idle-only");
+    assert!(matches!(adopt_global(&[("WW_EXPERT_BALANCE_BIAS", "")], false), Outcome::Applied { .. }));
     assert_eq!((now().1, now().2), (1, true), "unset bias = the default 1");
     for bad in ["9", "+1", " 1", "1.0"] {
         assert!(global().parse(&set(&[("WW_EXPERT_BALANCE_BIAS", bad)])).is_err(), "{bad:?}");
