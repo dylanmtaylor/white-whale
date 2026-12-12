@@ -637,7 +637,7 @@ Endpoints: see [API.md](API.md). Routes of `src/api.rs` (`fn router`, `fn admin_
 | top | `--no-gpu` |  | top: do not run nvidia-smi; automatic when nvidia-smi is not on PATH. |
 | top | `--json` |  | top: print one JSON snapshot (two samples one interval apart) and exit; 0 when the engine answered, else 1. |
 | top | `--screen` |  | top: print one rendered COLSxROWS frame as text and exit. The default without a terminal (stdin or stdout not a TTY, e.g. docker exec without -it), at COLUMNS x LINES, else 120x40, with a note on stderr. |
-| top | `--page` |  | top: page shown first in the live view, or printed by --screen: 1 overview (user), 2 engine (tuner summary), 3 requests, 4 steps (4a timing, 4b speculation), 5 GPUs, 6 memory (6a tiers, 6b prefix & restores, 6c expert cache), 7 counters, 8 flags, 9 errors; also by name, e.g. steps/speculation. Unset: the --mode start page. |
+| top | `--page` |  | top: page shown first in the live view, or printed by --screen: 1 overview (user), 2 engine (tuner summary), 3 requests, 4 steps (4a speculation, 4b timing), 5 GPUs, 6 memory (6a tiers, 6b prefix & restores, 6c expert cache), 7 counters, 8 flags, 9 errors; also by name, e.g. steps/speculation. Unset: the --mode start page. |
 | top | `--mode` | `user` | top: audience; sets only the start page: user page 1, tuner page 2. The tabs are always listed and cycled in numeric order 1-9. |
 | top | `--no-color` |  | top: no colours (also when NO_COLOR is set and not empty); bold and reverse video stay. The --screen text is colour-free either way. |
 | top | `--no-animation` |  | top: keep the page-1 header whale still (also when WW_TOP_NO_ANIMATION is set and not 0). It is still without colour and in --screen frames anyway. |

@@ -72,7 +72,7 @@ impl Page {
     /// again, or `]` / `[`, cycles them.
     pub fn subpages(self) -> &'static [&'static str] {
         match self {
-            Page::Steps => &["timing", "speculation"],
+            Page::Steps => &["speculation", "timing"],
             Page::Memory => &["tiers", "prefix & restores", "expert cache"],
             _ => &[],
         }

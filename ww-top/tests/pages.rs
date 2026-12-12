@@ -786,6 +786,7 @@ fn colour_on_and_off_render_the_same_text() {
 fn steps_page_histogram_labels_one_per_bucket() {
     let mut app = app_with(LIVE_V2, true);
     app.page = Page::Steps;
+    app.sub = 1; // 4b timing
     let t = render_checked(&app, 170, 45);
     for b in [
         "< 5 ms",
@@ -803,8 +804,8 @@ fn steps_page_histogram_labels_one_per_bucket() {
         t.contains("p50") && t.contains("p95") && t.contains("decode tok/s ·"),
         "{t}"
     );
-    // 4b speculation: tokens and the speculation counters.
-    app.sub = 1;
+    // 4a speculation: tokens and the speculation counters.
+    app.sub = 0;
     let t = render_checked(&app, 170, 45);
     assert!(
         t.contains("tokens per step") && t.contains("learned vs lookup"),
@@ -1805,9 +1806,10 @@ fn page_argument_by_number_letter_or_name() {
     use ww_top::cli::parse_page;
     assert_eq!(parse_page("4"), Ok((Page::Steps, 0)));
     assert_eq!(parse_page("4b"), Ok((Page::Steps, 1)));
+    assert_eq!(parse_page("steps/timing"), Ok((Page::Steps, 1)));
     assert_eq!(parse_page("6c"), Ok((Page::Memory, 2)));
     assert_eq!(parse_page("6A"), Ok((Page::Memory, 0)));
-    assert_eq!(parse_page("steps/speculation"), Ok((Page::Steps, 1)));
+    assert_eq!(parse_page("steps/speculation"), Ok((Page::Steps, 0)));
     assert_eq!(parse_page("memory/expert"), Ok((Page::Memory, 2)));
     assert_eq!(parse_page("flags"), Ok((Page::Flags, 0)));
     for bad in ["4c", "1a", "10", "0", "steps/cache", "nope", ""] {
@@ -1877,7 +1879,7 @@ fn footer_is_the_last_two_rows() {
     let (tabs, keys) = at(180);
     assert_eq!(
         tabs,
-        " White Whale · 1 overview  2 engine  3 requests  4 steps: [a] timing  [b] speculation  5 GPUs  6 memory  7 counters  8 flags  9 errors"
+        " White Whale · 1 overview  2 engine  3 requests  4 steps: [a] speculation  [b] timing  5 GPUs  6 memory  7 counters  8 flags  9 errors"
     );
     assert!(
         keys.starts_with(" a/b subsection   ] [ next/prev "),
@@ -1886,6 +1888,6 @@ fn footer_is_the_last_two_rows() {
     let (tabs, _) = at(120);
     assert_eq!(
         tabs,
-        " White Whale · 1  2  3  4 steps: [a] timing  [b] speculation  5  6  7  8  9"
+        " White Whale · 1  2  3  4 steps: [a] speculation  [b] timing  5  6  7  8  9"
     );
 }
