@@ -68,6 +68,15 @@ impl Page {
             Page::Errors => "errors",
         }
     }
+    /// Subpages (`4a`, `4b`, ...): their names; empty for a page without subpages. Pressing the page's number
+    /// again, or `]` / `[`, cycles them.
+    pub fn subpages(self) -> &'static [&'static str] {
+        match self {
+            Page::Steps => &["timing", "speculation"],
+            Page::Memory => &["tiers", "prefix & restores", "expert cache"],
+            _ => &[],
+        }
+    }
     /// Help-overlay description.
     pub fn title(self) -> &'static str {
         match self {
@@ -201,6 +210,8 @@ pub struct App {
     pub show_gpu: bool,
     pub theme: Theme,
     pub page: Page,
+    /// The current page's subpage (index into `Page::subpages`, 0 for pages without subpages).
+    pub sub: usize,
     pub help: bool,
     /// `/` filter being typed on the counters or flags page.
     pub input: bool,
@@ -252,6 +263,7 @@ impl App {
             show_gpu,
             theme: Theme { color: true },
             page: Page::Overview,
+            sub: 0,
             help: false,
             input: false,
             counter_filter: String::new(),
@@ -523,6 +535,17 @@ impl App {
 
     /// Flag rows matching the flags-page filter (name or value).
     pub fn flag_rows(&self) -> Vec<FlagRow> {
+        self.flag_rows_matching(&self.flag_filter)
+    }
+
+    /// `(switched, all)`: flags whose live value differs from the boot / first-seen value, of all flags
+    /// (whatever the filter).
+    pub fn flag_counts(&self) -> (usize, usize) {
+        let all = self.flag_rows_matching("");
+        (all.iter().filter(|r| r.changed()).count(), all.len())
+    }
+
+    fn flag_rows_matching(&self, filter: &str) -> Vec<FlagRow> {
         let Some(flags) = self.flags() else {
             return Vec::new();
         };
@@ -537,7 +560,7 @@ impl App {
             .map(|a| a.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
         let boot = flags.get("boot").and_then(Value::as_object);
-        let f = self.flag_filter.to_lowercase();
+        let f = filter.to_lowercase();
         flags
             .get("flags")
             .and_then(Value::as_object)
@@ -670,8 +693,16 @@ impl App {
             }
             KeyCode::Char('?') => self.help = true,
             KeyCode::Char(c @ '1'..='9') => {
-                self.set_page(Page::from_number(c as usize - '0' as usize).unwrap())
+                let p = Page::from_number(c as usize - '0' as usize).unwrap();
+                if p == self.page {
+                    // The page's number again: the next subpage.
+                    self.step_sub(1);
+                } else {
+                    self.set_page(p);
+                }
             }
+            KeyCode::Char(']') => self.step_sub(1),
+            KeyCode::Char('[') => self.step_sub(-1),
             // Shift/Ctrl + arrows scroll the requests table sideways (before the plain arrows below).
             KeyCode::Right if sideways => {
                 self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
@@ -722,8 +753,25 @@ impl App {
     fn set_page(&mut self, p: Page) {
         if p != self.page {
             self.page = p;
+            self.sub = 0;
             self.page_scroll = 0;
         }
+    }
+
+    /// Move to the next (`d` = 1) or previous (-1) subpage of the current page, wrapping.
+    fn step_sub(&mut self, d: isize) {
+        let n = self.page.subpages().len();
+        if n > 1 {
+            self.sub = (self.sub as isize + d).rem_euclid(n as isize) as usize;
+            self.page_scroll = 0;
+        }
+    }
+
+    /// The subpage name (`a step timing`), or `None` on a page without subpages.
+    pub fn sub_label(&self) -> Option<String> {
+        let subs = self.page.subpages();
+        subs.get(self.sub)
+            .map(|s| format!("{} {s}", (b'a' + self.sub as u8) as char))
     }
 
     /// Move the current page's scroll position or selection by `d` (clamped to its list).

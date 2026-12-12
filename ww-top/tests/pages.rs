@@ -803,6 +803,9 @@ fn steps_page_histogram_labels_one_per_bucket() {
         t.contains("p50") && t.contains("p95") && t.contains("decode tok/s ·"),
         "{t}"
     );
+    // 4b speculation: tokens and the speculation counters.
+    app.sub = 1;
+    let t = render_checked(&app, 170, 45);
     assert!(
         t.contains("tokens per step") && t.contains("learned vs lookup"),
         "{t}"
@@ -1741,4 +1744,70 @@ fn status_strip_says_why() {
         overview::strip_text("DEGRADED", "2 waiting", 60),
         format!("━━ DEGRADED · {:<28} {}", "2 waiting", "━".repeat(60 - 43))
     );
+}
+
+#[test]
+fn subpages_cycle_and_render() {
+    let mut app = app_with(LIVE_V2, true);
+    // The page's number again cycles its subpages; ] and [ step them; another page resets to its first.
+    app.handle_key(ch('4'));
+    assert_eq!((app.page, app.sub), (Page::Steps, 0));
+    app.handle_key(ch('4'));
+    assert_eq!(app.sub, 1);
+    app.handle_key(ch('4'));
+    assert_eq!(app.sub, 0, "wraps");
+    app.handle_key(ch(']'));
+    assert_eq!(app.sub, 1);
+    app.handle_key(ch('['));
+    assert_eq!(app.sub, 0);
+    app.handle_key(ch('6'));
+    assert_eq!((app.page, app.sub), (Page::Memory, 0));
+    for want in [1, 2, 0] {
+        app.handle_key(ch('6'));
+        assert_eq!(app.sub, want);
+    }
+    app.handle_key(ch('['));
+    assert_eq!(app.sub, 2, "[ wraps backwards");
+    // Pages without subpages ignore the keys.
+    app.handle_key(ch('7'));
+    app.handle_key(ch('7'));
+    app.handle_key(ch(']'));
+    assert_eq!((app.page, app.sub), (Page::Counters, 0));
+    // Every page and subpage renders whole at 100, 120 and 170 columns, the same text with colour on and off,
+    // and the footer names the open subsection.
+    for p in Page::ALL {
+        for sub in 0..p.subpages().len().max(1) {
+            app.page = p;
+            app.sub = sub;
+            for (w, h) in [(100u16, 30u16), (120, 40), (170, 45)] {
+                let on = render_checked(&app, w, h);
+                app.theme.color = false;
+                let off = ui::render_text(&app, w, h);
+                app.theme.color = true;
+                assert_eq!(on, off, "{p:?}{sub} {w}x{h}");
+                if let Some(name) = p.subpages().get(sub) {
+                    assert!(
+                        on.contains(&format!("▸ {}", p.subpages()[0])),
+                        "{p:?} {w}x{h}\n{on}"
+                    );
+                    assert!(on.contains(name), "{p:?} {sub} {w}x{h}\n{on}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn page_argument_by_number_letter_or_name() {
+    use ww_top::cli::parse_page;
+    assert_eq!(parse_page("4"), Ok((Page::Steps, 0)));
+    assert_eq!(parse_page("4b"), Ok((Page::Steps, 1)));
+    assert_eq!(parse_page("6c"), Ok((Page::Memory, 2)));
+    assert_eq!(parse_page("6A"), Ok((Page::Memory, 0)));
+    assert_eq!(parse_page("steps/speculation"), Ok((Page::Steps, 1)));
+    assert_eq!(parse_page("memory/expert"), Ok((Page::Memory, 2)));
+    assert_eq!(parse_page("flags"), Ok((Page::Flags, 0)));
+    for bad in ["4c", "1a", "10", "0", "steps/cache", "nope", ""] {
+        assert!(parse_page(bad).is_err(), "{bad:?}");
+    }
 }

@@ -309,6 +309,9 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
             .unwrap_or_else(|| "n/a".into())
     };
     let d = &app.derived;
+    // Subpages: 4a step timing (step time, histogram, split, queue, decode history), 4b speculation (tokens,
+    // speculation counters).
+    let timing = app.sub == 0;
     let mut secs = Vec::new();
 
     let p95 = n("step_time_ms.p95");
@@ -348,6 +351,7 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
         th,
     ));
     secs.push(histogram_section(app));
+    let mut spec_secs = Vec::new();
 
     let split = if m.get("step_timing").is_some() {
         let one = |k: &str, unit: &str| {
@@ -356,6 +360,11 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
         };
         let mut rows = Vec::new();
         let mut window = "n/a";
+        // The draft / forward / finish times as shares of their sum (a stacked split read top to bottom).
+        let part =
+            |k: &str| per(app, &format!("step_timing.{k}"), "step_timing.steps").map(|x| x.0);
+        let parts = ["draft_ms_sum", "forward_ms_sum", "finish_ms_sum"].map(part);
+        let total: f64 = parts.iter().flatten().sum();
         for (label, key, unit) in [
             ("draft per step", "draft_ms_sum", " ms"),
             ("forward per step", "forward_ms_sum", " ms"),
@@ -366,7 +375,18 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
         ] {
             let (v, w) = one(key, unit).unwrap_or_else(|| ("n/a".into(), "n/a"));
             window = w;
-            rows.push(kv(label, v, Style::new()));
+            let colour = match key {
+                "draft_ms_sum" => th.color(ratatui::style::Color::Magenta),
+                "forward_ms_sum" => th.color(ratatui::style::Color::Green),
+                "finish_ms_sum" => th.color(ratatui::style::Color::Cyan),
+                _ => Style::new(),
+            };
+            let row = kv(label, v, colour);
+            rows.push(if unit == " ms" && total > 0.0 {
+                row.with_gauge(part(key).map(|x| x / total))
+            } else {
+                row
+            });
         }
         rows.push(kv("window", window.into(), th.dim()));
         kv_section("forward / draft / finish (WW_STEP_TIMING)", rows, th)
@@ -382,7 +402,7 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
     secs.push(split);
 
     let tok_step = per(app, "generated_tokens", "batch_steps");
-    secs.push(kv_section(
+    spec_secs.push(kv_section(
         "tokens",
         vec![
             kv(
@@ -396,13 +416,15 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
                 th.series("prompt"),
             ),
             kv("steps/s", fmt_opt(d.steps_per_s, ""), Style::new()),
+            // Tokens per step against the most a step can give (spec k + 1).
             kv(
                 "tokens per step",
                 tok_step
                     .map(|(v, w)| format!("{v:.2} ({w})"))
                     .unwrap_or_else(|| "n/a".into()),
-                Style::new(),
-            ),
+                th.ok(),
+            )
+            .with_gauge(tok_step.zip(n("spec_k")).map(|((v, _), k)| v / (k + 1.0))),
             kv("rows per step", fmt_opt(d.rows_per_step, ""), Style::new()),
             kv(
                 "spec k (multi / solo)",
@@ -463,7 +485,7 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
     if split.is_empty() {
         spec.push(kv("learned vs lookup", "not in /metrics".into(), th.dim()));
     }
-    secs.push(kv_section("speculation", spec, th));
+    spec_secs.push(kv_section("speculation", spec, th));
 
     secs.push(kv_section(
         "queue",
@@ -485,7 +507,18 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
         th,
     ));
 
-    let spark_h = if area.height >= 24 { 7 } else { 0 };
+    if !timing {
+        secs = spec_secs;
+    }
+    let spark_h = if !timing {
+        0
+    } else if area.height >= 34 {
+        10
+    } else if area.height >= 24 {
+        7
+    } else {
+        0
+    };
     let [top, bottom] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(spark_h)]).areas(area);
     draw_sections(f, top, secs, app);
@@ -750,7 +783,10 @@ pub fn memory(f: &mut Frame, area: Rect, app: &App) {
     let m = app.metrics().unwrap();
     let n = |p: &str| metrics::num(m, p);
     let rows = app.counter_rows();
+    // Subpages: 6a tiers (prefix tier, live-KV swap), 6b prefix & restores, 6c expert cache.
     let mut secs = Vec::new();
+    let mut tiers = Vec::new();
+    let mut expert = Vec::new();
     let missing = |title: &str, why: &str| Section {
         title: title.into(),
         lines: vec![
@@ -786,7 +822,7 @@ pub fn memory(f: &mut Frame, area: Rect, app: &App) {
     ];
     let mut t = kv_section("", subtree(&rows, "prefix_tier"), th);
     tier.append(&mut t.lines);
-    secs.push(if m.get("prefix_tier").is_some() {
+    tiers.push(if m.get("prefix_tier").is_some() {
         Section {
             title: "prefix tier".into(),
             lines: tier,
@@ -804,11 +840,33 @@ pub fn memory(f: &mut Frame, area: Rect, app: &App) {
         secs.push(kv_section("prefix stores", stores, th));
     }
     secs.push(if m.get("prefix_grid").is_some() {
-        kv_section(
-            "restores by kind (prefix_grid)",
-            subtree(&rows, "prefix_grid"),
-            th,
-        )
+        // A horizontal bar per restore kind (`restores_*`, `idle_restores_*`), against the largest of them; the
+        // other counters (rows saved, gaps) stay plain.
+        let mut kinds = subtree(&rows, "prefix_grid");
+        let is_kind = |k: &str| k.starts_with("restores_") || k.starts_with("idle_restores_");
+        let top = rows
+            .iter()
+            .filter_map(|r| r.path.strip_prefix("prefix_grid."))
+            .filter(|k| is_kind(k))
+            .filter_map(|k| rows.iter().find(|r| r.path == format!("prefix_grid.{k}")))
+            .map(|r| r.value)
+            .fold(0.0f64, f64::max);
+        let palette = [
+            ratatui::style::Color::Green,
+            ratatui::style::Color::Cyan,
+            ratatui::style::Color::Magenta,
+            ratatui::style::Color::Yellow,
+            ratatui::style::Color::LightBlue,
+        ];
+        for (i, k) in kinds.iter_mut().filter(|k| is_kind(&k.key)).enumerate() {
+            let v = rows
+                .iter()
+                .find(|r| r.path == format!("prefix_grid.{}", k.key))
+                .map(|r| r.value);
+            k.style = th.color(palette[i % palette.len()]);
+            k.gauge = Some(v.filter(|_| top > 0.0).map(|v| v / top));
+        }
+        kv_section("restores by kind (prefix_grid)", kinds, th)
     } else {
         missing("restores by kind", "prefix_grid")
     });
@@ -835,12 +893,66 @@ pub fn memory(f: &mut Frame, area: Rect, app: &App) {
                     .expert_hit_ratio
                     .map(|r| format!("{:.2}%", r * 100.0))
                     .unwrap_or_else(|| "n/a".into()),
-                th.ok(),
-            ),
+                th.good(app.derived.expert_hit_ratio),
+            )
+            .with_gauge(app.derived.expert_hit_ratio),
         );
-        secs.push(kv_section("expert cache", e, th));
+        // Slots in use and the since-boot hit / cold-fill shares as gauges.
+        let slots = metrics::ratio(
+            n("expert_cache.resident_experts"),
+            n("expert_cache.capacity"),
+        );
+        e.insert(
+            1,
+            kv(
+                "slots used",
+                match (
+                    n("expert_cache.resident_experts"),
+                    n("expert_cache.capacity"),
+                ) {
+                    (Some(a), Some(b)) => format!("{a:.0} of {b:.0}"),
+                    _ => "n/a".into(),
+                },
+                th.accent(),
+            )
+            .with_gauge(slots),
+        );
+        let boot_hit = metrics::ratio(
+            n("expert_cache.hits"),
+            n("expert_cache.hits")
+                .zip(n("expert_cache.misses"))
+                .map(|(a, b)| a + b),
+        );
+        e.insert(
+            2,
+            kv(
+                "hit ratio since boot",
+                boot_hit
+                    .map(|r| format!("{:.2}%", r * 100.0))
+                    .unwrap_or_else(|| "n/a".into()),
+                th.good(boot_hit),
+            )
+            .with_gauge(boot_hit),
+        );
+        let cold = metrics::ratio(
+            n("expert_cache.cold_from_cache"),
+            n("expert_cache.cold_from_cache")
+                .zip(n("expert_cache.cold_from_host"))
+                .map(|(a, b)| a + b),
+        );
+        e.insert(
+            3,
+            kv(
+                "cold fills from cache",
+                cold.map(|r| format!("{:.1}%", r * 100.0))
+                    .unwrap_or_else(|| "n/a".into()),
+                th.good(cold),
+            )
+            .with_gauge(cold),
+        );
+        expert.push(kv_section("expert cache", e, th));
     } else {
-        secs.push(missing("expert cache", "expert_cache"));
+        expert.push(missing("expert cache", "expert_cache"));
     }
     let mut swap = vec![
         gauge(
@@ -885,10 +997,15 @@ pub fn memory(f: &mut Frame, area: Rect, app: &App) {
     }
     let mut s = kv_section("", sk, th);
     swap.append(&mut s.lines);
-    secs.push(Section {
+    tiers.push(Section {
         title: "live-KV swap tier".into(),
         lines: swap,
     });
+    let secs = match app.sub {
+        0 => tiers,
+        1 => secs,
+        _ => expert,
+    };
     draw_sections(f, area, secs, app);
 }
 
@@ -903,7 +1020,8 @@ pub fn counters(f: &mut Frame, area: Rect, app: &App) {
     let fmt_rate = |v: Option<f64>| v.map(fmt_num).unwrap_or_default();
     let trows: Vec<TRow> = rows
         .iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(i, r)| {
             let value = if is_bytes(&r.path) {
                 fmt_bytes(r.value)
             } else {
@@ -913,7 +1031,8 @@ pub fn counters(f: &mut Frame, area: Rect, app: &App) {
             let err = event_level(&r.path) == Some(Level::Error) && r.value > 0.0;
             TRow {
                 cells: vec![
-                    (r.path.clone(), None),
+                    // Zebra striping by foreground only: every other field name dimmed.
+                    (r.path.clone(), (i % 2 == 1).then(|| th.dim())),
                     (value, if err { Some(th.err()) } else { None }),
                     (
                         fmt_rate(r.per_s),
@@ -966,23 +1085,33 @@ pub fn counters(f: &mut Frame, area: Rect, app: &App) {
     } else {
         format!("{}–{}", off + 1, (off + view).min(rows.len()))
     };
-    let filt = if app.counter_filter.is_empty() {
-        " · / filter".to_string()
-    } else {
-        format!(
-            " · filter \"{}\": {} of {total}",
-            app.counter_filter,
-            rows.len()
+    let title = if app.counter_filter.is_empty() {
+        pick(
+            &[
+                format!(" counters · {range} of {total} · / filter · j/k g/G "),
+                format!(" counters · {range} of {total} "),
+                " counters ".into(),
+            ],
+            area.width,
         )
-    };
-    let title = pick(
-        &[
-            format!(" counters {range} of {}{filt} · j/k g/G ", rows.len()),
-            format!(" counters {range} of {}{filt} ", rows.len()),
-            format!(" counters {range} of {} ", rows.len()),
-        ],
-        area.width,
-    )
+    } else {
+        pick(
+            &[
+                format!(
+                    " counters · filter \"{}\" · {} of {total} · {range} ",
+                    app.counter_filter,
+                    rows.len()
+                ),
+                format!(
+                    " counters · filter \"{}\" · {} of {total} ",
+                    app.counter_filter,
+                    rows.len()
+                ),
+                " counters ".into(),
+            ],
+            area.width,
+        )
+    }
     .unwrap_or_default();
     f.render_widget(Paragraph::new(lines).block(panel(th, &title)), area);
 }
@@ -1007,12 +1136,16 @@ pub fn flags(f: &mut Frame, area: Rect, app: &App) {
     let base_head = if boot { "boot" } else { "first seen" };
     let rows = app.flag_rows();
     let [ta, note] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(area);
-    let view = ta.height.saturating_sub(3) as usize;
+    let view = ta.height.saturating_sub(4) as usize;
     app.viewport.set(view.max(1));
     let off = app.flag_scroll.min(rows.len().saturating_sub(view));
+    // Values longer than 24 cells end in `…` so the live column stays on screen at 100-120 columns (the full
+    // value is in the snapshot, `s`).
     let show = |v: &str| {
         if v.is_empty() {
             "(unset)".to_string()
+        } else if v.chars().count() > 24 {
+            format!("{}…", v.chars().take(23).collect::<String>())
         } else {
             v.to_string()
         }
@@ -1044,7 +1177,8 @@ pub fn flags(f: &mut Frame, area: Rect, app: &App) {
                     ),
                     (if changed { "changed" } else { "" }.into(), Some(th.warn())),
                 ],
-                style: Style::new(),
+                // A switched flag: the whole row in yellow (both values stay visible).
+                style: if changed { th.warn() } else { Style::new() },
             }
         })
         .collect();
@@ -1065,17 +1199,32 @@ pub fn flags(f: &mut Frame, area: Rect, app: &App) {
         th,
     );
     t.heads.iter().for_each(|h| crate::ui::note_label(h));
-    let mut lines = vec![t.lines[0].clone()];
-    lines.extend(t.lines.into_iter().skip(1 + off).take(view));
-    if rows.is_empty() {
-        lines.push(Line::styled("no flag matches the filter", th.dim()));
-    }
     let generation = snapshot
         .get("generation")
         .and_then(Value::as_u64)
         .map(|g| g.to_string())
         .unwrap_or_else(|| "?".into());
-    let changed = rows.iter().filter(|r| r.changed()).count();
+    let (changed, all) = app.flag_counts();
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(
+                format!("{changed} of {all}"),
+                if changed > 0 {
+                    th.warn().patch(th.bold())
+                } else {
+                    th.ok()
+                },
+            ),
+            Span::styled(format!(" switched since {base_head}"), th.dim()),
+            Span::styled(" · generation ", th.dim()),
+            Span::styled(generation.clone(), th.bold()),
+        ]),
+        t.lines[0].clone(),
+    ];
+    lines.extend(t.lines.into_iter().skip(1 + off).take(view));
+    if rows.is_empty() {
+        lines.push(Line::styled("no flag matches the filter", th.dim()));
+    }
     let filt = if app.flag_filter.is_empty() {
         String::new()
     } else {
@@ -1197,10 +1346,15 @@ pub fn errors(f: &mut Frame, area: Rect, app: &App) {
                 Level::Warn => ("WARN ", th.warn()),
                 Level::Info => ("info ", th.dim()),
             };
+            // Restarts, captures, Xid and flag changes in red, whatever their level.
+            let t = e.text.to_ascii_lowercase();
+            let loud = ["restart", "capture", "xid", "flag"]
+                .iter()
+                .any(|k| t.contains(k));
             Line::from(vec![
                 Span::styled(format!("{} ", fmt_hms(e.unix_ms)), th.dim()),
                 Span::styled(format!("{lvl} "), st),
-                Span::raw(e.text.clone()),
+                Span::styled(e.text.clone(), if loud { th.err() } else { Style::new() }),
             ])
         })
         .collect();

@@ -820,6 +820,14 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
 }
 
+/// The page title with its subpage: `Steps & speculation ▸ b speculation`.
+pub fn page_title(app: &App) -> String {
+    match app.sub_label() {
+        Some(s) => format!("{} ▸ {s}", app.page.title()),
+        None => app.page.title().to_string(),
+    }
+}
+
 pub fn status_span(app: &App) -> Span<'static> {
     let th = app.theme;
     let st = app.status();
@@ -871,7 +879,7 @@ fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
         )],
         vec![status_span(app)],
         vec![Span::raw(uptime(app))],
-        vec![Span::styled(app.page.title().to_string(), th.title())],
+        vec![Span::styled(page_title(app), th.title())],
     ];
     if app.paused {
         items.push(vec![Span::styled(
@@ -953,6 +961,29 @@ fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
     let th = app.theme;
     let mut v = Vec::new();
     for p in Page::ALL {
+        let subs = p.subpages();
+        if p == app.page && !subs.is_empty() {
+            // The active section with its subsections: `4 steps ▸ timing · speculation`, the open one
+            // highlighted like the tab, the others dim.
+            let mut text = format!(" {} {} ▸ ", p.number(), p.name());
+            v.push(Span::styled(text.clone(), th.tab_active()));
+            for (i, s) in subs.iter().enumerate() {
+                if i > 0 {
+                    v.push(Span::styled(" · ", th.dim()));
+                    text.push_str(" · ");
+                }
+                let st = if i == app.sub {
+                    th.tab_active()
+                } else {
+                    th.dim()
+                };
+                v.push(Span::styled(s.to_string(), st));
+                text.push_str(s);
+            }
+            v.push(Span::raw(" "));
+            note_label(&text);
+            continue;
+        }
         let text = if compact && p != app.page {
             format!(" {} ", p.number())
         } else {
@@ -998,8 +1029,12 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
     let th = app.theme;
     let w = area.width as usize;
     let width = |v: &[Span]| v.iter().map(|s| tw(&s.content)).sum::<usize>();
+    // The engine name leads the tab row on every page (page 1 has no title text; the whale stands for it), so
+    // the footer is the same on all pages apart from the highlighted tab: the full tab names when name and tabs
+    // fit, else numbers only (the open section keeps its name and subsections).
+    let name = format!(" {} ·", engine_name(app));
     let full = tab_spans(app, false);
-    let mut tabs = if width(&full) <= w {
+    let mut tabs = if tw(&name) + width(&full) <= w {
         full
     } else {
         LABELS.with(|l| {
@@ -1009,9 +1044,6 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
         });
         tab_spans(app, true)
     };
-    // The engine name leads the tab row on every page when it fits (page 1 has no title text; the whale
-    // stands for it), so the footer is the same on all pages apart from the highlighted tab.
-    let name = format!(" {} ·", engine_name(app));
     if tw(&name) + width(&tabs) <= w {
         tabs.insert(0, Span::styled(name, th.bold().patch(th.accent())));
     }
@@ -1050,10 +1082,14 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
 }
 
 /// Every key, for the `?` overlay and docs/dashboard.md.
-pub const HELP_KEYS: [(&str, &str); 17] = [
+pub const HELP_KEYS: [(&str, &str); 18] = [
     (
         "1-9, Tab, Shift-Tab, ← / →",
         "switch page (numeric order 1-9, wraps)",
+    ),
+    (
+        "same number again, [ / ]",
+        "next / previous subpage (4a 4b, 6a 6b 6c)",
     ),
     ("?", "this help (Esc or ? closes)"),
     ("q, Ctrl-C", "quit (Esc too, unless a filter is set)"),
@@ -1103,6 +1139,20 @@ fn draw_help(f: &mut Frame, area: Rect, app: &App) {
             Span::raw("  "),
             Span::raw(p.title()),
         ]));
+        for (i, s) in p.subpages().iter().enumerate() {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    pad(
+                        &format!("{}{}", p.number(), (b'a' + i as u8) as char),
+                        kw,
+                        false,
+                    ),
+                    th.dim(),
+                ),
+                Span::raw("  "),
+                Span::styled(format!("▸ {s}"), th.dim()),
+            ]));
+        }
     }
     lines.push(Line::raw(""));
     if app.page == Page::Engine {

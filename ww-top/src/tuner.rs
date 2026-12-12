@@ -237,14 +237,15 @@ pub fn sections(app: &App) -> Vec<Section> {
         if has_st {
             stt(k).map(|v| format!("{v:.2}{unit}")).unwrap_or_else(na)
         } else {
-            "n/a (WW_STEP_TIMING=1)".into()
+            // One note row below says why (keeps the column narrow).
+            "n/a".into()
         }
     };
     let gen_n = overview::generating(app).max(1) as f64;
     let of_max = |k: &str| metrics::ratio(c.n(k), c.n("step_time_ms.max"));
     secs.push(kv_section(
         "decode step",
-        vec![
+        [
             // p50 / p95 / max as a bar triplet against the max.
             kv("p50", ms(c.n("step_time_ms.p50")), th.ok()).with_gauge(of_max("step_time_ms.p50")),
             kv("p95", ms(c.n("step_time_ms.p95")), th.accent())
@@ -279,7 +280,10 @@ pub fn sections(app: &App) -> Vec<Section> {
                 },
                 Style::new(),
             ),
-        ],
+        ]
+        .into_iter()
+        .chain((!has_st).then(|| kv("split needs", "WW_STEP_TIMING=1".into(), th.dim())))
+        .collect(),
         th,
     ));
 

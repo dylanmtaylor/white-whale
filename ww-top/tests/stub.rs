@@ -171,7 +171,7 @@ fn screen_renders_every_page() {
         "step time (rolling window)",
         "GPU sampling is off",
         "prefix tier",
-        "counters 1–",
+        "counters · 1–",
         "runtime flags · generation 0",
         "events ·",
     ];
@@ -331,5 +331,25 @@ fn whale_flag_picks_the_style() {
         "{out}"
     );
     let (code, _) = ww_top(&["--screen", "120x40", "--whale", "emoji", "--base", &base]);
+    assert_eq!(code, 2);
+}
+
+#[test]
+fn screen_page_with_subpage() {
+    let base = stub(ENGINE, None);
+    for (arg, want) in [
+        ("4b", "speculation"),
+        ("steps/speculation", "speculation"),
+        ("6c", "expert cache"),
+    ] {
+        let (code, out) = ww_top(&["--screen", "120x40", "--page", arg, "--base", &base]);
+        assert_eq!(code, 0, "{arg}");
+        assert!(
+            out.lines().next().unwrap().contains(&format!("▸ ")),
+            "{arg}\n{out}"
+        );
+        assert!(out.contains(want), "{arg}\n{out}");
+    }
+    let (code, _) = ww_top(&["--screen", "120x40", "--page", "4z", "--base", &base]);
     assert_eq!(code, 2);
 }
