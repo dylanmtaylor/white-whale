@@ -292,7 +292,7 @@ fn screen_shows_the_first_whale_frame_with_or_without_animation() {
     assert_eq!(code, 0);
     let (code, still) = ww_top(&["--screen", "120x40", "--no-animation", "--base", &base]);
     assert_eq!(code, 0);
-    let whale = ww_top::whale::frame(0, 3);
+    let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0, 3);
     for out in [&plain, &still] {
         let first = out.lines().next().unwrap();
         assert!(first.starts_with(&format!(" {}", whale[0])), "{out}");
@@ -307,8 +307,29 @@ fn screen_shows_the_first_whale_frame_with_or_without_animation() {
     let field = |t: &str| -> Vec<String> {
         t.lines()
             .take(3)
-            .map(|l| l.chars().take(1 + ww_top::whale::field_w(3)).collect())
+            .map(|l| {
+                l.chars()
+                    .take(1 + ww_top::whale::field_w(ww_top::whale::Style::Braille, 3))
+                    .collect()
+            })
             .collect()
     };
     assert_eq!(field(&plain), field(&still));
+}
+
+#[test]
+fn whale_flag_picks_the_style() {
+    let base = stub(ENGINE, None);
+    let (code, out) = ww_top(&["--screen", "120x40", "--whale", "ascii", "--base", &base]);
+    assert_eq!(code, 0);
+    let w = ww_top::whale::frame(ww_top::whale::Style::Ascii, 0, 3);
+    assert!(
+        out.lines()
+            .next()
+            .unwrap()
+            .starts_with(&format!(" {}", w[0])),
+        "{out}"
+    );
+    let (code, _) = ww_top(&["--screen", "120x40", "--whale", "emoji", "--base", &base]);
+    assert_eq!(code, 2);
 }

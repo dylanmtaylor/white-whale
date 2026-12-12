@@ -1266,7 +1266,8 @@ fn whale_replaces_the_title_and_the_name_appears_once() {
         let t = ui::render_text(&app, w, h);
         let first = t.lines().next().unwrap();
         let panels = overview::pick_variant(&app, w as usize, h as usize - 2).is_some();
-        let whale = ww_top::whale::frame(0, if panels { 3 } else { 1 });
+        let whale =
+            ww_top::whale::frame(ww_top::whale::Style::Braille, 0, if panels { 3 } else { 1 });
         assert!(first.starts_with(&format!(" {}", whale[0])), "{t}");
         assert!(!first.contains("White Whale"), "{t}");
         assert_eq!(t.matches("White Whale").count(), 1, "{w}x{h}\n{t}");
@@ -1414,9 +1415,21 @@ fn overview_gauges_and_colours_keep_the_text() {
             assert!(plain_bg(st.bg), "header cell {st:?}");
         }
     }
-    let whale = ww_top::whale::frame(0, 3);
+    let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0, 3);
     assert_eq!(style_at(&cells, whale[1].trim()).fg, Some(Color::White));
-    assert_eq!(style_at(&cells, "°").fg, Some(Color::Cyan));
+    // Eye and spout cells by their part (the header starts after a 1-cell margin).
+    let parts = ww_top::whale::frame_parts(ww_top::whale::Style::Braille, 0, 3);
+    for (y, row) in parts.iter().enumerate() {
+        for (x, (_, p)) in row.iter().enumerate() {
+            let fg = cells[y][1 + x].1.fg;
+            match p {
+                ww_top::whale::Part::Eye => assert_eq!(fg, Some(Color::Cyan)),
+                ww_top::whale::Part::Spout => assert_eq!(fg, Some(Color::LightBlue)),
+                ww_top::whale::Part::Body => assert_eq!(fg, Some(Color::White)),
+                ww_top::whale::Part::Blank => {}
+            }
+        }
+    }
     // Footer key hints have no background either; the active tab keeps its inverted accent.
     assert!(plain_bg(style_at(&cells, "? help").bg));
     let tab = style_at(&cells, "1 overview");
@@ -1542,10 +1555,37 @@ fn compact_header_has_no_background() {
     let cells = styled_cells(&app, 80, 24);
     let row: String = cells[0].iter().map(|c| c.0.as_str()).collect();
     assert!(
-        row.starts_with(&format!(" {}", ww_top::whale::frame(0, 1)[0])),
+        row.starts_with(&format!(
+            " {}",
+            ww_top::whale::frame(ww_top::whale::Style::Braille, 0, 1)[0]
+        )),
         "{row}"
     );
     for (_, st) in &cells[0] {
         assert!(matches!(st.bg, None | Some(Color::Reset)), "{st:?}");
     }
+}
+
+#[test]
+fn docs_list_the_whale_frames_from_the_code() {
+    let docs = include_str!("../../docs/dashboard.md");
+    for style in [ww_top::whale::Style::Braille, ww_top::whale::Style::Ascii] {
+        let listing = ww_top::whale::listing(style);
+        assert!(
+            docs.contains(&format!("```\n{listing}```")),
+            "docs/dashboard.md has a stale {style:?} whale listing; it should be:\n{listing}"
+        );
+    }
+}
+
+#[test]
+fn ascii_whale_style() {
+    let mut app = app_with(LIVE_V2, true);
+    app.whale = ww_top::whale::Style::Ascii;
+    let t = ui::render_text(&app, 120, 40);
+    let whale = ww_top::whale::frame(ww_top::whale::Style::Ascii, 0, 3);
+    for (l, w) in t.lines().zip(&whale) {
+        assert!(l.starts_with(&format!(" {w}")), "{t}");
+    }
+    assert!(t.lines().next().unwrap().contains("rev a4421c3"), "{t}");
 }

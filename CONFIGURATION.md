@@ -637,6 +637,7 @@ Endpoints: see [API.md](API.md). Routes of `src/api.rs` (`fn router`, `fn admin_
 | top | `--mode` | `user` | top: audience; sets only the start page: user page 1, tuner page 2. The tabs are always listed and cycled in numeric order 1-9. |
 | top | `--no-color` |  | top: no colours (also when NO_COLOR is set and not empty); bold and reverse video stay. The --screen text is colour-free either way. |
 | top | `--no-animation` |  | top: keep the page-1 header whale still (also when WW_TOP_NO_ANIMATION is set and not 0). It is still without colour and in --screen frames anyway. |
+| top | `--whale` | `braille` | top: the page-1 header whale: braille (a Braille silhouette) or ascii (a text whale, for fonts without Braille). |
 | top | `--log` |  | top: append one CSV row per sample to FILE. |
 
 ## Compose files and profiles

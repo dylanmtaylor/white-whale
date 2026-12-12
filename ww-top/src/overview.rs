@@ -295,8 +295,8 @@ const HEALTH_W: usize = 24;
 /// Every header row starts with the field (blank below the whale), so the title column never moves.
 fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
     let th = app.theme;
-    let fw = crate::whale::field_w(rows);
-    let whale = crate::whale::frame(app.anim_tick, rows);
+    let fw = crate::whale::field_w(app.whale, rows);
+    let whale = crate::whale::frame_parts(app.whale, app.anim_tick, rows);
     let mut text = header_text(app, width.saturating_sub(fw + 1));
     // As many rows as the whale is tall (the extra rows hold only the whale).
     while text.len() < whale.len() {
@@ -306,7 +306,7 @@ fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
         .enumerate()
         .map(|(i, mut l)| {
             let cell = match whale.get(i) {
-                Some(w) => whale_spans(w, i == 0, th),
+                Some(w) => whale_spans(w, th),
                 None => vec![Span::raw(" ".repeat(fw))],
             };
             let mut spans = cell;
@@ -319,24 +319,25 @@ fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
 }
 
 /// One whale row on the default background (no fill, palettes vary): the body bold white, the eye in the accent,
-/// the spout (`.` / `:` on the top row) light blue.
-fn whale_spans(row: &str, top: bool, th: Theme) -> Vec<Span<'static>> {
-    let style = |c: char| match c {
-        '°' => th.accent().add_modifier(Modifier::BOLD),
-        '.' | ':' if top => th.color(Color::LightBlue).add_modifier(Modifier::BOLD),
-        ' ' => Style::new(),
-        _ => th.color(Color::White).add_modifier(Modifier::BOLD),
+/// the spout light blue.
+fn whale_spans(row: &[(char, crate::whale::Part)], th: Theme) -> Vec<Span<'static>> {
+    use crate::whale::Part;
+    let style = |p: Part| match p {
+        Part::Eye => th.accent().add_modifier(Modifier::BOLD),
+        Part::Spout => th.color(Color::LightBlue).add_modifier(Modifier::BOLD),
+        Part::Blank => Style::new(),
+        Part::Body => th.color(Color::White).add_modifier(Modifier::BOLD),
     };
     let mut out: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
     let mut cur: Option<Style> = None;
-    for c in row.chars() {
-        let st = style(c);
+    for (c, p) in row {
+        let st = style(*p);
         if cur.is_some_and(|x| x != st) {
             out.push(Span::styled(std::mem::take(&mut run), cur.unwrap()));
         }
         cur = Some(st);
-        run.push(c);
+        run.push(*c);
     }
     if let Some(st) = cur {
         out.push(Span::styled(run, st));
@@ -1425,7 +1426,7 @@ fn status_strip(app: &App, width: usize) -> Line<'static> {
 /// Returns the lines (margin included) and whether the strip has its own row.
 fn head_with_strip(app: &App, w: usize) -> (Vec<Line<'static>>, bool) {
     let rows = crate::whale::FULL_ROWS;
-    let fw = crate::whale::field_w(rows);
+    let fw = crate::whale::field_w(app.whale, rows);
     let text_rows = header_text(app, w.saturating_sub(1).saturating_sub(fw + 1)).len();
     let mut head: Vec<Line<'static>> = header(app, w.saturating_sub(1), rows)
         .into_iter()
