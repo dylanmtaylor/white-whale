@@ -48,11 +48,12 @@
 #   compute-sanitizer racecheck on a few check-mode decode steps of the short prompt (shared-memory hazards of the
 #   converted kernels with the early trigger; racecheck does not see inter-grid global-memory races, the check arm of
 #   the identity test does). Build the test binary with `cargo test --release --locked --features
-#   recipe-prefill,flashinfer-prefill --no-run` (it prints target/release/deps/white_whale-<hash>), then with the
+#   recipe-prefill,flashinfer-prefill --no-run` (it prints the unit-test binary: target/release/deps/white_whale-<hash>,
+#   or target/release/build/white-whale/<hash>/out/white_whale-<hash> with newer cargo), then with the
 #   same production WW_* settings, the variables this script exports and WW_TEST_PDL_RACECHECK=1:
 #     compute-sanitizer --tool racecheck --racecheck-report hazard \
-#       --kernel-name "regex:mx_project|mx_sum|stable_dot|prepare|mix_update|hc_proj|normalize_rows_v2|qkv_prep|window_out_rot|hop_|route_topk|build_decode_descriptors" \
-#       target/release/deps/white_whale-<hash> cuda_pdl_decode_identity --include-ignored --exact --test-threads=1 --nocapture
+#       --kernel-name "regex=mx_project|mx_sum|stable_dot|prepare|mix_update|hc_proj|normalize_rows_v2|qkv_prep|window_out_rot|hop_|route_topk|build_decode_descriptors" \
+#       <that binary> model::tests::cuda_pdl_decode_identity --include-ignored --exact --test-threads=1 --nocapture
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=ww_env.sh
