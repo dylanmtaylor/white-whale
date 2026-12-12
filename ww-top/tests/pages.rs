@@ -1402,7 +1402,23 @@ fn overview_gauges_and_colours_keep_the_text() {
     assert_eq!(hash.fg, Some(Color::Green));
     assert_eq!(hash.bg, Some(Color::Green));
     let badge = style_at(&cells, "generating  ");
-    assert_eq!(badge.bg, Some(Color::Green));
+    assert_eq!(badge.fg, Some(Color::Green));
+    assert!(matches!(badge.bg, None | Some(Color::Reset)), "{badge:?}");
+    // The whale and every other header cell sit on the default background; body white, eye in the accent.
+    let plain_bg = |c: Option<Color>| matches!(c, None | Some(Color::Reset));
+    for row in &cells[..3] {
+        for (_, st) in row {
+            assert!(plain_bg(st.bg), "header cell {st:?}");
+        }
+    }
+    let whale = ww_top::whale::frame(0, 3);
+    assert_eq!(style_at(&cells, whale[1].trim()).fg, Some(Color::White));
+    assert_eq!(style_at(&cells, "°").fg, Some(Color::Cyan));
+    // Footer key hints have no background either; the active tab keeps its inverted accent.
+    assert!(plain_bg(style_at(&cells, "? help").bg));
+    let tab = style_at(&cells, "1 overview");
+    assert_eq!(tab.bg, Some(Color::Cyan));
+    assert!(tab.add_modifier.contains(ratatui::style::Modifier::BOLD));
     assert_eq!(style_at(&cells, "━━ OK").fg, Some(Color::Green));
     assert_eq!(style_at(&cells, "╭ Efficiency").fg, Some(Color::Cyan));
     // Without colour: no colours anywhere on the page.

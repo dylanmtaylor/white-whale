@@ -30,7 +30,8 @@ impl Theme {
     pub fn selected(self) -> Style {
         Style::new().add_modifier(Modifier::REVERSED)
     }
-    /// The active page tab.
+    /// The active page tab: inverted accent, bold black text (the one filled background besides the selected
+    /// row and gauge fills; never rely on a background colour for legibility elsewhere, 16-colour palettes vary).
     pub fn tab_active(self) -> Style {
         if self.color {
             Style::new()
@@ -41,12 +42,9 @@ impl Theme {
             Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
         }
     }
+    /// Footer key hints: plain light text on the default background.
     pub fn key_bar(self) -> Style {
-        if self.color {
-            Style::new().fg(Color::Black).bg(Color::Gray)
-        } else {
-            Style::new()
-        }
+        self.fg(Color::Gray)
     }
     /// Healthy, within budget, decode phase.
     pub fn ok(self) -> Style {
@@ -126,12 +124,12 @@ impl Theme {
             None => self.dim(),
         }
     }
-    /// A request phase as a badge: black on the phase colour (`done` dim, no background).
+    /// A request phase badge: the phase colour, bold, on the default background (`done` dim).
     pub fn badge(self, phase: &str) -> Style {
         if !self.color {
             return Style::new();
         }
-        let bg = match phase {
+        let fg = match phase {
             "decode" => Color::Green,
             "prefill" => Color::Cyan,
             "queued" | "waiting" | "draining" => Color::Yellow,
@@ -139,10 +137,7 @@ impl Theme {
             "failed" | "error" => Color::Red,
             _ => return self.dim(),
         };
-        Style::new()
-            .fg(Color::Black)
-            .bg(bg)
-            .add_modifier(Modifier::BOLD)
+        Style::new().fg(fg).add_modifier(Modifier::BOLD)
     }
     /// A request phase.
     pub fn phase(self, p: &str) -> Style {
