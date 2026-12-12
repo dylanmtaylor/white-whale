@@ -10,7 +10,7 @@
 #   boot ARM=<arm> [BOOT=<dir>]   release any held boot, then boot and hold ARM (dir BOOT, default ARM); records
 #                                 /metrics, free -b, the arm env. Arms: L (WW_PREFIX_TURN_STEPS=0), B (=1, gap 1024),
 #                                 B5 (gap 512), I (as B), K / KL (as B / L), Lg (as L); round 2 phase 2
-#                                 (plans/turn-ttft-round2.md): W / KW (= B, production's schedule), E / KE (+
+#                                 (plans/turn-ttft-round2.md): W / KW (= B: production's schedule, own-output off as pinned), E / KE (+
 #                                 WW_IDLE_OWN_OUTPUT=1), Es (+ =solo), O (+ WW_PREFIX_OWN_OUTPUT_KV=1). Boot env = production.env +
 #                                 identity pins + TIMERS (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1)
 #                                 + the arm + WW_X=VAL arguments

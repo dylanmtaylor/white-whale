@@ -1,0 +1,8 @@
+2026-12-12T09:05:22-08:00 g0 start
+G0 finished 2026-12-12T09:23:31-08:00
+2026-12-12T09:23:31-08:00 g0 done: g1 rc=0 g2 rc=0
+2026-12-12T09:49:48-08:00 queue E done
+2026-12-12T10:14:35-08:00 queue W done
+2026-12-12T10:25:16-08:00 queue G rc=0
+2026-12-12T10:25:16-08:00 end: STEP=end
+2026-12-12T10:26:39-08:00 end rc=0; production: white-whale white-whale:latest Up About a minute (healthy)

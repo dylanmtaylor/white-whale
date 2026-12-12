@@ -1,0 +1,49 @@
+{
+ "key": "plan-fastapi-review/2.0",
+ "src": "/home/theo/llm/white-whale/benchmarks/results/agents/session-s-20261213/E/ud1",
+ "label": "cold",
+ "sha256": "f448429daaeb5c889cbff7320737fb66af415fe622022a79c9c5630b4c85a43f",
+ "source_sha256": "f448429daaeb5c889cbff7320737fb66af415fe622022a79c9c5630b4c85a43f",
+ "restored": 0,
+ "prompt": 48886,
+ "prompt_expected": 48886,
+ "ttft_s": 5.1,
+ "prepare_ms": 37.461740999999996,
+ "output_tokens": 1629,
+ "finish": "tool_calls",
+ "batch_steps": 606,
+ "source_batch_steps": 601,
+ "tokens_per_step": 2.688,
+ "temperature": 0,
+ "seed": null,
+ "prefix_grid": {
+  "restores_grid": 0,
+  "restores_pow2": 0,
+  "restores_last_compute": 0,
+  "restores_last_prefix": 0,
+  "rows_saved": 0,
+  "idle_restores_grid": 0,
+  "idle_restores_pow2": 0,
+  "idle_restores_last_compute": 0,
+  "idle_restores_last_prefix": 0,
+  "idle_rows_saved": 0,
+  "turn_min_gap": 0,
+  "restores_turn": 0,
+  "turn_rows_saved": 0,
+  "idle_restores_turn": 0,
+  "idle_turn_rows_saved": 0,
+  "turn_clips": 2
+ },
+ "grid_line": null,
+ "prefill_line": {
+  "tokens": 48886,
+  "reused": 0,
+  "seconds": 5.06
+ },
+ "clips_line": {
+  "clips": 2,
+  "prompt": 48886,
+  "start": 0
+ },
+ "status": "same"
+}

@@ -99,7 +99,7 @@ class Rename(unittest.TestCase):
     # production settings added after the rename: in production.env only (the fixture is a verbatim pre-rename copy;
     # src/env_registry/tests.rs ADDED_AFTER_RENAME)
     ADDED_AFTER_RENAME = ("WW_THINK_STYLE", "WW_PREFIX_SHARE", "WW_COLD_RESIDENT_FIRST", "WW_PREFIX_TURN_STEPS",
-                          "WW_SPEC_VERIFY_SPLIT")
+                          "WW_SPEC_VERIFY_SPLIT", "WW_IDLE_OWN_OUTPUT")
 
     def test_production_env_round_trip(self):
         old, full = OLD_PROD.read_text(), NEW_PROD.read_text()

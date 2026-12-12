@@ -170,12 +170,16 @@ services:
       # snapshot key changes, so cached conversations start cold once. benchmarks/reports/session-l-20261211.md
       WW_PREFIX_TURN_STEPS: "${WW_PREFIX_TURN_STEPS:-1}"
       WW_PREFIX_TURN_MIN_GAP:
-      # Pass-throughs, not production settings (engine defaults: off, 16384 rows, off): own-output reuse for the next
-      # agent turn, the exact idle re-prefill with end clips (needs the turn steps above) and the decode-KV snapshot (a
-      # new output class). Runtime-switchable via /admin/flags. docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md
-      # Round 3 replay policy (defaults 0 / 1024 rows / 50 %): first-turn replay before proof, the step bound for
-      # replays of a conversation that is not alone, the RAM-tier share of unconsumed replay snapshots (section 10).
-      WW_IDLE_OWN_OUTPUT:
+      # Session S (2026-12-12): own-output reuse, round 5 (exact idle re-prefill of the next agent turn with end clips;
+      # needs the turn steps above). Restored = cold (KE pick sha f448429daaeb); matched user-turn median 1.04/1.20 ->
+      # 0.24/0.25 s (vLLM ~0.2 s); Codex-like clients get no replay, no wait, no proof; a drop-reasoning client beside an
+      # exact one never waits. End clips change multi-turn greedy texts and re-key the turn-step namespace: cached
+      # conversations start cold once. Thinking-off conversations are never proven (no reuse; review r5 F2).
+      # benchmarks/reports/session-s-20261213.md, docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md
+      WW_IDLE_OWN_OUTPUT: "${WW_IDLE_OWN_OUTPUT:-1}"
+      # Pass-throughs (engine defaults: off, 24576 rows, 1024 rows, 50 %): first-turn replay before proof, the replay
+      # row cap, the step bound for replays of a conversation that is not alone, the RAM-tier share of unconsumed replay
+      # snapshots; and the decode-KV snapshot (a new output class, not a production setting). Runtime-switchable.
       WW_IDLE_OWN_OUTPUT_MAX_ROWS:
       WW_IDLE_OWN_OUTPUT_FIRST:
       WW_IDLE_OWN_OUTPUT_STEP_ROWS:

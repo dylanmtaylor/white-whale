@@ -2,7 +2,7 @@
 
 What runs on the [benchmark workstation](../README.md#benchmark-workstation): the TP2 profile, its defaults, how production starts and the model-rotation integration. It is for the operator of that host; other hosts start from [setup](setup.md). Back to the [README](../README.md).
 
-- Current image: **`white-whale:32cd104`** (= `latest`, since 2026-12-12 session R: `/metrics` v3 and the full paged dashboard, settings unchanged; before it `white-whale:cc596d8` since session Q, with `WW_SPEC_VERIFY_SPLIT=64`; greedy outputs as `white-whale:70dfce5` and `white-whale:a4421c3`, session L; rollback `white-whale:cc596d8`), container `white-whale`, settings in `deploy/profiles/tp2-prefill.yml`. Every production image and what changed: [CHANGELOG.md](../CHANGELOG.md).
+- Current image: **`white-whale:34713c6`** (= `latest`, since 2026-12-12 session S, with `WW_IDLE_OWN_OUTPUT=1`: own-output reuse, matched user turns ~0.24 s; multi-turn greedy texts change, cached conversations start cold once; rollback `white-whale:32cd104` or the flag at 0 on an idle engine). Before it `white-whale:32cd104` (session R: `/metrics` v3 and the full paged dashboard, settings unchanged), `white-whale:cc596d8` (session Q, `WW_SPEC_VERIFY_SPLIT=64`), `white-whale:70dfce5` and `white-whale:a4421c3` (session L). Container `white-whale`, settings in `deploy/profiles/tp2-prefill.yml`. Every production image and what changed: [CHANGELOG.md](../CHANGELOG.md).
 - The benchmark tables were measured on `tp2-r82-20261208`; every promotion since is listed in the [ledger](../benchmarks/experiment-ledger.md).
 - The prefix tier lives in `~/.cache/white-whale/prefix`.
 

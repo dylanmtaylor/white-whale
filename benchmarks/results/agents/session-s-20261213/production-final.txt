@@ -1,0 +1,22 @@
+image=sha256:cb885dc1ac4a19c7bf51a721cbe2623e61cfcf22022631fde094e2b6b2cd340e netmode=host runtime=nvidia
+["serve","--host","0.0.0.0","--port","8001","--max-model-len","524288","--chunk-size","12288"]
+/home/theo/llm/white-whale/plans -> /plans
+/home/theo/.cache/white-whale/prefix -> /prefix
+/mnt/models/dsv41-flash-exl3 -> /mnt/models/dsv41-flash-exl3
+/usr/local/cuda -> /usr/local/cuda
+
+NVIDIA_VISIBLE_DEVICES=1,2
+WW_COLD_RESIDENT_FIRST=1
+WW_DEBUG_SYNC=0
+WW_DEFAULT_MAX_TOKENS=65536
+WW_HEAD_PARALLEL_MIXED=1
+WW_IDLE_OWN_OUTPUT=1
+WW_MODEL_ID=DeepSeek V4.1 Flash
+WW_PREFIX_GRID=1
+WW_PREFIX_SHARE=1
+WW_PREFIX_TURN_STEPS=1
+WW_SPEC_SAMPLING=1
+WW_SPEC_VERIFY_SPLIT=64
+WW_THINK_STYLE=none
+prefix turn steps: on (cold prefill also ends a step at assistant starts in the last chunk, min gap 1024 rows; snapshots in the turn-step namespace)
+own-output reuse: idle replay 1 (max rows 24576); decode-KV snapshots off

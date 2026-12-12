@@ -186,7 +186,14 @@ both engines, C1 unless noted.
   | `user` turns, median | 1.44 / 0.58 s | 0.18–0.27 s |
 
   vLLM reuses the KV blocks its decode wrote, so its user turns recompute only the new message. White Whale restores
-  only snapshots that equal a cold prefill, so a user turn still recomputes the previous output.
+  only snapshots that equal a cold prefill, so in this table a user turn still recomputes the previous output.
+- **Since 2026-12-12 ([session S](benchmarks/reports/session-s-20261213.md)): user turns 0.24 / 0.25 s median.**
+  `WW_IDLE_OWN_OUTPUT=1` prefills the next turn (prompt + the engine's own output) at idle on the cold step rule, so the
+  user turn restores past the previous output (restored = cold).
+  - Closed-loop planning halves, greedy, 2 s user think time, client re-sends the reasoning: matched user-turn median
+    1.041 / 1.202 s → **0.236 / 0.249 s** (vLLM 0.18–0.27 s).
+  - Session R measured the same replay at T = 1: 0.21–0.27 s in 9 of 10 runs.
+  - Clients that drop the reasoning (Codex-like) keep the old numbers: no replay, no wait.
 - **Since 2026-12-12 ([session Q](benchmarks/reports/session-q-20261212.md)):** `WW_SPEC_VERIFY_SPLIT=64` makes the
   T = 1 step 0.32–0.40 ms shorter on identical text: planning T = 1 +2.0 to +2.5 % (seed bases 1000 / 20261210: 160.9 →
   164.5 and 159.4 → 163.0 tok/s on one boot with turn steps on). The table above predates it.

@@ -102,7 +102,10 @@ compose() {
 # Pass WW_PREFIX_TURN_STEPS=1 (turn_ttft.sh arms B / K / I do) to measure production's schedule.
 # WW_DEFAULT_MAX_TOKENS= (engine default: the remaining window): harness boots read deploy/.env too, which on the
 # workstation caps OpenAI-wire requests without max_tokens at 65536 for its shared clients (docs/workstation.md).
-HARNESS_PINS=(WW_THINK_STYLE=none WW_PREFIX_TURN_STEPS=0 WW_DEFAULT_MAX_TOKENS=)
+# Identity pin: WW_IDLE_OWN_OUTPUT=0. Production replays its own output since session S (2026-12-12); its end clips give
+# multi-turn prompts another cold schedule under turn steps, so BOOT_ENV=WW_PREFIX_TURN_STEPS=1 runs would miss the
+# turn1 references (A1_TURN1, planning c72046787758). turn_ttft.sh arms E / KE / Es pass it explicitly.
+HARNESS_PINS=(WW_THINK_STYLE=none WW_PREFIX_TURN_STEPS=0 WW_IDLE_OWN_OUTPUT=0 WW_DEFAULT_MAX_TOKENS=)
 apply_env() {
     set -a; source "$HARNESS/production.env"; set +a
     local pin; for pin in "${HARNESS_PINS[@]}"; do export "$pin"; done
