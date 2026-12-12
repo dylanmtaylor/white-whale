@@ -6,7 +6,7 @@ use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
 /// Samples kept per time series.
@@ -242,6 +242,8 @@ pub struct App {
     pub mode: Mode,
     /// Highest decode tok/s seen since start or the last baseline reset (the throughput line's trend).
     pub decode_max: f64,
+    /// The last non-zero `tok_s_recent` seen per request id: a finished request without timings keeps it.
+    pub last_rate: HashMap<String, f64>,
     /// Per GPU index, its time series.
     pub gpu_history: Vec<(String, VecDeque<GpuPoint>)>,
     /// Runtime-flag values first seen on this engine boot (the flags page's reference column).
@@ -286,6 +288,7 @@ impl App {
             history: VecDeque::new(),
             mode: Mode::User,
             decode_max: 0.0,
+            last_rate: HashMap::new(),
             gpu_history: Vec::new(),
             flags_first: None,
             events: VecDeque::new(),
@@ -305,6 +308,23 @@ impl App {
     }
 
     pub fn push(&mut self, s: Sample) {
+        if let Some(rows) = s.metrics.as_ref().and_then(metrics::requests) {
+            for r in rows {
+                if let (Some(id), Some(v)) = (
+                    r.get("id").and_then(Value::as_str),
+                    r.get("tok_s_recent").and_then(Value::as_f64),
+                ) && v > 0.0
+                {
+                    self.last_rate.insert(id.to_string(), v);
+                }
+            }
+            // Keep the map to the requests still listed.
+            let ids: Vec<&str> = rows
+                .iter()
+                .filter_map(|r| r.get("id").and_then(Value::as_str))
+                .collect();
+            self.last_rate.retain(|k, _| ids.contains(&k.as_str()));
+        }
         let was = self.last.as_ref().map(|l| l.status.clone());
         if was.as_ref() != Some(&s.status) {
             match &s.status {
@@ -583,6 +603,23 @@ impl App {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// A request's speed for the tables: generating → the engine's recent rate (`tok_s_recent`); done → its
+    /// average generation speed ([`request_avg_tok_s`]), else the last recent rate seen (`tok_s_recent` reads 0
+    /// once a request finishes); other phases → the running average, if any.
+    pub fn request_speed(&self, r: &Value, now_s: Option<f64>) -> Option<f64> {
+        let n = |k: &str| r.get(k).and_then(Value::as_f64);
+        match r.get("phase").and_then(Value::as_str) {
+            Some("decode") => n("tok_s_recent"),
+            Some("done") => request_avg_tok_s(r, None).or_else(|| {
+                r.get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|id| self.last_rate.get(id).copied())
+                    .or(n("tok_s_recent").filter(|v| *v > 0.0))
+            }),
+            _ => request_avg_tok_s(r, now_s),
+        }
     }
 
     /// `requests[]` rows in the requests-page sort order.
@@ -912,4 +949,16 @@ pub fn csv_row(app: &App) -> String {
         }
     }
     cols.join(",")
+}
+
+/// A request's average generation speed: `generated_tokens / (end - started_at - ttft_ms)` in tokens per second,
+/// with `end` = `finished_at` (both unix ms), or `now_s` (unix seconds) for a request still running. `None`
+/// without the fields, before the first token or for a zero decode time.
+pub fn request_avg_tok_s(r: &Value, now_s: Option<f64>) -> Option<f64> {
+    let n = |k: &str| r.get(k).and_then(Value::as_f64);
+    let start = n("started_at")? / 1000.0;
+    let end = n("finished_at").map(|e| e / 1000.0).or(now_s)?;
+    let decode_s = end - start - n("ttft_ms")? / 1000.0;
+    let g = n("generated_tokens")?;
+    (decode_s > 0.0 && g > 0.0).then(|| g / decode_s)
 }

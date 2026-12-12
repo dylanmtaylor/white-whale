@@ -1891,3 +1891,67 @@ fn footer_is_the_last_two_rows() {
         " White Whale · 1  2  3  4 steps: [a] speculation  [b] timing  5  6  7  8  9"
     );
 }
+
+#[test]
+fn done_requests_keep_their_average_speed() {
+    // A done row with timings: 2000 tokens over 11 s from start, 1 s to the first token = 200.0 tok/s.
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    {
+        let r = &mut v["requests"].as_array_mut().unwrap()[1];
+        r["phase"] = "done".into();
+        r["started_at"] = 1_797_026_000_000u64.into();
+        r["finished_at"] = 1_797_026_011_000u64.into();
+        r["ttft_ms"] = 1000.0.into();
+        r["generated_tokens"] = 2000.into();
+        r["tok_s_recent"] = 0.0.into();
+    }
+    let row = v["requests"][1].clone();
+    assert_eq!(ww_top::app::request_avg_tok_s(&row, None), Some(200.0));
+    let mut app = app_with(&v.to_string(), true);
+    assert_eq!(app.request_speed(&row, None), Some(200.0));
+    app.page = Page::Requests;
+    let id = row["id"].as_str().unwrap().to_string();
+    let t = ui::render_text(&app, 200, 40);
+    let line = t.lines().find(|l| l.contains(&id)).unwrap();
+    assert!(line.contains("200.0"), "{line}");
+    app.page = Page::Overview;
+    let t = ui::render_text(&app, 120, 40);
+    assert!(t.contains("200.0 tok/s"), "{t}");
+
+    // A done row without timings keeps the last recent rate seen while it was generating (never 0 or -).
+    let mut a: Value = serde_json::from_str(LIVE_V2).unwrap();
+    let mut b = a.clone();
+    {
+        let r = &mut a["requests"].as_array_mut().unwrap()[1];
+        r["phase"] = "decode".into();
+        r["tok_s_recent"] = 123.4.into();
+        r.as_object_mut().unwrap().remove("finished_at");
+    }
+    {
+        let r = &mut b["requests"].as_array_mut().unwrap()[1];
+        r["phase"] = "done".into();
+        r["tok_s_recent"] = 0.0.into();
+        r.as_object_mut().unwrap().remove("finished_at");
+    }
+    let mut app = App::new(
+        "http://127.0.0.1:8001".into(),
+        "key: test".into(),
+        1.0,
+        true,
+    );
+    let t0 = Instant::now();
+    app.push(sample(&a, t0, 1_797_026_625_000, true));
+    app.push(sample(
+        &b,
+        t0 + Duration::from_secs(1),
+        1_797_026_626_000,
+        true,
+    ));
+    let row = b["requests"][1].clone();
+    assert_eq!(app.request_speed(&row, None), Some(123.4));
+    app.page = Page::Requests;
+    let id = row["id"].as_str().unwrap().to_string();
+    let t = ui::render_text(&app, 200, 40);
+    let line = t.lines().find(|l| l.contains(&id)).unwrap();
+    assert!(line.contains("123.4"), "{line}");
+}

@@ -596,17 +596,8 @@ pub fn requests_title(app: &App, width: usize) -> String {
 }
 
 /// A request's speed: the recent decode rate while generating, else generated tokens over generating time.
-fn row_speed(r: &Value, now: Option<f64>) -> Option<f64> {
-    match (
-        r.get("phase").and_then(Value::as_str),
-        num(r, "tok_s_recent"),
-    ) {
-        (Some("decode"), Some(v)) => Some(v),
-        _ => match (num(r, "generated_tokens"), gen_seconds(r, now)) {
-            (Some(g), Some(s)) if s > 0.0 && g > 0.0 => Some(g / s),
-            _ => None,
-        },
-    }
+fn row_speed(app: &App, r: &Value, now: Option<f64>) -> Option<f64> {
+    app.request_speed(r, now)
 }
 
 /// A speed against the session max: green from 90 %, yellow below 50 %.
@@ -647,7 +638,7 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
             3 => n("generated_tokens")
                 .map(|v| format!("{} tok", fmt_tok(v)))
                 .unwrap_or("-".into()),
-            4 => row_speed(r, now)
+            4 => row_speed(app, r, now)
                 .map(|v| format!("{} tok/s", f_rate(Some(v))))
                 .unwrap_or("-".into()),
             5 => n("ttft_ms").map(|v| f_ms(Some(v))).unwrap_or("-".into()),
@@ -708,7 +699,7 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
                 }
                 4 => spans.push(Span::styled(
                     text,
-                    base.patch(speed_style(row_speed(r, now), app.decode_max, th)),
+                    base.patch(speed_style(row_speed(app, r, now), app.decode_max, th)),
                 )),
                 5 => spans.push(Span::styled(
                     text,
