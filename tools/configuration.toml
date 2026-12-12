@@ -285,7 +285,7 @@ effect = "top: print one rendered COLSxROWS frame as text and exit. The default 
 
 [cli."top --page"]
 default = ""
-effect = "top: page shown first in the live view, or printed by --screen: 1 overview (user), 2 engine (tuner summary), 3 requests, 4 steps, 5 GPUs, 6 memory, 7 counters, 8 flags, 9 errors. Unset: the --mode start page."
+effect = "top: page shown first in the live view, or printed by --screen: 1 overview (user), 2 engine (tuner summary), 3 requests, 4 steps (4a timing, 4b speculation), 5 GPUs, 6 memory (6a tiers, 6b prefix & restores, 6c expert cache), 7 counters, 8 flags, 9 errors; also by name, e.g. steps/speculation. Unset: the --mode start page."
 
 [cli."top --mode"]
 default = "user"

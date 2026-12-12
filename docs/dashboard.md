@@ -55,7 +55,7 @@ The setup variables are the same ones the harness and compose use (CONFIGURATION
 | `--no-gpu` | off; on when `nvidia-smi` is not on `PATH` | Skips `nvidia-smi` (other machines, containers without the tool). |
 | `--json` | off | Two samples one interval apart, prints the snapshot document, exits 0 (1 when the engine was not reachable). |
 | `--screen COLSxROWS` | off; the default without a terminal | Same two samples, prints one rendered frame of the `--page` page as text (no colour codes), exits. |
-| `--page N` | the `--mode` start page | Page shown first in the live view, or printed by `--screen`: 1–9 as in [Pages](#pages). |
+| `--page N[a-c]` or `--page NAME[/SUB]` | the `--mode` start page | Page shown first in the live view, or printed by `--screen`: 1–9 as in [Pages](#pages), a subpage by letter (`4b`, `6c`) or by name (`steps/speculation`, `memory/expert`; prefixes are enough). |
 | `--mode user\|tuner` | `user` | Start page only ([Two audiences](#two-audiences)): `user` starts on page 1, `tuner` on page 2. The footer and the tab order are the same in both. |
 | `--no-color` | off; on when `$NO_COLOR` is set and not empty | No colours; bold and reverse video stay, the text is the same ([Colours](#colours)). |
 | `--whale braille\|ascii` | `braille` | The page-1 header whale: a Braille silhouette, or the text whale for fonts without Braille ([frames](#overview-page-1)). |
@@ -69,6 +69,7 @@ The `?` overlay lists the same keys.
 | Key | Action |
 |---|---|
 | `1`–`9`, `Tab` / `Shift-Tab`, `→` / `←` | Switch page ([Pages](#pages)); `Tab` and `→` go to the next page number, `Shift-Tab` and `←` to the previous one, both wrap (9 → 1, 1 → 9). Same order in both modes |
+| the open page's number again, `]` / `[` | Next / previous subsection of pages 4 and 6, wrapping ([subsections](#subsections)) |
 | `?` | Help overlay; `Esc` or `?` closes it. On page 2 it lists the page's terms instead of the keys |
 | `q`, `Ctrl-C` | Quit. `Esc` quits too, except on the counters or flags page with a filter set, where it clears the filter |
 | `p`, space | Pause polling; resuming restarts the rate baseline (the gap would read as one long interval) |
@@ -106,20 +107,37 @@ the refresh interval (`refresh 1.0 s (+/-)`):
 | Fits (about 92 columns and up) | ` 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors` |
 | Narrower, e.g. 80 | ` 1 overview  2  3  4  5  6  7  8  9`: numbers only, the active page keeps its name |
 
-Pages 2–9 have a one-line status bar on top: engine, connection status, uptime, page name, a "more below" hint when
-the page scrolls, and the decode rate (`decode N tok/s`) on the right.
+Pages 2–9 have a one-line status bar on top: engine, connection status, uptime, page name (with the subsection), a
+"more below" hint when the page scrolls, and the decode rate (`decode N tok/s`) on the right. They share page 1's
+visual language: rounded panels with a dim-accent border and bold titles, values right-aligned in their column,
+gauges (`[###..]`) for shares and ratios coloured by meaning, `n/a` dimmed, no background behind text.
+
+### Subsections
+
+Pages 4 and 6 are split into subsections; the footer's open tab lists them with the open one highlighted
+(`4 steps ▸ timing · speculation`), the status bar names it (`Steps & speculation ▸ b speculation`), and `?` lists
+the whole tree. Press the page's number again (or `]` / `[`) to move between them; `--page 4b` or
+`--page steps/speculation` opens one directly.
+
+I chose this over a separate navigation bar or side menu: it costs no rows or columns (the footer's tab row
+already exists), number keys keep working, and every subsection stays addressable by `--page`.
+
+| Page | Subsections |
+|---|---|
+| 4 Steps & speculation | a timing: step percentiles, histogram, forward / draft / finish split (gauges: share of the step), queue, decode tok/s history (10 rows from 36 terminal rows) · b speculation: tokens (tokens per step against spec k + 1 as a gauge), accepted / proposed gauges, `spec_sampling` and draft counters |
+| 6 Memory & prefix | a tiers: prefix tier and live-KV swap gauges and counters · b prefix & restores: prefix stores, restores by kind as bars against the largest kind, prefix share, own output · c expert cache: slots used, hit ratio (interval and since boot), cold fills from cache as gauges, the counters |
 
 | # | Page | Shows | Source |
 |---|---|---|---|
 | 1 | Overview (user, the default) | Six blocks: header, speed right now, trends, requests, efficiency, hardware ([Overview](#overview-page-1)) | [Overview](#overview-page-1) |
-| 2 | Engine (tuner summary) | Identity and API key source, session totals, step time and its split, speculation per round, expert cache, prefix restores by kind, prefill, hop waits, GPUs, changed flags, errors ([Engine page](#engine-page-2)) | [Engine page](#engine-page-2) |
+| 2 | Engine (tuner summary) | Identity and API key source, session totals, step time (p50 / p95 / max as gauges against the max) and its split, speculation per round (acceptance gauge), expert cache (hit ratio and cold-from-cache gauges for interval values; `(boot)` fallbacks plain), prefix restores by kind, prefill, hop waits, GPUs (busy gauges, both-busy share), changed flags, errors ([Engine page](#engine-page-2)) | [Engine page](#engine-page-2) |
 | 3 | Requests | All `requests[]` rows: id, wire, phase, context, generated, TTFT ms, tok/s, accepted %, prefix rows and kind, age, tag, think style. `s` sorts. A details pane shows every field of the selected row, draft accepted/proposed and age | `/metrics` `requests[]` |
-| 4 | Steps & speculation | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec_sampling`, `queue` |
+| 4 | Steps & speculation (4a timing, 4b speculation) | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec_sampling`, `queue` |
 | 5 | GPUs | Per GPU: utilisation, VRAM, power, SM and memory clocks, temperature, PCIe link, uuid; sparklines of utilisation, VRAM and power. Without `nvidia-smi`: a note and the engine's own VRAM view | `nvidia-smi` (query in the notes below); `/metrics` `gpu[]` |
-| 6 | Memory & prefix | Prefix tier bars and counters, prefix stores, restores by kind, prefix share, own output, expert cache (hit ratio, hits, misses, evictions, cold fills), live-KV swap tier | `prefix_tier`, `prefix_store_*`, `prefix_grid`, `prefix_share`, `own_output`, `expert_cache`, `swap` |
-| 7 | Counters | Every numeric `/metrics` leaf (booleans as 0/1): value, change per second over the last interval, mean per second since the baseline; `/` filter | Flattened paths, e.g. `swap.ram_bytes`, `decode_arena_v2.classes[attention].allocs` |
-| 8 | Flags | Every runtime flag: first-seen value, live value, switchable, `changed` when they differ; generation in the title; `/` filter | `/metrics` `runtime_flags`, else `GET /admin/flags` |
-| 9 | Errors & events | Connection status, last `GET /health` (status, latency), request error count, the last error event, every error-like counter, and this session's events: connects, disconnects, engine restarts, flag changes, increases of failure, error, timeout, OOM, Xid and capture counters | Consecutive samples |
+| 6 | Memory & prefix (6a tiers, 6b prefix & restores, 6c expert cache) | Prefix tier bars and counters, prefix stores, restores by kind, prefix share, own output, expert cache (hit ratio, hits, misses, evictions, cold fills), live-KV swap tier | `prefix_tier`, `prefix_store_*`, `prefix_grid`, `prefix_share`, `own_output`, `expert_cache`, `swap` |
+| 7 | Counters | Every numeric `/metrics` leaf (booleans as 0/1): value, change per second over the last interval, mean per second since the baseline; `/` filter, shown in the panel title (`counters · filter "prefix" · 12 of 336`); every other field name dimmed (zebra by foreground) | Flattened paths, e.g. `swap.ram_bytes`, `decode_arena_v2.classes[attention].allocs` |
+| 8 | Flags | `N of M switched since boot · generation G` on top; every runtime flag: boot / first-seen value, live value (values over 24 cells end in `…`; the snapshot has them whole), switchable, `changed` when they differ, the whole row yellow; `/` filter in the title | `/metrics` `runtime_flags`, else `GET /admin/flags` |
+| 9 | Errors & events | Connection status, last `GET /health` (status, latency), request error count, the last error event, every error-like counter, and this session's events: connects, disconnects, engine restarts, flag changes, increases of failure, error, timeout, OOM, Xid and capture counters (restarts, captures, Xid and flag changes in red) | Consecutive samples |
 
 ### Overview (page 1)
 
@@ -548,6 +566,181 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 │swap.disk_writes                                              0            0          0         ││WW_CONFIDENCE_BATCH_DELTA=0.1                     │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────┘
  q quit  p pause  +/- interval  j/k scroll  g GPUs  r reset rates  s snapshot
+```
+
+### Capture 2026-12-12: pages 2–9
+
+`ww-top --screen 120x40 --page N` on 2026-12-12 against the engine on `:8001` (the `white-whale-bench` container,
+image `white-whale:70dfce5`, idle after one request; `WW_STEP_TIMING` off). Page 2, subsection 4a, subsection 6b in
+full; pages 7, 8 and 9 to their first rows.
+
+```
+ White Whale   CONNECTED   uptime 2m53s   Engine (tuner summary)                                          decode 0 tok/s
+╭ engine ─────────────────────────────╮ ╭ session totals ─────────────────────╮ ╭ decode step ────────────────────────╮
+│engine                  White Whale  │ │requests served                  1   │ │p50                  [#....] 23.49 ms│
+│image                           n/a  │ │tokens generated                27   │ │p95                  [#####] 99.32 ms│
+│revision               70dfce517fc9  │ │tok/s per request   119.8 (last 1)   │ │max                  [#####] 99.32 ms│
+│uptime                        2m53s  │ │first token avg     100 ms (all 1)   │ │forward / step                    n/a│
+│boot                         75.9 s  │ │first token p95    100 ms (last 1)   │ │draft / step                      n/a│
+│/health               200 in 0.2 ms  │ │errors                           0   │ │finish / step                     n/a│
+│api key   LITELLM_MASTER_KEY (.env)  │ ╰─────────────────────────────────────╯ │rows / step                       n/a│
+╰─────────────────────────────────────╯ ╭ speculation ────────────────────────╮ │sessions / step                   n/a│
+╭ expert cache (per step) ────────────╮ │proposed / round      3.73 (boot)    │ │tokens / step             2.45 (boot)│
+│hits                 7399.73 (boot)  │ │accepted / round      1.45 (boot)    │ │steps/s                           0.0│
+│misses               1190.64 (boot)  │ │acceptance          39.0 % (boot)    │ │spec k multi / solo             7 / 9│
+│fills                 219.00 (boot)  │ │learned / lookup  n/a (no metric)    │ │split needs          WW_STEP_TIMING=1│
+│evictions              46.18 (boot)  │ │gate truncations  n/a (no metric)    │ ╰─────────────────────────────────────╯
+│hit ratio             86.1 % (boot)  │ ╰─────────────────────────────────────╯ ╭ prefix restores / min ──────────────╮
+│cold from cache       40.1 % (boot)  │ ╭ prefill ────────────────────────────╮ │grid                     0.0         │
+│cold from host        59.9 % (boot)  │ │prompt tok/s now                 0   │ │last compute / prefix    0.0         │
+│resident / capacity   12589 / 12902  │ │ctx tok/s (est.)                 0   │ │turn                     0.0         │
+╰─────────────────────────────────────╯ │last prompt tok/s              n/a   │ │own output               n/a         │
+╭ hop / peer waits ───────────────────╮ │last prompt                    n/a   │ │share                    0.0         │
+│hop waits  n/a (no metric)           │ │prefilling                       0   │ │all (prefix tier)        0.0         │
+╰─────────────────────────────────────╯ │idle tool prefill                0   │ │turn clips               0.0         │
+╭ GPUs ───────────────────────────────╮ │prompt chunk       n/a (no metric)   │ │tokens reused / min        0         │
+│GPU1 busy  [.....]      0 %          │ ╰─────────────────────────────────────╯ ╰─────────────────────────────────────╯
+│GPU1 VRAM          85.4 GiB          │ ╭ runtime flags ──────────────────────╮ ╭ errors ─────────────────────────────╮
+│GPU2 busy  [.....]      0 %          │ │changed since boot      0            │ │request errors            0          │
+│GPU2 VRAM          90.0 GiB          │ │generation              0            │ │http 5xx                  0          │
+│both busy  [.....] 0 %, n=2          │ ╰─────────────────────────────────────╯ │http 4xx                  0          │
+╰─────────────────────────────────────╯                                         │OOM retries               0          │
+                                                                                │scratch fails             0          │
+                                                                                │Xid             n/a (dmesg)          │
+                                                                                ╰─────────────────────────────────────╯
+
+
+
+
+
+ White Whale · 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
+ ↑/↓ scroll   s snapshot   ←/→ 1-9 pages   ? help   refresh 1.0 s (+/-)   p pause   r reset rates   q quit
+```
+
+```
+ White Whale   CONNECTED   uptime 2m54s   Steps & speculation ▸ a timing   more below: j/k                decode 0 tok/s
+╭ step time (rolling window) ───────────────────────────────────────╮
+│p50                 23.49 ms                                       │
+│p95                 99.32 ms                                       │
+│max                 99.32 ms                                       │
+│mean                29.51 ms                                       │
+│forward p50              n/a                                       │
+│forward p95              n/a                                       │
+│window       11 of 256 steps                                       │
+╰───────────────────────────────────────────────────────────────────╯
+╭ step time histogram (since boot, idle interval) ──────────────────╮
+│bucket      interval  since boot  share  distribution          mark│
+│< 5 ms             0           0     0%                            │
+│5–10 ms            0           0     0%                            │
+│10–20 ms           0           4    36%  █████████████             │
+│20–50 ms           0           6    55%  ████████████████████  p50 │
+│50–100 ms          0           1     9%  ███                   p95 │
+│100–200 ms         0           0     0%                            │
+│200–500 ms         0           0     0%                            │
+│>= 500 ms          0           0     0%                            │
+╰───────────────────────────────────────────────────────────────────╯
+╭ forward / draft / finish ─────────────────────────────────────────╮
+│not in /metrics (step_timing needs WW_STEP_TIMING=1)               │
+╰───────────────────────────────────────────────────────────────────╯
+╭ queue ────────────────────────────────────────────────────────────╮
+│depth            0                                                 │
+│waiting          0                                                 │
+│in flight        0                                                 │
+╭ decode tok/s · last 0m01s · now 0 · mean 0 · max 0 ──────────────────────────────────────────────────────────────────╮
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ White Whale · 1  2  3  4 steps ▸ timing · speculation  5  6  7  8  9
+ ↑/↓ scroll   s snapshot   ←/→ 1-9 pages   ? help   refresh 1.0 s (+/-)   p pause   r reset rates   q quit
+```
+
+```
+ White Whale   CONNECTED   uptime 2m58s   Memory & prefix ▸ b prefix & restores                           decode 0 tok/s
+╭ prefix stores ───────────────────────────────────╮ ╭ restores by kind (prefix_grid) ──────────────────╮
+│                            value  /s             │ │                                    value  /s     │
+│prefix_reused_tokens            0   0             │ │active                                  1   0     │
+│prefix_store_async              0   0             │ │restores_grid               [.....]     0   0     │
+│prefix_store_async_bytes      0 B   0             │ │restores_pow2               [.....]     0   0     │
+│prefix_store_sync_fallback      0   0             │ │restores_last_compute       [.....]     0   0     │
+│prefix_store_landed             0   0             │ │restores_last_prefix        [.....]     0   0     │
+│prefix_store_land_waits         0   0             │ │rows_saved                              0   0     │
+│prefix_store_failed             0   0             │ │idle_restores_grid          [.....]     0   0     │
+╰──────────────────────────────────────────────────╯ │idle_restores_pow2          [.....]     0   0     │
+╭ prefix share ────────────────────────────────────╮ │idle_restores_last_compute  [.....]     0   0     │
+│               value  /s                          │ │idle_restores_last_prefix   [.....]     0   0     │
+│active             1   0                          │ │idle_rows_saved                         0   0     │
+│leaders            0   0                          │ │turn_min_gap                         1024   0     │
+│followers          0   0                          │ │restores_turn               [.....]     0   0     │
+│restores           0   0                          │ │turn_rows_saved                         0   0     │
+│chunks_shared      0   0                          │ │idle_restores_turn          [.....]     0   0     │
+│rows_saved         0   0                          │ │idle_turn_rows_saved                    0   0     │
+│waits_ms           0   0                          │ │turn_clips                              0   0     │
+│fallbacks          0   0                          │ ╰──────────────────────────────────────────────────╯
+│pinned             0   0                          │ ╭ own output ──────────────────────────────────────╮
+│dropped            0   0                          │ │not in /metrics                                   │
+╰──────────────────────────────────────────────────╯ │(WW_IDLE_OWN_OUTPUT / WW_PREFIX_OWN_OUTPUT_KV off)│
+                                                     ╰──────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+ White Whale · 1  2  3  4  5  6 memory ▸ tiers · prefix & restores · expert cache  7  8  9
+ ↑/↓ scroll   s snapshot   ←/→ 1-9 pages   ? help   refresh 1.0 s (+/-)   p pause   r reset rates   q quit
+```
+
+```
+ White Whale   CONNECTED   uptime 3m00s   Counters                                                        decode 0 tok/s
+╭ counters · 1–34 of 327 · / filter · j/k g/G ─────────────────────────────────────────────────────────────────────────╮
+│field                                                            value    /s  avg/s                                   │
+│max_seqs                                                             6     0      0                                   │
+│max_live_seqs                                                       32     0      0                                   │
+│swap_quantum_steps                                                  32     0      0                                   │
+│requests_started                                                     1     0      0                                   │
+│prefix_reused_tokens                                                 0     0      0                                   │
+…
+```
+
+```
+ White Whale   CONNECTED   uptime 3m01s   Runtime flags                                                   decode 0 tok/s
+╭ runtime flags · generation 0 · 69 shown · 0 changed · / filter ──────────────────────────────────────────────────────╮
+│0 of 69 switched since first seen · generation 0                                                                      │
+│flag                              first seen                live                      switchable  state               │
+│WW_FAST_ATTN_V2                   1                         1                         yes                             │
+│WW_FAST_ATTN_V3                   1                         1                         yes                             │
+│WW_FAST_ATTN_V3_MIN_ROWS          16                        16                        yes                             │
+│WW_EXPAND_PREPARE_V2              1                         1                         yes                             │
+…
+```
+
+```
+ White Whale   CONNECTED   uptime 3m03s   Errors & events                                                 decode 0 tok/s
+╭ health ─────────────────────────────────╮╭ events · 0 ───────────────────────────────────────────────────────────────╮
+│status                  CONNECTED        ││no events yet (times are UTC; events are derived from consecutive samples) │
+│GET /health      200 OK in 0.2 ms        ││                                                                           │
+│uptime                      3m03s        ││                                                                           │
+│last sample          03:11:42 UTC        ││                                                                           │
+│request errors                  0        ││                                                                           │
+│last error      none this session        ││                                                                           │
+╰─────────────────────────────────────────╯│                                                                           │
+╭ error counters ─────────────────────────╮│                                                                           │
+│                                value  /s││                                                                           │
+│suspend_failures                    0   0││                                                                           │
+…
 ```
 
 ### Capture 2026-12-12: panels and gauges

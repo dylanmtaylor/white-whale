@@ -42,9 +42,11 @@ pub struct Args {
     #[arg(long, value_name = "COLSxROWS")]
     screen: Option<String>,
     /// Page to show first (live view) or to print (--screen): 1 overview (user), 2 engine (tuner summary),
-    /// 3 requests, 4 steps, 5 GPUs, 6 memory, 7 counters, 8 flags, 9 errors [default: the mode's start page]
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=9))]
-    page: Option<u8>,
+    /// 3 requests, 4 steps (4a timing, 4b speculation), 5 GPUs, 6 memory (6a tiers, 6b prefix & restores,
+    /// 6c expert cache), 7 counters, 8 flags, 9 errors [default: the mode's start page]
+    /// (also by name: steps/speculation, memory/expert)
+    #[arg(long, value_name = "N[a-c]|NAME[/SUB]", value_parser = parse_page)]
+    page: Option<(Page, usize)>,
     /// Audience: sets only the start page, `user` page 1 (overview), `tuner` page 2 (engine summary). The tabs
     /// are always listed and cycled in numeric order 1-9
     #[arg(long, value_enum, default_value_t = ModeArg::User)]
@@ -74,6 +76,59 @@ enum WhaleArg {
 enum ModeArg {
     User,
     Tuner,
+}
+
+/// `--page`: a page number 1-9 and, for pages with subpages, an optional letter (`4b`).
+pub fn parse_page(s: &str) -> Result<(Page, usize), String> {
+    let s = s.trim();
+    // `steps/speculation`, `memory`, `memory/expert`: section and subsection by name (prefixes allowed).
+    if s.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        let (sec, sub) = s.split_once('/').unwrap_or((s, ""));
+        let sec = sec.to_lowercase();
+        let page = Page::ALL
+            .into_iter()
+            .find(|p| p.name().to_lowercase().starts_with(&sec))
+            .ok_or_else(|| format!("{s:?}: no page named {sec:?}"))?;
+        if sub.is_empty() {
+            return Ok((page, 0));
+        }
+        let sub = sub.to_lowercase();
+        let i = page
+            .subpages()
+            .iter()
+            .position(|n| n.starts_with(&sub))
+            .ok_or_else(|| format!("{s:?}: page {} has no subpage {sub:?}", page.name()))?;
+        return Ok((page, i));
+    }
+    let (num, letter) = match s.char_indices().last() {
+        Some((i, c)) if c.is_ascii_alphabetic() => (&s[..i], Some(c.to_ascii_lowercase())),
+        _ => (s, None),
+    };
+    let page = num
+        .parse::<usize>()
+        .ok()
+        .and_then(Page::from_number)
+        .ok_or_else(|| format!("{s:?}: a page is 1-9, optionally with a subpage letter (4b)"))?;
+    let subs = page.subpages();
+    let sub = match letter {
+        None => 0,
+        Some(c) => {
+            let i = (c as u8 - b'a') as usize;
+            if i >= subs.len() {
+                return Err(if subs.is_empty() {
+                    format!("{s:?}: page {} has no subpages", page.number())
+                } else {
+                    format!(
+                        "{s:?}: page {} has subpages a-{}",
+                        page.number(),
+                        (b'a' + subs.len() as u8 - 1) as char
+                    )
+                });
+            }
+            i
+        }
+    };
+    Ok((page, sub))
 }
 
 fn env(name: &str) -> Option<String> {
@@ -152,10 +207,9 @@ where
         ModeArg::User => app::Mode::User,
         ModeArg::Tuner => app::Mode::Tuner,
     };
-    app.page = args
-        .page
-        .and_then(|n| Page::from_number(n as usize))
-        .unwrap_or(app.mode.start());
+    let (page, sub) = args.page.unwrap_or((app.mode.start(), 0));
+    app.page = page;
+    app.sub = sub;
     app.whale = match args.whale {
         WhaleArg::Braille => crate::whale::Style::Braille,
         WhaleArg::Ascii => crate::whale::Style::Ascii,
