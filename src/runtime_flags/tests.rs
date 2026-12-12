@@ -64,6 +64,7 @@ fn get_lists_every_flag_at_its_boot_value_and_generation_zero() {
     assert_eq!(snap["generation"], 0);
     assert_eq!(snap["switchable"], json!(["WW_TEST_A", "WW_TEST_N", "WW_TEST_IDLE"]));
     assert_eq!(snap["flags"], json!({"WW_TEST_A": "1", "WW_TEST_N": "", "WW_TEST_IDLE": ""}));
+    assert_eq!(snap["boot"], snap["flags"], "before any change the live values are the boot values");
 }
 
 #[test]
@@ -123,6 +124,8 @@ fn values_publish_only_at_the_boundary_and_all_together() {
     let snap = s.snapshot();
     assert_eq!(snap["generation"], 1);
     assert_eq!(snap["flags"], json!({"WW_TEST_A": "0", "WW_TEST_N": "128", "WW_TEST_IDLE": ""}));
+    // `boot` keeps the environment's values next to the live ones.
+    assert_eq!(snap["boot"], json!({"WW_TEST_A": "1", "WW_TEST_N": "", "WW_TEST_IDLE": ""}));
     // "" = unset: the reader's own parse of no value, not the boot value.
     let rx = s.submit(s.parse(&set(&[("WW_TEST_N", "")])).unwrap());
     s.service(false);
@@ -233,8 +236,8 @@ const BOOT_ONLY: &[&str] = &[
     "WW_HOP_FUSION_COLLECT", "WW_HOP_FUSION_MODE", "WW_UPLOAD_STREAM", "WW_HC_SIDE_STREAM",
     "WW_DECODE_ARENA", "WW_DECODE_ARENA_MIB", "WW_PROMPT_BUFFER_RELEASE", "WW_MEMINFO_CACHE",
     "WW_FETCH_SPLIT", "WW_EARLY_STAGING", "WW_LAZY_CAPACITY", "WW_MOE_CACHE_GIB", "WW_DRAFTER",
-    "WW_SPEC_K", "WW_SPEC_K_SOLO", "WW_MOE_STATS", "WW_RES_ACQUIRE_LITE", "WW_DECODE_GRAPH",
-    "WW_MOE_CUDA_GRAPH", "WW_RESIDENT_NOWAIT", "WW_MAX_SEQS", "WW_TRANSIENT_POOL_MIB",
+    "WW_SPEC_K", "WW_SPEC_K_SOLO", "WW_MOE_STATS", "WW_RES_ACQUIRE_LITE",
+    "WW_MOE_CUDA_GRAPH", "WW_DECODE_GRAPH_BUCKETS", "WW_DECODE_GRAPH_MAX", "WW_RESIDENT_NOWAIT", "WW_MAX_SEQS", "WW_TRANSIENT_POOL_MIB",
     "WW_PREFILL_MX_TILES", "WW_FAST_ATTN", "WW_CP_INDEX", "WW_PEER_OUTPUT_RING",
 ];
 
@@ -272,6 +275,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_DRAFT_SKIP_PROBE_EVERY", &["1", "8", "64"]),
         ("WW_SPEC_SAMPLING_DRAFT_TEMP", &["1", "0.4", "1.5", "4"]),
         ("WW_SPEC_SAMPLING_ADAPTIVE_TAU", &["0.7", "0.9", "1"]),
+        ("WW_SPEC_VERIFY_SPLIT", &["0", "1", "16", "32", "256"]),
         ("WW_SPEC_ACCEPT", &["exact", "typical"]),
         ("WW_SPEC_ACCEPT_EPS", &["0.09", "0.05", "1"]),
         ("WW_SPEC_ACCEPT_DELTA", &["0.3", "0.2", "1"]),
@@ -287,6 +291,8 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_PREFIX_SHARE_MIN_TOKENS", &["1", "4096", "4097", "524288"]),
         ("WW_COLD_RESIDENT_FIRST", &["0", "1", "probe"]),
         ("WW_PDL", &["0", "1", "check"]),
+        ("WW_EXPERT_BALANCE_BIAS", &["-8", "-1", "0", "1", "2", "8"]),
+        ("WW_DECODE_GRAPH", &["0", "1", "2"]),
         ("WW_IDLE_OWN_OUTPUT", &["0", "1", "solo"]),
         ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", &["0", "1", "4096", "4097", "16384", "524288"]),
         ("WW_IDLE_OWN_OUTPUT_STEP_ROWS", &["0", "1", "1024", "4097", "12288", "524288"]),
@@ -363,7 +369,7 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_IDLE_OWN_OUTPUT", None), 0);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT", Some("1")), 1);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT", Some("solo")), 2);
-    assert_eq!(code("WW_IDLE_OWN_OUTPUT_MAX_ROWS", None), 16384);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT_MAX_ROWS", None), 24576);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT_MAX_ROWS", Some("0")), 0);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT_FIRST", None), 0);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT_FIRST", Some("1")), 1);
@@ -373,6 +379,10 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", Some("100")), 100);
     assert_eq!(code("WW_PREFIX_OWN_OUTPUT_KV", None), 0);
     assert_eq!(code("WW_PREFIX_OWN_OUTPUT_KV", Some("1")), 1);
+    // `WW_DECODE_GRAPH`: unset is off, as in the environment.
+    assert_eq!(code("WW_DECODE_GRAPH", None), 0);
+    assert_eq!(code("WW_DECODE_GRAPH", Some("0")), 0);
+    assert_eq!(code("WW_DECODE_GRAPH", Some("2")), 2);
     for name in ["WW_EXPERT_FLAT", "WW_FETCH_EARLY", "WW_FETCH_LATE_ONE"] {
         assert_eq!(code(name, None), 0, "{name}");
         assert_eq!(code(name, Some("0")), 0, "{name}");
@@ -470,6 +480,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &TREE_LOWCONF_WIDTH, &TREE_LOWCONF_DEPTH, &TREE_LOWCONF_MAX_CONF,
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &GATE_MIN_CHAIN,
         &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY, &SPEC_SAMPLING, &SPEC_SAMPLING_DRAFT_TEMP,
+        &SPEC_SAMPLING_DEVICE, &SPEC_VERIFY_SPLIT,
         &SPEC_ACCEPT, &SPEC_ACCEPT_EPS, &SPEC_ACCEPT_DELTA,
         &THINKING_TEMPERATURE, &THINK_STYLE, &CONFIDENCE_POLICY, &CONFIDENCE_POLICY_SOLO, &CONFIDENCE_TRACE,
         &IDLE_TOOL_PREFILL_MAX_TOKENS, &PROMPT_LOOKUP, &LOOKUP_K, &ADAPTIVE_LOOKUP, &OUTPUT_LOOKUP,
@@ -478,6 +489,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST, &FETCH_EARLY, &FETCH_LATE_ONE,
         &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
         &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK, &PDL,
+        &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING, &DECODE_GRAPH,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -958,7 +970,7 @@ fn own_output_flags_switch_at_runtime() {
     assert_eq!((max_rows(), kv_on()), (4096, true));
     assert!(matches!(adopt_global(&[("WW_IDLE_OWN_OUTPUT_MAX_ROWS", ""), ("WW_PREFIX_OWN_OUTPUT_KV", "0")], true),
         Outcome::Applied { .. }));
-    assert_eq!((max_rows(), kv_on()), (16384, false));
+    assert_eq!((max_rows(), kv_on()), (24576, false));
     for (name, bad) in [("WW_IDLE_OWN_OUTPUT", "any"), ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", "524289"), ("WW_PREFIX_OWN_OUTPUT_KV", "2")] {
         let e = global().parse(&set(&[(name, bad)])).unwrap_err();
         assert!(e.starts_with(&format!("{name}={bad:?} is invalid")), "{e}");
@@ -1025,6 +1037,37 @@ fn conditions_refuse_unreachable_combinations() {
     let boot16: &'static [(&str, &str)] = &[("WW_PROMPT_LOOKUP", "1"), ("WW_LOOKUP_K", "16")];
     assert!(condition_refusal(&unset_k, view(boot16), None).unwrap().contains("WW_LOOKUP_K=32"));
     assert!(condition_refusal(&unset_k, view(&[("WW_PROMPT_LOOKUP", "1")]), None).is_none());
+    // Decode graphs: off, or the boot's own mode; never a mode the boot did
+    // not set up (arena, refusals of hop fusion and the upload stream).
+    let g2: &'static [(&str, &str)] = &[("WW_DECODE_GRAPH", "2")];
+    let off: &'static [(&str, &str)] = &[("WW_DECODE_GRAPH", "0")];
+    let unset: &'static [(&str, &str)] = &[("WW_DECODE_GRAPH", "")];
+    for v in [off, unset] {
+        assert!(condition_refusal(&view(v), view(g2), None).is_none(), "{v:?}");
+        assert!(condition_refusal(&view(v), view(&[]), None).is_none(), "{v:?} on a plain boot");
+    }
+    assert!(condition_refusal(&view(g2), view(g2), None).is_none());
+    let e = condition_refusal(&view(g2), view(&[]), None).unwrap();
+    assert!(e.contains("needs a boot with WW_DECODE_GRAPH=2"), "{e}");
+    assert!(condition_refusal(&view(&[("WW_DECODE_GRAPH", "1")]), view(g2), None).is_some());
+    assert!(condition_refusal(&view(g2), view(off), None).is_some());
+}
+
+/// `WW_DECODE_GRAPH` at runtime: the dispatch mode follows the cell (0 = the
+/// steps run eagerly) and a reset returns to the boot mode; the process
+/// guard no longer refuses changes because of decode graphs.
+#[test]
+fn decode_graph_switches_off_and_back_at_runtime() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = crate::decode_graph::mode();
+    assert_eq!(crate::decode_graph::active_mode(), boot);
+    DECODE_GRAPH.set(Some(0));
+    assert_eq!(crate::decode_graph::active_mode(), 0);
+    DECODE_GRAPH.set(Some(u64::from(boot)));
+    assert_eq!(crate::decode_graph::active_mode(), boot);
+    DECODE_GRAPH.set(None);
+    assert_eq!(crate::decode_graph::active_mode(), boot);
+    assert!(!graph_guard().is_some_and(|r| r.contains("WW_DECODE_GRAPH")));
 }
 
 /// `WW_PDL` (src/pdl.rs): a runtime value reaches the per-step reader
@@ -1089,4 +1132,84 @@ fn prefix_share_settings_merge_at_runtime() {
         cell.set(None);
     }
     assert_eq!(effective_with(boot, chunk, None), boot);
+}
+
+/// `WW_SPEC_SAMPLING_DEVICE` (src/spec_feed.rs): adopted on a busy engine,
+/// read at the next draw (`spec_feed::enabled`, which `draft::sample_chains`
+/// calls once per step), back to the boot value (unset: off) on a reset;
+/// anything but 0 / 1 is refused.
+#[test]
+fn spec_sampling_device_switches_at_runtime_and_resets() {
+    use crate::model::spec_feed::{enabled, parse_on};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let s = global();
+    let boot = enabled();
+    assert_eq!(boot, parse_on(crate::env::var("WW_SPEC_SAMPLING_DEVICE").ok().as_deref()).unwrap());
+    assert!(matches!(adopt_global(&[("WW_SPEC_SAMPLING_DEVICE", "1")], true), Outcome::Applied { .. }));
+    assert!(enabled());
+    assert!(matches!(adopt_global(&[("WW_SPEC_SAMPLING_DEVICE", "0")], true), Outcome::Applied { .. }));
+    assert!(!enabled());
+    for bad in ["2", "on", "true", " 1"] {
+        assert!(s.parse(&set(&[("WW_SPEC_SAMPLING_DEVICE", bad)])).unwrap_err().contains("invalid"), "{bad}");
+    }
+    assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(enabled(), boot);
+    assert_eq!(SPEC_SAMPLING_DEVICE.get(), None);
+}
+
+/// `WW_SPEC_VERIFY_SPLIT` (src/spec_verify_split.rs): adopted on a busy
+/// engine, read at the next verification (`spec_verify_split::parts`), back
+/// to the boot value (unset: the single-block kernel) on a reset; "0" and ""
+/// are off, values outside 1..=256 are refused.
+#[test]
+fn spec_verify_split_switches_at_runtime_and_resets() {
+    use crate::model::spec_verify_split::{parse, parts};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let s = global();
+    let boot = parts();
+    assert_eq!(boot, parse(crate::env::var("WW_SPEC_VERIFY_SPLIT").ok().as_deref()).unwrap());
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_SPLIT", "32")], true), Outcome::Applied { .. }));
+    assert_eq!(parts(), Some(32));
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_SPLIT", "0")], true), Outcome::Applied { .. }));
+    assert_eq!(parts(), None);
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_SPLIT", "256")], true), Outcome::Applied { .. }));
+    assert_eq!(parts(), Some(256));
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_SPLIT", "")], true), Outcome::Applied { .. }));
+    assert_eq!(parts(), boot, "empty = the boot value");
+    for bad in ["257", "-4", "1.5", "on"] {
+        assert!(s.parse(&set(&[("WW_SPEC_VERIFY_SPLIT", bad)])).unwrap_err().contains("invalid"), "{bad}");
+    }
+    assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(parts(), boot);
+    assert_eq!(SPEC_VERIFY_SPLIT.get(), None);
+}
+
+/// `WW_EXPERT_BALANCE` (idle engine only), `WW_EXPERT_BALANCE_BIAS` and
+/// `WW_EXPERT_BALANCE_TIMING` reach the per-layer readers
+/// (src/moe/balance.rs) as the boot parse would; a reset returns to boot.
+#[test]
+fn expert_balance_flags_switch_at_runtime() {
+    use crate::moe::balance_flags_now as now;
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = now();
+    let out = adopt_global(&[("WW_EXPERT_BALANCE", "1")], true);
+    assert!(matches!(&out, Outcome::Busy(m) if m.starts_with("WW_EXPERT_BALANCE")), "{out:?}");
+    assert_eq!(now(), boot);
+    assert!(matches!(adopt_global(&[("WW_EXPERT_BALANCE", "1"), ("WW_EXPERT_BALANCE_BIAS", "-2")], false),
+        Outcome::Applied { .. }));
+    assert_eq!((now().0, now().1), (true, -2));
+    // The bias moves a balanced pass's experts too: idle-only like the switch.
+    let out = adopt_global(&[("WW_EXPERT_BALANCE_BIAS", "3")], true);
+    assert!(matches!(&out, Outcome::Busy(m) if m.starts_with("WW_EXPERT_BALANCE_BIAS")), "{out:?}");
+    assert_eq!(now().1, -2);
+    assert!(matches!(adopt_global(&[("WW_EXPERT_BALANCE_TIMING", "1")], true), Outcome::Applied { .. }),
+        "timing is not idle-only");
+    assert!(matches!(adopt_global(&[("WW_EXPERT_BALANCE_BIAS", "")], false), Outcome::Applied { .. }));
+    assert_eq!((now().1, now().2), (1, true), "unset bias = the default 1");
+    for bad in ["9", "+1", " 1", "1.0"] {
+        assert!(global().parse(&set(&[("WW_EXPERT_BALANCE_BIAS", bad)])).is_err(), "{bad:?}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(now(), boot);
+    assert_eq!((EXPERT_BALANCE.get(), EXPERT_BALANCE_BIAS.get(), EXPERT_BALANCE_TIMING.get()), (None, None, None));
 }

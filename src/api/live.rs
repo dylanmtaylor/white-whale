@@ -168,6 +168,12 @@ pub(super) struct Row {
     pub restored_prefix_tokens: u64,
     /// `WW_IDLE_OWN_OUTPUT`: wait for an own-output replay step in flight (ms), None when none.
     pub own_output_wait_ms: Option<f64>,
+    /// Resident ms from the first token to the last fold (`Track::decode_ms`).
+    pub decode_ms: Option<f64>,
+    /// The last prefix restore (`crate::model::Restore`): kind, log label, rows saved.
+    pub restore_kind: &'static str,
+    pub restore_label: &'static str,
+    pub restore_rows: u64,
     /// The thinking temperature in effect (`thinking_temperature`), None when off.
     pub thinking_temperature: Option<f32>,
     /// The reasoning style in effect (`think_style`), set at arrival; None when the request does not think.
@@ -195,6 +201,10 @@ impl Row {
             proposed_draft_tokens: 0,
             restored_prefix_tokens: 0,
             own_output_wait_ms: None,
+            decode_ms: None,
+            restore_kind: "none",
+            restore_label: "none",
+            restore_rows: 0,
             thinking_temperature: None,
             think_style: None,
             finished_at_ms: None,
@@ -220,6 +230,10 @@ impl Row {
             proposed_draft_tokens: self.proposed_draft_tokens,
             restored_prefix_tokens: self.restored_prefix_tokens,
             own_output_wait_ms: self.own_output_wait_ms,
+            decode_ms: self.decode_ms,
+            restore_kind: self.restore_kind,
+            restore_label: self.restore_label,
+            restore_rows: self.restore_rows,
             client_tag: self.client_tag.as_deref().map(str::to_owned),
             thinking_temperature: self.thinking_temperature,
             think_style: self.think_style,
@@ -253,6 +267,19 @@ pub(super) struct RequestView {
     /// `WW_IDLE_OWN_OUTPUT`: how long the request waited for an own-output
     /// replay step in flight before its admission (ms); null when it did not.
     pub own_output_wait_ms: Option<f64>,
+    /// Ms from the first generated token to the last (to the latest step while generating),
+    /// resident time only (swapped-out spans excluded); null before the first token.
+    pub decode_ms: Option<f64>,
+    /// The request's last prefix restore: `none`, `grid`, `turn`, `own-output-exact`,
+    /// `own-output-kv`, `share` or `exact` (a legacy checkpoint: `pow2`, `last_compute`,
+    /// `last_prefix`, or any restore with `WW_PREFIX_GRID` off).
+    pub restore_kind: &'static str,
+    /// The engine log's `prefix grid restore=` label (`share`, `exact` or `none` where no
+    /// such line exists).
+    pub restore_label: &'static str,
+    /// Rows saved by the request's restores (sum of their log lines' `rows_saved`; the
+    /// `prefix_grid` / `own_output` / `prefix_share` row counters). 0 for `exact` and `none`.
+    pub restore_rows: u64,
     pub client_tag: Option<String>,
     /// The thinking-segment temperature in effect for this request
     /// (request field, else `WW_THINKING_TEMPERATURE`); null when off or
@@ -424,6 +451,29 @@ impl Live {
     }
 }
 
+/// `spec` (docs/dashboard.md): draft rounds, proposals and acceptances by source since boot
+/// (`learned`, `lookup`; their sum is `draft_proposed` / `draft_accepted`) and the same split for
+/// the last engine step alone (`step`).
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub(super) struct Spec {
+    pub learned: crate::model::SourceCounts,
+    pub lookup: crate::model::SourceCounts,
+    pub step: crate::model::DraftSplit,
+}
+
+/// `health` (docs/dashboard.md): what `GET /health` answers (an empty 200 while the listener
+/// serves), so a dashboard needs only the `/metrics` poll.
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct Health {
+    pub status: u16,
+    pub ok: bool,
+}
+impl Default for Health {
+    fn default() -> Self {
+        Self { status: 200, ok: true }
+    }
+}
+
 /// `step_time_ms` (docs/dashboard.md proposal names).
 #[derive(Clone, Debug, Default, Serialize)]
 pub(super) struct StepTime {
@@ -578,6 +628,30 @@ pub(super) struct Track {
     /// `WW_IDLE_OWN_OUTPUT`: how long the request waited for an own-output
     /// replay step in flight before its admission (`own_output::replay_wait`).
     pub own_output_wait: Option<std::time::Duration>,
+    /// `requests[].decode_ms`: resident time since the first token, closed spans (suspensions
+    /// close one) plus the open span's start (set at the first token and at each resume).
+    pub decode: std::time::Duration,
+    pub decode_since: Option<Instant>,
+}
+impl Track {
+    /// Close the open decode span (the request is suspended).
+    pub(super) fn pause_decode(&mut self, now: Instant) {
+        if let Some(since) = self.decode_since.take() {
+            self.decode += now.saturating_duration_since(since);
+        }
+    }
+    /// Open a decode span when the request already produced a token (it is resident again).
+    pub(super) fn resume_decode(&mut self, now: Instant) {
+        if self.first_token.is_some() && self.decode_since.is_none() {
+            self.decode_since = Some(now);
+        }
+    }
+    /// Resident ms from the first token to `now`; None before the first token.
+    pub(super) fn decode_ms(&self, now: Instant) -> Option<f64> {
+        self.first_token?;
+        let open = self.decode_since.map_or(std::time::Duration::ZERO, |s| now.saturating_duration_since(s));
+        Some((self.decode + open).as_secs_f64() * 1e3)
+    }
 }
 impl Default for Track {
     fn default() -> Self {
@@ -589,6 +663,8 @@ impl Default for Track {
             steps: 0,
             reported: Reported::default(),
             own_output_wait: None,
+            decode: std::time::Duration::ZERO,
+            decode_since: None,
         }
     }
 }
@@ -599,6 +675,7 @@ pub(super) struct Reported {
     pub prompt_done: u64,
     pub proposed: u64,
     pub accepted: u64,
+    pub split: crate::model::DraftSplit,
 }
 
 /// A request's current values (from `Active` and the engine session).
@@ -611,6 +688,7 @@ pub(super) struct Current {
     pub proposed: u64,
     pub accepted: u64,
     pub restored: u64,
+    pub split: crate::model::DraftSplit,
 }
 
 /// `requests[]` client tag: Anthropic `metadata.user_id`, else OpenAI `user`; at most 64 chars.
@@ -623,6 +701,26 @@ pub(super) fn client_tag(req: &serde_json::Value) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `decode_ms`: null before the first token, counts resident time only (a suspension's
+    /// span is excluded), and runs to `now` while the span is open.
+    #[test]
+    fn decode_ms_counts_resident_time_from_the_first_token() {
+        use std::time::Duration;
+        let t0 = Instant::now();
+        let mut t = Track::default();
+        assert_eq!(t.decode_ms(t0 + Duration::from_millis(5)), None);
+        t.resume_decode(t0); // no token yet: nothing opens
+        assert_eq!(t.decode_ms(t0 + Duration::from_millis(5)), None);
+        t.first_token = Some(t0);
+        t.decode_since = Some(t0);
+        assert_eq!(t.decode_ms(t0 + Duration::from_millis(100)), Some(100.0));
+        t.pause_decode(t0 + Duration::from_millis(100));
+        // Swapped out for 900 ms: not counted.
+        assert_eq!(t.decode_ms(t0 + Duration::from_millis(1000)), Some(100.0));
+        t.resume_decode(t0 + Duration::from_millis(1000));
+        assert_eq!(t.decode_ms(t0 + Duration::from_millis(1250)), Some(350.0));
+    }
 
     #[test]
     fn ring_percentiles_nearest_rank_and_wrap() {

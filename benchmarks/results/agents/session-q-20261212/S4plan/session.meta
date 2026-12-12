@@ -1,0 +1,5 @@
+start 2026-12-12T00:04:58-08:00 image=white-whale:cc596d8 image_id=sha256:affe7bd0b68427b5b2c4d6e1e0087562e194fb65a303678dd5a55a4f97d77f77 prime=warm prefix_dir=/home/theo/.cache/white-whale-bracket/affe7bd0b68427b5 (0 files, 0 bytes)
+phases=c6,c1,25k,plan1 session_env=WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none WW_BALANCE_PLAN=/plans/balance-planning.json wt=/home/theo/llm/white-whale prod_up=1 xid_before=519
+boot_start 2026-12-12T00:05:07-08:00
+serving 2026-12-12T00:06:26-08:00 boot_s=79
+xid_after=519 cores=0 rc=0 end 2026-12-12T01:49:16-08:00

@@ -220,8 +220,16 @@ impl Store {
             .zip(&values)
             .map(|(f, v)| (f.name.to_string(), Value::from(v.clone().unwrap_or_default())))
             .collect();
+        // The boot environment per flag (what a reset returns to), same encoding as `flags`.
+        let boot: Map<String, Value> = self
+            .flags
+            .iter()
+            .zip(self.boot())
+            .map(|(f, v)| (f.name.to_string(), Value::from(v.clone().unwrap_or_default())))
+            .collect();
         json!({
             "flags": flags,
+            "boot": boot,
             "switchable": self.flags.iter().map(|f| f.name).collect::<Vec<_>>(),
             "generation": generation,
         })
@@ -446,11 +454,10 @@ pub(crate) fn generation() -> u64 {
 }
 
 /// Captured graphs bake the launch sequence (kernel variants, grids, tile
-/// switches) in at capture; a switch would not reach replays.
+/// switches) in at capture; a switch would not reach replays. Decode graphs
+/// (`WW_DECODE_GRAPH`) are not guarded: a change bumps the generation and
+/// the next step drops every captured graph (`decode_graph::observe_flags`).
 fn graph_guard() -> Option<String> {
-    if crate::decode_graph::enabled() {
-        return Some("WW_DECODE_GRAPH is on (captured decode graphs keep the variants they were captured with)".into());
-    }
     if crate::env::var("WW_MOE_CUDA_GRAPH").as_deref() == Ok("1") {
         return Some("WW_MOE_CUDA_GRAPH=1 (MoE graphs keep the variants they were captured with)".into());
     }
@@ -531,6 +538,13 @@ pub(crate) fn condition_refusal(
             return Some(format!("WW_PREFIX_SHARE=1 would be inert on this boot: {why}"));
         }
     }
+    // Decode graphs switch only between off and the boot's own mode.
+    if let Some(why) = crate::decode_graph::runtime_refusal(
+        view("WW_DECODE_GRAPH").as_deref(),
+        boot("WW_DECODE_GRAPH").as_deref(),
+    ) {
+        return Some(why);
+    }
     None
 }
 
@@ -576,6 +590,10 @@ pub(crate) static SPEC_SAMPLING: Override = Override::new();
 pub(crate) static SPEC_SAMPLING_DRAFT_TEMP: Override = Override::new();
 /// `WW_SPEC_SAMPLING_ADAPTIVE_TAU` (src/spec_sampling.rs).
 pub(crate) static SPEC_SAMPLING_ADAPTIVE_TAU: Override = Override::new();
+/// `WW_SPEC_SAMPLING_DEVICE` (src/spec_feed.rs).
+pub(crate) static SPEC_SAMPLING_DEVICE: Override = Override::new();
+/// `WW_SPEC_VERIFY_SPLIT` (src/spec_verify_split.rs): residual blocks per row, 0 = off.
+pub(crate) static SPEC_VERIFY_SPLIT: Override = Override::new();
 /// `WW_SPEC_ACCEPT` (0 exact, 1 typical) / `_EPS` / `_DELTA` (`f32::to_bits`)
 /// (src/spec_accept.rs).
 pub(crate) static SPEC_ACCEPT: Override = Override::new();
@@ -628,6 +646,14 @@ pub(crate) static PREFIX_SHARE_MIN_TOKENS: Override = Override::new();
 pub(crate) static COLD_RESIDENT_FIRST: Override = Override::new();
 /// `WW_PDL`: 0 off, 1 on, 2 check (src/pdl.rs; read once per decode step).
 pub(crate) static PDL: Override = Override::new();
+/// `WW_EXPERT_BALANCE`, `WW_EXPERT_BALANCE_BIAS` (bias + 8) and
+/// `WW_EXPERT_BALANCE_TIMING` (src/moe/balance.rs).
+pub(crate) static EXPERT_BALANCE: Override = Override::new();
+pub(crate) static EXPERT_BALANCE_BIAS: Override = Override::new();
+pub(crate) static EXPERT_BALANCE_TIMING: Override = Override::new();
+/// `WW_DECODE_GRAPH` (src/decode_graph.rs `active_mode`): 0 = steps run
+/// eagerly, else the boot's mode (the only other accepted value).
+pub(crate) static DECODE_GRAPH: Override = Override::new();
 static STABLE_DOT_WS_R: Override = Override::new();
 static STABLE_DOT_WS_TB: Override = Override::new();
 
@@ -786,7 +812,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 70] = [
+pub(crate) static FLAGS: [Flag; 76] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -903,6 +929,15 @@ pub(crate) static FLAGS: [Flag; 70] = [
            valid: |v| crate::model::spec_sampling::parse_adaptive_tau(Some(v)).is_ok(),
            encode: crate::model::spec_sampling::encode_adaptive_tau,
            target: Target::Cell(&SPEC_SAMPLING_ADAPTIVE_TAU), idle_only: false },
+    // Read once per draw (`draft::sample_chains`); a stored round resolves and
+    // verifies by what it stored, so a flip between steps never mixes paths.
+    Flag { name: "WW_SPEC_SAMPLING_DEVICE", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&SPEC_SAMPLING_DEVICE), idle_only: false },
+    // Read once per verification; every value gives the same bits.
+    Flag { name: "WW_SPEC_VERIFY_SPLIT", accepts: "empty, 0 or 1..=256",
+           valid: |v| crate::model::spec_verify_split::parse(Some(v)).is_ok(),
+           encode: crate::model::spec_verify_split::encode,
+           target: Target::Cell(&SPEC_VERIFY_SPLIT), idle_only: false },
     // Lenient acceptance (src/spec_accept.rs): read per step; every round is
     // verifiable by either rule, a stored sampled chain keeps its own rule.
     Flag { name: "WW_SPEC_ACCEPT", accepts: "exact or typical",
@@ -1030,6 +1065,27 @@ pub(crate) static FLAGS: [Flag; 70] = [
     // decode step by `pdl::arm`; refused with captured graphs (condition).
     Flag { name: "WW_PDL", accepts: "0, 1 or check", valid: crate::pdl::valid, encode: crate::pdl::encode,
            target: Target::Cell(&PDL), idle_only: false },
+    // Decode expert balance (src/moe/balance.rs): read per waiting decode
+    // layer; the replicas are loaded at boot (`WW_BALANCE_PLAN`, boot-only),
+    // so the switch owns no state. Idle only until the GPU identity test and
+    // bracket have shown that placement leaves every output bit unchanged,
+    // so no session mixes two placements. The bias also changes the
+    // placement of a balanced pass, so it is idle-only for the same reason.
+    Flag { name: "WW_EXPERT_BALANCE", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&EXPERT_BALANCE), idle_only: true },
+    Flag { name: "WW_EXPERT_BALANCE_BIAS", accepts: "an integer in -8..=8", valid: crate::moe::valid_balance_bias,
+           encode: crate::moe::encode_balance_bias,
+           target: Target::Cell(&EXPERT_BALANCE_BIAS), idle_only: true },
+    Flag { name: "WW_EXPERT_BALANCE_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&EXPERT_BALANCE_TIMING), idle_only: false },
+    // Decode graphs (docs/notes/decode-graph-50k-2026-12-12.md §6): read per
+    // step (`decode_graph::active_mode`); only off or the boot's mode (the
+    // arena and the other features' refusals are boot decisions,
+    // `condition_refusal`). No state crosses a step, so sessions may be
+    // resident; every flag change drops the captured graphs at the next step.
+    Flag { name: "WW_DECODE_GRAPH", accepts: "0, 1 or 2 (only 0 or this boot's value)",
+           valid: crate::decode_graph::valid_mode, encode: crate::decode_graph::encode_mode,
+           target: Target::Cell(&DECODE_GRAPH), idle_only: false },
 ];
 
 /// Serializes the tests that set the process-wide cells (the registry test

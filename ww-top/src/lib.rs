@@ -7,8 +7,11 @@ pub mod client;
 pub mod config;
 pub mod gpu;
 pub mod metrics;
+pub mod overview;
 pub mod pages;
 pub mod theme;
+pub mod tuner;
 pub mod ui;
+pub mod whale;
 
 pub use cli::run;

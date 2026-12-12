@@ -1,0 +1,2 @@
+/home/theo/llm/white-whale/benchmarks/results/agents/session-q-20261212/gpu_tests.sh: line 97: syntax error near unexpected token `;;'
+/home/theo/llm/white-whale/benchmarks/results/agents/session-q-20261212/gpu_tests.sh: line 97: `    echo "=== cuda_expert_balance_identity ($NAME) rc=$rc" ;;'

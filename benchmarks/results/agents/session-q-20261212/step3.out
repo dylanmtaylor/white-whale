@@ -1,0 +1,1 @@
+Terminated                 env -u SHELLOPTS bash "$S/s3_hold.sh" "$S/S3" > "$S/s3_hold.out" 2>&1

@@ -1,0 +1,8 @@
+warm bracket PB: image white-whale:pdl-e89de80 prime cold (556.4 s, restored=False) boot 74 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.38    38.69    44.01    737.5     6.19      6.4    16302      ok    0     178.0  control
+P1            3    18.97    38.36    43.38    739.1     6.19      6.4    15186      ok    0     181.6  beats both neighbouring controls  [c1_step_ms:-2.5% c6_ms:-0.9% k25_tok_s:+0.3% plan1_tok_s:+1.9%]
+C2            4    19.54    38.74    44.61    735.9     6.19      6.4    19064      ok    0     178.4  control
+P2            6    19.17    38.16    43.81    742.7     6.19      6.4    19116      ok    0     182.7  no-bracket
+control spread: c1_step_ms 0.82%, c6_ms 0.13%, k25_tok_s 0.22%, plan1_tok_s 0.21%
+cold nsys gate for GP1: run `env -u SHELLOPTS bash /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/PB/gate_cmds.sh` (not started; one profiled boot per arm, production restored at the end)

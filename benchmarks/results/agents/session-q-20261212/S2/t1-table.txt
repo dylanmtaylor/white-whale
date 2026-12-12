@@ -1,0 +1,47 @@
+run                      halves  tokens  steps   tok/s tok/st  step ms  hashes
+g1-s1000-1-C             A        22326   8275  172.34  2.698   15.655  configurator-state=a00d51ba1188 rust-async=23101452df48
+g1-s1000-2-S16           A        22326   8275  175.73  2.698   15.353  configurator-state=a00d51ba1188 rust-async=23101452df48
+g1-s1000-3-S32           A        22326   8275  176.29  2.698   15.304  configurator-state=a00d51ba1188 rust-async=23101452df48
+g1-s1000-4-S64           A        22326   8275  176.61  2.698   15.277  configurator-state=a00d51ba1188 rust-async=23101452df48
+g1-s1000-5-C             A        22326   8275  172.78  2.698   15.615  configurator-state=a00d51ba1188 rust-async=23101452df48
+g2-s1000-0-W             B        35608  13506  150.22  2.636   17.551  dashboard-spec=ad56ecebb841 fastapi-review=583255b1e98f
+g2-s1000-1-C             A+B      57934  21766  160.49  2.662   16.585  configurator-state=a00d51ba1188 dashboard-spec=ad56ecebb841 fastapi-review=583255b1e98f rust-async=23101452df48
+g2-s1000-2-S             A+B      57934  21766  164.45  2.662   16.185  configurator-state=a00d51ba1188 dashboard-spec=ad56ecebb841 fastapi-review=583255b1e98f rust-async=23101452df48
+g2-s1000-3-SF            A+B      57934  21766  164.88  2.662   16.143  configurator-state=a00d51ba1188 dashboard-spec=ad56ecebb841 fastapi-review=583255b1e98f rust-async=23101452df48
+g2-s1000-4-C             A+B      57934  21766  161.25  2.662   16.506  configurator-state=a00d51ba1188 dashboard-spec=ad56ecebb841 fastapi-review=583255b1e98f rust-async=23101452df48
+g3-s20261210-0-W         A+B      88370  32453  157.24  2.723   17.317  configurator-state=d7830b52e464 dashboard-spec=b5664005cd11 fastapi-review=c4a358ce880c rust-async=d8386ce87f1e
+g3-s20261210-1-C         A+B      88370  32427  159.26  2.725   17.112  configurator-state=d7830b52e464 dashboard-spec=b5664005cd11 fastapi-review=c4a358ce880c rust-async=d8386ce87f1e
+g3-s20261210-2-S         A+B      88370  32427  162.95  2.725   16.724  configurator-state=d7830b52e464 dashboard-spec=b5664005cd11 fastapi-review=c4a358ce880c rust-async=d8386ce87f1e
+g3-s20261210-3-SF        A+B      88370  32427  163.15  2.725   16.704  configurator-state=d7830b52e464 dashboard-spec=b5664005cd11 fastapi-review=c4a358ce880c rust-async=d8386ce87f1e
+g3-s20261210-4-C         A+B      88370  32427  159.55  2.725   17.081  configurator-state=d7830b52e464 dashboard-spec=b5664005cd11 fastapi-review=c4a358ce880c rust-async=d8386ce87f1e
+s1000-0-W                A        22326   8292  167.74  2.692   16.051  configurator-state=a00d51ba1188 rust-async=23101452df48
+
+spec_sampling counter deltas:
+  g1-s1000-1-C             steps=7992 verify_split_rounds=0 host_roundtrips=7992 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=22967 accepted=13864 residual_resamples=4878
+  g1-s1000-2-S16           steps=7992 verify_split_rounds=7992 host_roundtrips=7992 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=22967 accepted=13864 residual_resamples=4878
+  g1-s1000-3-S32           steps=7992 verify_split_rounds=7992 host_roundtrips=7992 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=22967 accepted=13864 residual_resamples=4878
+  g1-s1000-4-S64           steps=7992 verify_split_rounds=7992 host_roundtrips=7992 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=22967 accepted=13864 residual_resamples=4878
+  g1-s1000-5-C             steps=7992 verify_split_rounds=0 host_roundtrips=7992 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=22967 accepted=13864 residual_resamples=4878
+  g2-s1000-0-W             steps=13009 verify_split_rounds=0 host_roundtrips=13009 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=36515 accepted=21927 residual_resamples=7956
+  g2-s1000-1-C             steps=21001 verify_split_rounds=0 host_roundtrips=21001 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=59482 accepted=35791 residual_resamples=12834
+  g2-s1000-2-S             steps=21001 verify_split_rounds=21001 host_roundtrips=21001 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=59482 accepted=35791 residual_resamples=12834
+  g2-s1000-3-SF            steps=21001 verify_split_rounds=21001 host_roundtrips=0 device_feed_steps=21001 device_feed_stalls=92 device_feed_eager=0 proposed=59482 accepted=35791 residual_resamples=12834
+  g2-s1000-4-C             steps=21001 verify_split_rounds=0 host_roundtrips=21001 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=59482 accepted=35791 residual_resamples=12834
+  g3-s20261210-0-W         steps=31362 verify_split_rounds=0 host_roundtrips=31362 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=91223 accepted=55531 residual_resamples=19179
+  g3-s20261210-1-C         steps=31362 verify_split_rounds=0 host_roundtrips=31362 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=91223 accepted=55531 residual_resamples=19179
+  g3-s20261210-2-S         steps=31362 verify_split_rounds=31362 host_roundtrips=31362 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=91223 accepted=55531 residual_resamples=19179
+  g3-s20261210-3-SF        steps=31362 verify_split_rounds=31362 host_roundtrips=0 device_feed_steps=31362 device_feed_stalls=183 device_feed_eager=0 proposed=91223 accepted=55531 residual_resamples=19179
+  g3-s20261210-4-C         steps=31362 verify_split_rounds=0 host_roundtrips=31362 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=91223 accepted=55531 residual_resamples=19179
+  s1000-0-W                steps=7992 verify_split_rounds=0 host_roundtrips=7992 device_feed_steps=0 device_feed_stalls=0 device_feed_eager=0 proposed=22967 accepted=13864 residual_resamples=4878
+
+Against the opening / closing control of the group (step ms difference, tok/s %):
+  g1-s1000: controls 15.655 / 15.615 ms, 172.34 / 172.78 tok/s (spread -0.040 ms, +0.26 %)
+    g1-s1000-2-S16         -0.302 / -0.262 ms   +1.97 / +1.71 %
+    g1-s1000-3-S32         -0.351 / -0.311 ms   +2.29 / +2.03 %
+    g1-s1000-4-S64         -0.379 / -0.339 ms   +2.48 / +2.22 %
+  g2-s1000: controls 16.585 / 16.506 ms, 160.49 / 161.25 tok/s (spread -0.079 ms, +0.48 %)
+    g2-s1000-2-S           -0.400 / -0.321 ms   +2.47 / +1.99 %
+    g2-s1000-3-SF          -0.442 / -0.363 ms   +2.74 / +2.25 %
+  g3-s20261210: controls 17.112 / 17.081 ms, 159.26 / 159.55 tok/s (spread -0.032 ms, +0.18 %)
+    g3-s20261210-2-S       -0.388 / -0.356 ms   +2.32 / +2.13 %
+    g3-s20261210-3-SF      -0.408 / -0.377 ms   +2.44 / +2.26 %

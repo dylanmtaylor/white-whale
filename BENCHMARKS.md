@@ -187,6 +187,9 @@ both engines, C1 unless noted.
 
   vLLM reuses the KV blocks its decode wrote, so its user turns recompute only the new message. White Whale restores
   only snapshots that equal a cold prefill, so a user turn still recomputes the previous output.
+- **Since 2026-12-12 ([session Q](benchmarks/reports/session-q-20261212.md)):** `WW_SPEC_VERIFY_SPLIT=64` makes the
+  T = 1 step 0.32–0.40 ms shorter on identical text: planning T = 1 +2.0 to +2.5 % (seed bases 1000 / 20261210: 160.9 →
+  164.5 and 159.4 → 163.0 tok/s on one boot with turn steps on). The table above predates it.
 - vLLM's per-position acceptance on planning at T = 1 is 0.79 / 0.56 / 0.39 / 0.26 / 0.18. Cut at White Whale's
   ~2.9 proposed, that is ~1.7 accepted, what White Whale gets: the drafters are equal per proposed position.
 - The gap is chain length at equal step time: vLLM verifies 6 rows in 16.9–17.4 ms, White Whale's solo step is

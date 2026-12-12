@@ -11,9 +11,9 @@ import threading
 import time
 from urllib.request import Request, urlopen
 
-import edit_scaling
 import sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/edit_scaling.py, tools/ww_env.py, also under python3 -I
+import edit_scaling  # noqa: E402
 import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 

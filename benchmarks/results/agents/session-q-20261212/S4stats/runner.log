@@ -1,0 +1,4 @@
+2026-12-11T23:56:10-08:00 holding the engine (touch /home/theo/llm/white-whale/benchmarks/results/agents/session-q-20261212/S4stats/RELEASE to finish)
+2026-12-12T00:03:11-08:00 hold ended after 420 s (released)
+2026-12-12T00:03:18-08:00 restoring production
+2026-12-12T00:04:34-08:00 restored: white-whale white-whale:latest

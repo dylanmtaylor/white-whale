@@ -6,7 +6,7 @@ use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
 /// Samples kept per time series.
@@ -14,10 +14,11 @@ pub const HISTORY: usize = 600;
 /// Events kept for the errors page.
 pub const EVENTS: usize = 500;
 
-/// The dashboard pages, in tab order (`1`–`8`).
+/// The dashboard pages, by number (`1`–`9`). Tabs, the footer and the `?` overlay always use this numeric order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Overview,
+    Engine,
     Requests,
     Steps,
     Gpus,
@@ -28,8 +29,9 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::Overview,
+        Page::Engine,
         Page::Requests,
         Page::Steps,
         Page::Gpus,
@@ -45,23 +47,41 @@ impl Page {
     pub fn from_number(n: usize) -> Option<Page> {
         n.checked_sub(1).and_then(|i| Page::ALL.get(i).copied())
     }
+    /// The page after / before this one in numeric order (wrapping 9 -> 1 and 1 -> 9).
+    pub fn next(self) -> Page {
+        Page::ALL[self.number() % Page::ALL.len()]
+    }
+    pub fn prev(self) -> Page {
+        Page::ALL[(self.number() + Page::ALL.len() - 2) % Page::ALL.len()]
+    }
     /// Tab label.
     pub fn name(self) -> &'static str {
         match self {
             Page::Overview => "overview",
+            Page::Engine => "engine",
             Page::Requests => "requests",
             Page::Steps => "steps",
-            Page::Gpus => "gpus",
+            Page::Gpus => "GPUs",
             Page::Memory => "memory",
             Page::Counters => "counters",
             Page::Flags => "flags",
             Page::Errors => "errors",
         }
     }
+    /// Subpages (`4a`, `4b`, ...): their names; empty for a page without subpages. Pressing the page's number
+    /// again, or `]` / `[`, cycles them.
+    pub fn subpages(self) -> &'static [&'static str] {
+        match self {
+            Page::Steps => &["speculation", "timing"],
+            Page::Memory => &["tiers", "prefix & restores", "expert cache"],
+            _ => &[],
+        }
+    }
     /// Help-overlay description.
     pub fn title(self) -> &'static str {
         match self {
-            Page::Overview => "Overview",
+            Page::Overview => "Overview (user)",
+            Page::Engine => "Engine (tuner summary)",
             Page::Requests => "Requests",
             Page::Steps => "Steps & speculation",
             Page::Gpus => "GPUs",
@@ -71,11 +91,23 @@ impl Page {
             Page::Errors => "Errors & events",
         }
     }
-    pub fn next(self) -> Page {
-        Page::from_number(self.number() % 8 + 1).unwrap()
-    }
-    pub fn prev(self) -> Page {
-        Page::from_number((self.number() + 6) % 8 + 1).unwrap()
+}
+
+/// Who the dashboard is for: sets the start page only. Tab order and footer are the same in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Starts on page 1 (overview).
+    User,
+    /// Starts on page 2 (engine summary).
+    Tuner,
+}
+
+impl Mode {
+    pub fn start(self) -> Page {
+        match self {
+            Mode::User => Page::Overview,
+            Mode::Tuner => Page::Engine,
+        }
     }
 }
 
@@ -170,10 +202,16 @@ pub struct App {
     pub key_mode: String,
     pub interval_s: f64,
     pub paused: bool,
+    /// Frame of the header whale (advanced by the live view's own tick; 0 = the static first frame).
+    pub anim_tick: u64,
+    /// The header whale's style (`--whale`).
+    pub whale: crate::whale::Style,
     /// nvidia-smi sampling is on (off with `--no-gpu` or without nvidia-smi).
     pub show_gpu: bool,
     pub theme: Theme,
     pub page: Page,
+    /// The current page's subpage (index into `Page::subpages`, 0 for pages without subpages).
+    pub sub: usize,
     pub help: bool,
     /// `/` filter being typed on the counters or flags page.
     pub input: bool,
@@ -201,6 +239,14 @@ pub struct App {
     pub baseline: Option<Sample>,
     pub derived: Derived,
     pub history: VecDeque<Derived>,
+    pub mode: Mode,
+    /// Highest decode tok/s seen since start or the last baseline reset (the throughput line's trend).
+    pub decode_max: f64,
+    /// The highest prompt-processing (prefill) rate seen, on the same basis as `decode_max` (since ww-top
+    /// started or `r`; `/metrics` publishes no since-boot maximum).
+    pub prompt_max: f64,
+    /// The last non-zero `tok_s_recent` seen per request id: a finished request without timings keeps it.
+    pub last_rate: HashMap<String, f64>,
     /// Per GPU index, its time series.
     pub gpu_history: Vec<(String, VecDeque<GpuPoint>)>,
     /// Runtime-flag values first seen on this engine boot (the flags page's reference column).
@@ -217,9 +263,12 @@ impl App {
             key_mode,
             interval_s,
             paused: false,
+            anim_tick: 0,
+            whale: crate::whale::Style::Braille,
             show_gpu,
             theme: Theme { color: true },
             page: Page::Overview,
+            sub: 0,
             help: false,
             input: false,
             counter_filter: String::new(),
@@ -240,6 +289,10 @@ impl App {
             baseline: None,
             derived: Derived::default(),
             history: VecDeque::new(),
+            mode: Mode::User,
+            decode_max: 0.0,
+            prompt_max: 0.0,
+            last_rate: HashMap::new(),
             gpu_history: Vec::new(),
             flags_first: None,
             events: VecDeque::new(),
@@ -259,6 +312,23 @@ impl App {
     }
 
     pub fn push(&mut self, s: Sample) {
+        if let Some(rows) = s.metrics.as_ref().and_then(metrics::requests) {
+            for r in rows {
+                if let (Some(id), Some(v)) = (
+                    r.get("id").and_then(Value::as_str),
+                    r.get("tok_s_recent").and_then(Value::as_f64),
+                ) && v > 0.0
+                {
+                    self.last_rate.insert(id.to_string(), v);
+                }
+            }
+            // Keep the map to the requests still listed.
+            let ids: Vec<&str> = rows
+                .iter()
+                .filter_map(|r| r.get("id").and_then(Value::as_str))
+                .collect();
+            self.last_rate.retain(|k, _| ids.contains(&k.as_str()));
+        }
         let was = self.last.as_ref().map(|l| l.status.clone());
         if was.as_ref() != Some(&s.status) {
             match &s.status {
@@ -327,6 +397,12 @@ impl App {
                 let dt = c.at.duration_since(p.at).as_secs_f64();
                 self.derived =
                     Derived::compute(p.metrics.as_ref().unwrap(), c.metrics.as_ref().unwrap(), dt);
+                if let Some(v) = self.derived.decode_tok_s {
+                    self.decode_max = self.decode_max.max(v);
+                }
+                if let Some(v) = self.derived.prompt_tok_s {
+                    self.prompt_max = self.prompt_max.max(v);
+                }
                 self.history.push_back(self.derived.clone());
                 while self.history.len() > HISTORY {
                     self.history.pop_front();
@@ -410,6 +486,8 @@ impl App {
         self.baseline = self.cur_ok.clone();
         self.prev_ok = None;
         self.history.clear();
+        self.decode_max = 0.0;
+        self.prompt_max = 0.0;
         self.derived = Derived::default();
     }
 
@@ -485,6 +563,25 @@ impl App {
 
     /// Flag rows matching the flags-page filter (name or value).
     pub fn flag_rows(&self) -> Vec<FlagRow> {
+        self.flag_rows_matching(&self.flag_filter)
+    }
+
+    /// The engine publishes its boot flag values (`runtime_flags.boot`, `/metrics` v3, also `GET /admin/flags`), so
+    /// "switched since boot" is exact; otherwise the reference is the value ww-top saw first on this engine boot.
+    pub fn flags_boot_known(&self) -> bool {
+        self.flags()
+            .and_then(|f| f.get("boot"))
+            .is_some_and(Value::is_object)
+    }
+
+    /// `(switched, all)`: flags whose live value differs from the boot / first-seen value, of all flags
+    /// (whatever the filter).
+    pub fn flag_counts(&self) -> (usize, usize) {
+        let all = self.flag_rows_matching("");
+        (all.iter().filter(|r| r.changed()).count(), all.len())
+    }
+
+    fn flag_rows_matching(&self, filter: &str) -> Vec<FlagRow> {
         let Some(flags) = self.flags() else {
             return Vec::new();
         };
@@ -499,7 +596,7 @@ impl App {
             .map(|a| a.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
         let boot = flags.get("boot").and_then(Value::as_object);
-        let f = self.flag_filter.to_lowercase();
+        let f = filter.to_lowercase();
         flags
             .get("flags")
             .and_then(Value::as_object)
@@ -522,6 +619,23 @@ impl App {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// A request's speed for the tables: generating → the engine's recent rate (`tok_s_recent`); done → its
+    /// average generation speed ([`request_avg_tok_s`]), else the last recent rate seen (`tok_s_recent` reads 0
+    /// once a request finishes); other phases → the running average, if any.
+    pub fn request_speed(&self, r: &Value, now_s: Option<f64>) -> Option<f64> {
+        let n = |k: &str| r.get(k).and_then(Value::as_f64);
+        match r.get("phase").and_then(Value::as_str) {
+            Some("decode") => n("tok_s_recent"),
+            Some("done") => request_avg_tok_s(r, None).or_else(|| {
+                r.get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|id| self.last_rate.get(id).copied())
+                    .or(n("tok_s_recent").filter(|v| *v > 0.0))
+            }),
+            _ => request_avg_tok_s(r, now_s),
+        }
     }
 
     /// `requests[]` rows in the requests-page sort order.
@@ -614,6 +728,9 @@ impl App {
             return Action::None;
         }
         let page_rows = self.viewport.get().max(1);
+        let sideways = self.page == Page::Requests
+            && k.modifiers
+                .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL);
         match k.code {
             KeyCode::Char('q') => return Action::Quit,
             KeyCode::Esc => {
@@ -628,11 +745,31 @@ impl App {
                 f.clear();
             }
             KeyCode::Char('?') => self.help = true,
-            KeyCode::Char(c @ '1'..='8') => {
-                self.set_page(Page::from_number(c as usize - '0' as usize).unwrap())
+            // On a page with subsections, their letters open them directly (letters are otherwise unused there).
+            KeyCode::Char(c @ 'a'..='c')
+                if ((c as u8 - b'a') as usize) < self.page.subpages().len() =>
+            {
+                self.sub = (c as u8 - b'a') as usize;
+                self.page_scroll = 0;
             }
-            KeyCode::Tab => self.set_page(self.page.next()),
-            KeyCode::BackTab => self.set_page(self.page.prev()),
+            KeyCode::Char(c @ '1'..='9') => {
+                let p = Page::from_number(c as usize - '0' as usize).unwrap();
+                if p == self.page {
+                    // The page's number again: the next subpage.
+                    self.step_sub(1);
+                } else {
+                    self.set_page(p);
+                }
+            }
+            KeyCode::Char(']') => self.step_sub(1),
+            KeyCode::Char('[') => self.step_sub(-1),
+            // Shift/Ctrl + arrows scroll the requests table sideways (before the plain arrows below).
+            KeyCode::Right if sideways => {
+                self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
+            }
+            KeyCode::Left if sideways => self.req_hscroll = self.req_hscroll.saturating_sub(1),
+            KeyCode::Tab | KeyCode::Right => self.set_page(self.page.next()),
+            KeyCode::BackTab | KeyCode::Left => self.set_page(self.page.prev()),
             KeyCode::Char('p') | KeyCode::Char(' ') => {
                 self.paused = !self.paused;
                 if !self.paused {
@@ -662,10 +799,10 @@ impl App {
             KeyCode::PageUp => self.scroll(-(page_rows as isize)),
             KeyCode::Char('g') | KeyCode::Home => self.scroll(isize::MIN),
             KeyCode::Char('G') | KeyCode::End => self.scroll(isize::MAX),
-            KeyCode::Char('l') | KeyCode::Right if self.page == Page::Requests => {
+            KeyCode::Char('l') if self.page == Page::Requests => {
                 self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
             }
-            KeyCode::Char('h') | KeyCode::Left if self.page == Page::Requests => {
+            KeyCode::Char('h') if self.page == Page::Requests => {
                 self.req_hscroll = self.req_hscroll.saturating_sub(1)
             }
             _ => {}
@@ -676,8 +813,25 @@ impl App {
     fn set_page(&mut self, p: Page) {
         if p != self.page {
             self.page = p;
+            self.sub = 0;
             self.page_scroll = 0;
         }
+    }
+
+    /// Move to the next (`d` = 1) or previous (-1) subpage of the current page, wrapping.
+    fn step_sub(&mut self, d: isize) {
+        let n = self.page.subpages().len();
+        if n > 1 {
+            self.sub = (self.sub as isize + d).rem_euclid(n as isize) as usize;
+            self.page_scroll = 0;
+        }
+    }
+
+    /// The subpage name (`a step timing`), or `None` on a page without subpages.
+    pub fn sub_label(&self) -> Option<String> {
+        let subs = self.page.subpages();
+        subs.get(self.sub)
+            .map(|s| format!("{} {s}", (b'a' + self.sub as u8) as char))
     }
 
     /// Move the current page's scroll position or selection by `d` (clamped to its list).
@@ -811,4 +965,23 @@ pub fn csv_row(app: &App) -> String {
         }
     }
     cols.join(",")
+}
+
+/// A request's average generation speed in tokens per second: `generated_tokens / (decode_ms / 1000)` when the
+/// engine reports `decode_ms` (`/metrics` v3: resident time from the first token, swapped spans excluded);
+/// otherwise `generated_tokens / (end - started_at - ttft_ms)` with `end` = `finished_at` (both unix ms), or
+/// `now_s` (unix seconds) for a request still running. `None` without the fields, before the first token or for
+/// a zero decode time.
+pub fn request_avg_tok_s(r: &Value, now_s: Option<f64>) -> Option<f64> {
+    let n = |k: &str| r.get(k).and_then(Value::as_f64);
+    if let (Some(ms), Some(g)) = (n("decode_ms"), n("generated_tokens")) {
+        if ms > 0.0 && g > 0.0 {
+            return Some(g / (ms / 1000.0));
+        }
+    }
+    let start = n("started_at")? / 1000.0;
+    let end = n("finished_at").map(|e| e / 1000.0).or(now_s)?;
+    let decode_s = end - start - n("ttft_ms")? / 1000.0;
+    let g = n("generated_tokens")?;
+    (decode_s > 0.0 && g > 0.0).then(|| g / decode_s)
 }

@@ -76,8 +76,12 @@ class State:
     def metrics(self):
         m = dict(self.m, decode_arena=dict(self.arena), decode_arena_v2=dict(self.arena2),
                  runtime_flags_generation=self.gen,
-                 runtime_flags=dict(generation=self.gen,
-                                    changed={k: v for k, v in self.flags.items() if BOOT.get(k) != v}))
+                 runtime_flags=dict(generation=self.gen, flags=dict(self.flags), boot=dict(BOOT),
+                                    changed={k: v for k, v in self.flags.items() if BOOT.get(k) != v}),
+                 health=dict(status=200, ok=True))
+        # Per-source draft split (`spec`); the mock drafts nothing, so both sources stay 0.
+        zero = dict(proposed=0, accepted=0, rounds=0)
+        m["spec"] = dict(learned=dict(zero), lookup=dict(zero), step=dict(learned=dict(zero), lookup=dict(zero)))
         if self.a.step_timing_metrics:
             m["step_timing"] = dict(self.cum)
         m["requests"] = [dict(r) for r in self.rows[-16:]]
@@ -110,7 +114,10 @@ class State:
         self.rows.append(dict(id=f"mock-{len(self.rows)}", phase="done", started_at=int(arrival * 1000),
                               prepare_ms=0.5, prompt_tokens=prompt, prompt_tokens_done=prompt, generated_tokens=n,
                               ttft_ms=round(1000 * (time.time() - arrival) + 1000 * prefill_s, 3), steps=n,
-                              restored_prefix_tokens=restored, finished_at=int(time.time() * 1000)))
+                              restored_prefix_tokens=restored, restore_kind="exact" if restored else "none",
+                              restore_label="last_compute" if restored else "none", restore_rows=0,
+                              decode_ms=round(1000 * max(time.time() - arrival - prefill_s, 0.0), 3),
+                              finished_at=int(time.time() * 1000)))
         deltas = [dict(reasoning_content=f"r{h}")] + [dict(content=f"c{h}-{i}") for i in range(n - 1)]
         events = [dict(choices=[dict(index=0, delta=d, finish_reason=None)]) for d in deltas]
         events.append(dict(choices=[dict(index=0, delta={}, finish_reason="length" if n >= 3 else "stop")]))
@@ -318,7 +325,7 @@ def handler(state, key):
                 if self.path == "/metrics":
                     return self.send(200, state.metrics())
                 if self.path == "/admin/flags":
-                    return self.send(200, dict(flags=dict(state.flags), switchable=sorted(SWITCHABLE),
+                    return self.send(200, dict(flags=dict(state.flags), boot=dict(BOOT), switchable=sorted(SWITCHABLE),
                                                generation=state.gen))
                 if self.path == "/mock/requests":
                     return self.send(200, dict(bodies=state.bodies))

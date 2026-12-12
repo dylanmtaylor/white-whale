@@ -1,5 +1,6 @@
 """App-building fixture (tools/app_build.py) against an in-process fake OpenAI server, and its `app` phase in
 benchmarks/harness/warm_bracket.py (phase summary, report columns, mock session). CPU only."""
+import argparse
 import contextlib
 import io
 import json
@@ -734,6 +735,41 @@ class LongRegimeDriverTests(unittest.TestCase):
         self.assertNotIn("user_delay", plain[-1]["settings"])
         self.assertNotIn("resend", plain[-1]["settings"])
 
+    def test_drop_reasoning_drops_the_history_reasoning_too(self):
+        """Round 4: a Codex-like client never sends a reasoning, the frozen history included (else the engine's prompt
+        proof would credit it from the history); exact and space-reasoning clients send the history unchanged."""
+        hist = ah.generate(3000)
+        self.assertTrue(any(m.get("reasoning_content") for m in hist))
+        self.assertIs(ab.resent_history(hist, "exact"), hist)
+        self.assertIs(ab.resent_history(hist, "space-reasoning"), hist)
+        dropped = ab.resent_history(hist, "drop-reasoning")
+        self.assertFalse(any("reasoning_content" in m for m in dropped))
+        self.assertEqual([{k: v for k, v in m.items() if k != "reasoning_content"} for m in hist], dropped)
+        self.assertTrue(any(m.get("reasoning_content") for m in hist), "the generated history is not modified")
+        with patch.object(ab, "SLEEP", lambda s: None):
+            self.run_main("--history", "3000", "--resend", "drop-reasoning", "--tasks", "fastapi-todo")
+        sent = [m for b in self.srv.bodies for m in b["messages"] if m["role"] == "assistant"]
+        self.assertTrue(sent and all("reasoning_content" not in m for m in sent))
+        self.srv.bodies.clear()
+        with patch.object(ab, "SLEEP", lambda s: None):
+            self.run_main("--history", "3000", "--tasks", "fastapi-todo")
+        first = self.srv.bodies[0]["messages"]
+        self.assertTrue(any(m.get("reasoning_content") for m in first if m["role"] == "assistant"))
+
+    def test_resend_modes_per_client(self):
+        """Review r3 M4: a comma list gives client c the c-th re-send mode (the last repeats); --solo-client K takes
+        the K-th, so a mixed run's mismatching client can run alone with its own mode."""
+        self.assertEqual([ab.client_resend("exact,drop-reasoning", c) for c in range(3)],
+                         ["exact", "drop-reasoning", "drop-reasoning"])
+        self.assertEqual(ab.client_resend("space-reasoning", 4), "space-reasoning")
+        self.assertEqual(ab.resend_arg("exact,drop-reasoning"), "exact,drop-reasoning")
+        with self.assertRaises(argparse.ArgumentTypeError):
+            ab.resend_arg("exact,codex")
+        with patch.object(ab, "SLEEP", lambda s: None):
+            self.run_main("--solo-client", "1", "--resend", "exact,drop-reasoning", "--tasks", "fastapi-todo")
+        sent = [m for b in self.srv.bodies for m in b["messages"] if m["role"] == "assistant"]
+        self.assertTrue(sent and all("reasoning_content" not in m for m in sent))
+
     def test_history_effort_tool_delay_and_prefix_lines(self):
         slept: list[float] = []
         with patch.object(ab, "SLEEP", lambda s: slept.append(s)):
@@ -948,6 +984,23 @@ class PlanningSetTests(unittest.TestCase):
         self.assertIn("1 failed", ab.tool_result(t, 0, "run", {"command": "pytest -q"}, 0))
         self.assertIn("10 passed", ab.tool_result(t, 2, "run", {"command": "pytest -q"}, 0))
 
+    def test_planning_tools_set(self):
+        """Round 4: the planning tasks with a first instruction to call the run tool, so a task's first request ends in
+        a tool call; own ids and projects (distinct prompts), turns 1-2 and canned results unchanged."""
+        self.assertEqual(ab.task_names("planning-tools"), ab.PLANNING_TOOLS_IDS)
+        self.assertEqual(len(ab.PLANNING_TOOLS_TASKS), len(ab.PLANNING_TASKS))
+        for t, base in zip(ab.PLANNING_TOOLS_TASKS, ab.PLANNING_TASKS):
+            self.assertEqual(t["id"], base["id"] + "-tools")
+            self.assertNotEqual(t["project"], base["project"])
+            self.assertEqual(t["turns"][0], ab.TOOLS_FIRST + base["turns"][0])
+            self.assertEqual(t["turns"][1:], base["turns"][1:])
+            self.assertEqual((t["tests"], t["install"]), (base["tests"], base["install"]))
+            self.assertIs(ab.TASK_BY_ID[t["id"]], t)
+        self.assertIn("run tool", ab.TOOLS_FIRST)
+        self.assertEqual(ab.tool_result(ab.PLANNING_TOOLS_TASKS[0], 0, "run", {"command": "ls -la"}, 0), "")
+        # the planning set itself is unchanged (its greedy references stand)
+        self.test_frozen_definitions()
+
     def test_frozen_definitions(self):
         got = ab.hashlib.sha256(json.dumps(ab.PLANNING_TASKS, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         self.assertEqual(got, FROZEN_PLANNING)
@@ -1033,7 +1086,8 @@ class ThinkStyleTests(unittest.TestCase):
         args = ab.argparse.Namespace(requests_per_turn=4, max_tokens=8192, base="http://x", model="m",
                                      tool_delay=0.5, effort=None, thinking="on", temperature=0.0, **style)
         for history in (0, 40000):
-            for t in ab.ALL_TASKS:
+            # the sets the frozen hash covers (planning-tools, round 4, is derived from planning: test_planning_tools_set)
+            for t in ab.TASKS + ab.PLANNING_TASKS:
                 with self.assertRaises(StopIteration):
                     ab.run_task(t, args, KEY, do_request=stub, session=ab.new_session(ah.generate(history)))
         return seen
@@ -1041,7 +1095,7 @@ class ThinkStyleTests(unittest.TestCase):
     def test_plain_prompts_are_byte_identical(self):
         for style in ({}, {"think_style": "none"}):
             got = self.first_prompts(**style)
-            self.assertEqual(len(got), 2 * len(ab.ALL_TASKS))
+            self.assertEqual(len(got), 2 * len(ab.TASKS + ab.PLANNING_TASKS))
             self.assertEqual(ab.hashlib.sha256("\n".join(got).encode()).hexdigest(), FROZEN_PLAIN_PROMPTS, style)
         self.assertEqual(ab.think_styles.apply("S", "none"), "S")
         self.assertEqual(ab.think_styles.tag("none"), "")

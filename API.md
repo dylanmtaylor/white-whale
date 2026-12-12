@@ -65,6 +65,7 @@ Two modes, chosen at boot:
 | `0` | disabled (404) | disabled (404) |
 
 The boot log line is one of `admin flags: enabled (key required)`, `admin flags: enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1)` or `admin flags: disabled`.
+- `GET /admin/flags` (and `/metrics` `runtime_flags`) answers `{"flags": {name: live value}, "boot": {name: boot value}, "switchable": [...], "generation": n}`: `boot` is the environment at boot (what `POST /admin/flags/reset` returns to), `""` = unset in both maps; `generation` counts the applied changes.
 - The compose files pass `${WW_API_KEY:-${LITELLM_MASTER_KEY:-}}`, so an empty key in `deploy/.env` means an open server.
 - The benchmark workstation takes its key from the bridged env file ([workstation](docs/workstation.md#start-and-stop)), so that installation stays key-protected.
 - The benchmark harness (`load_key`, `tools/ww_env.py client_key`) sends no key when none is configured, and fails only if the server answers an unauthenticated `GET /v1/models` with 401.
@@ -125,6 +126,8 @@ One JSON object, read-only, no engine call.
 | `reasoning_tokens` | u64 | C | Output tokens emitted inside thinking segments |
 | `requests_completed` | u64 | C | Requests answered without an error (`requests_started` counts admissions) |
 | `draft_proposed`, `draft_accepted` | u64 | C | Speculative draft tokens proposed / accepted (learned + lookup) |
+| `spec` | object | C / G | `learned`, `lookup` (C): `{proposed, accepted, rounds}` per proposal source since boot (the `speculative source=` log lines' counts; `learned + lookup` = `draft_proposed` / `draft_accepted`); `step` (G): the same two for the last engine step alone |
+| `health` | object | G | `{status: 200, ok: true}`: what `GET /health` answers (an empty 200), so one poll covers both |
 | `ttft_ms_sum`, `ttft_count` | f64, u64 | C | Arrival (request headers received, before body read, JSON parse and tokenization) to the first committed output token, summed over `ttft_count` requests |
 | `uptime_s` | f64 | G | Since the listener was bound |
 | `boot_time_s` | f64 | | Process start to the listener bound (checkpoint open, warm-up) |
@@ -152,6 +155,10 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `accepted_draft_tokens`, `proposed_draft_tokens` | u64 | Speculative decoding, this request |
 | `restored_prefix_tokens` | u64 | Prompt tokens restored from the prefix tier at admission |
 | `own_output_wait_ms` | f64 or null | `WW_IDLE_OWN_OUTPUT`: how long the request waited, before its admission, for an own-output replay step in flight (the model thread admits only between steps); null when it did not wait |
+| `decode_ms` | f64 or null | Ms from the first generated token to the last (to the latest step while generating), resident time only: spans swapped out (`phase` `swapped`) are not counted; null until the first token. Average decode tok/s = `generated_tokens / (decode_ms / 1000)` |
+| `restore_kind` | string | The request's last prefix restore: `none`, `grid`, `turn`, `own-output-exact`, `own-output-kv`, `share` (a `WW_PREFIX_SHARE` restore from a leader, also after an admission restore) or `exact` (a legacy checkpoint: `pow2`, `last_compute`, `last_prefix`, or any restore with `WW_PREFIX_GRID` off) |
+| `restore_label` | string | The engine log's `prefix grid restore=` label (`grid`, `pow2`, `last_compute`, `last_prefix`, `turn`, `own-output-exact`, `own-output-kv`); `share`, `exact` (grid off: no line) or `none` otherwise |
+| `restore_rows` | u64 | The `rows_saved` of the request's restore log lines, summed: the rows counted by `prefix_grid` (`rows_saved`, `turn_rows_saved`), `own_output` (`restore_exact_rows_saved`, `kv_restore_rows_saved`) and `prefix_share`; 0 for `exact` and `none` |
 | `client_tag` | string or null | `metadata.user_id`, else `user` (first 64 characters). Null on an open server (no key: `/metrics` answers anyone) unless `WW_METRICS_CLIENT_TAG=1`; a keyed server publishes it unless `WW_METRICS_CLIENT_TAG=0` |
 | `thinking_temperature` | f64 or null | The thinking segment's temperature in effect (the request field, else `WW_THINKING_TEMPERATURE`; see [Thinking temperature](#thinking-temperature)); null when off or when the request does not think |
 | `think_style` | string or null | The reasoning style in effect, `none` or `terse` (the request field, else `WW_THINK_STYLE`; see [Reasoning style](#reasoning-style)); null when the request does not think |
@@ -312,7 +319,9 @@ Input items:
 - **`WW_SPEC_SAMPLING_ADAPTIVE_TAU`** (runtime-switchable, unset = off) makes the draft adaptive.
   - At each draft position where the drafter's max probability max q (at the draft temperature T × `WW_SPEC_SAMPLING_DRAFT_TEMP`) is at least the threshold it drafts its argmax instead (verified as a point-mass draft, accepted with probability p(argmax)); elsewhere it samples from q as above.
   - The choice depends only on q, so tokens stay distributed exactly as p.
+- **`WW_SPEC_VERIFY_SPLIT=<blocks per row>`** (runtime-switchable, default off) spreads the verification of each row over that many GPU blocks. **`WW_SPEC_SAMPLING_DEVICE=1`** (runtime-switchable, default off) keeps the sampled draft ids on the GPU until the host needs them. With either, outputs are bit-identical to the default path; only the step time changes.
 - **Counters:** `/metrics` `spec_sampling` (`steps`, `proposed`, `accepted`, `residual_resamples`, `fallback_resamples`, and server-wide `adaptive_argmax_positions` / `adaptive_sampled_positions`, counted at proposal time, so rounds later dropped or verified with the plain rule still count) and a `spec_sampling` suffix on the request's `speculative source=learned` log line.
+  - Server-wide round-trip counters (`WW_SPEC_SAMPLING_DEVICE`): `host_roundtrips` (blocking draft-id read-backs before the verify forward, one per step with sampled chains when the flag is off), `device_feed_steps` (draws whose ids stayed on the GPU), `device_feed_stalls` (of those, the host waited for the ids at the layer-0 Engram gather) and `device_feed_eager` (sessions resolved before the forward because the step could not take device ids); `verify_split_rounds` (verifications run by the split kernel, `WW_SPEC_VERIFY_SPLIT`).
 - **Design and measurements:** `docs/notes/spec-sampling-2026-12-10.md`.
 
 #### Lenient acceptance (opt-in)

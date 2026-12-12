@@ -41,16 +41,94 @@ pub struct Args {
     /// (stdin or stdout not a TTY) this is the default, at $COLUMNS x $LINES, else 120x40
     #[arg(long, value_name = "COLSxROWS")]
     screen: Option<String>,
-    /// Page to show first (live view) or to print (--screen): 1 overview, 2 requests, 3 steps, 4 gpus,
-    /// 5 memory, 6 counters, 7 flags, 8 errors
-    #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=8))]
-    page: u8,
+    /// Page to show first (live view) or to print (--screen): 1 overview (user), 2 engine (tuner summary),
+    /// 3 requests, 4 steps (4a speculation, 4b timing), 5 GPUs, 6 memory (6a tiers, 6b prefix & restores,
+    /// 6c expert cache), 7 counters, 8 flags, 9 errors [default: the mode's start page]
+    /// (also by name: steps/speculation, memory/expert)
+    #[arg(long, value_name = "N[a-c]|NAME[/SUB]", value_parser = parse_page)]
+    page: Option<(Page, usize)>,
+    /// Audience: sets only the start page, `user` page 1 (overview), `tuner` page 2 (engine summary). The tabs
+    /// are always listed and cycled in numeric order 1-9
+    #[arg(long, value_enum, default_value_t = ModeArg::User)]
+    mode: ModeArg,
     /// No colours (also when $NO_COLOR is set and not empty); bold and reverse video stay
     #[arg(long)]
     no_color: bool,
+    /// Keep the header whale still (also when $WW_TOP_NO_ANIMATION is set and not 0); it is still without
+    /// colour and in --screen frames anyway
+    #[arg(long)]
+    no_animation: bool,
+    /// The page-1 header whale: `braille` (a Braille silhouette) or `ascii` (for fonts without Braille)
+    #[arg(long, value_enum, default_value_t = WhaleArg::Braille)]
+    whale: WhaleArg,
     /// Append one CSV row per sample to FILE (header written when the file is empty)
     #[arg(long, value_name = "FILE")]
     log: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum WhaleArg {
+    Braille,
+    Ascii,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum ModeArg {
+    User,
+    Tuner,
+}
+
+/// `--page`: a page number 1-9 and, for pages with subpages, an optional letter (`4b`).
+pub fn parse_page(s: &str) -> Result<(Page, usize), String> {
+    let s = s.trim();
+    // `steps/speculation`, `memory`, `memory/expert`: section and subsection by name (prefixes allowed).
+    if s.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        let (sec, sub) = s.split_once('/').unwrap_or((s, ""));
+        let sec = sec.to_lowercase();
+        let page = Page::ALL
+            .into_iter()
+            .find(|p| p.name().to_lowercase().starts_with(&sec))
+            .ok_or_else(|| format!("{s:?}: no page named {sec:?}"))?;
+        if sub.is_empty() {
+            return Ok((page, 0));
+        }
+        let sub = sub.to_lowercase();
+        let i = page
+            .subpages()
+            .iter()
+            .position(|n| n.starts_with(&sub))
+            .ok_or_else(|| format!("{s:?}: page {} has no subpage {sub:?}", page.name()))?;
+        return Ok((page, i));
+    }
+    let (num, letter) = match s.char_indices().last() {
+        Some((i, c)) if c.is_ascii_alphabetic() => (&s[..i], Some(c.to_ascii_lowercase())),
+        _ => (s, None),
+    };
+    let page = num
+        .parse::<usize>()
+        .ok()
+        .and_then(Page::from_number)
+        .ok_or_else(|| format!("{s:?}: a page is 1-9, optionally with a subpage letter (4b)"))?;
+    let subs = page.subpages();
+    let sub = match letter {
+        None => 0,
+        Some(c) => {
+            let i = (c as u8 - b'a') as usize;
+            if i >= subs.len() {
+                return Err(if subs.is_empty() {
+                    format!("{s:?}: page {} has no subpages", page.number())
+                } else {
+                    format!(
+                        "{s:?}: page {} has subpages a-{}",
+                        page.number(),
+                        (b'a' + subs.len() as u8 - 1) as char
+                    )
+                });
+            }
+            i
+        }
+    };
+    Ok((page, sub))
 }
 
 fn env(name: &str) -> Option<String> {
@@ -125,7 +203,17 @@ where
     let gpus = (!no_gpu).then(|| config::resolve_gpus(args.gpus.as_deref(), &env));
     let mut client = Client::new(base.clone(), key, gpus);
     let mut app = App::new(base, source.describe(), args.interval, !no_gpu);
-    app.page = Page::from_number(args.page as usize).unwrap_or(Page::Overview);
+    app.mode = match args.mode {
+        ModeArg::User => app::Mode::User,
+        ModeArg::Tuner => app::Mode::Tuner,
+    };
+    let (page, sub) = args.page.unwrap_or((app.mode.start(), 0));
+    app.page = page;
+    app.sub = sub;
+    app.whale = match args.whale {
+        WhaleArg::Braille => crate::whale::Style::Braille,
+        WhaleArg::Ascii => crate::whale::Style::Ascii,
+    };
     app.theme.color = !args.no_color && env("NO_COLOR").is_none_or(|v| v.is_empty());
 
     if args.json || screen.is_some() {
@@ -160,7 +248,12 @@ where
     if let Some(n) = note {
         app.message = Some((n, Instant::now()));
     }
-    if let Err(e) = run_tui(client, app, args.log.as_deref()) {
+    let animate = crate::whale::enabled(
+        args.no_animation,
+        env("WW_TOP_NO_ANIMATION").as_deref(),
+        app.theme.color,
+    );
+    if let Err(e) = run_tui(client, app, args.log.as_deref(), animate) {
         eprintln!("{bin}: {e}");
         return ExitCode::from(1);
     }
@@ -233,7 +326,12 @@ fn save_snapshot(app: &App) -> String {
     }
 }
 
-fn run_tui(mut client: Client, mut app: App, log: Option<&Path>) -> std::io::Result<()> {
+fn run_tui(
+    mut client: Client,
+    mut app: App,
+    log: Option<&Path>,
+    animate: bool,
+) -> std::io::Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
     let interval_ms = Arc::new(AtomicU64::new((app.interval_s * 1000.0) as u64));
@@ -258,8 +356,17 @@ fn run_tui(mut client: Client, mut app: App, log: Option<&Path>) -> std::io::Res
     };
 
     let mut terminal = ratatui::init();
+    let tick = Duration::from_millis(crate::whale::TICK_MS);
+    let mut last_tick = Instant::now();
     let result = (|| -> std::io::Result<()> {
         loop {
+            // The whale's own frame clock (~4 fps), separate from the sampling interval; still while paused.
+            if animate && last_tick.elapsed() >= tick {
+                last_tick = Instant::now();
+                if !app.paused {
+                    app.anim_tick = app.anim_tick.wrapping_add(1);
+                }
+            }
             while let Ok(s) = rx.try_recv() {
                 app.push(s);
                 if let Some(p) = log {
@@ -267,7 +374,12 @@ fn run_tui(mut client: Client, mut app: App, log: Option<&Path>) -> std::io::Res
                 }
             }
             terminal.draw(|f| ui::draw(f, &app))?;
-            if !event::poll(Duration::from_millis(200))? {
+            let wait = if animate {
+                tick.saturating_sub(last_tick.elapsed())
+            } else {
+                Duration::from_millis(200)
+            };
+            if !event::poll(wait)? {
                 continue;
             }
             match event::read()? {
@@ -291,5 +403,5 @@ fn run_tui(mut client: Client, mut app: App, log: Option<&Path>) -> std::io::Res
 fn set_interval(app: &mut App, interval_ms: &AtomicU64, factor: f64) {
     app.interval_s = (app.interval_s * factor).clamp(0.25, 60.0);
     interval_ms.store((app.interval_s * 1000.0) as u64, Ordering::Relaxed);
-    app.message = Some((format!("interval {:.2}s", app.interval_s), Instant::now()));
+    app.message = Some((format!("refresh {:.2} s", app.interval_s), Instant::now()));
 }

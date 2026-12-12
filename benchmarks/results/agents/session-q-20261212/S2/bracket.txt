@@ -1,0 +1,7 @@
+warm bracket S2: image white-whale:cc596d8 prime cold (566.7 s, restored=False) boot 83 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.35    39.57    44.94    740.5     6.10      6.7    21097      ok    0     185.6  control
+X1            3    19.28    39.64    44.56    742.8     6.10      6.8    16308      ok    0     185.7  beats both neighbouring controls  [c1_step_ms:-0.5% c6_ms:-0.5% k25_tok_s:+0.2% plan1_tok_s:-0.0%]
+C2            4    19.41    40.10    45.44    742.2     6.10      6.7    20994      ok    0     185.8  control
+control spread: c1_step_ms 0.31%, c6_ms 1.34%, k25_tok_s 0.23%, plan1_tok_s 0.14%
+cold nsys gate for GX1: run `env -u SHELLOPTS bash /home/theo/llm/white-whale/benchmarks/results/agents/session-q-20261212/S2/gate_cmds.sh` (not started; one profiled boot per arm, production restored at the end)

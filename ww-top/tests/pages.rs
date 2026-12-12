@@ -1,12 +1,13 @@
 //! The paged dashboard rendered in-process from recorded `/metrics` samples: page switching, every page at
 //! 120x40 and 200x60 with no header or title cut, filters, sorting, the help overlay and colour on/off.
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::Color;
 use serde_json::Value;
 use std::time::{Duration, Instant};
-use ww_top::app::{Action, App, Page, SortKey};
+use ww_top::app::{Action, App, Mode, Page, SortKey};
 use ww_top::client::{GpuState, Health, Sample, Status};
 use ww_top::gpu::Gpu;
-use ww_top::ui;
+use ww_top::{overview, ui};
 
 /// Production `/metrics` (2026-12-11, white-whale a4421c3): 17 requests, 336 counters, 60 runtime flags.
 const LIVE_V2: &str = include_str!("fixtures/metrics-v2-live.json");
@@ -46,13 +47,18 @@ fn sample(m: &Value, at: Instant, unix_ms: u128, gpu: bool) -> Sample {
             code: Some(200),
             ms: 0.4,
             error: None,
+            via_metrics: false,
         }),
     }
 }
 
 /// An app fed two samples one second apart; the first has lower counters so rates are non-zero.
 fn app_with(fixture: &str, gpu: bool) -> App {
-    let cur: Value = serde_json::from_str(fixture).unwrap();
+    app_delta(serde_json::from_str(fixture).unwrap(), 100.0, gpu)
+}
+
+/// `app_with` from a parsed sample, the counters `delta` apart (`delta` tok/s at one second).
+fn app_delta(cur: Value, delta: f64, gpu: bool) -> App {
     let mut prev = cur.clone();
     for k in [
         "generated_tokens",
@@ -62,7 +68,7 @@ fn app_with(fixture: &str, gpu: bool) -> App {
         "prompt_tokens",
     ] {
         if let Some(v) = prev.get(k).and_then(Value::as_f64) {
-            prev[k] = Value::from((v - 100.0).max(0.0));
+            prev[k] = Value::from((v - delta).max(0.0));
         }
     }
     let mut app = App::new("http://127.0.0.1:8001".into(), "key: test".into(), 1.0, gpu);
@@ -118,18 +124,38 @@ fn page_switching_keys() {
         assert_eq!(app.handle_key(ch(c)), Action::None);
         assert_eq!(app.page, p);
     }
-    app.handle_key(key(KeyCode::Tab));
-    assert_eq!(app.page, Page::Overview, "Tab wraps after page 8");
-    app.handle_key(key(KeyCode::BackTab));
-    assert_eq!(app.page, Page::Errors, "Shift-Tab wraps before page 1");
-    app.handle_key(key(KeyCode::BackTab));
-    assert_eq!(app.page, Page::Flags);
+    let order = |app: &mut App, start: char| {
+        app.handle_key(ch(start));
+        let mut seen = vec![app.page.number()];
+        for _ in 0..8 {
+            app.handle_key(key(KeyCode::Tab));
+            seen.push(app.page.number());
+        }
+        seen
+    };
+    // Numeric order in both modes; the mode only picks the start page.
+    let numeric: Vec<usize> = (1..=9).collect();
+    for m in [Mode::User, Mode::Tuner] {
+        app.mode = m;
+        assert_eq!(order(&mut app, '1'), numeric, "{m:?}");
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.page, Page::Overview, "Tab wraps after page 9");
+        app.handle_key(key(KeyCode::BackTab));
+        assert_eq!(app.page, Page::Errors, "Shift-Tab wraps before page 1");
+        assert_eq!(order(&mut app, '2'), [2, 3, 4, 5, 6, 7, 8, 9, 1], "{m:?}");
+    }
+    assert_eq!(Mode::User.start(), Page::Overview);
+    assert_eq!(Mode::Tuner.start(), Page::Engine);
+    for p in Page::ALL {
+        assert_eq!(p.prev().next(), p);
+        assert_eq!(p.next().number(), p.number() % 9 + 1);
+    }
+    app.mode = Mode::User;
     for (i, p) in Page::ALL.iter().enumerate() {
         assert_eq!(Page::from_number(i + 1), Some(*p));
-        assert_eq!(p.next().prev(), *p);
     }
     assert_eq!(Page::from_number(0), None);
-    assert_eq!(Page::from_number(9), None);
+    assert_eq!(Page::from_number(10), None);
     assert_eq!(app.handle_key(ch('q')), Action::Quit);
     assert_eq!(app.handle_key(ch('+')), Action::Interval(2.0));
     assert_eq!(app.handle_key(ch('S')), Action::Snapshot);
@@ -169,55 +195,360 @@ fn every_page_renders_uncut_at_120x40_and_200x60() {
     }
 }
 
+/// Every panel of the user overview (full layout), by its labels.
+/// Values sit in fixed-width, right-aligned fields, hence the inner padding.
+const USER_BLOCKS: [(&str, &[&str]); 7] = [
+    (
+        "header",
+        &[
+            "White Whale",
+            "rev a4421c3",
+            "DeepSeek V4.1 Flash",
+            "up  1h09m",
+            "healthy",
+            "━━ OK ━━━",
+        ],
+    ),
+    (
+        "generation",
+        &[
+            "Generation (decode) · tok/s",
+            " 1 generating, each 100.0 tok/s",
+            "session max        100.0 tok/s",
+            "→ 1-min avg        100.0 tok/s",
+            "of session max [####################] 100 %",
+        ],
+    ),
+    (
+        "first token",
+        &[
+            "First token & prompt processing",
+            "first token [#..........|..................] 0-2 s",
+            "   98 ms last request     761 ms median of last 17",
+            "prompt processing  100.0 tok/s now",
+            "last big prompt   8964 tok/s (  17.2k new in   1.91 s)",
+        ],
+    ),
+    (
+        "trends",
+        &[
+            "Generation · last 5 min ·  100.0 tok/s",
+            "First token · last 5 min ·    98 ms",
+            "min  100.0 · avg  100.0 · max  100.0 tok/s",
+        ],
+    ),
+    (
+        "requests",
+        &[
+            "Active requests ·  1 generating ·  0 reading prompt ·  0 waiting",
+            "request",
+            "phase",
+            "prompt",
+            "generated",
+            "speed",
+            "first token",
+            "running for",
+            "generating",
+            "37.9k tok",
+            "159.6 tok/s",
+            "more on page 3 (requests)",
+        ],
+    ),
+    (
+        "efficiency",
+        &[
+            "Efficiency",
+            "drafts accepted [######......]  51 %",
+            "prompt cache [##########..]  87 %",
+            "request slots [##..........]  1 of  6",
+            "tokens saved  12.42M since start",
+            "accepted now 100 %",
+            "peak slots  6",
+            "  1 of  32 conversations held",
+        ],
+    ),
+    (
+        "hardware",
+        &[
+            "Hardware",
+            "GPU 1",
+            "busy [#########.]  85 %",
+            "memory [##########]  98 % 93.4/95.6 GiB",
+            "power [#####.....]  55 %",
+            " 43 C",
+            "prompt (prefix) cache      RAM [############] 100 %   6.0/6.0 GiB",
+            "disk [############]  98 % 62.9/64.0 GiB",
+            "paused-conversation swap   RAM [............]   0 %  0 B/48.0 GiB",
+        ],
+    ),
+];
+
+/// Moved off page 1 (2026-12-12): the key source, tokens per step and the session totals.
+const NOT_ON_OVERVIEW: [&str; 6] = [
+    "key:",
+    "tokens per step",
+    "speculative decoding: ~",
+    "Totals since",
+    "requests served",
+    "last error",
+];
+
 #[test]
-fn overview_content_and_full_sparkline_titles() {
+fn user_overview_blocks_at_120_and_170_columns() {
     let app = app_with(LIVE_V2, true);
-    let t = render_checked(&app, 170, 45);
-    for s in [
-        "White Whale",
-        "rev a4421c3",
-        "model DeepSeek V4.1 Flash",
-        "uptime 1h09m",
-        "CONNECTED",
-        "key: test",
-        "every 1.0s",
-        " capacity ",
-        "prefix RAM",
-        "swap disk",
-        "GPU1",
-        "VRAM 93.4/95.6 GiB",
-        " decode tok/s 100 · max 100 ",
-        " prompt tok/s 100 · max 100 ",
-        " context tok/s (est.) 0 · max 0 ",
-        " prefix reuse tok/s 0 · max 0 ",
-        "in flight 1",
-        "TTFT",
-        " requests · top 5 of 17",
-        "last error none",
-    ] {
-        assert!(t.contains(s), "{s:?}\n{t}");
+    for (w, h) in [(120, 40), (170, 45)] {
+        let t = render_checked(&app, w, h);
+        for (block, labels) in USER_BLOCKS {
+            for l in labels {
+                assert!(t.contains(l), "{w}x{h} {block}: {l:?}\n{t}");
+            }
+        }
+        assert!(!t.contains("hidden at this size"), "{t}");
+        for gone in NOT_ON_OVERVIEW {
+            assert!(!t.contains(gone), "{w}x{h}: {gone:?} is off page 1\n{t}");
+        }
+        // Plain language: none of the engine page's internal terms.
+        for jargon in ["rows", "clips", "hop", "C1", "spec k", "batch_steps"] {
+            assert!(!t.contains(jargon), "{w}x{h}: {jargon:?} on page 1\n{t}");
+        }
+        // The request table takes the spare rows (5 to 8, by terminal size only).
+        let v = overview::pick_variant(&app, w as usize, h as usize - 2).unwrap();
+        assert_eq!(v.trends, Some(4), "{w}x{h}");
+        assert!((5..=overview::REQ_ROWS_MAX).contains(&v.req), "{v:?}");
+        assert_eq!(
+            t.lines().filter(|l| l.contains(" req_")).count(),
+            v.req,
+            "{t}"
+        );
     }
-    // The top-5 table: header plus five rows, the decoding row first.
-    let rows: Vec<&str> = t.lines().filter(|l| l.contains("│req_")).collect();
-    assert_eq!(rows.len(), 5, "{t}");
-    assert!(rows[0].contains("decode"), "{t}");
+}
+
+/// The panels the "hidden at this size" note names, in order.
+fn hidden(t: &str) -> Vec<String> {
+    t.lines()
+        .find_map(|l| l.split("hidden at this size: ").nth(1))
+        .map(|s| s.trim().split(", ").map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// Rows of the overview's request table (by their phase).
+fn request_rows(t: &str) -> usize {
+    t.lines()
+        .filter(|l| {
+            l.contains(" tok/s")
+                && !l.contains('×')
+                && (l.contains(" done ") || l.contains(" generating "))
+        })
+        .count()
 }
 
 #[test]
-fn overview_drops_panels_in_priority_order_when_small() {
+fn user_overview_collapses_below_100_columns() {
     let app = app_with(LIVE_V2, true);
+    let t = render_checked(&app, 90, 30);
+    // Blocks 1, 2 and 4 (three rows) in full; 3, 5 and 6 as one summary line each.
+    for s in [
+        "Speed right now",
+        "generation (decode)",
+        "Active requests ·  1 generating ·  0 reading prompt ·  0 waiting",
+        " 14 more on page 3",
+        "trends",
+        "generation avg last 5 min  100.0 tok/s (max  100.0)",
+        "first token avg last 5 min",
+        "efficiency   prompt cache  87 %   drafts accepted  51 %   request slots busy  1 of  6",
+        "hardware   GPU 1  85 % 93.4/95.6 GiB   GPU 2  93 % 93.4/95.6 GiB",
+        "prefix cache   6.0/6.0 GiB RAM",
+        "━━ OK",
+    ] {
+        assert!(t.contains(s), "{s:?}\n{t}");
+    }
+    assert_eq!(request_rows(&t), 3, "{t}");
+    for full in ["Efficiency", "Hardware", "· last 5 min ─"] {
+        assert!(!t.contains(full), "{full:?} is collapsed\n{t}");
+    }
+    assert!(hidden(&t).is_empty(), "{t}");
+}
+
+#[test]
+fn user_overview_drop_order_when_short() {
+    assert_eq!(
+        overview::DROP_ORDER,
+        [
+            overview::Block::Hardware,
+            overview::Block::Efficiency,
+            overview::Block::Trends,
+            overview::Block::Requests,
+        ]
+    );
+    let app = app_with(LIVE_V2, true);
+    // 80x22: the summary lines go first; header, speed and three requests stay.
+    let t = render_checked(&app, 80, 22);
+    assert_eq!(hidden(&t), ["hardware", "efficiency", "trends"], "{t}");
+    assert_eq!(request_rows(&t), 3, "{t}");
+    assert!(t.contains("Speed right now"), "{t}");
+    // 80x24: the trends line comes back.
     let t = render_checked(&app, 80, 24);
-    assert!(t.contains("hidden at this size"), "{t}");
-    assert!(t.contains("sparklines"), "sparklines go first\n{t}");
-    assert!(t.contains(" now ") && t.contains("last error"), "{t}");
-    let big = render_checked(&app, 170, 45);
-    assert!(!big.contains("hidden at this size"), "{big}");
+    assert_eq!(hidden(&t), ["hardware", "efficiency"], "{t}");
+    // 90x26: only the hardware line is hidden.
+    let t = render_checked(&app, 90, 26);
+    assert_eq!(hidden(&t), ["hardware"], "{t}");
+    // 100x18: the requests go last.
+    let t = render_checked(&app, 100, 18);
+    assert_eq!(
+        hidden(&t),
+        ["hardware", "efficiency", "trends", "requests"],
+        "{t}"
+    );
+    assert!(
+        t.contains("generation (decode)") && t.contains("tok/s"),
+        "{t}"
+    );
+}
+
+#[test]
+fn generation_speed_renders_at_every_width() {
+    let app = app_with(LIVE_V2, true);
+    for (w, h) in [(80, 24), (100, 30), (120, 40), (170, 45), (200, 60)] {
+        let t = render_checked(&app, w, h);
+        assert!(t.contains("decode") && t.contains("tok/s"), "{w}x{h}\n{t}");
+        if overview::pick_variant(&app, w as usize, h as usize - 2).is_some() {
+            // Panel layout: the hero number in block digits under the generation panel title.
+            let big = overview::big_rate(Some(100.0));
+            assert!(
+                t.contains("Generation (decode) · tok/s") && t.contains(&big[0]),
+                "{w}x{h}\n{t}"
+            );
+        } else {
+            assert!(
+                t.contains("generation (decode)          100.0 tok/s"),
+                "{w}x{h}\n{t}"
+            );
+        }
+    }
+    // Page 1's header does not repeat the rate (the generation panel is right below it).
+    let t = render_checked(&app, 170, 45);
+    assert!(!t.lines().next().unwrap().contains("tok/s"), "{t}");
+    // Pages 2-9: the status bar keeps the decode rate on the right.
+    let mut app = app;
+    for p in Page::ALL.into_iter().skip(1) {
+        app.page = p;
+        let t = render_checked(&app, 100, 30);
+        assert!(
+            t.lines().next().unwrap().ends_with("decode 100.0 tok/s"),
+            "{p:?}\n{t}"
+        );
+    }
+}
+
+#[test]
+fn generation_per_request_and_colours() {
+    // Three generating requests: the total is split per request.
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    v["decoding"] = Value::from(3);
+    let app = app_with(&v.to_string(), true);
+    let t = render_checked(&app, 120, 40);
+    assert!(t.contains(" 3 generating, each  33.3 tok/s"), "{t}");
+    // Trend: at the session max green, below half of it yellow; monochrome keeps the text.
+    let mut app = app_with(LIVE_V2, true);
+    assert_eq!(ui::decode_style(&app).fg, Some(Color::Green));
+    app.decode_max = 1000.0;
+    assert_eq!(ui::decode_style(&app).fg, Some(Color::Yellow));
+    for (w, h) in [(100, 30), (80, 24), (120, 40)] {
+        let on = ui::render_text(&app, w, h);
+        app.theme.color = false;
+        let off = ui::render_text(&app, w, h);
+        app.theme.color = true;
+        assert_eq!(on, off, "{w}x{h}");
+        assert!(
+            on.contains("session max") && on.contains(" 1000 tok/s"),
+            "{on}"
+        );
+    }
+    // First-token thresholds.
+    let th = app.theme;
+    assert_eq!(overview::ttft_style(Some(499.0), th).fg, Some(Color::Green));
+    assert_eq!(
+        overview::ttft_style(Some(1499.0), th).fg,
+        Some(Color::Yellow)
+    );
+    assert_eq!(overview::ttft_style(Some(1500.0), th).fg, Some(Color::Red));
+    assert_eq!(overview::plain_phase("prefill"), "reading prompt");
+    assert_eq!(overview::plain_phase("decode"), "generating");
+}
+
+#[test]
+fn engine_page_labels_at_120_and_170_columns() {
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Engine;
+    for (w, h) in [(120, 40), (170, 45)] {
+        let t = render_checked(&app, w, h);
+        for l in [
+            "Engine (tuner summary)",
+            "revision   a4421c335b8c",
+            "uptime",
+            "decode step",
+            "] 17.76 ms",
+            "p95",
+            "max",
+            "forward / step",
+            "draft / step",
+            "finish / step",
+            "rows / step",
+            "tokens / step",
+            "speculation",
+            "proposed / round",
+            "accepted / round",
+            "learned / lookup",
+            "n/a (no metric)",
+            "gate truncations",
+            "expert cache (per step)",
+            "hits",
+            "misses",
+            "fills",
+            "evictions",
+            "cold from cache",
+            "cold from host",
+            "prefix restores / min",
+            "grid",
+            "turn",
+            "own output",
+            "share",
+            "turn clips",
+            "prefill",
+            "last prompt tok/s",
+            "prompt chunk",
+            "ctx tok/s (est.)",
+            "hop / peer waits",
+            "tp / wait",
+            "GPUs",
+            "both busy",
+            "runtime flags",
+            // No runtime_flags.boot in this sample: the first-seen fallback, labelled.
+            "changed since first seen",
+            "errors",
+            "Xid",
+            "api key",
+            "session totals",
+            "requests served                  243",
+            "tokens generated              622.4k",
+            "first token avg",
+        ] {
+            assert!(t.contains(l), "{w}x{h}: {l:?}\n{t}");
+        }
+    }
+    // The ? overlay explains the page's terms.
+    app.help = true;
+    let t = render_checked(&app, 120, 40);
+    assert!(
+        t.contains("terms on this page") && t.contains("both busy") && t.contains("hop wait"),
+        "{t}"
+    );
 }
 
 #[test]
 fn requests_sort_cycle_and_details() {
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('2'));
+    app.handle_key(ch('3'));
     assert_eq!(app.req_sort, SortKey::Newest);
     let ctx = |a: &App| -> Vec<f64> {
         a.request_rows()
@@ -303,7 +634,7 @@ fn requests_scroll_sideways_instead_of_cutting() {
 #[test]
 fn counters_filter_and_scroll() {
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('6'));
+    app.handle_key(ch('7'));
     let all = app.counter_rows_filtered().len();
     assert_eq!(all, app.counter_rows().len());
     assert!(all > 300);
@@ -350,7 +681,7 @@ fn counters_filter_and_scroll() {
 #[test]
 fn flags_filter_and_changed_values() {
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('7'));
+    app.handle_key(ch('8'));
     assert_eq!(app.flag_rows().len(), 60);
     app.handle_key(ch('/'));
     for c in "attn".chars() {
@@ -410,7 +741,7 @@ fn help_overlay_lists_pages_and_keys() {
         assert!(t.contains(k), "{k}\n{t}");
     }
     // Keys other than close and quit are ignored while help is open.
-    app.handle_key(ch('3'));
+    app.handle_key(ch('4'));
     assert_eq!(app.page, Page::Overview);
     app.handle_key(key(KeyCode::Esc));
     assert!(!app.help);
@@ -457,6 +788,7 @@ fn colour_on_and_off_render_the_same_text() {
 fn steps_page_histogram_labels_one_per_bucket() {
     let mut app = app_with(LIVE_V2, true);
     app.page = Page::Steps;
+    app.sub = 1; // 4b timing
     let t = render_checked(&app, 170, 45);
     for b in [
         "< 5 ms",
@@ -474,6 +806,9 @@ fn steps_page_histogram_labels_one_per_bucket() {
         t.contains("p50") && t.contains("p95") && t.contains("decode tok/s ·"),
         "{t}"
     );
+    // 4a speculation: tokens and the speculation counters.
+    app.sub = 0;
+    let t = render_checked(&app, 170, 45);
     assert!(
         t.contains("tokens per step") && t.contains("learned vs lookup"),
         "{t}"
@@ -496,6 +831,7 @@ fn errors_page_events_and_health() {
         code: None,
         ms: 3000.0,
         error: Some("connection refused".into()),
+        via_metrics: false,
     });
     app.push(s);
     app.page = Page::Errors;
@@ -509,12 +845,221 @@ fn errors_page_events_and_health() {
             .text
             .starts_with("request_errors.total +3")
     );
-    app.page = Page::Overview;
-    let t = render_checked(&app, 170, 45);
+    // The error count and the newest error (they left page 1 on 2026-12-12).
+    assert!(t.contains("request errors"), "{t}");
+    assert!(t.contains("last error"), "{t}");
     assert!(
-        t.contains("last error") && t.contains("request_errors.total +3"),
+        t.lines()
+            .any(|l| l.contains("last error") && l.contains(" request_errors.total +3")),
         "{t}"
     );
+    // Page 2 holds the session totals, error count included.
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    for s in [
+        "session totals",
+        "requests served",
+        "tokens generated",
+        "tok/s per request",
+        "first token avg",
+        "first token p95",
+    ] {
+        assert!(t.contains(s), "{s:?}\n{t}");
+    }
+    assert!(
+        t.lines().any(|l| l.contains("errors") && l.contains(" 3")),
+        "{t}"
+    );
+}
+
+/// `(row, column)` of the first occurrence of `label` in a rendered frame, in characters.
+fn label_at(t: &str, label: &str) -> Option<(usize, usize)> {
+    t.lines()
+        .enumerate()
+        .find_map(|(y, l)| l.find(label).map(|b| (y, l[..b].chars().count())))
+}
+
+/// A sample with small numbers and no requests, and one with large numbers and five shown requests.
+fn small_and_large() -> (App, App) {
+    let mut small: Value = serde_json::from_str(LIVE_V2).unwrap();
+    small["requests"] = Value::Array(Vec::new());
+    for k in [
+        "active",
+        "waiting",
+        "decoding",
+        "peak_active",
+        "logical_active",
+    ] {
+        small[k] = 0.into();
+    }
+    small["prefix_reused_tokens"] = 0.into();
+    let mut large: Value = serde_json::from_str(LIVE_V2).unwrap();
+    for (k, v) in [
+        ("active", 5),
+        ("waiting", 12),
+        ("decoding", 5),
+        ("peak_active", 6),
+        ("logical_active", 31),
+    ] {
+        large[k] = v.into();
+    }
+    large["prefix_reused_tokens"] = 987_654_321.0.into();
+    if let Some(rows) = large["requests"].as_array_mut() {
+        for (i, r) in rows.iter_mut().enumerate() {
+            r["phase"] = if i < 5 { "decode" } else { "done" }.into();
+            r["prompt_tokens"] = 456_789.into();
+            r["generated_tokens"] = 98_765.into();
+            r["ttft_ms"] = 45_678.9.into();
+            r["tok_s_recent"] = 1234.5.into();
+        }
+    }
+    (
+        app_delta(small, 1.0, true),
+        app_delta(large, 12_345.6, true),
+    )
+}
+
+/// Labels of page 1 that must not move when the numbers change.
+const FIXED_LABELS: [&str; 46] = [
+    "DeepSeek V4.1 Flash",
+    "━━",
+    "Generation (decode) · tok/s",
+    "generating, each",
+    "session max",
+    "1-min avg",
+    "of session max",
+    "First token & prompt processing",
+    "first token [",
+    "0-2 s",
+    "last request",
+    "median of last",
+    "prompt processing",
+    "tok/s now",
+    "last big prompt",
+    "new in",
+    "Generation · last 5 min",
+    "First token · last 5 min",
+    " min ",
+    "· avg",
+    "· max",
+    "Active requests ·",
+    "generating ·",
+    "reading prompt ·",
+    "waiting ─",
+    "phase",
+    "generated",
+    "running for",
+    "more on page 3 (requests)",
+    "Efficiency",
+    "drafts accepted",
+    "prompt cache",
+    "request slots",
+    "tokens saved",
+    "since start",
+    "accepted now",
+    "peak slots",
+    "conversations held",
+    "Hardware",
+    "GPU 1",
+    "GPU 2",
+    "busy",
+    "memory",
+    "power",
+    "prompt (prefix) cache",
+    "paused-conversation swap",
+];
+
+#[test]
+fn user_overview_labels_never_move() {
+    let (small, large) = small_and_large();
+    let (w, h) = (120, 40);
+    let a = render_checked(&small, w, h);
+    let la = ui::drawn_labels();
+    let b = render_checked(&large, w, h);
+    let lb = ui::drawn_labels();
+    // The snapshots really differ: no requests vs five, small vs large rates.
+    assert!(a.contains("no requests yet") && !a.contains(" req_"), "{a}");
+    let rows = overview::pick_variant(&large, w as usize, h as usize - 2)
+        .unwrap()
+        .req;
+    assert_eq!(
+        b.lines().filter(|l| l.contains(" req_")).count(),
+        rows,
+        "{b}"
+    );
+    assert!(b.contains("12346 tok/s") && b.contains("12 waiting"), "{b}");
+    for l in FIXED_LABELS {
+        let (pa, pb) = (label_at(&a, l), label_at(&b, l));
+        assert!(pa.is_some(), "{l:?} missing\n{a}");
+        assert_eq!(pa, pb, "{l:?} moved\n{a}\n{b}");
+    }
+    // A third snapshot reading a prompt at 13,034 tok/s: prompt processing becomes the big number; the idle
+    // text lines of that panel give way, everything else stays put.
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    if let Some(rows) = v["requests"].as_array_mut() {
+        rows[0]["phase"] = "prefill".into();
+    }
+    let pre = app_delta(v, 13_034.0, true);
+    let c = render_checked(&pre, w, h);
+    let big = overview::big_rate(Some(13_034.0));
+    assert!(
+        c.contains(&big[0])
+            && c.contains(" 1 reading · prompt tok/s")
+            && c.contains("session max  13034 tok/s"),
+        "{c}"
+    );
+    let idle_only = [
+        "prompt processing",
+        "tok/s now",
+        "last big prompt",
+        "new in",
+    ];
+    for l in FIXED_LABELS.iter().filter(|l| !idle_only.contains(l)) {
+        assert_eq!(label_at(&a, l), label_at(&c, l), "{l:?} moved\n{a}\n{c}");
+    }
+    assert_eq!(a.lines().count(), c.lines().count());
+    // Two animation ticks: the whale moves (tail, spout, bob) but no label does.
+    for tick in [3u64, 6, 9] {
+        let (mut s2, _) = small_and_large();
+        s2.anim_tick = tick;
+        let d = render_checked(&s2, w, h);
+        assert_ne!(
+            a.lines().next(),
+            d.lines().next(),
+            "tick {tick}: the whale did not move"
+        );
+        let head = [
+            "rev a4421c3",
+            "DeepSeek V4.1 Flash",
+            "up ",
+            "healthy",
+            "http://",
+            "White Whale",
+        ];
+        for l in FIXED_LABELS.iter().chain(head.iter()) {
+            assert_eq!(
+                label_at(&a, l),
+                label_at(&d, l),
+                "{l:?} moved at tick {tick}\n{a}\n{d}"
+            );
+        }
+    }
+    // Every heading and column header drawn in both frames sits in the same place.
+    for l in la.iter().filter(|l| lb.contains(l)) {
+        assert_eq!(label_at(&a, l), label_at(&b, l), "{l:?} moved\n{a}\n{b}");
+    }
+    // Constant block heights: the same rows are blank in both frames.
+    let blank = |t: &str| -> Vec<usize> {
+        t.lines()
+            .enumerate()
+            .filter(|(_, l)| l.trim().is_empty())
+            .map(|(y, _)| y)
+            .collect()
+    };
+    let (ba, bb) = (blank(&a), blank(&b));
+    // The small frame's empty table rows and sparkline rows are blank too; the large frame's blank rows are a
+    // subset of them (block separators and the spare rows at the bottom).
+    assert!(bb.iter().all(|y| ba.contains(y)), "{a}\n{b}");
 }
 
 #[test]
@@ -538,4 +1083,1092 @@ fn gpu_page_and_no_gpu_note() {
         t.contains("GPU sampling is off") && t.contains("engine view (/metrics gpu[])"),
         "{t}"
     );
+}
+
+fn key_mod(c: KeyCode, m: KeyModifiers) -> KeyEvent {
+    KeyEvent::new(c, m)
+}
+
+#[test]
+fn left_right_arrows_switch_pages_like_tab() {
+    let mut app = app_with(LIVE_V2, true);
+    for p in Page::ALL.into_iter().skip(1) {
+        app.handle_key(key(KeyCode::Right));
+        assert_eq!(app.page, p, "Right = Tab");
+    }
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(app.page, Page::Overview, "Right wraps after page 9");
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!(app.page, Page::Errors, "Left wraps before page 1");
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!(app.page, Page::Flags, "Left = Shift-Tab");
+    // On the requests page the plain arrows switch pages too (sideways scroll needs Shift or Ctrl).
+    app.handle_key(ch('3'));
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(app.page, Page::Steps);
+    app.handle_key(key(KeyCode::Left));
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!(app.page, Page::Engine);
+    // Shift/Ctrl + arrows outside the requests page still switch pages.
+    app.handle_key(key_mod(KeyCode::Right, KeyModifiers::SHIFT));
+    assert_eq!(app.page, Page::Requests);
+}
+
+#[test]
+fn up_down_home_end_page_keys_scroll_every_list() {
+    // Requests: the selection.
+    let mut app = app_with(LIVE_V2, true);
+    app.handle_key(ch('3'));
+    render_checked(&app, 120, 40);
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.req_sel, 2, "Down = j");
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.req_sel, 1, "Up = k");
+    app.handle_key(key(KeyCode::End));
+    assert_eq!(app.req_sel, 16, "End = G");
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.req_sel, 16, "clamped at the last row");
+    app.handle_key(key(KeyCode::Home));
+    assert_eq!(app.req_sel, 0, "Home = g");
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.req_sel, 0, "clamped at the first row");
+    app.handle_key(key(KeyCode::PageDown));
+    assert!(app.req_sel > 1, "PgDn moves one screen");
+    app.handle_key(key(KeyCode::PageUp));
+    assert_eq!(app.req_sel, 0);
+
+    // Counters and flags: the scroll offset.
+    for (page, n) in [(Page::Counters, '7'), (Page::Flags, '8')] {
+        let mut app = app_with(LIVE_V2, true);
+        app.handle_key(ch(n));
+        assert_eq!(app.page, page);
+        render_checked(&app, 120, 20);
+        let pos = |a: &App| match page {
+            Page::Counters => a.counter_scroll,
+            _ => a.flag_scroll,
+        };
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(pos(&app), 1, "{page:?}: Down");
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(pos(&app), 0, "{page:?}: Up");
+        app.handle_key(key(KeyCode::End));
+        let bottom = pos(&app);
+        assert!(bottom > 1, "{page:?}: End");
+        app.handle_key(ch('g'));
+        app.handle_key(ch('G'));
+        assert_eq!(pos(&app), bottom, "{page:?}: End = G");
+        app.handle_key(key(KeyCode::Home));
+        assert_eq!(pos(&app), 0, "{page:?}: Home");
+        app.handle_key(key(KeyCode::PageDown));
+        assert_eq!(pos(&app), app.viewport.get(), "{page:?}: PgDn");
+        app.handle_key(key(KeyCode::PageUp));
+        assert_eq!(pos(&app), 0, "{page:?}: PgUp");
+    }
+
+    // Section pages (steps): the page scroll, its range set while drawing.
+    let mut app = app_with(LIVE_V2, true);
+    app.handle_key(ch('4'));
+    render_checked(&app, 120, 20);
+    assert!(
+        app.page_scroll_max.get() > 1,
+        "steps page scrolls at 120x20"
+    );
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.page_scroll, 1);
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.page_scroll, 0);
+    app.handle_key(key(KeyCode::End));
+    assert_eq!(app.page_scroll, app.page_scroll_max.get());
+    app.handle_key(key(KeyCode::Home));
+    assert_eq!(app.page_scroll, 0);
+}
+
+#[test]
+fn shift_or_ctrl_arrows_scroll_requests_sideways() {
+    for m in [KeyModifiers::SHIFT, KeyModifiers::CONTROL] {
+        let mut app = app_with(LIVE_V2, true);
+        app.page = Page::Requests;
+        render_checked(&app, 90, 30);
+        assert!(app.req_hscroll_max.get() > 1);
+        app.handle_key(key_mod(KeyCode::Right, m));
+        app.handle_key(key_mod(KeyCode::Right, m));
+        assert_eq!(app.page, Page::Requests, "{m:?}: stays on the page");
+        assert_eq!(app.req_hscroll, 2, "{m:?}+Right = l");
+        app.handle_key(key_mod(KeyCode::Left, m));
+        assert_eq!(app.req_hscroll, 1, "{m:?}+Left = h");
+        for _ in 0..50 {
+            app.handle_key(key_mod(KeyCode::Right, m));
+        }
+        assert_eq!(app.req_hscroll, app.req_hscroll_max.get(), "clamped");
+        for _ in 0..50 {
+            app.handle_key(key_mod(KeyCode::Left, m));
+        }
+        assert_eq!(app.req_hscroll, 0);
+        assert_eq!(app.page, Page::Requests);
+    }
+}
+
+#[test]
+fn footer_and_help_name_the_arrow_keys() {
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Requests;
+    let t = render_checked(&app, 200, 60);
+    for s in ["↑/↓ select", "Shift-←/→ columns", "←/→ 1-9 pages"] {
+        assert!(t.contains(s), "{s}\n{t}");
+    }
+    app.page = Page::Steps;
+    let t = render_checked(&app, 200, 60);
+    assert!(
+        t.contains("↑/↓ scroll") && t.contains("←/→ 1-9 pages"),
+        "{t}"
+    );
+    app.handle_key(ch('?'));
+    let t = render_checked(&app, 120, 40);
+    for s in [
+        "Tab, Shift-Tab, ← / →",
+        "j / k, ↑ / ↓",
+        "Shift or Ctrl + ← / →",
+    ] {
+        assert!(t.contains(s), "{s}\n{t}");
+    }
+    // Arrows do nothing while help is open; Esc still closes it.
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(app.page, Page::Steps);
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.help);
+    assert_eq!(
+        app.handle_key(key(KeyCode::Esc)),
+        Action::Quit,
+        "Esc keeps its meaning"
+    );
+}
+
+/// The footer's tab row (second-to-last line of the frame).
+fn tab_row(app: &App, w: u16) -> String {
+    let t = ui::render_text(app, w, 40);
+    let lines: Vec<&str> = t.lines().collect();
+    lines[lines.len() - 2].to_string()
+}
+
+#[test]
+fn footer_lists_pages_in_numeric_order_in_both_modes() {
+    let full = " 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors";
+    for m in [Mode::User, Mode::Tuner] {
+        for p in [Page::Overview, Page::Engine, Page::Gpus, Page::Errors] {
+            let mut app = app_with(LIVE_V2, true);
+            app.mode = m;
+            app.page = p;
+            // The engine name leads the tab row on every page.
+            let want = format!(" White Whale ·{full}");
+            assert_eq!(tab_row(&app, 120), want, "{m:?} {p:?}");
+        }
+    }
+}
+
+#[test]
+fn whale_replaces_the_title_and_the_name_appears_once() {
+    let app = app_with(LIVE_V2, true);
+    for (w, h) in [(120, 40), (80, 24)] {
+        let t = ui::render_text(&app, w, h);
+        let first = t.lines().next().unwrap();
+        let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0);
+        assert!(first.starts_with(&format!(" {}", whale[0])), "{t}");
+        assert!(!first.contains("White Whale"), "{t}");
+        assert_eq!(t.matches("White Whale").count(), 1, "{w}x{h}\n{t}");
+    }
+    // The header has no rate (whale, rev, model, up, health only).
+    let t = ui::render_text(&app, 120, 40);
+    assert!(!t.lines().next().unwrap().contains("generation"), "{t}");
+}
+
+#[test]
+fn footer_shows_numbers_only_at_80_columns() {
+    for m in [Mode::User, Mode::Tuner] {
+        let mut app = app_with(LIVE_V2, true);
+        app.mode = m;
+        app.page = Page::Overview;
+        assert_eq!(
+            tab_row(&app, 80),
+            " White Whale · 1 overview  2  3  4  5  6  7  8  9",
+            "{m:?}"
+        );
+        app.page = Page::Gpus;
+        assert_eq!(
+            tab_row(&app, 80),
+            " White Whale · 1  2  3  4  5 GPUs  6  7  8  9",
+            "{m:?}"
+        );
+        app.page = Page::Errors;
+        assert_eq!(
+            tab_row(&app, 80),
+            " White Whale · 1  2  3  4  5  6  7  8  9 errors",
+            "{m:?}"
+        );
+    }
+}
+
+#[test]
+fn help_overlay_lists_pages_in_numeric_order() {
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Requests;
+    app.handle_key(ch('?'));
+    let t = ui::render_text(&app, 120, 40);
+    let mut at = 0;
+    for p in Page::ALL {
+        let i = t[at..]
+            .find(p.title())
+            .unwrap_or_else(|| panic!("{p:?} missing or out of order\n{t}"));
+        at += i;
+    }
+}
+
+#[test]
+fn overview_header_has_no_counts_or_interval_and_footer_names_the_refresh() {
+    let app = app_with(LIVE_V2, true);
+    let t = ui::render_text(&app, 120, 40);
+    let lines: Vec<&str> = t.lines().collect();
+    // Header: rows 0-1; no active / waiting line and no bare interval.
+    for l in &lines[..2] {
+        assert!(
+            !l.contains("active") && !l.contains("waiting") && !l.contains("every"),
+            "{l}"
+        );
+    }
+    assert!(!t.contains("every 1.0s"), "{t}");
+    // The counts are in the requests title, the interval in the footer key row.
+    assert!(t.contains("╭ Active requests ·  1 generating ·"), "{t}");
+    let keys = lines[lines.len() - 1];
+    assert!(keys.contains(" refresh 1.0 s (+/-) "), "{keys}");
+    // Narrow frames shorten the title instead of cutting it.
+    let n = ui::render_text(&app, 60, 40);
+    assert!(
+        n.contains("── Active requests ·  1 generating ·  0 prompt ·  0 waiting"),
+        "{n}"
+    );
+    let n = ui::render_text(&app, 50, 40);
+    assert!(
+        n.contains("── Active ·  1 gen ·  0 prompt ·  0 wait"),
+        "{n}"
+    );
+}
+
+/// Cell styles of a rendered frame: `(symbol, style)` by row.
+fn styled_cells(app: &App, w: u16, h: u16) -> Vec<Vec<(String, ratatui::style::Style)>> {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    term.draw(|f| ui::draw(f, app)).unwrap();
+    let buf = term.backend().buffer();
+    (0..h)
+        .map(|y| {
+            (0..w)
+                .map(|x| {
+                    let c = &buf[(x, y)];
+                    (c.symbol().to_string(), c.style())
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The style of the first cell of `needle` in the frame.
+fn style_at(cells: &[Vec<(String, ratatui::style::Style)>], needle: &str) -> ratatui::style::Style {
+    for row in cells {
+        let text: String = row.iter().map(|c| c.0.as_str()).collect();
+        if let Some(b) = text.find(needle) {
+            return row[text[..b].chars().count()].1;
+        }
+    }
+    panic!("{needle:?} not drawn");
+}
+
+#[test]
+fn overview_gauges_and_colours_keep_the_text() {
+    let mut app = app_with(LIVE_V2, true);
+    // Colour on and off give the same text at every full-layout size, gauges included.
+    for (w, h) in [(120, 40), (170, 45), (200, 60)] {
+        let on = ui::render_text(&app, w, h);
+        app.theme.color = false;
+        let off = ui::render_text(&app, w, h);
+        app.theme.color = true;
+        assert_eq!(on, off, "{w}x{h}");
+        assert!(on.contains("drafts accepted [######......]  51 %"), "{on}");
+    }
+    let cells = styled_cells(&app, 120, 40);
+    // Hero number in the accent colour; gauge fills solid (background = foreground); phase badges.
+    let big = overview::big_rate(Some(100.0));
+    let hero = style_at(&cells, big[0].trim());
+    assert_eq!(hero.fg, Some(Color::Cyan));
+    let row = cells
+        .iter()
+        .find(|r| {
+            r.iter()
+                .map(|c| c.0.as_str())
+                .collect::<String>()
+                .contains("drafts accepted [")
+        })
+        .unwrap();
+    let hash = row.iter().find(|c| c.0 == "#").unwrap().1;
+    assert_eq!(hash.fg, Some(Color::Green));
+    assert_eq!(hash.bg, Some(Color::Green));
+    let badge = style_at(&cells, "generating  ");
+    assert_eq!(badge.fg, Some(Color::Green));
+    assert!(matches!(badge.bg, None | Some(Color::Reset)), "{badge:?}");
+    // The whale and every other header cell sit on the default background; body white, eye in the accent.
+    let plain_bg = |c: Option<Color>| matches!(c, None | Some(Color::Reset));
+    for row in &cells[..3] {
+        for (_, st) in row {
+            assert!(plain_bg(st.bg), "header cell {st:?}");
+        }
+    }
+    let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0);
+    assert_eq!(style_at(&cells, whale[1].trim()).fg, Some(Color::White));
+    // Eye and spout cells by their part (the header starts after a 1-cell margin).
+    let parts = ww_top::whale::frame_parts(ww_top::whale::Style::Braille, 0);
+    for (y, row) in parts.iter().enumerate() {
+        for (x, (_, p)) in row.iter().enumerate() {
+            let fg = cells[y][1 + x].1.fg;
+            match p {
+                ww_top::whale::Part::Eye => assert_eq!(fg, Some(Color::Cyan)),
+                ww_top::whale::Part::Spout => assert_eq!(fg, Some(Color::LightBlue)),
+                ww_top::whale::Part::Body => assert_eq!(fg, Some(Color::White)),
+                ww_top::whale::Part::Blank => {}
+            }
+        }
+    }
+    // Footer key hints have no background either; the active tab keeps its inverted accent.
+    assert!(plain_bg(style_at(&cells, "? help").bg));
+    let tab = style_at(&cells, "1 overview");
+    assert_eq!(tab.bg, Some(Color::Cyan));
+    assert!(tab.add_modifier.contains(ratatui::style::Modifier::BOLD));
+    assert_eq!(style_at(&cells, "━━ OK").fg, Some(Color::Green));
+    assert_eq!(style_at(&cells, "╭ Efficiency").fg, Some(Color::Cyan));
+    // Without colour: no colours anywhere on the page.
+    app.theme.color = false;
+    for row in styled_cells(&app, 120, 40) {
+        for (_, st) in row {
+            let plain = |c: Option<Color>| matches!(c, None | Some(Color::Reset));
+            assert!(plain(st.fg) && plain(st.bg), "{st:?}");
+        }
+    }
+    // Status strip: requests waiting make it DEGRADED, a down engine DOWN.
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    v["waiting"] = Value::from(2);
+    let app = app_with(&v.to_string(), true);
+    assert_eq!(overview::overall_state(&app).0, "DEGRADED");
+    assert!(ui::render_text(&app, 120, 40).contains("━━ DEGRADED · 2 waiting "));
+    assert_eq!(overview::overall_state(&app_with(LIVE_V2, true)).0, "OK");
+}
+
+#[test]
+fn gauge_text_is_fixed_width() {
+    assert_eq!(ui::gauge_text(Some(0.52), 10, None), "[#####.....]");
+    assert_eq!(ui::gauge_text(None, 4, None), "[....]");
+    assert_eq!(ui::gauge_text(Some(2.0), 4, None), "[####]");
+    assert_eq!(ui::gauge_text(Some(0.2), 10, Some(0.5)), "[##...|....]");
+    assert_eq!(ui::gauge_text(Some(1.0), 10, Some(1.0)), "[#########|]");
+    for v in [
+        None,
+        Some(0.0),
+        Some(7.3),
+        Some(100.0),
+        Some(999.9),
+        Some(9999.9),
+        Some(13_034.0),
+        Some(99_999.0),
+    ] {
+        let b = overview::big_rate(v);
+        for r in &b {
+            assert_eq!(r.chars().count(), overview::BIG_W, "{v:?} {b:?}");
+        }
+        assert_eq!(overview::f_rate(v).chars().count(), 6, "{v:?}");
+    }
+    assert_eq!(overview::f_rate(Some(139.8)), " 139.8");
+    assert_eq!(overview::f_rate(Some(999.9)), " 999.9");
+    assert_eq!(overview::f_rate(Some(13_034.0)), " 13034");
+    assert_eq!(overview::f_rate(None), "   n/a");
+}
+
+#[test]
+fn panel_layout_adapts_to_the_rows() {
+    let app = app_with(LIVE_V2, true);
+    // From 26 terminal rows (24 body rows) at 120 columns and wider: the panel layout, shrinking step by step.
+    let mut last = None;
+    for rows in (26..=60).rev() {
+        for w in [120usize, 185] {
+            let v = overview::pick_variant(&app, w, rows - 2);
+            assert!(v.is_some(), "{w}x{rows}");
+            let t = render_checked(&app, w as u16, rows as u16);
+            assert!(
+                t.contains("╭ Generation (decode) · tok/s"),
+                "{w}x{rows}\n{t}"
+            );
+            assert!(!t.contains("Speed right now"), "{w}x{rows}");
+            // No blank space left at the bottom beyond one row.
+            let body: Vec<&str> = t.lines().collect();
+            let used = body[..rows - 2]
+                .iter()
+                .rposition(|l| !l.trim().is_empty())
+                .unwrap()
+                + 1;
+            if v.unwrap().req < overview::REQ_ROWS_MAX {
+                assert!(rows - 2 - used <= 4, "{w}x{rows}: {used} rows used\n{t}");
+            }
+        }
+        // Fewer rows never give a fuller variant: count the shrink steps taken.
+        let v = overview::pick_variant(&app, 120, rows - 2).unwrap();
+        let steps = usize::from(v.trends != Some(4))
+            + usize::from(v.req < 5)
+            + usize::from(!v.tiers)
+            + usize::from(v.trends.is_none())
+            + usize::from(v.eff < 2);
+        if let Some(prev) = last {
+            assert!(steps >= prev, "{rows} rows: {v:?}");
+        }
+        last = Some(steps);
+    }
+    assert_eq!(
+        overview::pick_variant(&app, 120, 23),
+        None,
+        "25 rows: compact"
+    );
+    assert_eq!(
+        overview::pick_variant(&app, 99, 60),
+        None,
+        "below 100 columns: compact"
+    );
+    // The steps, in order.
+    assert_eq!(
+        overview::pick_variant(&app, 120, 24),
+        Some(overview::VARIANTS[5])
+    );
+    let v = overview::pick_variant(&app, 185, 30).unwrap();
+    assert_eq!(
+        v,
+        overview::VARIANTS[3],
+        "185x32: sparklines 2, 3 requests, no cache tiers"
+    );
+    let v = overview::pick_variant(&app, 120, 58).unwrap();
+    assert_eq!(
+        (v.trends, v.req, v.tiers),
+        (Some(4), overview::REQ_ROWS_MAX, true)
+    );
+}
+
+#[test]
+fn compact_header_has_no_background() {
+    let app = app_with(LIVE_V2, true);
+    let cells = styled_cells(&app, 80, 24);
+    let row: String = cells[0].iter().map(|c| c.0.as_str()).collect();
+    assert!(
+        row.starts_with(&format!(
+            " {}",
+            ww_top::whale::frame(ww_top::whale::Style::Braille, 0)[0]
+        )),
+        "{row}"
+    );
+    for row in &cells[..3] {
+        for (_, st) in row {
+            assert!(matches!(st.bg, None | Some(Color::Reset)), "{st:?}");
+        }
+    }
+}
+
+#[test]
+fn docs_list_the_whale_frames_from_the_code() {
+    let docs = include_str!("../../docs/dashboard.md");
+    for style in [ww_top::whale::Style::Braille, ww_top::whale::Style::Ascii] {
+        let listing = ww_top::whale::listing(style);
+        assert!(
+            docs.contains(&format!("```\n{listing}```")),
+            "docs/dashboard.md has a stale {style:?} whale listing; it should be:\n{listing}"
+        );
+    }
+}
+
+#[test]
+fn ascii_whale_style() {
+    let mut app = app_with(LIVE_V2, true);
+    app.whale = ww_top::whale::Style::Ascii;
+    let t = ui::render_text(&app, 120, 40);
+    let whale = ww_top::whale::frame(ww_top::whale::Style::Ascii, 0);
+    for (l, w) in t.lines().zip(&whale) {
+        assert!(l.starts_with(&format!(" {w}")), "{t}");
+    }
+    assert!(t.lines().next().unwrap().contains("rev a4421c3"), "{t}");
+}
+
+#[test]
+fn whale_in_every_layout_from_20_rows() {
+    let app = app_with(LIVE_V2, true);
+    let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0);
+    let has_whale = |t: &str| {
+        t.lines()
+            .zip(&whale)
+            .all(|(l, w)| l.starts_with(&format!(" {w}")))
+    };
+    // 110x30: the panel layout with the 3-row whale.
+    let t = render_checked(&app, 110, 30);
+    assert!(overview::pick_variant(&app, 110, 28).is_some());
+    assert!(
+        has_whale(&t) && t.contains("╭ Generation (decode) · tok/s"),
+        "{t}"
+    );
+    assert!(t.contains("drafts accepted ["), "{t}");
+    // 90x30: the compact layout with the 3-row whale and the status strip.
+    let t = render_checked(&app, 90, 30);
+    assert!(overview::pick_variant(&app, 90, 28).is_none());
+    assert!(
+        has_whale(&t) && t.contains("Speed right now") && t.contains("━━ OK"),
+        "{t}"
+    );
+    // 100x18: no whale; the header text starts the page.
+    let t = render_checked(&app, 100, 18);
+    assert!(!has_whale(&t), "{t}");
+    assert!(t.lines().next().unwrap().starts_with(" rev a4421c3"), "{t}");
+    assert!(!t.contains('\u{2800}'), "{t}");
+}
+
+#[test]
+fn top_panels_fit_from_100_columns() {
+    let app = app_with(LIVE_V2, true);
+    for w in 100..=130u16 {
+        let t = render_checked(&app, w, 40);
+        for s in [
+            " 1 generating, each 100.0 tok/s",
+            "session max        100.0 tok/s",
+            "] 0-2 s",
+            " tok/s now",
+            "last big prompt   8964 tok/s",
+            "drafts accepted [",
+            "request slots [",
+        ] {
+            assert!(t.contains(s), "{w}: {s:?}\n{t}");
+        }
+    }
+}
+
+#[test]
+fn panels_fill_the_rows() {
+    let app = app_with(LIVE_V2, true);
+    // 110x30: the spare rows become the trend panels or request rows, not blank space.
+    let v = overview::pick_variant(&app, 110, 28).unwrap();
+    assert!(v.trends.is_some() || v.req > 3, "{v:?}");
+    for (w, h) in [(110u16, 30u16), (185, 32), (100, 26), (120, 30), (140, 34)] {
+        let t = render_checked(&app, w, h);
+        let lines: Vec<&str> = t.lines().collect();
+        let last_body = lines[h as usize - 3];
+        assert!(
+            !last_body.trim().is_empty(),
+            "{w}x{h}: blank last body row\n{t}"
+        );
+    }
+}
+
+#[test]
+fn status_strip_says_why() {
+    let set = |f: &dyn Fn(&mut Value)| {
+        let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+        f(&mut v);
+        app_with(&v.to_string(), true)
+    };
+    let reason = |app: &App| {
+        let (w, r, _) = overview::overall_state(app);
+        (w, r)
+    };
+    // OK alone.
+    let app = app_with(LIVE_V2, true);
+    assert_eq!(reason(&app), ("OK", String::new()));
+    assert!(overview::strip_text("OK", "", 30).starts_with("━━ OK ━━"));
+    // Each DEGRADED reason on its own.
+    let app = set(&|v| v["waiting"] = 2.into());
+    assert_eq!(reason(&app), ("DEGRADED", "2 waiting".to_string()));
+    let app = set(&|v| v["active"] = 6.into());
+    assert_eq!(reason(&app), ("DEGRADED", "slots 6 of 6".to_string()));
+    let app = set(&|v| {
+        let rows = v["requests"].as_array_mut().unwrap();
+        for r in rows.iter_mut() {
+            r["ttft_ms"] = 180_000.0.into();
+        }
+    });
+    assert_eq!(reason(&app), ("DEGRADED", "first token 180 s".to_string()));
+    let app = set(&|v| {
+        let rows = v["requests"].as_array_mut().unwrap();
+        for r in rows.iter_mut() {
+            r["ttft_ms"] = 750.0.into();
+        }
+    });
+    assert_eq!(reason(&app), ("DEGRADED", "first token 750 ms".to_string()));
+    // GPU temperature and power: from the nvidia-smi sample.
+    let gpu_app = |temp: f64, power: f64| {
+        let mut app = app_with(LIVE_V2, true);
+        if let Some(s) = app.last.as_mut() {
+            if let ww_top::client::GpuState::Ok(g) = &mut s.gpus {
+                g[1].temp_c = Some(temp);
+                g[0].power_w = Some(power);
+            }
+        }
+        app
+    };
+    assert_eq!(
+        reason(&gpu_app(78.0, 300.0)),
+        ("DEGRADED", "GPU 2 78 °C".to_string())
+    );
+    assert_eq!(
+        reason(&gpu_app(43.0, 552.0)),
+        ("DEGRADED", "GPU 1 power 92 %".to_string())
+    );
+    // DOWN: the health code, or the connection error's first part.
+    let mut app = app_with(LIVE_V2, true);
+    if let Some(s) = app.last.as_mut() {
+        s.health = Some(ww_top::client::Health {
+            code: Some(503),
+            ms: 1.0,
+            error: None,
+            via_metrics: false,
+        });
+    }
+    assert_eq!(reason(&app), ("DOWN", "health 503".to_string()));
+    if let Some(s) = app.last.as_mut() {
+        s.status =
+            ww_top::client::Status::Disconnected("io: Connection refused (os error 111)".into());
+    }
+    assert_eq!(reason(&app), ("DOWN", "io: connection refused".to_string()));
+    assert!(
+        ui::render_text(&app, 120, 40).contains("━━ DOWN     · io: connection refused       ━━"),
+        "{}",
+        ui::render_text(&app, 120, 40)
+    );
+    // Several: the most severe first, +N for the rest.
+    let app = set(&|v| {
+        v["waiting"] = 2.into();
+        v["active"] = 6.into();
+    });
+    assert_eq!(reason(&app), ("DEGRADED", "2 waiting +1".to_string()));
+    // The reason field has a fixed width: the strip's ━ fill starts at the same column for every reason.
+    let at = |r: &str| overview::strip_text("DEGRADED", r, 80).find(" ━").unwrap();
+    assert_eq!(at("2 waiting"), at("first token 180 s +3"));
+    assert_eq!(
+        overview::strip_text("DEGRADED", "2 waiting", 60),
+        format!("━━ DEGRADED · {:<28} {}", "2 waiting", "━".repeat(60 - 43))
+    );
+}
+
+#[test]
+fn subpages_cycle_and_render() {
+    let mut app = app_with(LIVE_V2, true);
+    // The page's number again cycles its subpages; ] and [ step them; another page resets to its first.
+    app.handle_key(ch('4'));
+    assert_eq!((app.page, app.sub), (Page::Steps, 0));
+    app.handle_key(ch('4'));
+    assert_eq!(app.sub, 1);
+    app.handle_key(ch('4'));
+    assert_eq!(app.sub, 0, "wraps");
+    app.handle_key(ch(']'));
+    assert_eq!(app.sub, 1);
+    app.handle_key(ch('['));
+    assert_eq!(app.sub, 0);
+    app.handle_key(ch('6'));
+    assert_eq!((app.page, app.sub), (Page::Memory, 0));
+    for want in [1, 2, 0] {
+        app.handle_key(ch('6'));
+        assert_eq!(app.sub, want);
+    }
+    app.handle_key(ch('['));
+    assert_eq!(app.sub, 2, "[ wraps backwards");
+    // Pages without subpages ignore the keys.
+    app.handle_key(ch('7'));
+    app.handle_key(ch('7'));
+    app.handle_key(ch(']'));
+    assert_eq!((app.page, app.sub), (Page::Counters, 0));
+    // Every page and subpage renders whole at 100, 120 and 170 columns, the same text with colour on and off,
+    // and the footer names the open subsection.
+    for p in Page::ALL {
+        for sub in 0..p.subpages().len().max(1) {
+            app.page = p;
+            app.sub = sub;
+            for (w, h) in [(100u16, 30u16), (120, 40), (170, 45)] {
+                let on = render_checked(&app, w, h);
+                app.theme.color = false;
+                let off = ui::render_text(&app, w, h);
+                app.theme.color = true;
+                assert_eq!(on, off, "{p:?}{sub} {w}x{h}");
+                if !p.subpages().is_empty() {
+                    // The footer lists every subsection with its key; the status bar names the open one.
+                    for (i, s) in p.subpages().iter().enumerate() {
+                        let tab = format!("[{}] {s}", (b'a' + i as u8) as char);
+                        assert!(on.contains(&tab), "{p:?}{sub} {w}x{h}: {tab}\n{on}");
+                    }
+                    let open = format!("▸ {} {}", (b'a' + sub as u8) as char, p.subpages()[sub]);
+                    assert!(on.lines().next().unwrap().contains(&open), "{open}\n{on}");
+                    assert!(on.contains("] [ next/prev"), "{p:?} {w}x{h}\n{on}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn page_argument_by_number_letter_or_name() {
+    use ww_top::cli::parse_page;
+    assert_eq!(parse_page("4"), Ok((Page::Steps, 0)));
+    assert_eq!(parse_page("4b"), Ok((Page::Steps, 1)));
+    assert_eq!(parse_page("steps/timing"), Ok((Page::Steps, 1)));
+    assert_eq!(parse_page("6c"), Ok((Page::Memory, 2)));
+    assert_eq!(parse_page("6A"), Ok((Page::Memory, 0)));
+    assert_eq!(parse_page("steps/speculation"), Ok((Page::Steps, 0)));
+    assert_eq!(parse_page("memory/expert"), Ok((Page::Memory, 2)));
+    assert_eq!(parse_page("flags"), Ok((Page::Flags, 0)));
+    for bad in ["4c", "1a", "10", "0", "steps/cache", "nope", ""] {
+        assert!(parse_page(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn letter_keys_open_subsections() {
+    let mut app = app_with(LIVE_V2, true);
+    app.handle_key(ch('4'));
+    app.handle_key(ch('b'));
+    assert_eq!((app.page, app.sub), (Page::Steps, 1));
+    app.handle_key(ch('a'));
+    assert_eq!(app.sub, 0);
+    // Page 4 has no c: nothing happens.
+    app.handle_key(ch('c'));
+    assert_eq!(app.sub, 0);
+    app.handle_key(ch('6'));
+    app.handle_key(ch('c'));
+    assert_eq!((app.page, app.sub), (Page::Memory, 2));
+    // Pages without subsections ignore the letters.
+    for p in ['1', '2', '3', '5', '7', '8', '9'] {
+        app.handle_key(ch(p));
+        for k in ['a', 'b', 'c'] {
+            assert_eq!(app.handle_key(ch(k)), Action::None);
+            assert_eq!(app.sub, 0, "{p}{k}");
+        }
+    }
+}
+
+#[test]
+fn footer_is_the_last_two_rows() {
+    let mut app = app_with(LIVE_V2, true);
+    for (p, sub) in [
+        (Page::Overview, 0),
+        (Page::Steps, 0),
+        (Page::Steps, 1),
+        (Page::Memory, 2),
+    ] {
+        app.page = p;
+        app.sub = sub;
+        for h in [30u16, 40, 50] {
+            for w in [120u16, 180] {
+                let t = ui::render_text(&app, w, h);
+                let lines: Vec<&str> = t.lines().collect();
+                assert_eq!(lines.len(), h as usize);
+                assert!(
+                    lines[h as usize - 2].starts_with(" White Whale ·"),
+                    "{p:?} {w}x{h}\n{t}"
+                );
+                assert!(
+                    lines[h as usize - 1].contains("? help"),
+                    "{p:?} {w}x{h}\n{t}"
+                );
+            }
+        }
+    }
+    // The new footer text on page 4 at 120 and 180 columns.
+    app.page = Page::Steps;
+    app.sub = 0;
+    let at = |w: u16| {
+        let t = ui::render_text(&app, w, 40);
+        let l: Vec<String> = t.lines().map(str::to_string).collect();
+        (l[38].clone(), l[39].clone())
+    };
+    let (tabs, keys) = at(180);
+    assert_eq!(
+        tabs,
+        " White Whale · 1 overview  2 engine  3 requests  4 steps: [a] speculation  [b] timing  5 GPUs  6 memory  7 counters  8 flags  9 errors"
+    );
+    assert!(
+        keys.starts_with(" a/b subsection   ] [ next/prev "),
+        "{keys}"
+    );
+    let (tabs, _) = at(120);
+    assert_eq!(
+        tabs,
+        " White Whale · 1  2  3  4 steps: [a] speculation  [b] timing  5  6  7  8  9"
+    );
+}
+
+#[test]
+fn done_requests_keep_their_average_speed() {
+    // A done row with timings: 2000 tokens over 11 s from start, 1 s to the first token = 200.0 tok/s.
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    {
+        let r = &mut v["requests"].as_array_mut().unwrap()[1];
+        r["phase"] = "done".into();
+        r["started_at"] = 1_797_026_000_000u64.into();
+        r["finished_at"] = 1_797_026_011_000u64.into();
+        r["ttft_ms"] = 1000.0.into();
+        r["generated_tokens"] = 2000.into();
+        r["tok_s_recent"] = 0.0.into();
+    }
+    let row = v["requests"][1].clone();
+    assert_eq!(ww_top::app::request_avg_tok_s(&row, None), Some(200.0));
+    let mut app = app_with(&v.to_string(), true);
+    assert_eq!(app.request_speed(&row, None), Some(200.0));
+    app.page = Page::Requests;
+    let id = row["id"].as_str().unwrap().to_string();
+    let t = ui::render_text(&app, 200, 40);
+    let line = t.lines().find(|l| l.contains(&id)).unwrap();
+    assert!(line.contains("200.0"), "{line}");
+    app.page = Page::Overview;
+    let t = ui::render_text(&app, 120, 40);
+    assert!(t.contains("200.0 tok/s"), "{t}");
+
+    // `decode_ms` (`/metrics` v3) wins over the wall-clock formula: 2000 tokens in 8 s resident = 250.0 tok/s;
+    // a null or zero `decode_ms` falls back to it.
+    let mut row3 = row.clone();
+    row3["decode_ms"] = 8000.0.into();
+    assert_eq!(ww_top::app::request_avg_tok_s(&row3, None), Some(250.0));
+    assert_eq!(app.request_speed(&row3, None), Some(250.0));
+    row3["decode_ms"] = Value::Null;
+    assert_eq!(ww_top::app::request_avg_tok_s(&row3, None), Some(200.0));
+    row3["decode_ms"] = 0.0.into();
+    assert_eq!(ww_top::app::request_avg_tok_s(&row3, None), Some(200.0));
+
+    // A done row without timings keeps the last recent rate seen while it was generating (never 0 or -).
+    let mut a: Value = serde_json::from_str(LIVE_V2).unwrap();
+    let mut b = a.clone();
+    {
+        let r = &mut a["requests"].as_array_mut().unwrap()[1];
+        r["phase"] = "decode".into();
+        r["tok_s_recent"] = 123.4.into();
+        r.as_object_mut().unwrap().remove("finished_at");
+    }
+    {
+        let r = &mut b["requests"].as_array_mut().unwrap()[1];
+        r["phase"] = "done".into();
+        r["tok_s_recent"] = 0.0.into();
+        r.as_object_mut().unwrap().remove("finished_at");
+    }
+    let mut app = App::new(
+        "http://127.0.0.1:8001".into(),
+        "key: test".into(),
+        1.0,
+        true,
+    );
+    let t0 = Instant::now();
+    app.push(sample(&a, t0, 1_797_026_625_000, true));
+    app.push(sample(
+        &b,
+        t0 + Duration::from_secs(1),
+        1_797_026_626_000,
+        true,
+    ));
+    let row = b["requests"][1].clone();
+    assert_eq!(app.request_speed(&row, None), Some(123.4));
+    app.page = Page::Requests;
+    let id = row["id"].as_str().unwrap().to_string();
+    let t = ui::render_text(&app, 200, 40);
+    let line = t.lines().find(|l| l.contains(&id)).unwrap();
+    assert!(line.contains("123.4"), "{line}");
+}
+
+#[test]
+fn prompt_processing_session_max() {
+    // Idle: the third reserved row of the first-token panel carries the prompt session max.
+    let app = app_with(LIVE_V2, true);
+    assert_eq!(app.prompt_max, 100.0);
+    let t = ui::render_text(&app, 120, 40);
+    assert!(t.contains("│ session max        100.0 tok/s"), "{t}");
+    // Reading a prompt: next to the big number.
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    v["requests"].as_array_mut().unwrap()[0]["phase"] = "prefill".into();
+    let pre = app_delta(v, 13_034.0, true);
+    let t = ui::render_text(&pre, 120, 40);
+    assert!(t.contains("session max  13034 tok/s"), "{t}");
+    // Page 2 prefill section and page 4a tokens.
+    let mut app = app_delta(serde_json::from_str(LIVE_V2).unwrap(), 13_034.0, true);
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    assert!(t.contains("session max") && t.contains("13034"), "{t}");
+    app.page = Page::Steps;
+    app.sub = 0;
+    let t = render_checked(&app, 170, 45);
+    assert!(t.contains("prompt session max"), "{t}");
+    // `r` resets it with the generation max.
+    app.reset_baseline();
+    assert_eq!(app.prompt_max, 0.0);
+}
+
+// ---------------------------------------------------------------- /metrics v3 cells
+
+/// Page 3 prefix kind: `restore_kind` in short labels; an older engine's restored row `n/a`, no restore `-`.
+#[test]
+fn prefix_kind_column_from_restore_kind() {
+    let row = |kind: Option<&str>, restored: u64| {
+        let mut r = serde_json::json!({"restored_prefix_tokens": restored});
+        if let Some(k) = kind {
+            r["restore_kind"] = k.into();
+        }
+        ui::req_cell(&r, 9, None)
+    };
+    for (kind, want) in [
+        ("grid", "grid"),
+        ("turn", "turn"),
+        ("own-output-exact", "own-exact"),
+        ("own-output-kv", "own-kv"),
+        ("share", "share"),
+        ("exact", "exact"),
+        ("none", "-"),
+    ] {
+        assert_eq!(row(Some(kind), 4096), want, "{kind}");
+    }
+    // Without the field (engines before /metrics v3).
+    assert_eq!(row(None, 4096), "n/a");
+    assert_eq!(row(None, 0), "-");
+
+    // The engine serializer's rows (grid restore, 2 rows saved): the column and the details pane.
+    let mut app = app_with(ENGINE, true);
+    app.page = Page::Requests;
+    let t = render_checked(&app, 200, 60);
+    assert!(
+        t.lines()
+            .any(|l| l.contains("req_live") && l.contains(" grid ")),
+        "{t}"
+    );
+    for f in ["restore_kind", "restore_label", "restore_rows"] {
+        assert!(t.contains(f), "{f}\n{t}");
+    }
+    assert!(!t.contains("n/a (no metric)"), "{t}");
+    // An older engine (production 2026-12-11): restored rows show n/a, the details pane says why.
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Requests;
+    let t = render_checked(&app, 200, 60);
+    assert!(
+        t.lines().any(|l| l.contains("req_") && l.contains(" n/a ")),
+        "{t}"
+    );
+    assert!(
+        t.contains("restore_kind") && t.contains("n/a (no metric)"),
+        "{t}"
+    );
+}
+
+/// Page 2 speculation: learned and lookup since boot (accepted / proposed, acceptance) and the last step's split
+/// from `spec`; an older engine keeps `n/a (no metric)`.
+#[test]
+fn engine_page_learned_lookup_from_spec() {
+    let mut app = app_with(ENGINE, true);
+    app.page = Page::Engine;
+    for (w, h) in [(120, 40), (170, 45)] {
+        let t = render_checked(&app, w, h);
+        // Fixture: learned 12/18, lookup 3/6 since boot; last step learned 2/3, lookup 1/2.
+        for l in [
+            "learned (boot)",
+            "12/18 67 %",
+            "lookup (boot)",
+            "3/6 50 %",
+            "last step",
+            "learned 2/3 · lookup 1/2",
+        ] {
+            assert!(t.contains(l), "{w}x{h}: {l:?}\n{t}");
+        }
+        assert!(!t.contains("learned / lookup"), "{w}x{h}\n{t}");
+    }
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    assert!(
+        t.lines()
+            .any(|l| l.contains("learned / lookup") && l.contains("n/a (no metric)")),
+        "{t}"
+    );
+}
+
+/// Page 4a speculation: per source proposed / accepted / rounds with their rates, acceptance gauges and the last
+/// step's split; an older engine: `learned vs lookup n/a (no metric)`.
+#[test]
+fn speculation_subpage_splits_learned_and_lookup() {
+    let mut app = app_with(ENGINE, true);
+    app.page = Page::Steps;
+    app.sub = 0;
+    let t = render_checked(&app, 170, 45);
+    for l in [
+        "learned proposed",
+        "learned accepted",
+        "learned rounds",
+        "learned acceptance",
+        "66.7% (since boot)",
+        "lookup proposed",
+        "lookup acceptance",
+        "50.0% (since boot)",
+        "last step learned",
+        "2/3 accepted/proposed, 1 rounds",
+        "last step lookup",
+        "1/2 accepted/proposed, 1 rounds",
+    ] {
+        assert!(t.contains(l), "{l:?}\n{t}");
+    }
+    assert!(!t.contains("learned vs lookup"), "{t}");
+    assert!(
+        !t.contains("spec.step."),
+        "the step split is not listed as counters\n{t}"
+    );
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Steps;
+    app.sub = 0;
+    let t = render_checked(&app, 170, 45);
+    assert!(
+        t.lines()
+            .any(|l| l.contains("learned vs lookup") && l.contains("n/a (no metric)")),
+        "{t}"
+    );
+}
+
+/// Page 8 (and page 2's flags section): `runtime_flags.boot` is the reference, so a flag switched before ww-top
+/// started counts as switched; without `boot` the first-seen fallback is labelled.
+#[test]
+fn flags_boot_column_from_runtime_flags_boot() {
+    let mut m: Value = serde_json::from_str(ENGINE).unwrap();
+    // Switched before ww-top's first sample: the first-seen value equals the live one.
+    m["runtime_flags"]["boot"]["WW_FAST_ATTN_V3"] = "1".into();
+    m["runtime_flags"]["flags"]["WW_FAST_ATTN_V3"] = "0".into();
+    let mut app = app_delta(m.clone(), 100.0, true);
+    assert!(app.flags_boot_known());
+    let changed: Vec<_> = app
+        .flag_rows()
+        .into_iter()
+        .filter(|r| r.changed())
+        .collect();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(
+        (
+            changed[0].name.as_str(),
+            changed[0].base.as_deref(),
+            changed[0].live.as_str()
+        ),
+        ("WW_FAST_ATTN_V3", Some("1"), "0")
+    );
+    app.page = Page::Flags;
+    let t = render_checked(&app, 120, 40);
+    assert!(t.contains("1 of 75 switched since boot"), "{t}");
+    assert!(!t.contains("first seen"), "{t}");
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    assert!(
+        t.contains("changed since boot") && t.contains("WW_FAST_ATTN_V3"),
+        "{t}"
+    );
+
+    // The same engine without `boot` (before /metrics v3): first seen = live, nothing counts as switched.
+    m["runtime_flags"].as_object_mut().unwrap().remove("boot");
+    let mut app = app_delta(m, 100.0, true);
+    assert!(!app.flags_boot_known());
+    assert_eq!(app.flag_counts(), (0, 75));
+    app.page = Page::Flags;
+    let t = render_checked(&app, 120, 40);
+    assert!(t.contains("0 of 75 switched since first seen"), "{t}");
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    assert!(t.contains("changed since first seen"), "{t}");
 }

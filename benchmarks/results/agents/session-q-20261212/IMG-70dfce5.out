@@ -1,0 +1,20 @@
+  C1         control      {}
+  C2         control      {}
+2026-12-11T21:44:10-08:00 session start: 2 warm arms, phases c6,c1,25k, prime cold
+2026-12-11T21:44:10-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-11T21:47:19-08:00 prime prime: 189.5 s, hashes ok, prefix_reused_tokens=0
+2026-12-11T21:50:48-08:00 prime prime-coding: 208.5 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-11T21:51:15-08:00 prime prime-25k: 27.2 s, hashes ok, prefix_reused_tokens=276480
+2026-12-11T21:51:16-08:00 arm C1: generation 1, set {}
+2026-12-11T21:51:49-08:00   c6: 32.9 s, hashes 18/18, step_ms=43.82, forward_ms=38.286, tokens_per_step=23.83, fills=8514
+2026-12-11T21:52:01-08:00   c1: 11.5 s, hashes 3/3, step_ms=18.74, tokens_per_step=6.1, fills=964
+2026-12-11T21:52:24-08:00   25k: 23.2 s, hashes 2/2, forward_ms=42.923, tok_s=745.5, tokens_per_step=38.3, fills=3634
+2026-12-11T21:52:25-08:00 arm C2: generation 2, set {}
+2026-12-11T21:52:58-08:00   c6: 32.9 s, hashes 18/18, step_ms=43.51, forward_ms=38.47, tokens_per_step=23.79, fills=7953
+2026-12-11T21:53:10-08:00   c1: 11.5 s, hashes 3/3, step_ms=18.72, tokens_per_step=6.1, fills=895
+2026-12-11T21:53:33-08:00   25k: 23.1 s, hashes 2/2, forward_ms=42.812, tok_s=750.8, tokens_per_step=38.54, fills=3559
+warm bracket IMG-70dfce5: image white-whale:70dfce5 prime cold (425.2 s, restored=False) boot 84 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    18.74    38.29    43.82    745.5     6.10      6.7     8514      ok    0  control
+C2            2    18.72    38.47    43.51    750.8     6.10      6.7     7953      ok    0  control
+control spread: c1_step_ms 0.11%, c6_ms 0.48%, k25_tok_s 0.71%

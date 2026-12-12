@@ -30,9 +30,11 @@ decomposition: docs/notes/turn-ttft-sub-grid-2026-12-11.md). Python only: no eng
                                                 time before every user turn after a session's first and the client's
                                                 re-send mode (Codex drops the reasoning; omp's deepseek route sends an
                                                 empty one as " "); records on stdout (plans/turn-ttft-round2.md phase 3)
-  closed-pair A.jsonl B.jsonl [--max-session-delta S]
+  closed-pair A.jsonl B.jsonl [--max-session-delta S] [--matched]
                                                 two closed-loop runs: per-class TTFT of each, per-session ΔS = B - A,
-                                                B's own-output waits; with the gate, exit 5 when a session's ΔS > S
+                                                B's own-output waits; with the gate, exit 5 when a session's ΔS > S;
+                                                --matched adds round 4's per-request matched criterion (each request
+                                                against the same request of A, same prompt length)
 
 A request is keyed `<task>/<turn>.<request>` (prefix_grid.py request_key). The engine `prefill tokens=N reused=R
 seconds=S` line (from Session::started, i.e. after the restore) is attached from the run's engine log (a sibling
@@ -522,7 +524,10 @@ def pair(a_rows, b_rows) -> dict[str, Any]:
 # Session N's closed-loop protocol (p2/ud.sh + ud_app_build.py), promoted: tools/app_build.py with a user think time
 # before every user turn after a session's first (--user-delay) and a client re-send mode (--resend). Plan:
 # plans/turn-ttft-round2.md phase 3.
-CLOSED_TASKS = {"h1": "plan-configurator-state,plan-fastapi-review", "h2": "plan-rust-async,plan-dashboard-spec"}
+CLOSED_TASKS = {"h1": "plan-configurator-state,plan-fastapi-review", "h2": "plan-rust-async,plan-dashboard-spec",
+                # round 4 (plans/turn-ttft-round2.md section 7): the planning-tools halves
+                "h1t": "plan-configurator-state-tools,plan-fastapi-review-tools",
+                "h2t": "plan-rust-async-tools,plan-dashboard-spec-tools"}
 MISMATCH_LIMIT_S = 0.05  # phase 3: a client whose re-sends never match pays at most +0.05 s per session
 
 
@@ -575,6 +580,35 @@ def closed_compare(a_rows, b_rows) -> dict[str, Any]:
                 waits_b=dict(n=len(waits), sum_ms=_r(sum(waits), 1), max_ms=max(waits) if waits else None))
 
 
+USER_FLOOR_S = 0.30  # plan section 7 speed gate: the matched user-turn median on B at most this
+
+
+def matched_compare(a_rows, b_rows, noise: float = 0.08, floor: float = USER_FLOOR_S) -> dict[str, Any]:
+    """Round 4's per-request matched criterion (plans/turn-ttft-round2.md section 7): each request of B against the same
+    request of A (key `<task>/<turn>.<request>`, same prompt length: the conversation is the same up to this request;
+    `pair`), so text divergence (a length stop on one arm, tool calls on the other) drops a request instead of moving a
+    median. Per class: n matched, median TTFT of A and B on the matched requests, median of the paired deltas; per
+    session the matched ΔS; `unmatched` = B's requests without a twin. `gate`: the matched user-turn median delta < 0,
+    the matched user-turn median of B at most `floor` (plan section 7: 0.30 s) and no session's matched ΔS above `noise`
+    times its A sum (± 8 % noise band)."""
+    p = pair(a_rows, b_rows)
+    out: dict[str, Any] = dict(n=p["n"], unmatched=len(b_rows) - p["n"], per_class={}, per_session=p["per_session"])
+    for c in ("tool", "user", "all"):
+        rows = [r for r in p["rows"] if c == "all" or r["cls"] == c]
+        if rows:
+            out["per_class"][c] = dict(n=len(rows), median_a=_r(median(r["a"] for r in rows)),
+                                       median_b=_r(median(r["b"] for r in rows)),
+                                       median_delta=_r(median(r["delta"] for r in rows)))
+    user = out["per_class"].get("user")
+    worst = [t for t, s in p["per_session"].items() if s["delta_sum"] > noise * s["base_sum"]]
+    out["sessions_over_noise"] = worst
+    gain = bool(user) and user["median_delta"] < 0
+    under = bool(user) and user["median_b"] <= floor
+    out["gate"] = dict(user_gain=gain, user_floor=under, floor_s=floor, sessions_ok=not worst,
+                       passed=gain and under and not worst)
+    return out
+
+
 def cmd_closed_loop(a) -> int:
     argv = closed_loop_argv(a)
     if a.dry_run:
@@ -584,7 +618,10 @@ def cmd_closed_loop(a) -> int:
 
 
 def cmd_closed_pair(a) -> int:
-    res = closed_compare(chain_rows(Path(a.a)), chain_rows(Path(a.b)))
+    rows_a, rows_b = chain_rows(Path(a.a)), chain_rows(Path(a.b))
+    res = closed_compare(rows_a, rows_b)
+    if a.matched:
+        res["matched"] = matched_compare(rows_a, rows_b)
     if a.max_session_delta is not None:
         worst = res["max_session_delta"]
         res["gate"] = dict(max_session_delta=a.max_session_delta,
@@ -766,7 +803,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("closed-loop")
     p.add_argument("--base", default=ww_env.base_url())
     p.add_argument("--model", default="")
-    p.add_argument("--tasks", default="h1", help="h1, h2 (the planning halves) or an app_build task list")
+    p.add_argument("--tasks", default="h1", help="h1, h2 (the planning halves), h1t, h2t (the planning-tools halves) "
+                   "or an app_build task list")
     p.add_argument("--history", type=int, default=40000)
     p.add_argument("--user-delay", type=float, default=2.0)
     p.add_argument("--resend", choices=app_build.RESEND, default="exact")
@@ -781,6 +819,9 @@ def main(argv=None) -> int:
     p.add_argument("b")
     p.add_argument("--max-session-delta", type=float, default=None,
                    help=f"gate: every session's ΔS <= this many seconds (mismatching-client arm: {MISMATCH_LIMIT_S})")
+    p.add_argument("--matched", action="store_true",
+                   help="add round 4's per-request matched comparison (matched_compare: each request against the same "
+                        "request of A; reported, the exit code stays the --max-session-delta gate's)")
     a = ap.parse_args(argv)
     return dict(classes=cmd_classes, select=cmd_select, chain=cmd_chain, resend=cmd_resend, pair=cmd_pair,
                 **{"closed-loop": cmd_closed_loop, "closed-pair": cmd_closed_pair})[a.cmd](a)

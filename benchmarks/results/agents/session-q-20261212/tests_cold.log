@@ -1,0 +1,16 @@
+active=0 queue={'depth': 0, 'wait_ms_p50': None, 'wait_ms_max': None} live=0 recent=0
+ Container white-whale Stopping 
+ Container white-whale Stopped 
+ Container white-whale Removing 
+ Container white-whale Removed 
+2026-12-11T22:38:16-08:00 graph-cold (cold arms) rc=101
+2026-12-11T22:39:45-08:00 balance-synth-cold (cold arms) rc=2
+2026-12-11T22:41:12-08:00 balance-prod-cold (cold arms) rc=101
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-11T22:42:33-08:00 production: white-whale white-whale:latest Up About a minute (healthy)

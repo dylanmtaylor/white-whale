@@ -1695,6 +1695,29 @@ extern "C" int ds_slot_table_read(int device, const void *table, int entries, un
 __device__ __forceinline__ bool owner_expert(int e, int div) {
     return div > 0 ? (e % div == 0) : (e % (-div) != 0);
 }
+// `WW_EXPERT_BALANCE` (docs/notes/expert-balance-2026-12-12.md): while a
+// device's mask is armed on the issuing thread, the decode builders take each
+// expert's side from it (bit e set = the parity-0 side, the one that keeps
+// the owner rule's experts when roles are not swapped) instead of the owner
+// rule. The host arms it per waiting decode pass with the replicated experts
+// placed and every other expert on its owner-rule side, and disarms it after
+// the pass's builds. Placement only: rows, jobs and output slots are built by
+// the same code from the same routes.
+constexpr int SIDE_WORDS = 12;
+struct SideMask { int on; unsigned bits[SIDE_WORDS]; };
+static thread_local SideMask side_masks[16];
+__device__ __forceinline__ bool side_zero(const SideMask &m, int e, int div) {
+    return m.on ? ((m.bits[e >> 5] >> (e & 31)) & 1u) != 0 : owner_expert(e, div);
+}
+extern "C" int ds_moe_side_mask_arm(int device, const unsigned *bits, int words) {
+    if (device < 0 || device >= 16 || !bits || words != SIDE_WORDS) return int(cudaErrorInvalidValue);
+    side_masks[device].on = 1;
+    for (int i = 0; i < SIDE_WORDS; ++i) side_masks[device].bits[i] = bits[i];
+    return 0;
+}
+extern "C" void ds_moe_side_mask_disarm(int device) {
+    if (device >= 0 && device < 16) side_masks[device].on = 0;
+}
 // `parity` -1 takes every expert, 0/1 only experts with that parity (the
 // expert-parallel split). `staged` numbers outputs sequentially (peer compact
 // buffer) instead of token*K+rank. counts[0] = rows, counts[1] = jobs,
@@ -1703,7 +1726,8 @@ template <int E, int K>
 __global__ void build_decode_descriptors(const float *packed, int batch, const unsigned long long *slots,
                                          int parity, int div, int staged, int job_size, Job *jobs,
                                          RoutedRow *rows, int *counts, int max_jobs, int max_rows,
-                                         int skip_missing, int *dest) {
+                                         int skip_missing, int *dest, const SideMask side) {
+    static_assert(E <= 32 * SIDE_WORDS, "side mask width");
     ww_pdl_wait();  // PDL: before the packed routes (route_topk output) and the slot table are read
     __shared__ int count[E];
     __shared__ int row_off[E];
@@ -1714,7 +1738,7 @@ __global__ void build_decode_descriptors(const float *packed, int batch, const u
     int c = 0;
     // Expert e belongs to the layer owner when e % div == 0 (div 2 = the old
     // even/odd split); parity 0 = the owner's share, 1 = the peer's.
-    const bool mine = parity < 0 || (owner_expert(e, div) == (parity == 0));
+    const bool mine = parity < 0 || (side_zero(side, e, div) == (parity == 0));
     if (mine)
         for (int t = 0; t < batch; ++t)
             for (int k = 0; k < K; ++k)
@@ -1799,9 +1823,10 @@ constexpr int FAST_ROUTES = 4096;
 template <int E, int K>
 __global__ void __launch_bounds__(E) build_decode_descriptors_fast(const float *packed, int batch,
         const unsigned long long *slots, int parity, int div, int staged, int job_size, Job *jobs,
-        RoutedRow *rows, int *counts, int max_jobs, int max_rows, int skip_missing, int *dest) {
-    ww_pdl_wait();  // PDL: before the packed routes (route_topk output) and the slot table are read
+        RoutedRow *rows, int *counts, int max_jobs, int max_rows, int skip_missing, int *dest, const SideMask side) {
     static_assert(E % 32 == 0 && E <= 1024, "block scan layout");
+    static_assert(E <= 32 * SIDE_WORDS, "side mask width");
+    ww_pdl_wait();  // PDL: before the packed routes (route_topk output) and the slot table are read
     __shared__ int ex[FAST_ROUTES];
     __shared__ float wt[FAST_ROUTES];
     __shared__ int warp_rows[E / 32], warp_jobs[E / 32];
@@ -1815,7 +1840,7 @@ __global__ void __launch_bounds__(E) build_decode_descriptors_fast(const float *
     }
     if (e == 0) { missing = 0; dummy = nullptr; }
     __syncthreads();
-    const bool mine = parity < 0 || (owner_expert(e, div) == (parity == 0));
+    const bool mine = parity < 0 || (side_zero(side, e, div) == (parity == 0));
     int c = 0;
     if (mine)
         for (int i = 0; i < n; ++i) c += ex[i] == e;
@@ -1911,17 +1936,82 @@ extern "C" int ds_moe_build_decode(const float *packed, int batch, int experts, 
                                    void *jobs, void *rows, int *counts, int max_jobs, int max_rows,
                                    int skip_missing, int *dest) {
     if (!packed || !slots || !jobs || !rows || !counts || batch <= 0 || div == 0) return int(cudaErrorInvalidValue);
+    int dev = 0;
+    CHECK(cudaGetDevice(&dev));
+    const SideMask side = dev >= 0 && dev < 16 ? side_masks[dev] : SideMask{};
     if (experts == 384 && top_k == 6 && fast_build() && batch * 6 <= FAST_ROUTES)
         ww_launch(build_decode_descriptors_fast<384, 6>, 1, 384, 0, ds_stream(), packed, batch,
             static_cast<const unsigned long long *>(slots), parity, div, staged, job_size,
-            static_cast<Job *>(jobs), static_cast<RoutedRow *>(rows), counts, max_jobs, max_rows, skip_missing, dest);
+            static_cast<Job *>(jobs), static_cast<RoutedRow *>(rows), counts, max_jobs, max_rows, skip_missing, dest, side);
     else if (experts == 384 && top_k == 6)
         ww_launch(build_decode_descriptors<384, 6>, 1, 384, 0, ds_stream(), packed, batch,
             static_cast<const unsigned long long *>(slots), parity, div, staged, job_size,
-            static_cast<Job *>(jobs), static_cast<RoutedRow *>(rows), counts, max_jobs, max_rows, skip_missing, dest);
+            static_cast<Job *>(jobs), static_cast<RoutedRow *>(rows), counts, max_jobs, max_rows, skip_missing, dest, side);
     else
         return int(cudaErrorInvalidValue);
     return int(cudaGetLastError());
+}
+
+// `WW_EXPERT_BALANCE_TIMING=1` (docs/notes/expert-balance-2026-12-12.md):
+// timing-event spans on a device's stream (`ds_stream()`), opened and closed
+// by the issuing thread around a decode pass's expert chain (kind 0) or the
+// primary's collect wait (kind 1). The host harvests completed spans in
+// issue order without blocking; a full ring skips spans (`dropped`).
+constexpr int BALANCE_SPANS = 1024;
+struct BalanceSpans {
+    cudaEvent_t a[BALANCE_SPANS] = {}, b[BALANCE_SPANS] = {};
+    int kind[BALANCE_SPANS] = {};
+    bool closed[BALANCE_SPANS] = {};
+    int head = 0, tail = 0;
+    unsigned long long dropped = 0;
+};
+static thread_local BalanceSpans *balance_spans[16];
+// Opens a span on `device` (the current device): its slot, or -1.
+extern "C" int ds_balance_span_begin(int device) {
+    if (device < 0 || device >= 16) return -1;
+    if (!balance_spans[device]) balance_spans[device] = new BalanceSpans();
+    BalanceSpans &s = *balance_spans[device];
+    const int next = (s.head + 1) % BALANCE_SPANS;
+    if (next == s.tail) { ++s.dropped; return -1; }
+    const int slot = s.head;
+    if (!s.a[slot] && cudaEventCreate(&s.a[slot]) != cudaSuccess) return -1;
+    if (!s.b[slot] && cudaEventCreate(&s.b[slot]) != cudaSuccess) return -1;
+    if (cudaEventRecord(s.a[slot], ds_stream()) != cudaSuccess) return -1;
+    s.closed[slot] = false;
+    s.head = next;
+    return slot;
+}
+// Closes span `slot` (from ds_balance_span_begin on this device and thread).
+extern "C" int ds_balance_span_end(int device, int slot, int kind) {
+    if (device < 0 || device >= 16 || !balance_spans[device] || slot < 0 || slot >= BALANCE_SPANS)
+        return int(cudaErrorInvalidValue);
+    BalanceSpans &s = *balance_spans[device];
+    CHECK(cudaEventRecord(s.b[slot], ds_stream()));
+    s.kind[slot] = kind;
+    s.closed[slot] = true;
+    return 0;
+}
+// Up to `max` completed spans, oldest first: kinds[i], ms[i]. Stops at the
+// first open or unfinished span. Returns the count, or -error.
+extern "C" int ds_balance_spans_harvest(int device, int *kinds, float *ms, int max, unsigned long long *dropped) {
+    if (device < 0 || device >= 16 || !kinds || !ms) return -int(cudaErrorInvalidValue);
+    if (!balance_spans[device]) return 0;
+    BalanceSpans &s = *balance_spans[device];
+    if (dropped) *dropped = s.dropped;
+    int n = 0;
+    while (n < max && s.tail != s.head && s.closed[s.tail]) {
+        const cudaError_t q = cudaEventQuery(s.b[s.tail]);
+        if (q == cudaErrorNotReady) break;
+        if (q != cudaSuccess) return -int(q);
+        float t = 0.f;
+        const cudaError_t e = cudaEventElapsedTime(&t, s.a[s.tail], s.b[s.tail]);
+        if (e != cudaSuccess) return -int(e);
+        kinds[n] = s.kind[s.tail];
+        ms[n] = t;
+        ++n;
+        s.tail = (s.tail + 1) % BALANCE_SPANS;
+    }
+    return n;
 }
 
 // The resident passes' scratch for `max_rows` rows (grown, never shrunk):

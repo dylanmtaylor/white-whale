@@ -418,6 +418,143 @@ overlap, 10 % the multi-side gate. The C1 levers carry over:
 - **T = 1 acceptance on identical text** (q rows, not argmax): a teacher-forced comparison of Σ min(p, q) needs
   dumped p and q rows from both engines; it can only move the 5 % "rest".
 
+## 10. Built: the split verification and device-resident draft ids (2026-12-12)
+
+Lever 1, re-targeted after session O's trace (§3.6.1). Branch `feature/sampling-diet` from `main` `544ceb5c`. CPU
+only: built and unit-tested, no GPU run yet. Two runtime flags, both default off, both bit-identical to today:
+
+| Flag | What | Measured cost it attacks (§3.6.1) | Modelled saving |
+|---|---|---:|---:|
+| `WW_SPEC_VERIFY_SPLIT=<blocks per row>` (primary) | `ds4_spec_verify` spread over many blocks per row | 0.617 ms (`spec_verify_rows`) | −0.5 to −0.58 ms |
+| `WW_SPEC_SAMPLING_DEVICE=1` | the sampled draft ids stay on the GPU until the host needs them | 0.086 ms (id read-back and the host gap) | −0.03 to −0.08 ms |
+
+### 10.1 As is: one sampled step (C1, `WW_SPEC_SAMPLING=1`, split logits)
+
+Device B holds layers 20–39, the drafter and the head's owner half; device A holds layers 0–19 and the head's peer
+half. Times are session O's NT capture (3.44 rows, 2.39 drafted positions; traced).
+
+| # | Where | Work | Host waits? | Measured |
+|---:|---|---|---|---:|
+| 1 | B | Drafter forward, greedy Markov chain, confidence gate | **Blocking read-back** of ids + confidences: the gate fixes L on the host | in the drafter window |
+| 2 | B | `ds4_markov_sample_batch`: per position `markov_rows_batch` (the Markov head, a 517 KB q row), `score_draft_rows`, `finish_draft_rows` | | 0.048 ms (20 µs per position) |
+| 3 | B | **Draft-id read-back** (`to_host`, 128 B): a `cudaMemcpy` that drains B's stream behind step 2 | **Blocking**; nothing is issued meanwhile | +0.086 ms to the verify forward's first kernel (incl. 2) |
+| 4 | A | Verify forward: ids uploaded from the host (pinned ring), `ds_hc_gather_embed`; at layer 0 the host hashes the Engram n-grams from the host history | | |
+| 5 | A → B | `ds4_split_gather`: the peer halves of every row cross the link, `split_interleave` | | 0.019 ms (1.29 MB) |
+| 6 | B | Draft ids uploaded again; `ds4_spec_verify`: `spec_verify_rows<<<rows, 256>>>`, one block per row over 129,280 entries, two passes (normalisers; residual or bonus draw: `expf`, Philox, `logf` per entry) | | **0.617 ms** |
+| 7 | B | **Verify read-back** (2 × rows floats) | **Blocking**, in place of the greedy commit's | head end → returned 0.664 ms (greedy 0.031) |
+
+- Blocking host round trips per sampled step: 3 (1, 3, 7); greedy has 2.
+- **Decode graphs (`WW_DECODE_GRAPH`, off in production):** none of this is inside a captured segment. The embedding
+  runs before the per-layer segments adopt `h`; the head, the draw and the verification are eager. Neither flag
+  touches a capture (the feed is refused while one records), so no re-capture is needed when either flips.
+- **The gate's read-back (1) stays:** L must be chosen on the greedy chain, never on the sampled tokens
+  ([spec sampling §3](spec-sampling-2026-12-10.md)).
+
+### 10.2 `WW_SPEC_VERIFY_SPLIT`: the verification over many blocks per row
+
+`ds4_spec_verify_split` (`native/sample.cu`), three launches instead of one:
+
+| Kernel | Grid | Work |
+|---|---|---|
+| `spec_verify_norm` | 8 warps × {p, q} × rows, 32 threads each | Lane l of warp w folds `max_sum` over ids 32 w + l, + 256, … (the single block's thread 32 w + l), then the warp's shuffle-down tree; stores the warp state |
+| `spec_verify_part` | N parts × rows, 256 threads | Folds the 8 warp states in order (`block_max_sum`'s thread-0 loop) into a and b, then the residual (draft rows) or bonus (last row) draw over a contiguous 1/N of the ids, `block_best` |
+| `spec_verify_finish` | rows, 256 threads | Reduces the N winners with `best`, repeats the 8-warp fold, and runs the single block's thread-0 acceptance (P(x), Q(x), the (row, 0, 2, 0) uniform, the empty-residual and invalid-id rules) |
+
+**Why the outputs are bit-identical** (same `out` floats for every row, every N):
+
+- **Normalisers.** Float sums depend on order, so the split keeps it: each of the single block's 256 per-thread folds
+  runs unchanged (same ids, same order), each warp's shuffle tree is the same code over the same lanes, and the 8 warp
+  states are folded in the same order. The kernel reads p and q exactly as before; only which SM runs a warp changes.
+  (Combining two per-half partial sums would not be exact: §10.5.)
+- **Draws.** Per entry the expressions are copied verbatim from `spec_verify_rows` and get the same a, b, keys and
+  seed, so every entry value is the same. The winner is reduced with `best`, a total order (value desc, id asc, an
+  invalid id absorbs): any partition of the ids gives the same winner.
+- **Acceptance and token:** the single block's thread-0 code with the same inputs.
+- The RNG is counter-based (Philox keyed by id, row and seed); nothing is consumed in sequence, so the split changes
+  no draw. The session rng is not touched.
+- CPU proof (`src/spec_verify_split/tests.rs`): models of both kernels in their own index arithmetic agree bit for bit
+  (normaliser bits, winner bits, acceptance, token) on 48 rows × draft and bonus × N ∈ {1, 2, 3, 7, 32, 64, 256},
+  including −inf entries, a NaN, a peaked target, P = Q and an invalid id. GPU proof: `spec_verify_split_kernel_…`
+  compares the two kernels' output floats bit for bit; `cuda_spec_sampling_verify_split_matches` compares committed
+  tokens per step on the checkpoint (§10.6).
+
+**Cost model (unmeasured).** The single block is ~0.6 ms because one SM does all 129,280 entries of a row. Split:
+`spec_verify_norm` is a serial fold of 505 entries per lane (latency-bound, ~15–30 µs); `spec_verify_part` at N = 32
+and ~3.4 rows is ~110 blocks of 1/32 of the draw work (~10–20 µs); `spec_verify_finish` ~3 µs; two more launches
+(~5 µs host in a host-bound step). Kernel 0.617 → ~0.03–0.06 ms: **−0.5 to −0.58 ms per sampled step**, about +3 to
++3.5 % planning T = 1 tok/s. N is the bracket's knob (16, 32, 64); scratch is rows × 128 B + rows × N × 8 B.
+
+### 10.3 `WW_SPEC_SAMPLING_DEVICE`: device-resident draft ids
+
+| As is | With the flag |
+|---|---|
+| 3: blocking 128 B read-back | Async D2H into a pinned ring slot plus an event behind the draw (`ds_spec_feed_read`); the proposal carries placeholder tokens of the drawn length L |
+| 4: ids from the host | Host ids uploaded as before, then one scatter on A overwrites the L drafted rows: A's stream waits for B's draw, peer-copies the 128 B and converts float ids to the u32 bits the gather reads (`ds_spec_feed_scatter`) |
+| 4: Engram hash from the host history | The host waits for the event there, after layer 0's attention is issued, and hashes a window with the drawn tokens in place |
+| After the forward | `Model::resolve_feed` writes the drawn tokens into the history and the stored chain before `finish_decode` |
+| 6: draft ids uploaded | `ds4_spec_verify` (either form) reads them from the draw's buffer on B |
+
+- Blocking round trips per sampled step 3 → 2. Added: one event pair, a 128 B peer copy, one scatter launch.
+- Worth at most the measured 0.086 ms (`device_feed_stalls` counts steps where the host still waited at the Engram
+  point). Kept because it was built before the trace; it is independent of the split.
+- **Fallback (`device_feed_eager`):** two-home steps, the pipelined decode lanes (`WW_DECODE_PIPELINE=1`), the host
+  embedding (`WW_GPU_EMBED=0`) or a decode-graph recording resolve before the forward.
+- **Runtime switch:** read once per step at the draw; a stored round resolves and verifies by what it stored.
+
+### 10.4 Exactness of the device feed
+
+- **Draws and RNG:** the same kernels, keys and session rng draws (the draw key in `draft_sampling`, the
+  verification seed in `verify_sampled`; the flag is an input of neither). CPU test
+  `rng_consumption_and_rounds_do_not_depend_on_the_feed` (3,000 reference rounds: same keys, rounds, final rng state).
+- **Embedding and Engram:** the scatter writes the draw's ids (`feed_id` equals the read-back's conversion for every
+  valid id; a failed chain embeds 0 and fails that session's round at `resolve_feed`). The Engram window reproduces
+  every (row, look-back) token of the patched history (`engram_window_equals_the_patched_history`).
+- **Greedy:** no sampled chain, no pending feed; the flag is read only inside `sample_chains` after its early return.
+
+### 10.5 The per-half verification: not built
+
+The lever table's original second half ("verify per GPU half, exchange the accept decision or the residual"):
+
+- **The normaliser is order-dependent.** Combining two per-half partial sums rounds differently from the kernel's
+  per-thread order; continuing the owner's 256 thread states on the peer (2 KiB per row, one serial hop) is exact
+  (`the_normaliser_needs_the_thread_order_not_two_partial_sums`).
+- **The residual needs q on the peer half,** and only the drafter's device has q: the same ~258 KB per row would cross
+  the link as today's p gather (0.019 ms measured in total). Nothing to win; the split verification (§10.2) is the
+  exact form of "more parallel verification".
+
+### 10.6 Tests and the bracket
+
+- CPU (`cargo test --release --locked --features recipe-prefill,flashinfer-prefill`): `src/spec_verify_split/tests.rs`
+  (the two kernel models bit for bit, the normaliser order, the flag), `src/spec_feed/tests.rs` (scatter map, Engram
+  window, id conversion, rng consumption), the runtime-switch tests of both flags in `src/runtime_flags/tests.rs`.
+- GPU (ignored; commands in [tools/test_gpu.sh](../../tools/test_gpu.sh), "Split verification and device feed"):
+  `spec_verify_split_kernel_matches_the_single_block` (40 cases, 4,096 and 129,280 entries, N ∈ {1, 7, 32, 64, 256},
+  every output float equal), `spec_sampling_device_kernels_match_the_read_back`, and
+  `cuda_spec_sampling_verify_split_matches` (checkpoint, seeded T = 1: control, split 32, split 7, feed, split + feed,
+  control; one session with ≥ 200 decode steps, then two concurrent sessions; every step's committed tokens and the
+  `spec_sampling` counters equal the control's).
+- Bracket: [planning-gap round](../../benchmarks/harness/plans/planning-gap-round.md), step 3.
+- `/metrics` `spec_sampling`: `verify_split_rounds`; `host_roundtrips`, `device_feed_steps`, `device_feed_stalls`,
+  `device_feed_eager` ([API.md](../../API.md), Sampling).
+
+## 11. Measured: session Q (2026-12-12)
+
+[Session Q report](../../benchmarks/reports/session-q-20261212.md), image `white-whale:cc596d8`, one held boot with
+production settings (turn steps on). Identical committed text in every arm of a group (T = 1 per-task hashes and the
+`spec_sampling` counters equal).
+
+| Lever (§10) | Modelled | Measured (step ms against the two controls) | Verdict |
+|---|---:|---|---|
+| `WW_SPEC_VERIFY_SPLIT` 16 / 32 / 64 (half A, seed 1000) | −0.5 to −0.58 | −0.28 / −0.33 / −0.36 (control mean) | 64 best |
+| `WW_SPEC_VERIFY_SPLIT=64`, halves A + B | −0.5 to −0.58 | seed 1000 −0.40 / −0.32 (+2.47 / +1.99 %); seed 20261210 −0.39 / −0.36 (+2.32 / +2.13 %) | **promoted** (≥ +1.5 % at both seeds) |
+| `WW_SPEC_SAMPLING_DEVICE=1` on top | −0.03 to −0.08 | −0.042 (seed 1000), −0.020 (seed 20261210) | not promoted (bar −0.03 at both seeds) |
+
+- Planning C1 T = 1 on this boot: 160.9 → 164.5 tok/s (seed 1000), 159.4 → 163.0 (seed 20261210), against vLLM 188.
+- About 0.15–0.25 ms of the modelled saving did not appear: the remaining cost of the split is unmeasured (no trace);
+  the normaliser's serial 505-entry fold per lane is the plan's suspect. N above 64 was not tried.
+- Lever 5 (decode graphs at planning contexts) was measured in the same session and killed: +1.5 ms per step
+  ([decode-graph note §9](decode-graph-50k-2026-12-12.md#9-measured-session-q-2026-12-12)).
+
 ## Raw data
 
 [results/agents/planning-gap-20261212/](../../benchmarks/results/agents/planning-gap-20261212/):

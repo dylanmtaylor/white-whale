@@ -1,0 +1,29 @@
+active=0 queue={'depth': 0, 'wait_ms_p50': 0.3150720000267029, 'wait_ms_max': 0.46803298592567444} live=0 recent=2
+active=0 queue={'depth': 0, 'wait_ms_p50': 0.3150720000267029, 'wait_ms_max': 0.46803298592567444} live=0 recent=0
+2026-12-11T22:13:10-08:00 test: graph (stopping production)
+2026-12-11T22:13:20-08:00 test graph rc=101
+2026-12-11T22:13:20-08:00 graph identity test failed: restoring production
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+--- relaunch 2026-12-11T22:15:32-08:00 (graph test with production.env)
+active=0 queue={'depth': 0, 'wait_ms_p50': None, 'wait_ms_max': None} live=0 recent=0
+2026-12-11T22:15:32-08:00 test: graph (stopping production)
+2026-12-11T22:17:22-08:00 test graph rc=101
+2026-12-11T22:17:22-08:00 graph identity test failed: restoring production
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+--- relaunch 2026-12-11T22:52:27-08:00 (bracket only; identity test passed with the warm-up pass, tests_final.log)
+active=0 queue={'depth': 0, 'wait_ms_p50': None, 'wait_ms_max': None} live=0 recent=0
+2026-12-11T22:52:27-08:00 bracket boot
+2026-12-11T23:51:57-08:00 s3_hold rc=143
+2026-12-11T23:54:17-08:00 bracket done rc=0; production: white-whale white-whale:latest

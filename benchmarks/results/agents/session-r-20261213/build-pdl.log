@@ -1,0 +1,256 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling itoa v1.0.19
+   Compiling serde_core v1.0.229
+   Compiling log v0.4.35
+   Compiling strsim v0.11.1
+   Compiling ident_case v1.0.1
+   Compiling serde v1.0.229
+   Compiling allocator-api2 v0.2.22
+   Compiling equivalent v1.0.3
+   Compiling foldhash v0.2.0
+   Compiling bitflags v2.13.2
+   Compiling version_check v0.9.5
+   Compiling smallvec v1.16.6
+   Compiling zerocopy v0.8.66
+   Compiling bytes v1.12.2
+   Compiling rustversion v1.0.23
+   Compiling either v1.19.0
+   Compiling pin-project-lite v0.2.18
+   Compiling find-msvc-tools v0.1.15
+   Compiling once_cell v1.21.4
+   Compiling thiserror v2.0.21
+   Compiling unicode-width v0.2.3
+   Compiling heck v0.5.0
+   Compiling ryu v1.0.23
+   Compiling memchr v2.8.3
+   Compiling shlex v2.0.1
+   Compiling unicode-segmentation v1.13.3
+   Compiling httparse v1.10.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling futures-core v0.3.34
+   Compiling parking_lot_core v0.9.12
+   Compiling static_assertions v1.1.0
+   Compiling fnv v1.0.7
+   Compiling signal-hook v0.3.18
+   Compiling rustix v1.1.6
+   Compiling crossbeam-epoch v0.9.21
+   Compiling scopeguard v1.2.0
+   Compiling linux-raw-sys v0.12.1
+   Compiling zmij v1.0.23
+   Compiling getrandom v0.3.4
+   Compiling crossbeam-deque v0.8.8
+   Compiling getrandom v0.4.3
+   Compiling serde_json v1.0.154
+   Compiling utf8parse v0.2.2
+   Compiling pkg-config v0.3.34
+   Compiling percent-encoding v2.3.2
+   Compiling indoc v2.0.8
+   Compiling litrs v1.1.0
+   Compiling typenum v1.20.1
+   Compiling rayon-core v1.13.0
+   Compiling cc v1.11.3
+   Compiling lock_api v0.4.14
+   Compiling portable-atomic v1.15.0
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling tracing-core v0.1.36
+   Compiling anstyle-parse v1.0.0
+   Compiling anstyle v1.0.14
+   Compiling itertools v0.14.0
+   Compiling anstyle-query v1.1.5
+   Compiling tower-service v0.3.3
+   Compiling colorchoice v1.0.5
+   Compiling line-clipping v0.3.8
+   Compiling paste v1.0.15
+   Compiling base64 v0.23.1
+   Compiling clap_lex v1.1.2
+   Compiling minimal-lexical v0.2.1
+   Compiling atomic-waker v1.1.2
+   Compiling httpdate v1.0.3
+   Compiling generic-array v0.14.7
+   Compiling ahash v0.8.14
+   Compiling sync_wrapper v1.0.2
+   Compiling tower-layer v0.3.3
+   Compiling anstream v1.0.0
+   Compiling futures-task v0.3.34
+   Compiling regex-syntax v0.8.12
+   Compiling slab v0.4.12
+   Compiling form_urlencoded v1.2.3
+   Compiling anyhow v1.0.105
+   Compiling unit-prefix v0.5.2
+   Compiling pastey v0.2.3
+   Compiling hashbrown v0.17.2
+   Compiling base64 v0.13.1
+   Compiling utf8-zero v0.8.1
+   Compiling mime v0.3.18
+   Compiling macro_rules_attribute-proc_macro v0.2.3
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling unicode_categories v0.1.1
+   Compiling white-whale v0.1.0 (/tmp/ww-pdl)
+   Compiling convert_case v0.10.0
+   Compiling matchit v0.8.4
+   Compiling fastrand v2.5.0
+   Compiling cpufeatures v0.2.17
+   Compiling futures-util v0.3.34
+   Compiling aho-corasick v1.1.5
+   Compiling nom v7.1.3
+   Compiling clap_builder v4.6.10
+   Compiling http v1.5.0
+   Compiling tracing v0.1.44
+   Compiling document-features v0.2.12
+   Compiling castaway v0.2.4
+   Compiling macro_rules_attribute v0.2.3
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling lru v0.18.5
+   Compiling indexmap v2.14.2
+   Compiling errno v0.3.15
+   Compiling mio v1.2.5
+   Compiling socket2 v0.6.5
+   Compiling getrandom v0.2.17
+   Compiling console v0.16.6
+   Compiling memmap2 v0.9.12
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling signal-hook-registry v1.4.8
+   Compiling onig_sys v69.9.3
+   Compiling esaxx-rs v0.1.10
+   Compiling http-body v1.1.0
+   Compiling ureq-proto v0.7.2
+   Compiling digest v0.10.7
+   Compiling rand_core v0.6.4
+   Compiling rand_core v0.9.5
+   Compiling parking_lot v0.12.5
+   Compiling http-body-util v0.1.5
+   Compiling sha2 v0.10.9
+   Compiling rayon v1.12.0
+   Compiling signal-hook-mio v0.2.5
+   Compiling axum-core v0.5.6
+   Compiling indicatif v0.18.6
+   Compiling unicode-truncate v2.0.1
+   Compiling ureq v3.6.0
+   Compiling serde_path_to_error v0.1.20
+   Compiling regex-automata v0.4.19
+   Compiling tempfile v3.27.0
+   Compiling darling_core v0.24.1
+   Compiling darling_core v0.20.11
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling tokio-macros v2.7.2
+   Compiling clap_derive v4.6.9
+   Compiling rayon-cond v0.4.0
+   Compiling zerocopy-derive v0.8.66
+   Compiling strum_macros v0.28.0
+   Compiling derive_more-impl v2.1.1
+   Compiling monostate-impl v0.1.18
+   Compiling tokio v1.54.1
+   Compiling monostate v0.1.18
+   Compiling derive_more v2.1.1
+   Compiling crossterm v0.29.0
+   Compiling kasuari v0.4.13
+   Compiling clap v4.6.10
+   Compiling regex v1.13.2
+   Compiling darling_macro v0.20.11
+   Compiling strum v0.28.0
+   Compiling darling_macro v0.24.1
+   Compiling darling v0.20.11
+   Compiling derive_builder_core v0.20.2
+   Compiling darling v0.24.1
+   Compiling instability v0.3.14
+   Compiling derive_builder_macro v0.20.2
+   Compiling derive_builder v0.20.2
+   Compiling compact_str v0.9.1
+   Compiling spm_precompiled v0.1.4
+   Compiling dary_heap v0.3.9
+   Compiling serde_urlencoded v0.7.1
+   Compiling ratatui-core v0.1.2
+   Compiling ratatui-widgets v0.3.2
+   Compiling ratatui-crossterm v0.1.2
+   Compiling hyper v1.13.0
+   Compiling tower v0.5.3
+   Compiling tokio-stream v0.1.19
+   Compiling hyper-util v0.1.21
+   Compiling ppv-lite86 v0.2.21
+   Compiling half v2.7.1
+   Compiling axum v0.8.9
+   Compiling ratatui v0.30.2
+   Compiling rand_chacha v0.9.0
+   Compiling rand_chacha v0.3.1
+   Compiling ww-top v0.1.0 (/tmp/ww-pdl/ww-top)
+   Compiling rand v0.8.8
+   Compiling rand v0.9.5
+   Compiling onig v6.5.3
+   Compiling tokenizers v0.22.2
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 3 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 1m 20s
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.04kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 156B done
+#3 DONE 0.0s
+
+#4 [1/4] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#4 resolve docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 102.03MB 0.1s done
+#5 DONE 0.1s
+
+#4 [1/4] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#4 CACHED
+
+#6 [2/4] COPY target/release/white-whale /usr/local/bin/white-whale
+#6 DONE 0.1s
+
+#7 [3/4] RUN ln -s white-whale /usr/local/bin/ds4-flash-rs
+#7 DONE 0.1s
+
+#8 [4/4] COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/white-whale/
+#8 DONE 0.0s
+
+#9 exporting to image
+#9 exporting layers
+#9 exporting layers 1.9s done
+#9 exporting manifest sha256:8fb7975a980ef9ca3f4959c76e142f3a63821b26268088771ff89ecb1b8bcfbf done
+#9 exporting config sha256:7156d78512162552750271743eb92bedfebe5e536597635e378279ebb15b443b 0.0s done
+#9 exporting attestation manifest sha256:3d89cea465b11c07db071b0f0d8789b817499d82e1d6cfaae718747696a378f5 0.0s done
+#9 exporting manifest list sha256:729d3fef4263b939264031e48f962c63e3951791064ebf8f98ef17047cf71a31 done
+#9 naming to docker.io/library/white-whale:pdl-e89de80 done
+#9 unpacking to docker.io/library/white-whale:pdl-e89de80
+#9 unpacking to docker.io/library/white-whale:pdl-e89de80 0.2s done
+#9 DONE 2.2s
+WW_ white-whale
+build-image: tagged white-whale:pdl-e89de80

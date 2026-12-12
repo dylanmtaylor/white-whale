@@ -30,7 +30,8 @@ impl Theme {
     pub fn selected(self) -> Style {
         Style::new().add_modifier(Modifier::REVERSED)
     }
-    /// The active page tab.
+    /// The active page tab: inverted accent, bold black text (the one filled background besides the selected
+    /// row and gauge fills; never rely on a background colour for legibility elsewhere, 16-colour palettes vary).
     pub fn tab_active(self) -> Style {
         if self.color {
             Style::new()
@@ -41,12 +42,9 @@ impl Theme {
             Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
         }
     }
+    /// Footer key hints: plain light text on the default background.
     pub fn key_bar(self) -> Style {
-        if self.color {
-            Style::new().fg(Color::Black).bg(Color::Gray)
-        } else {
-            Style::new()
-        }
+        self.fg(Color::Gray)
     }
     /// Healthy, within budget, decode phase.
     pub fn ok(self) -> Style {
@@ -101,6 +99,45 @@ impl Theme {
         } else {
             self.ok()
         }
+    }
+    /// A colour that disappears with `--no-color`.
+    pub fn color(self, c: Color) -> Style {
+        self.fg(c)
+    }
+    /// Panel borders: a dim accent.
+    pub fn border(self) -> Style {
+        self.fg(Color::Cyan).add_modifier(Modifier::DIM)
+    }
+    /// `style` as a solid fill (background = foreground) for gauge cells; plain without colour.
+    pub fn solid(self, style: Style) -> Style {
+        match (self.color, style.fg) {
+            (true, Some(c)) => style.bg(c),
+            _ => style,
+        }
+    }
+    /// A ratio where higher is better (acceptance, cache share): green from 50 %, yellow from 20 %, else red.
+    pub fn good(self, r: Option<f64>) -> Style {
+        match r {
+            Some(r) if r >= 0.5 => self.ok(),
+            Some(r) if r >= 0.2 => self.warn(),
+            Some(_) => self.err(),
+            None => self.dim(),
+        }
+    }
+    /// A request phase badge: the phase colour, bold, on the default background (`done` dim).
+    pub fn badge(self, phase: &str) -> Style {
+        if !self.color {
+            return Style::new();
+        }
+        let fg = match phase {
+            "decode" => Color::Green,
+            "prefill" => Color::Cyan,
+            "queued" | "waiting" | "draining" => Color::Yellow,
+            "swapped" => Color::Magenta,
+            "failed" | "error" => Color::Red,
+            _ => return self.dim(),
+        };
+        Style::new().fg(fg).add_modifier(Modifier::BOLD)
     }
     /// A request phase.
     pub fn phase(self, p: &str) -> Style {

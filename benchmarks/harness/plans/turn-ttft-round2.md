@@ -1,7 +1,8 @@
 # Bracket plan: turn-TTFT round 2 — resident-first cold experts, turn steps re-bracket, own-output reuse (2026-12-11)
 
-**Phase 1 ran 2026-12-11 as [session L](../../reports/session-l-20261211.md):** rank 1 and turn steps promoted, rank 2 rejected. Phase 2 ran as [session N](../../reports/session-n-20261212.md) (not promoted). Phase 3 is open:
-its build (round 3) is on branch `feature/own-output-r3`, the session is §6.
+**Phase 1 ran 2026-12-11 as [session L](../../reports/session-l-20261211.md):** rank 1 and turn steps promoted, rank 2 rejected. Phase 2 ran as [session N](../../reports/session-n-20261212.md) (not promoted). Phase 3 (round 3, §6 with §6.1) ran
+as [session P](../../reports/session-p-20261212.md): not promoted (speed gate), production rolled onto the round 3
+image with the flag off. Round 4 (§7) is built on `feature/own-output-r4`, CPU only.
 
 Design, decomposition and models:
 [docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md](../../../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md).
@@ -343,3 +344,96 @@ Promote `WW_IDLE_OWN_OUTPUT=1` (with the round 3 defaults) when every gate passe
 and live, per the leave-service-on-best-config rule. `Ef` (`FIRST=1`) is promoted instead of `FIRST=0` only if step
 21 gains on turn 1 and step 22 passes the cost gate. A failed cost gate keeps the flag off and reopens the
 admission-overlap option (note §10.2, "Overlap on a second stream").
+
+### 6.1 Session P amendments (2026-12-12, before GPU time)
+
+Image `white-whale:70dfce5` (`perf/prefill-round3` = `origin/main` `70dfce51`: round 3 with the review fixes, the paged
+`white-whale top`). Changes to §6, from the review ([own-output-r3 review](../../../docs/notes/own-output-r3-2026-12-12-review.md))
+and from what a held boot can measure:
+
+- **Arms:** W, E and **EF** = a separate E boot with `WW_IDLE_OWN_OUTPUT_FIRST=1` in the boot env (a runtime flip on
+  the E boot would re-run prompts the tier already holds: session N's invalid Es arm).
+- **Per boot, same order:** `ud1`, `udx1` (`ud1 RESEND=drop-reasoning`, the first-check step right after `ud1`), `ud2`,
+  `udx2`, `udt1a`, `udt1b`, `udt2a`, `udt2b`, `udn-a` / `udn-b` (the fixture's own gap: `udsa` / `udsb` with
+  `USER_DELAY=0 SEED=777`; greedy re-runs of `ud1` / `ud2` would restore every prompt), `udm1` (M4, `SEED=4242`),
+  `udm1s` (its drop-reasoning client alone, `SEED=4243`), `udc6` (W and E only).
+- **M3, Codex-like gate:** on E `udx1` / `udx2`: `replays_started` = 0 and `waits` = 0 (the `/metrics` `own_output`
+  diff of the step), `skipped_by_reason.unproven + mismatch` = the finished responses, ΔS against W within ± 8 % of
+  W's Σ. `--max-session-delta 0.05` is reported, not gated.
+- **M4, mixed arm:** `udm1` = `--clients 2` at T 1, client 0 exact, client 1 drop-reasoning (`app_build.py --resend
+  exact,drop-reasoning`, a mode per client). Gate for client 1 on E (and EF): no `own_output_wait_ms` > 0 on its
+  requests and its user / all TTFT within ± 5 % of the same client on W's `udm1` (the arm-free reference: same
+  prompts, same concurrency). `udm1s` (client 1 alone) gives the solo number on each arm.
+- **EF promotion:** only if EF's turn-1 user TTFT gains on the exact client and the drop-reasoning client (`udx*`, `udm1`
+  client 1) is flat against E.
+- **Identity:** the first check's KE pick from E's `ud1` (`select KIND=own-exact SRC=E SRC_STEP=ud1,ud2`), QMT / QMT2
+  on the E boot, guards C1 / C6 on E.
+- `HOLD_MAX_S=14400` on every boot (a bracket boot holds ~90 min; the 3600 s default would restore production mid-arm).
+
+## 7. Round 4 (separate session, after its build)
+
+Phase 3 ran as [session P](../../reports/session-p-20261212.md): exact, cost gates pass, speed gate fails. Round 4
+(note [§12](../../../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md#12-round-4-built-branch-featureown-output-r4-2026-12-11-cpu-only))
+is built on branch `feature/own-output-r4` (CPU only). It makes three changes:
+- `WW_IDLE_OWN_OUTPUT_MAX_ROWS` defaults to 24,576;
+- the prompt proof: a conversation whose first finished prompt already shows a re-sent reasoning in a tool-call turn
+  is credited before any re-send was checked (`/metrics` `own_output.prompt_proofs`);
+- the `planning-tools` fixture (`h1t` / `h2t` halves); the Codex-like client also drops the frozen history's
+  reasoning (`app_build.py resent_history`), so its prompts match a real Codex.
+
+The restore at 36,864 after a length stop is the chunk grid, not a missing store (note §12.3): nothing to measure
+apart from the replay's cap. Image: `deploy/build-image.sh host` on that branch → `white-whale:<sha>` (`WW_IMAGE`).
+Budget ~3.5 h (~190 min of steps, 6 boots).
+
+**Arms** (boots as §6.1: separate cold boots, `HOLD_MAX_S=14400`, round 4 defaults: `FIRST=0`, step rows 1,024,
+watermark 50 %, max rows 24,576):
+
+| Arm | Env on top | Purpose |
+|---|---|---|
+| **W** | – (production's schedule) | control |
+| **E** | `WW_IDLE_OWN_OUTPUT=1` | round 4 at its defaults |
+| **KE** | E, cold pick | identity re-check (the replay compute is unchanged; the KE pick includes a prompt-proof turn-0 replay) |
+
+**Steps per boot, same order on W and E** (`STEP=<step> ARM=<arm>`; `TASKS=` overrides the task list, `RUN=` names
+the output):
+
+| # | Step | Purpose |
+|---:|---|---|
+| 1 | `ud1`, `ud2` | planning halves, 2 s think time: the prompt proof from the 40k frozen history (turn 0 replays) and the length-stop replays under 24,576 |
+| 2 | `ud1 TASKS=plan-configurator-state-tools,plan-fastapi-review-tools RUN=udp1`, the same with `h2t`'s tasks as `udp2` | planning-tools halves: first requests end in tool calls |
+| 2b | the same two steps with `HISTORY=0` (`RUN=udp1h0`, `udp2h0`) | review r4 F2: no frozen history, so the prompt proof cannot fire (`prompt_proofs` = 0); only the tool round trip proves the conversation, as in a fresh real session |
+| 3 | `udx1`, `udx2` (`RESEND=drop-reasoning`) | Codex-like client: its history now has no reasoning either (new prompts: W is the in-session control) |
+| 4 | `udt1a`, `udt1b`, `udt2a`, `udt2b` | T 1, two seeds × two halves |
+| 5 | `udp1`, `udp2` at T 1: `udt1a TASKS=<h1t> RUN=udpt1a`, `udt2b TASKS=<h2t> RUN=udpt2b` | planning-tools at T 1, one per seed |
+| 6 | `udm1`, `udm1s` (`SEED=4242`, `4243`) | mixed exact + drop-reasoning client (M4) |
+| 7 | `udc6` (W and E only) | six sessions, G-b3 |
+| 8 | E only: `select KIND=own-exact SRC=E SRC_STEP=ud1,ud2`, then `STEP=cold ARM=KE PICK=1 KIND=own-exact`; `QMT E`, `QMT2 E`; `guard PHASE=c1`, `guard PHASE=c6` | identity, quality, guards |
+| 9 | `STEP=end` | production restored |
+
+Cuts if over budget: step 5, then `udt2a` / `udt2b` (keep one seed per half: two samples).
+
+**The per-request matched criterion** (`turn_ttft.py closed-pair W/<run>.jsonl E/<run>.jsonl --matched`,
+`matched_compare`). It replaces session P's medians of n = 4 user turns, which text divergence dominated (`udt2b`:
+a length stop on E where W made tool calls):
+- **Pairing:** each E request against the same request on W: same key `<task>/<turn>.<request>` and same prompt
+  length, so the conversation is identical up to that request. A diverged request is `unmatched` (reported, not
+  scored).
+- **Per class:** matched n, median TTFT on each arm, median of the paired deltas.
+- **Per session:** matched ΔS = Σ (E − W) over the matched requests. The all-request ΔS of `closed_compare` is
+  reported beside it.
+
+**Gates and verdict:**
+
+| Gate | Pass |
+|---|---|
+| Identity | restored = cold on the KE pick; guard digests unchanged; GSM8K within ± 2 points |
+| Speed (exact clients) | steps 1, 2, 4, 5: matched user-turn median delta < 0 **and** matched user median on E ≤ 0.30 s on both halves and both seeds; no session's matched ΔS above +8 % of its W sum; all-request ΔS reported |
+| Prompt proof | exact-client steps: `prompt_proofs` > 0 and ≤ the number of tasks (one per conversation; more shows review r4 F1 on a fixture); step 2b: `prompt_proofs` = 0 and the matched user-turn criterion reported separately; and `skipped_by_reason.unproven` below session P's (2 per run on `ud1` / `ud2`); planning-tools steps: first tool continuation `resends_matched`; `replays_capped` = 0 |
+| Cost (Codex-like, unchanged from §6.1 M3) | `udx1` / `udx2` on E: `replays_started` = 0, `waits` = 0, **`prompt_proofs` = 0**, `skipped_by_reason.unproven + mismatch` = the finished responses, ΔS within ± 8 % of W's Σ |
+| Mixed (unchanged from §6.1 M4) | `udm1` client 1 on E: no `own_output_wait_ms` > 0, user / all TTFT within ± 5 % of W's `udm1` client 1 |
+| Load (G-b3) | `udc6`: sessions within ± 8 % of W or better; `/home` writes reported |
+| Guards | C1 / C6 ± 8 % |
+
+Promote `WW_IDLE_OWN_OUTPUT=1` with the round 4 defaults when every gate passes: production env, profile, template and
+live, per the leave-service-on-best-config rule. A Codex-like step with `prompt_proofs` > 0 is a defect of the
+detection rule: it stops the verdict.

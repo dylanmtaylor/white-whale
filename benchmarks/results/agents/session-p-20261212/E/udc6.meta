@@ -1,0 +1,8 @@
+start=2026-12-11T16:42:33-08:00
+step=udc6
+cmd=python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state --clients 6 --history 100000 --max-tokens 4096 --user-delay 2 --resend exact --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-p-20261212/E/transcripts-udc6 --log-cmd 'docker logs -t --since {since} white-whale-bench'
+rc=0
+fatal=0
+xid_after=519
+end=2026-12-11T16:46:51-08:00
+mem_available_after=174801846272

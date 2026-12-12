@@ -1,0 +1,8 @@
+2026-12-11T15:30:15-08:00 session start: 1 warm arms, phases c1, prime cold
+2026-12-11T15:30:15-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-11T15:33:23-08:00 prime prime: 187.6 s, hashes ok, prefix_reused_tokens=0
+2026-12-11T15:36:53-08:00 prime prime-coding: 209.6 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-11T15:36:54-08:00 arm C1: generation 1, set {}
+2026-12-11T15:37:06-08:00   c1: 11.9 s, hashes 3/3, step_ms=18.72, tokens_per_step=6.1, fills=824
+2026-12-11T15:37:06-08:00 holding the engine (touch /home/theo/llm/white-whale/benchmarks/results/agents/session-p-20261212/G0/RELEASE to finish)
+2026-12-11T15:46:17-08:00 hold ended after 550 s (released)

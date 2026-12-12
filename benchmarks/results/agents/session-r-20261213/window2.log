@@ -1,0 +1,19 @@
+2026-12-12T08:31:53-08:00 production down (Xid 519)
+ Container white-whale Stopping 
+ Container white-whale Stopped 
+ Container white-whale Removing 
+ Container white-whale Removed 
+2026-12-12T08:32:02-08:00 racecheck start: target/release/build/white-whale/fa612971457e3286/out/white_whale-fa612971457e3286 (Xid 519)
+2026-12-12T08:32:02-08:00 racecheck rc=1 (Xid 519)
+2026-12-12T08:32:07-08:00 racecheck finished; min MemAvailable 235 GiB; Xid 519
+2026-12-12T08:34:06-08:00 mixed-C rc=0 {"wave": 1, "upstream_tok_s": 750.2192392682435, "whole": 643.9289883781864, "cold_ttft": [2.26]} {"wave": 2, "upstream_tok_s": 740.4292691685808, "whole": 651.6297573196338, "cold_ttft": [2.03]} 
+2026-12-12T08:34:40-08:00 mixed-P rc=0 {"wave": 1, "upstream_tok_s": 684.647728865788, "whole": 681.6525368406593, "cold_ttft": [1.97]} {"wave": 2, "upstream_tok_s": 766.9829170894999, "whole": 660.4769063592292, "cold_ttft": [2.21]} 
+2026-12-12T08:34:55-08:00 PM released; Xid 519; fatal lines 0
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-12T08:36:16-08:00 ww up rc=0; white-whale white-whale:latest Up About a minute (healthy)

@@ -1,0 +1,1 @@
+select --kind own-exact: 3 pick(s): user plan-fastapi-review/2.0, tool plan-rust-async/2.2, any plan-configurator-state/1.0

@@ -1,0 +1,43 @@
+2026-12-12T05:34:50-08:00 phase G: end rc=0 2026-12-12T05:34:11-08:00; production: white-whale white-whale:latest
+2026-12-12T05:34:50-08:00 build test binary
+2026-12-12T05:35:43-08:00 production down (Xid 519)
+ Container white-whale Stopping 
+ Container white-whale Stopped 
+ Container white-whale Removing 
+ Container white-whale Removed 
+2026-12-12T05:35:52-08:00 probe rc=0 4 arms
+2026-12-12T05:54:57-08:00 stop: step 2 failed
+ Container white-whale Running 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-12T05:58:35-08:00 production down (Xid 519)
+ Container white-whale Stopping 
+ Container white-whale Stopped 
+ Container white-whale Removing 
+ Container white-whale Removed 
+2026-12-12T06:34:22-08:00 step 2 done
+2026-12-12T06:34:22-08:00 identity start (Xid 519)
+2026-12-12T06:35:19-08:00 identity rc=101 (Xid 519)
+2026-12-12T06:35:19-08:00 identity script rc=101
+2026-12-12T06:35:19-08:00 stop: identity failed
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+2026-12-12T06:36:17-08:00 rebuild test binary
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-12T06:36:42-08:00 production down (Xid 519)
+ Container white-whale Stopping 
+ Container white-whale Stopped 
+ Container white-whale Removing 
+ Container white-whale Removed 
+2026-12-12T06:36:49-08:00 identity start (Xid 519)
+2026-12-12T06:38:49-08:00 identity rc=0 (Xid 519)
+ls: cannot access 'target/release/deps/white_whale-*': No such file or directory
+2026-12-12T06:38:49-08:00 racecheck start: 
+2026-12-12T06:38:49-08:00 racecheck rc=127 (Xid 519)
+2026-12-12T06:38:49-08:00 identity script rc=0
+2026-12-12T06:38:49-08:00 bracket boot

@@ -1,0 +1,87 @@
+diff --git a/native/pdl.cu b/native/pdl.cu
+index e978e44c..37ab90f0 100644
+--- a/native/pdl.cu
++++ b/native/pdl.cu
+@@ -61,21 +61,42 @@ __global__ void pdl_probe_secondary(unsigned long long *stamps) {
+ } // namespace
+ 
+ // out[0] = primary end, out[1] = secondary entry, out[2] = secondary post-wait,
+-// out[3] = primary end as read by the secondary (equals out[0]). `legacy` 1 =
+-// the legacy default stream (the engine's decode stream), 0 = a fresh
+-// non-blocking stream.
++// out[3] = primary end as read by the secondary (equals out[0]). `legacy`:
++// 0 = a fresh non-blocking stream; 1 = the legacy default stream (the engine's
++// decode stream), idle; 2 = legacy while a *blocking* stream (like a prompt
++// lane, native/lanes.cu) is busy: a 4 x spin_ns kernel is enqueued on it before
++// the primary, so both legacy launches carry a pending implicit dependency on
++// it (review M2); 3 = legacy with a short blocking-stream kernel enqueued
++// between the primary and the secondary (an interleaved lane launch: the
++// secondary then depends on a kernel that itself waited for the primary).
++namespace {
++__global__ void pdl_probe_busy(unsigned long long spin_ns) {
++    const unsigned long long t0 = probe_now();
++    while (probe_now() - t0 < spin_ns) {}
++}
++} // namespace
+ extern "C" int ds_pdl_probe(int device, int legacy, unsigned long long spin_ns, unsigned long long *out) {
+     cudaError_t rc = cudaSetDevice(device);
+     if (rc != cudaSuccess) return int(rc);
+-    cudaStream_t stream = nullptr;
++    cudaStream_t stream = nullptr, lane = nullptr;
+     if (!legacy && (rc = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking)) != cudaSuccess) return int(rc);
++    if (legacy >= 2 && (rc = cudaStreamCreateWithFlags(&lane, cudaStreamDefault)) != cudaSuccess) return int(rc);
+     unsigned long long *stamps = nullptr;
+     rc = cudaMalloc(&stamps, 4 * sizeof(unsigned long long));
+     if (rc == cudaSuccess) rc = cudaMemsetAsync(stamps, 0, 4 * sizeof(unsigned long long), stream);
++    if (rc == cudaSuccess) rc = cudaStreamSynchronize(stream);
++    if (rc == cudaSuccess && legacy == 2) {
++        pdl_probe_busy<<<1, 32, 0, lane>>>(4 * spin_ns);
++        rc = cudaGetLastError();
++    }
+     if (rc == cudaSuccess) {
+         pdl_probe_primary<<<1, 32, 0, stream>>>(stamps, spin_ns);
+         rc = cudaGetLastError();
+     }
++    if (rc == cudaSuccess && legacy == 3) {
++        pdl_probe_busy<<<1, 32, 0, lane>>>(spin_ns / 20);
++        rc = cudaGetLastError();
++    }
+     if (rc == cudaSuccess) {
+         cudaLaunchAttribute attr[1];
+         attr[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;
+@@ -92,6 +113,10 @@ extern "C" int ds_pdl_probe(int device, int legacy, unsigned long long spin_ns,
+     if (rc == cudaSuccess)
+         rc = cudaMemcpy(out, stamps, 4 * sizeof(unsigned long long), cudaMemcpyDeviceToHost);
+     if (stamps) cudaFree(stamps);
++    if (lane) {
++        cudaStreamSynchronize(lane);
++        cudaStreamDestroy(lane);
++    }
+     if (stream) cudaStreamDestroy(stream);
+     return int(rc);
+ }
+diff --git a/src/pdl_tests.rs b/src/pdl_tests.rs
+index eeaa3863..18c604f5 100644
+--- a/src/pdl_tests.rs
++++ b/src/pdl_tests.rs
+@@ -388,13 +388,18 @@ fn cuda_pdl_probe() {
+     unsafe extern "C" {
+         fn ds_pdl_probe(device: i32, legacy: i32, spin_ns: u64, out: *mut u64) -> i32;
+     }
+-    for legacy in [0, 1] {
++    for legacy in [0, 1, 2, 3] {
+         let mut t = [0u64; 4];
+         assert_eq!(unsafe { ds_pdl_probe(0, legacy, 200_000, t.as_mut_ptr()) }, 0);
+         let honoured = t[1] < t[0];
+         eprintln!(
+             "pdl probe {} stream: secondary entry {} ns {} the primary's end, post-wait +{} ns: {}",
+-            if legacy == 1 { "legacy" } else { "non-blocking" },
++            match legacy {
++                0 => "non-blocking",
++                1 => "legacy (idle)",
++                2 => "legacy (busy blocking stream before the primary)",
++                _ => "legacy (blocking-stream kernel between primary and secondary)",
++            },
+             t[1].abs_diff(t[0]),
+             if honoured { "before" } else { "after" },
+             t[2].saturating_sub(t[0]),

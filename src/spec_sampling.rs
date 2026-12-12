@@ -185,6 +185,15 @@ pub(crate) struct Draft {
     pub q: crate::runtime::Dev,
     pub q_temperature: f32,
     pub tokens: Vec<u32>,
+    /// `WW_SPEC_SAMPLING_DEVICE`: the drawn ids on the device. While
+    /// `pending`, `tokens` (and the proposal in the session's history) are
+    /// placeholders of the chain's length until `Model::resolve_feed` patches
+    /// both; the verification then reads the draft ids from the device.
+    pub feed: Option<crate::model::spec_feed::Slot>,
+    pub pending: bool,
+    /// The adaptive draft was on for this draw (its argmax positions are
+    /// counted when a fed chain resolves).
+    pub adaptive: bool,
 }
 
 /// How a learned round with a stored sampled chain is verified.
@@ -249,6 +258,22 @@ pub(crate) struct Counts {
     /// them out.
     pub adaptive_argmax_positions: u64,
     pub adaptive_sampled_positions: u64,
+    /// `WW_SPEC_SAMPLING_DEVICE` (src/spec_feed.rs), server-wide only:
+    /// blocking draft-id read-backs between the draw and the verify forward
+    /// (the flag-off path: one per draw call, i.e. one per step with sampled
+    /// chains of up to 16 sessions; 0 per step with the flag on).
+    pub host_roundtrips: u64,
+    /// Draw calls whose ids stayed on the device.
+    pub device_feed_steps: u64,
+    /// Device-fed draws whose read-back had not landed when the host first
+    /// needed the tokens (the host waited there).
+    pub device_feed_stalls: u64,
+    /// Device-fed sessions resolved before their forward (a step the device
+    /// path does not cover: two homes, decode lanes, host embedding, capture).
+    pub device_feed_eager: u64,
+    /// `WW_SPEC_VERIFY_SPLIT` (src/spec_verify_split.rs), server-wide only:
+    /// verifications run by the split kernel.
+    pub verify_split_rounds: u64,
 }
 impl Counts {
     pub(crate) fn round(mode: Mode, proposed: usize, accepted: usize, residual: bool) -> Self {
@@ -270,6 +295,11 @@ impl Counts {
         self.fallback_resamples += o.fallback_resamples;
         self.adaptive_argmax_positions += o.adaptive_argmax_positions;
         self.adaptive_sampled_positions += o.adaptive_sampled_positions;
+        self.host_roundtrips += o.host_roundtrips;
+        self.device_feed_steps += o.device_feed_steps;
+        self.device_feed_stalls += o.device_feed_stalls;
+        self.device_feed_eager += o.device_feed_eager;
+        self.verify_split_rounds += o.verify_split_rounds;
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.steps == 0

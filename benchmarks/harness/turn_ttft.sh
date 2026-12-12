@@ -21,7 +21,12 @@
 #   ud1 ud2 udt1a udt1b udt2a udt2b  closed loop (round 2 phase 3): as g1 g2 t1a t1b t2a t2b with a user think time
 #                                 (USER_DELAY, default 2 s) before every user turn after a session's first and the
 #                                 client's re-send mode (RESEND=exact|drop-reasoning|space-reasoning, default exact)
-#   udc6                          closed loop, planning set --clients 6 --history 100000 (HISTORY=): gate G-b3
+#   udc6                          closed loop, planning set --clients 6 --history 100000 (HISTORY=) --max-tokens 4096
+#                                 (MAX_TOKENS=; session N's G-b3): gate G-b3 (TASKS=plan-configurator-state fits 10 min)
+#   udsa udsb                     closed loop, H1 / H2 at T 1 with SEED= (fresh prompts on a used boot)
+#   udm1 udm1s                    closed loop, H1 --clients 2 at T 1 (SEED=), client 0 exact and client 1
+#                                 drop-reasoning (RESEND=exact,drop-reasoning; review r3 M4: the mismatching client's
+#                                 waits and TTFT); udm1s: client 1 alone (--solo-client 1)
 #   idle1 idle2                   H1 / H2 --history 8000 --tool-delay 0.5, greedy
 #   def1a def1b def2a def2b       default set split 3 + 2 tasks, C1 then --clients 2, greedy
 #   select [KIND=own-exact]       prefix_grid.py select --kind turn on <out>/B g1,g2 -> <out>/select-turn.json; with
@@ -60,14 +65,14 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import
 die() { echo "turn_ttft: $*" >&2; exit 2; }
 MODE=real
-case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,56p' "$0"; exit 0 ;; esac
+case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,61p' "$0"; exit 0 ;; esac
 EXTRA=()
 STEP="" ARM="" BOOT="" HALF="" PICK="" PHASE="" KEY="" SRC="" SRC_STEP="" LABEL="" SET="${SET:-}" TASKS="${TASKS:-}"
 KIND="${KIND:-turn}" TSET="${TSET:-t1}" MIN_GAP="${MIN_GAP:-}" RESEND="${RESEND:-}" USER_DELAY="${USER_DELAY:-}"
 RUN="${RUN:-}"
 for a in "$@"; do
     case $a in
-    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*|KIND=*|TSET=*|MIN_GAP=*|RESEND=*|USER_DELAY=*|HISTORY=*)
+    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*|KIND=*|TSET=*|MIN_GAP=*|RESEND=*|USER_DELAY=*|HISTORY=*|MAX_TOKENS=*)
         declare "$a" ;;
     *=*) EXTRA+=("$(ww_env_kv "$a")") ;;
     *) die "unknown argument $a (NAME=VAL only)" ;;
@@ -116,7 +121,7 @@ step_args() {
     solo1b) echo "--tasks ${TASKS:-$H2} --solo-client 1 $h" ;;
     # closed loop (round 2 phase 3): a user think time before every user turn after a session's first, the client's
     # re-send mode (turn_ttft.py closed-loop; RESEND=drop-reasoning is the Codex-like mismatching client)
-    ud1|ud2|udt1a|udt1b|udt2a|udt2b|udc6)
+    ud1|ud2|udt1a|udt1b|udt2a|udt2b|udc6|udm1|udm1s|udsa|udsb)
         local u="--user-delay ${USER_DELAY:-2} --resend ${RESEND:-exact}"
         case $1 in
         ud1) echo "--tasks ${TASKS:-$H1} $u $h" ;; ud2) echo "--tasks ${TASKS:-$H2} $u $h" ;;
@@ -124,7 +129,15 @@ step_args() {
         udt1b) echo "--tasks ${TASKS:-$H2} --temperature 1 --seed-base 20261210 $u $h" ;;
         udt2a) echo "--tasks ${TASKS:-$H1} --temperature 1 --seed-base 1000 $u $h" ;;
         udt2b) echo "--tasks ${TASKS:-$H2} --temperature 1 --seed-base 1000 $u $h" ;;
-        udc6) echo "--tasks ${TASKS:-planning} --clients 6 --history ${HISTORY:-100000} $u" ;;
+        udc6) echo "--tasks ${TASKS:-planning} --clients 6 --history ${HISTORY:-100000} --max-tokens ${MAX_TOKENS:-4096} $u" ;;
+        # T 1 with SEED (any base; default 20261210): fresh prompts on a boot that already ran the other steps (a
+        # greedy re-run of g1 / ud1 would restore every prompt), e.g. USER_DELAY=0 SEED=777 for the fixture's own gap
+        udsa) echo "--tasks ${TASKS:-$H1} --temperature 1 --seed-base $SEED $u $h" ;;
+        udsb) echo "--tasks ${TASKS:-$H2} --temperature 1 --seed-base $SEED $u $h" ;;
+        # review r3 M4: two concurrent clients at T 1 (SEED), client 0 exact, client 1 drop-reasoning (Codex-like);
+        # udm1s: client 1's workload alone (--solo-client 1, its own mode), run with another SEED
+        udm1) echo "--tasks ${TASKS:-$H1} --clients 2 --temperature 1 --seed-base $SEED --user-delay ${USER_DELAY:-2} --resend ${RESEND:-exact,drop-reasoning} $h" ;;
+        udm1s) echo "--tasks ${TASKS:-$H1} --solo-client 1 --temperature 1 --seed-base $SEED --user-delay ${USER_DELAY:-2} --resend ${RESEND:-exact,drop-reasoning} $h" ;;
         esac ;;
     solo2a) echo "--tasks ${TASKS:-$H1} --solo-client 2 $h" ;;
     solo2b) echo "--tasks ${TASKS:-$H2} --solo-client 2 $h" ;;

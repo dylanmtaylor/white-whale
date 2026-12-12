@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "/home/theo/llm/white-whale/tools/edit_scaling.py", line 108, in <module>
+    key = os.environ.get("DSV41_API_KEY") or os.environ["API_KEY"]
+                                             ~~~~~~~~~~^^^^^^^^^^^
+  File "<frozen os>", line 709, in __getitem__
+KeyError: 'API_KEY'

@@ -42,6 +42,10 @@ pub(crate) mod spec_tree;
 pub(crate) mod gate_levers;
 #[path = "spec_sampling.rs"]
 pub(crate) mod spec_sampling;
+#[path = "spec_feed.rs"]
+pub(crate) mod spec_feed;
+#[path = "spec_verify_split.rs"]
+pub(crate) mod spec_verify_split;
 #[path = "spec_accept.rs"]
 pub(crate) mod spec_accept;
 
@@ -728,6 +732,110 @@ fn cut_at_boundary(proposed: &[u32], accepted: usize, next: u32, boundary: Optio
     }
 }
 
+/// One proposal source's draft counts (`/metrics` `spec.learned`,
+/// `spec.lookup`): the fields of its `speculative source=` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct SourceCounts {
+    pub proposed: u64,
+    pub accepted: u64,
+    pub rounds: u64,
+}
+impl SourceCounts {
+    fn since(self, earlier: Self) -> Self {
+        Self {
+            proposed: self.proposed.saturating_sub(earlier.proposed),
+            accepted: self.accepted.saturating_sub(earlier.accepted),
+            rounds: self.rounds.saturating_sub(earlier.rounds),
+        }
+    }
+    pub(crate) fn add(&mut self, other: Self) {
+        self.proposed += other.proposed;
+        self.accepted += other.accepted;
+        self.rounds += other.rounds;
+    }
+    fn max(self, other: Self) -> Self {
+        Self {
+            proposed: self.proposed.max(other.proposed),
+            accepted: self.accepted.max(other.accepted),
+            rounds: self.rounds.max(other.rounds),
+        }
+    }
+}
+
+/// Draft counts by proposal source (learned drafter, prompt lookup).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct DraftSplit {
+    pub learned: SourceCounts,
+    pub lookup: SourceCounts,
+}
+impl DraftSplit {
+    pub(crate) fn proposed(&self) -> u64 {
+        self.learned.proposed + self.lookup.proposed
+    }
+    pub(crate) fn accepted(&self) -> u64 {
+        self.learned.accepted + self.lookup.accepted
+    }
+    /// Per-source growth since `earlier` (clamped at 0).
+    pub(crate) fn since(self, earlier: Self) -> Self {
+        Self { learned: self.learned.since(earlier.learned), lookup: self.lookup.since(earlier.lookup) }
+    }
+    pub(crate) fn add(&mut self, other: Self) {
+        self.learned.add(other.learned);
+        self.lookup.add(other.lookup);
+    }
+    pub(crate) fn max(self, other: Self) -> Self {
+        Self { learned: self.learned.max(other.learned), lookup: self.lookup.max(other.lookup) }
+    }
+}
+
+/// A request's prefix restore for `/metrics` `requests[]`: `kind` (`none`,
+/// `grid`, `turn`, `own-output-exact`, `own-output-kv`, `share`, `exact`),
+/// `label` (the `prefix grid restore=` label; `exact` restores keep theirs:
+/// `pow2`, `last_compute`, `last_prefix`, or `exact` without `WW_PREFIX_GRID`,
+/// which logs no line) and `rows`: the `rows_saved` of every restore line of
+/// the request, summed (what `prefix_grid`, `own_output` and `prefix_share`
+/// count; 0 for an exact restore). The restored rows themselves are
+/// `restored_prefix_tokens`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Restore {
+    pub kind: &'static str,
+    pub label: &'static str,
+    pub rows: u64,
+}
+impl Default for Restore {
+    fn default() -> Self {
+        Self { kind: "none", label: "none", rows: 0 }
+    }
+}
+impl Restore {
+    /// The admission restore: `kind` = the logged restore kind (None: no
+    /// restore line), `pos` = the restored position, `saved` = its rows_saved.
+    pub(crate) fn admission(kind: Option<crate::prefix::grid::Kind>, pos: usize, saved: usize) -> Self {
+        use crate::prefix::grid::Kind;
+        match kind {
+            None if pos == 0 => Self::default(),
+            None => Self { kind: "exact", label: "exact", rows: 0 },
+            Some(k) => Self {
+                kind: match k {
+                    Kind::Grid => "grid",
+                    Kind::Pow2 | Kind::LastCompute | Kind::LastPrefix => "exact",
+                    Kind::Turn => "turn",
+                    Kind::OwnExact => "own-output-exact",
+                    Kind::OwnKv => "own-output-kv",
+                },
+                label: k.label(),
+                rows: saved as u64,
+            },
+        }
+    }
+    /// A `WW_PREFIX_SHARE` restore (`prefix share restore ... rows_saved=`).
+    pub(crate) fn share(&mut self, saved: usize) {
+        self.kind = "share";
+        self.label = "share";
+        self.rows += saved as u64;
+    }
+}
+
 #[derive(PartialEq, Eq, Copy, Clone)]
 enum ProposalSource {
     Target,
@@ -874,6 +982,10 @@ struct ForwardItem<'a> {
     rows: usize,
     logit_rows: usize,
     capture_features: bool,
+    /// `WW_SPEC_SAMPLING_DEVICE`: rows 1..=L of this item are the drawn ids
+    /// still on the device (`ids` holds placeholders there); the embedding
+    /// scatters them and the Engram gather waits for them (`spec_feed`).
+    feed: Option<spec_feed::Slot>,
 }
 
 /// One request's model state. After the last prefill chunk, ids[pos] is the
@@ -942,6 +1054,10 @@ pub(crate) struct Session {
     /// (`own_output::Conversations`, matched at admission); its finish
     /// records the next prediction under it.
     own_conv: Option<u64>,
+    /// `/metrics` `requests[].restore_kind` / `restore_label` / `restore_rows`:
+    /// the last prefix restore of this request (admission or share) and the
+    /// rows its restores skipped (`Restore`).
+    restore: Restore,
 }
 
 /// One prompt chunk's shape and replay decisions (`Model::prefill_prepare`).
@@ -1072,9 +1188,16 @@ impl Session {
     }
 
     /// Draft tokens (proposed, accepted) so far, learned and lookup proposals (`/metrics`).
-    pub(crate) fn draft_counts(&self) -> (u64, u64) {
-        let s = &self.stats;
-        ((s.learned.proposed + s.lookup.proposed) as u64, (s.learned.accepted + s.lookup.accepted) as u64)
+    /// Draft rounds, proposals and acceptances so far by source (the
+    /// request's `speculative source=` lines; `/metrics` `spec`).
+    pub(crate) fn draft_split(&self) -> DraftSplit {
+        let c = |c: &Counts| SourceCounts { proposed: c.proposed as u64, accepted: c.accepted as u64, rounds: c.rounds as u64 };
+        DraftSplit { learned: c(&self.stats.learned), lookup: c(&self.stats.lookup) }
+    }
+
+    /// The request's last prefix restore (`/metrics` `requests[]`).
+    pub(crate) fn restore(&self) -> Restore {
+        self.restore
     }
 
     /// `WW_THINKING_TEMPERATURE` / `thinking_temperature`: the scheduler
@@ -1362,6 +1485,16 @@ impl Model {
         // `WW_SPEC_SAMPLING[_DRAFT_TEMP]`: likewise; the line only when on.
         spec_sampling::validate_env()?;
         if let Some(line) = spec_sampling::boot_line() {
+            eprintln!("{line}");
+        }
+        // `WW_SPEC_SAMPLING_DEVICE`: likewise.
+        spec_feed::validate_env()?;
+        if let Some(line) = spec_feed::boot_line() {
+            eprintln!("{line}");
+        }
+        // `WW_SPEC_VERIFY_SPLIT`: likewise.
+        spec_verify_split::validate_env()?;
+        if let Some(line) = spec_verify_split::boot_line() {
             eprintln!("{line}");
         }
         // `WW_SPEC_ACCEPT[_EPS|_DELTA]`: likewise; the line only when typical.
@@ -2063,6 +2196,7 @@ impl Model {
             own_derived: own_hit.is_some(),
             own_parent: own_hit.and_then(|(_, parent)| parent),
             own_conv,
+            restore: Restore::admission(restore_line.map(|(kind, _)| kind), pos, restore_line.map_or(0, |(_, saved)| saved)),
         })
     }
 
@@ -2213,15 +2347,15 @@ impl Model {
         if mode == own_output::Replay::Solo && others {
             return false;
         }
-        let (conv, proof, proven) = recorded.map_or((None, own_output::Proof::Unknown, false), |(id, proof, proven)| {
-            (Some(id), proof, proven)
-        });
-        if let Err(why) = own_output::eligible(proof, proven, own_output::first_on()) {
+        let (conv, proof, proven, hinted) = recorded
+            .map_or((None, own_output::Proof::Unknown, false, false), |s| (Some(s.id), s.proof, s.proven, s.hinted));
+        if let Err(why) = own_output::eligible(proof, proven, hinted, own_output::first_on()) {
             own_output::skipped(why, 1);
             return false;
         }
         own_output::replay_queued();
-        let meta = own_output::Meta { conv, alone: own_output::alone_at_finish(others, proven), arrivals: self.foreground_admissions };
+        let alone = own_output::alone_at_finish(others, recorded.is_some_and(|s| s.credited()));
+        let meta = own_output::Meta { conv, alone, arrivals: self.foreground_admissions };
         own_output::dropped_busy(self.idle.queue_own(ids, meta, std::time::Instant::now()));
         true
     }
@@ -2229,10 +2363,11 @@ impl Model {
     /// `WW_IDLE_OWN_OUTPUT` round 3: record the prediction `ids` (the
     /// rendered next prompt) of the finished `session` under its
     /// conversation, keyed with the prefix tier's own key chain
-    /// (`own_output::Conversations`). Returns (conversation, state, proven);
-    /// `None` when the prompt is too short to anchor (under 65 tokens) or
-    /// the keys failed.
-    fn record_prediction(&mut self, session: &Session, ids: &[u32]) -> Option<(u64, own_output::Proof, bool)> {
+    /// (`own_output::Conversations`). Returns the conversation's standing
+    /// (round 4: with the prompt proof over the finished prompt while no
+    /// re-send was checked); `None` when the prompt is too short to anchor
+    /// (under 65 tokens) or the keys failed.
+    fn record_prediction(&mut self, session: &Session, ids: &[u32]) -> Option<own_output::Standing> {
         let anchor = (session.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
         let end = own_output::replay_end(ids);
         if anchor == 0 || end < anchor {
@@ -2242,7 +2377,9 @@ impl Model {
         at.dedup();
         let keys = cached(self.prefix.chunk_keys(ids, &at, own_output::CONV_SPAN), "own-output prediction keys")?;
         let (anchor_key, end_key) = (keys[0], *keys.last()?);
-        Some(self.own_convs.finish(session.own_conv, session.prompt_len, (anchor, anchor_key), (end, end_key)))
+        let (prompt, tokens) = (&session.ids[..session.prompt_len], self.own_tokens);
+        let hint = || own_output::resent_reasoning_in_tool_turn(prompt, tokens);
+        Some(self.own_convs.finish(session.own_conv, session.prompt_len, (anchor, anchor_key), (end, end_key), hint))
     }
 
     /// `WW_IDLE_OWN_OUTPUT` round 3, at a foreground admission of `ids`: the
@@ -3052,6 +3189,7 @@ impl Model {
                         Ok(true) => {
                             saved = at - before;
                             session.share.restored += saved;
+                            session.restore.share(saved);
                             eprintln!(
                                 "prefix share restore tokens={at} prompt={} rows_saved={saved} waited_ms={}{}",
                                 session.prompt_len,
@@ -3489,6 +3627,7 @@ impl Model {
                 rows: n,
                 logit_rows: usize::from(last),
                 capture_features: observe,
+                feed: None,
             },
             skip_decoder,
         );
@@ -3604,16 +3743,33 @@ impl Model {
         let cost_profile_eligible = work.iter().all(|w| w.plan.source != ProposalSource::Lookup);
         let context_bucket =
             work.iter().map(|w| w.session.pos).sum::<usize>() / work.len().max(1) / 8192;
+        // `WW_SPEC_SAMPLING_DEVICE`: fed rounds hand their device ids to the
+        // forward when it can take them; otherwise they resolve here, before
+        // it (the read-back path's wait, one step later). A failed resolve is
+        // reported after the forward (the placeholders stay in place).
+        let on_device = self.feed_on_device(work);
+        if !on_device {
+            for w in work.iter_mut() {
+                if Self::pending_feed(w.session).is_some() {
+                    spec_feed::record(spec_sampling::Counts { device_feed_eager: 1, ..Default::default() });
+                    let _ = Self::resolve_feed(w.session);
+                }
+            }
+        }
         let mut items: Vec<_> = work
             .iter_mut()
-            .map(|w| ForwardItem {
-                home: w.session.home,
-                cache: &mut w.session.cache,
-                ids: &w.session.ids,
-                pos: w.session.pos,
-                rows: w.plan.rows,
-                logit_rows: w.plan.rows,
-                capture_features: w.session.draft.is_some(),
+            .map(|w| {
+                let feed = if on_device { Self::pending_feed(w.session) } else { None };
+                ForwardItem {
+                    home: w.session.home,
+                    cache: &mut w.session.cache,
+                    ids: &w.session.ids,
+                    pos: w.session.pos,
+                    rows: w.plan.rows,
+                    logit_rows: w.plan.rows,
+                    capture_features: w.session.draft.is_some(),
+                    feed,
+                }
             })
             .collect();
         self.rt.verification = items.len() > 1 || items[0].rows > 1;
@@ -3623,6 +3779,8 @@ impl Model {
         let pdl = crate::pdl::arm();
         let mut targets = self.forward_batch(&mut items);
         drop(pdl);
+        // The items' feed slots (`Arc`s of the draw buffers) end with them.
+        drop(items);
         self.rt.verification = false;
         // `WW_HOP_FUSION`: a poller timeout anywhere in this step (the
         // results above were read back, so every poller of the step has run)
@@ -3644,8 +3802,12 @@ impl Model {
                     self.preselect_split(work, &mut targets);
                 }
                 for (one, target) in work.iter_mut().zip(targets) {
-                    results[one.index] =
-                        Some(target.and_then(|t| self.finish_decode(one.session, &one.plan, t)));
+                    // `WW_SPEC_SAMPLING_DEVICE`: the drawn tokens replace the
+                    // placeholders before anything reads the round.
+                    results[one.index] = Some(target.and_then(|t| {
+                        Self::resolve_feed(one.session)?;
+                        self.finish_decode(one.session, &one.plan, t)
+                    }));
                 }
             }
             other => {
@@ -3654,6 +3816,7 @@ impl Model {
                     |e| format!("{e:#}"),
                 );
                 for one in work {
+                    let _ = Self::resolve_feed(one.session);
                     results[one.index] =
                         Some(Err(anyhow::anyhow!("target forward failed: {message}")));
                 }
@@ -3895,6 +4058,58 @@ impl Model {
         Ok(session.emit(tokens, next))
     }
 
+    /// `WW_SPEC_SAMPLING_DEVICE`: whether this step's forward takes device-fed
+    /// draft ids (`forward_layers` on one home with the FP32 device embedding
+    /// gather, outside a decode-graph recording). Elsewhere (two homes, the
+    /// pipelined lanes, the host embedding) fed rounds resolve first.
+    fn feed_on_device(&self, work: &[DecodeWork<'_>]) -> bool {
+        let Some(first) = work.first() else { return false };
+        work.iter().all(|w| w.session.home == first.session.home)
+            && !(batch::decode_pipeline() && work.len() >= 2)
+            && residual::gpu_embed()
+            && !residual::h_bf16(&self.rt)
+            && !crate::decode_graph::capturing()
+    }
+
+    /// The session's unresolved device-fed chain, if any.
+    fn pending_feed(session: &Session) -> Option<spec_feed::Slot> {
+        let draft = session.draft.as_ref()?.spec_sampling.as_ref()?;
+        draft.pending.then(|| draft.feed.clone()).flatten()
+    }
+
+    /// `WW_SPEC_SAMPLING_DEVICE`: replace a fed round's placeholders (the
+    /// session's history rows pos + 1 ..= pos + L and the stored chain) by
+    /// the drawn tokens, waiting for their read-back if it has not been
+    /// waited for yet; count the adaptive draft's positions as the read-back
+    /// path does at the draw. A no-op for other rounds and once resolved. A
+    /// history that no longer ends in the chain's rows (never by
+    /// construction) drops the stored chain: the round then verifies with
+    /// the plain rule, as any round without one.
+    fn resolve_feed(session: &mut Session) -> Result<()> {
+        let pos = session.pos;
+        let Some(draft) = session.draft.as_mut().and_then(|d| d.spec_sampling.as_mut()) else {
+            return Ok(());
+        };
+        if !draft.pending {
+            return Ok(());
+        }
+        let slot = draft.feed.clone().context("a device-fed chain without its device ids")?;
+        if session.ids.len() != pos + 1 + slot.rows {
+            if let Some(d) = session.draft.as_mut() {
+                d.spec_sampling = None;
+            }
+            return Ok(());
+        }
+        let tokens = spec_feed::patch(&mut session.ids, pos, &slot)?;
+        if draft.adaptive {
+            let argmax = slot.pending.argmax(slot.index, slot.rows)?;
+            spec_sampling::record_adaptive(argmax as u64, (slot.rows - argmax) as u64);
+        }
+        draft.tokens = tokens;
+        draft.pending = false;
+        Ok(())
+    }
+
     /// `WW_SPEC_SAMPLING`: verify a learned round whose chain was drawn from
     /// the drafter (`spec_sampling`): the exact rule on the device
     /// (`Runtime::spec_verify`) when the stored rows match the proposal and
@@ -3911,6 +4126,7 @@ impl Model {
         let logits = target.logits.as_ref().context("missing target scores")?;
         let selected = matches!(logits, crate::runtime::Logits::Selected(_));
         let mode = spec_sampling::mode(&draft.tokens, proposed, selected, draft.q.device() == self.rt.device);
+        ensure!(!draft.pending, "a device-fed chain reached its verification unresolved");
         let (accepted, next, residual) = match mode {
             spec_sampling::Mode::Exact => {
                 let seed = session.next_seed();
@@ -3919,6 +4135,7 @@ impl Model {
                     plan.rows,
                     &draft.q,
                     proposed,
+                    draft.feed.as_ref(),
                     session.temperature,
                     draft.q_temperature,
                     seed,
@@ -4777,6 +4994,7 @@ mod tests {
             own_derived: false,
             own_parent: None,
             own_conv: None,
+            restore: Restore::default(),
             ids,
         }
     }
@@ -5345,6 +5563,376 @@ mod tests {
             cell.set(None);
         }
         result
+    }
+
+    /// `WW_SPEC_VERIFY_SPLIT` and `WW_SPEC_SAMPLING_DEVICE` end to end on the
+    /// checkpoint: seeded temperature-1 reasoning requests with
+    /// `WW_SPEC_SAMPLING=1`, arms control (single-block verification, ids
+    /// read back), split (32 and 7 blocks per row), device feed, split + feed,
+    /// and control again, flipping the runtime cells between requests as the
+    /// warm bracket does; first one session (>= 200 decode steps), then two
+    /// concurrent sessions with different seeds (one draw call and one forward
+    /// for both). Per arm: every step's committed tokens (hence every step's
+    /// accept count and residual token) equal the control's, and the
+    /// `spec_sampling` counters (steps, proposed, accepted, residual draws)
+    /// are equal; split arms ran the split kernel on every sampled round, fed
+    /// arms took no blocking id read-back and never resolved eagerly. Needs
+    /// the production decode path exported (the device embedding gather in
+    /// particular): tools/test_gpu.sh lists the command.
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, spec sampling section)"]
+    fn cuda_spec_sampling_verify_split_matches() -> Result<()> {
+        use crate::runtime_flags as rf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        ensure!(
+            residual::gpu_embed() && crate::env::var("WW_DECODE_PIPELINE").as_deref() != Ok("1"),
+            "the device feed needs WW_GPU_EMBED=1 (and no WW_DECODE_PIPELINE): export the flags listed in tools/test_gpu.sh"
+        );
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let req = serde_json::json!({
+            "messages": [{"role": "user", "content":
+                "Plan a small web dashboard for a bakery: the pages, the data each page shows, the API endpoints \
+                 and the order to build them in. Think it through step by step, then give the plan."}],
+            "reasoning_effort": "high"
+        });
+        let (chat, _, _) = crate::chat::render(&req)?;
+        let ids = chat.encode(&tok, &plain, None)?;
+        let mut model = Model::open(&pack, &tok, [0, 1], 16_384, 2048)?;
+        // (split blocks per row, device feed).
+        type Arm = (Option<u64>, bool);
+        type Run = (Vec<Vec<Vec<u32>>>, spec_sampling::Counts);
+        let run = |model: &mut Model, (split, device): Arm, seeds: &[u64]| -> Result<Run> {
+            rf::SPEC_SAMPLING.set(Some(1));
+            rf::SPEC_VERIFY_SPLIT.set(Some(split.unwrap_or(0)));
+            rf::SPEC_SAMPLING_DEVICE.set(Some(u64::from(device)));
+            spec_sampling::reset();
+            let mut sessions = seeds
+                .iter()
+                .map(|&seed| model.start_request_seeded(ids.clone(), 900, 1., Some(seed)))
+                .collect::<Result<Vec<_>>>()?;
+            let mut steps = vec![Vec::new(); sessions.len()];
+            loop {
+                let mut index = Vec::new();
+                let mut live: Vec<&mut Session> = Vec::new();
+                for (k, s) in sessions.iter_mut().enumerate() {
+                    if !s.finished {
+                        index.push(k);
+                        live.push(s);
+                    }
+                }
+                if live.is_empty() {
+                    break;
+                }
+                for (k, step) in index.into_iter().zip(model.step_batch(&mut live)) {
+                    let tokens = step?.tokens;
+                    // Prompt steps (empty) can differ in number when the
+                    // prefix tier restores the prompt; decode steps cannot.
+                    if !tokens.is_empty() {
+                        steps[k].push(tokens);
+                    }
+                }
+            }
+            let counts = spec_sampling::stats().unwrap_or_default();
+            eprintln!(
+                "spec sampling split={split:?} device={device} seeds {seeds:?}: steps per session {:?}, {counts:?}",
+                steps.iter().map(Vec::len).collect::<Vec<_>>()
+            );
+            Ok((steps, counts))
+        };
+        let result = (|| -> Result<()> {
+            for seeds in [&[1000u64][..], &[1000, 20_261_210][..]] {
+                // Prime first, so every compared arm runs in one regime (the
+                // prompt restored from the prefix tier, the same step layout).
+                run(&mut model, (None, false), seeds)?;
+                let (control, c) = run(&mut model, (None, false), seeds)?;
+                ensure!(
+                    seeds.len() > 1 || control[0].len() >= 200,
+                    "only {} decode steps (want >= 200)",
+                    control[0].len()
+                );
+                ensure!(
+                    c.steps > 0 && c.residual_resamples > 0 && c.fallback_resamples == 0,
+                    "the control must verify sampled rounds with residual draws: {c:?}"
+                );
+                ensure!(
+                    c.host_roundtrips > 0 && c.device_feed_steps == 0 && c.verify_split_rounds == 0,
+                    "control counters {c:?}"
+                );
+                for arm in [(Some(32), false), (Some(7), false), (None, true), (Some(32), true), (None, false)] {
+                    let (steps, d) = run(&mut model, arm, seeds)?;
+                    for (k, (got, want)) in steps.iter().zip(&control).enumerate() {
+                        ensure!(
+                            got == want,
+                            "seeds {seeds:?} arm {arm:?}: session {k} differs (first step {:?} of {})",
+                            got.iter().zip(want.iter()).position(|(a, b)| a != b),
+                            want.len()
+                        );
+                    }
+                    let same = |x: &spec_sampling::Counts| {
+                        (x.steps, x.proposed, x.accepted, x.residual_resamples, x.fallback_resamples)
+                    };
+                    ensure!(same(&d) == same(&c), "seeds {seeds:?} arm {arm:?}: counters {d:?} vs {c:?}");
+                    ensure!(
+                        d.verify_split_rounds == if arm.0.is_some() { d.steps } else { 0 },
+                        "arm {arm:?}: split rounds {d:?}"
+                    );
+                    if arm.1 {
+                        ensure!(
+                            d.host_roundtrips == 0 && d.device_feed_steps > 0 && d.device_feed_eager == 0,
+                            "fed arm counters {d:?}"
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })();
+        rf::SPEC_SAMPLING.set(None);
+        rf::SPEC_VERIFY_SPLIT.set(None);
+        rf::SPEC_SAMPLING_DEVICE.set(None);
+        result
+    }
+
+    /// `WW_EXPERT_BALANCE` end to end on the checkpoint
+    /// (docs/notes/expert-balance-2026-12-12.md): greedy requests on one
+    /// model, a ~2k-token and a ~34k-token prompt, each run with the switch
+    /// off, on (default bias), on with bias -2 and off again, flipping the
+    /// runtime cells between requests as the warm bracket does. Every arm must
+    /// commit the control's tokens over at least 200 decode steps and leave
+    /// the same target attention and drafter snapshots; every "on" arm must
+    /// have moved jobs off their parity device, the control arms none. Needs a
+    /// balance plan and the production decode path exported: tools/test_gpu.sh
+    /// lists the command.
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs, WW_HOT_PIN=1 + WW_COLD_PLAN + WW_BALANCE_PLAN and the production decode flags (tools/test_gpu.sh, balance section)"]
+    fn cuda_expert_balance_identity() -> Result<()> {
+        use crate::runtime_flags as rf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let prompt = |notes: usize| -> Result<Vec<u32>> {
+            let mut text = String::new();
+            for i in 0..notes {
+                text.push_str(&format!(
+                    "Note {i}: the {} train leaves platform {} at {}:{:02} and stops {} times. ",
+                    ["red", "blue", "green", "grey"][i % 4],
+                    i % 9 + 1,
+                    6 + i % 14,
+                    (i * 7) % 60,
+                    i % 5 + 2
+                ));
+            }
+            let req = serde_json::json!({
+                "messages": [{"role": "user", "content": format!(
+                    "{text}\nWhich trains stop more than four times, and which platform is busiest? Think it through step by step, then answer."
+                )}],
+                "reasoning_effort": "high"
+            });
+            let (chat, _, _) = crate::chat::render(&req)?;
+            chat.encode(&tok, &plain, None)
+        };
+        let short = prompt(160)?;
+        let long = prompt(1_550)?;
+        ensure!(
+            short.len() > 1200 && (33_500..40_000).contains(&long.len()),
+            "prompts {} / {} tokens (want > 1,200 and 33,500..40,000)",
+            short.len(),
+            long.len()
+        );
+        let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
+        ensure!(
+            crate::moe::balance_counters().3,
+            "no balance plan loaded: export WW_HOT_PIN=1, WW_COLD_PLAN and WW_BALANCE_PLAN"
+        );
+        // The bias of an "on" arm; None = control (switch off).
+        type Arm = Option<i64>;
+        let run = |model: &mut Model, ids: &[u32], arm: Arm| -> Result<(Vec<u32>, usize, Vec<u8>, Vec<u8>, u64)> {
+            rf::EXPERT_BALANCE.set(Some(u64::from(arm.is_some())));
+            rf::EXPERT_BALANCE_BIAS.set(arm.map(|b| crate::moe::encode_balance_bias(Some(&b.to_string()))));
+            let (_, _, moved_before, _) = crate::moe::balance_counters();
+            let mut s = model.start_request(ids.to_vec(), 768, 0.)?;
+            let (mut out, mut steps) = (Vec::new(), 0usize);
+            while !s.finished {
+                let step = model.step_batch(&mut [&mut s]).pop().context("missing step")??;
+                out.extend(step.tokens);
+                steps += 1;
+            }
+            let pos = s.pos;
+            let target = s.cache.encode_snapshot(pos)?;
+            let draft = match s.draft.as_ref() {
+                Some(d) => d.rotation_snapshot(&mut model.rt, pos)?,
+                None => Vec::new(),
+            };
+            let (passes, movable, moved, _) = crate::moe::balance_counters();
+            eprintln!(
+                "balance arm {arm:?} ({} prompt tokens): {} tokens in {steps} steps, pos {pos}; since boot: {passes} passes, \
+                 {movable} movable / {moved} moved jobs",
+                ids.len(),
+                out.len()
+            );
+            Ok((out, steps, target, draft, moved - moved_before))
+        };
+        let result = (|| -> Result<()> {
+            for ids in [&short, &long] {
+                // One discarded control pass first (see cuda_e2e_decode_graph_identity).
+                run(&mut model, ids, None)?;
+                let mut control = None;
+                for arm in [None, Some(crate::moe::BALANCE_BIAS_DEFAULT), Some(-2), None] {
+                    let (out, steps, target, draft, moved) = run(&mut model, ids, arm)?;
+                    ensure!(steps >= 200, "{} tokens, arm {arm:?}: only {steps} decode steps", ids.len());
+                    let (c_out, c_target, c_draft) =
+                        control.get_or_insert_with(|| (out.clone(), target.clone(), draft.clone()));
+                    ensure!(
+                        out == *c_out,
+                        "{} tokens, arm {arm:?}: committed tokens differ (first at {:?})",
+                        ids.len(),
+                        out.iter().zip(c_out.iter()).position(|(a, b)| a != b)
+                    );
+                    ensure!(target == *c_target, "{} tokens, arm {arm:?}: target attention snapshot differs", ids.len());
+                    ensure!(draft == *c_draft, "{} tokens, arm {arm:?}: drafter snapshot differs", ids.len());
+                    ensure!(arm.is_none() || moved > 0, "{} tokens, arm {arm:?}: no job was moved", ids.len());
+                    ensure!(arm.is_some() || moved == 0, "{} tokens, control arm moved {moved} jobs", ids.len());
+                }
+            }
+            Ok(())
+        })();
+        for cell in [&rf::EXPERT_BALANCE, &rf::EXPERT_BALANCE_BIAS] {
+            cell.set(None);
+        }
+        result
+    }
+
+    /// `WW_DECODE_GRAPH=2` end to end on the checkpoint
+    /// (docs/notes/decode-graph-50k-2026-12-12.md §8): greedy reasoning
+    /// requests of ~2k and ~34k prompt tokens on one model, arms eager
+    /// (runtime `WW_DECODE_GRAPH=0`) / graphs / graphs again (replays from
+    /// the held graphs) / eager, flipping the runtime cell between requests as
+    /// the warm bracket does. Every arm must commit the control's tokens over
+    /// at least 200 decode steps and leave the same target attention
+    /// snapshot; the graph arms must replay (`graph_replays` grows) with no
+    /// host sync inside a recording (`capture_host_syncs` stays 0) and no
+    /// failed or mismatched recording. A runtime flag change before the
+    /// second graph arm (`WW_STEP_TIMING=1`, reset after it) must drop and
+    /// recapture the graphs without changing the tokens. Needs the boot
+    /// environment `WW_DECODE_GRAPH=2` and the production decode path:
+    /// tools/test_gpu.sh lists the command.
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs, WW_DECODE_GRAPH=2 and the production decode flags (tools/test_gpu.sh, decode graph section)"]
+    fn cuda_e2e_decode_graph_identity() -> Result<()> {
+        use crate::runtime_flags as rf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        ensure!(crate::decode_graph::mode() == 2, "boot the test with WW_DECODE_GRAPH=2");
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let prompt = |notes: usize| -> Result<Vec<u32>> {
+            let mut text = String::new();
+            for i in 0..notes {
+                text.push_str(&format!(
+                    "Note {i}: the {} train leaves platform {} at {}:{:02} and stops {} times. ",
+                    ["red", "blue", "green", "grey"][i % 4],
+                    i % 9 + 1,
+                    6 + i % 14,
+                    (i * 7) % 60,
+                    i % 5 + 2
+                ));
+            }
+            let req = serde_json::json!({
+                "messages": [{"role": "user", "content": format!(
+                    "{text}\nWhich trains stop more than four times, and which platform is busiest? Think it through step by step, then answer."
+                )}],
+                "reasoning_effort": "high"
+            });
+            let (chat, _, _) = crate::chat::render(&req)?;
+            chat.encode(&tok, &plain, None)
+        };
+        let short = prompt(160)?;
+        let long = prompt(1_550)?;
+        let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
+        // (tokens, decode steps, attention snapshot, counter deltas)
+        let run = |model: &mut Model, ids: &[u32], mode: u64| -> Result<(Vec<u32>, usize, Vec<u8>, [u64; 5])> {
+            rf::DECODE_GRAPH.set(Some(mode));
+            let before = crate::decode_graph::identity_counters();
+            let mut s = model.start_request(ids.to_vec(), 2048, 0.)?;
+            let (mut out, mut steps) = (Vec::new(), 0);
+            while !s.finished {
+                let step = model.step_batch(&mut [&mut s]).pop().context("missing step")??;
+                out.extend(step.tokens);
+                steps += 1;
+            }
+            let snapshot = s.cache.encode_snapshot(s.pos)?;
+            let after = crate::decode_graph::identity_counters();
+            let delta = [0, 1, 2, 3, 4].map(|i| after[i] - before[i]);
+            eprintln!(
+                "decode graph arm {mode} ({} prompt tokens): {} tokens in {steps} steps, replays {} captures {} capture host syncs {} failures {}",
+                ids.len(), out.len(), delta[0], delta[1], delta[2], delta[3]
+            );
+            Ok((out, steps, snapshot, delta))
+        };
+        let flip = |set: Option<serde_json::Value>| -> Result<()> {
+            let store = rf::global();
+            let change = match set {
+                Some(body) => store.parse(&body).map_err(|e| anyhow::anyhow!(e))?,
+                None => rf::Change::Reset,
+            };
+            let _reply = store.submit(change);
+            ensure!(store.service(false) == 1, "runtime flag change not adopted");
+            Ok(())
+        };
+        let result = (|| -> Result<()> {
+            for ids in [&short, &long] {
+                // One discarded eager pass first: the first request after
+                // `Model::open` runs without the server's boot warm-up (cold
+                // caches and first-use paths) and its greedy text can differ
+                // from every later pass (session Q, 2026-12-12: arm 0 drifted
+                // between boots while the later arms repeated exactly).
+                run(&mut model, ids.as_slice(), 0)?;
+                let mut control = None;
+                for (arm, mode) in [0u64, 2, 2, 0].into_iter().enumerate() {
+                    if arm == 2 {
+                        // A runtime flag change between the graph arms (an
+                        // observability flag: no kernel changes, but every
+                        // held graph must be dropped and recaptured).
+                        flip(Some(serde_json::json!({"set": {"WW_STEP_TIMING": "1"}})))?;
+                    }
+                    let (out, steps, snapshot, delta) = run(&mut model, ids.as_slice(), mode)?;
+                    let (c_out, c_snapshot) = control.get_or_insert_with(|| (out.clone(), snapshot.clone()));
+                    ensure!(out == *c_out, "{} tokens, arm {arm} (mode {mode}): committed tokens differ (first at {:?})",
+                        ids.len(), out.iter().zip(c_out.iter()).position(|(a, b)| a != b));
+                    ensure!(snapshot == *c_snapshot, "{} tokens, arm {arm}: attention snapshot differs", ids.len());
+                    ensure!(steps >= 200, "{} tokens, arm {arm}: only {steps} decode steps (want >= 200)", ids.len());
+                    ensure!(delta[2] == 0, "arm {arm}: {} host syncs inside recordings", delta[2]);
+                    ensure!(delta[3] == 0, "arm {arm}: {} failed or mismatched recordings", delta[3]);
+                    if arm == 2 {
+                        ensure!(delta[4] > 0, "arm {arm}: the flag change did not drop the graphs");
+                        flip(None)?;
+                    }
+                    if mode == 2 {
+                        ensure!(delta[0] > 0, "arm {arm}: no graph replayed");
+                    } else {
+                        ensure!(delta[0] == 0 && delta[1] == 0, "arm {arm}: graphs used while switched off");
+                    }
+                }
+            }
+            Ok(())
+        })();
+        let reset = flip(None);
+        rf::DECODE_GRAPH.set(None);
+        result.and(reset)
     }
 
     /// `WW_PDL` end to end on the checkpoint (docs/notes/pdl-decode-2026-12-12.md

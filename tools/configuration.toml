@@ -284,12 +284,24 @@ default = ""
 effect = "top: print one rendered COLSxROWS frame as text and exit. The default without a terminal (stdin or stdout not a TTY, e.g. docker exec without -it), at COLUMNS x LINES, else 120x40, with a note on stderr."
 
 [cli."top --page"]
-default = "1"
-effect = "top: page shown first in the live view, or printed by --screen: 1 overview, 2 requests, 3 steps, 4 gpus, 5 memory, 6 counters, 7 flags, 8 errors."
+default = ""
+effect = "top: page shown first in the live view, or printed by --screen: 1 overview (user), 2 engine (tuner summary), 3 requests, 4 steps (4a speculation, 4b timing), 5 GPUs, 6 memory (6a tiers, 6b prefix & restores, 6c expert cache), 7 counters, 8 flags, 9 errors; also by name, e.g. steps/speculation. Unset: the --mode start page."
+
+[cli."top --mode"]
+default = "user"
+effect = "top: audience; sets only the start page: user page 1, tuner page 2. The tabs are always listed and cycled in numeric order 1-9."
 
 [cli."top --no-color"]
 default = ""
 effect = "top: no colours (also when NO_COLOR is set and not empty); bold and reverse video stay. The --screen text is colour-free either way."
+
+[cli."top --no-animation"]
+default = ""
+effect = "top: keep the page-1 header whale still (also when WW_TOP_NO_ANIMATION is set and not 0). It is still without colour and in --screen frames anyway."
+
+[cli."top --whale"]
+default = "braille"
+effect = "top: the page-1 header whale: braille (a Braille silhouette) or ascii (a text whale, for fonts without Braille)."
 
 [cli."top --log"]
 default = ""
@@ -511,6 +523,15 @@ status = "experimental"
 source = "src/runtime.rs"
 doc = "Allocates transient scratch stream-ordered from the CUDA default pool and frees it asynchronously instead of through the engine's transient pool."
 note = "Rust (src/runtime.rs@@*ON.get_or_init(|| crate::env::var(\"WW_ASYNC_TRANSIENTS\").as_deref() == Ok(\"1\"))@@) and native (native/pool_lifetime.cuh@@const char *v = ds_getenv_flag(\"WW_ASYNC_TRANSIENTS\");@@) need exactly \"1\"; meminfo refusal treats any value starting with '1' as on; hop/upload-stream refusals reject any value other than empty or 0. Turns off decode arenas v1/v2. Ledger: rejected (CUDA 700)."
+
+[flags.WW_BALANCE_PLAN]
+group = "decode"
+kind = "path"
+default = "unset (no plan)"
+status = "experimental"
+source = "src/moe/balance.rs"
+doc = "Decode expert-balance plan: JSON {\"replicate\": {\"<layer>\": [expert ids]}}. At startup each listed hot expert is also loaded and pinned on the GPU the parity rule does not give it (about 12.4 MiB of VRAM per replica, out of the expert cache budget), so WW_EXPERT_BALANCE can place it on either GPU per decode pass. Cold-plan experts in the plan are skipped. Built from WW_EXPERT_STATS counts by tools/make_balance_plan.py."
+note = "Boot-only: the replicas are loaded and pinned into VRAM with the hot set at startup (src/moe.rs@@if let Some(plan) = balance::load()? {@@); a change would have to load or free ~12 MiB per expert. Needs WW_HOT_PIN=1 (boot fails otherwise) and WW_COLD_PLAN; a file that does not parse fails the boot (layers 0-39, experts 0-383, no duplicates). The boot log prints balance plan: N hot experts replicated .... Prompts never read a replica (they keep the parity rule). Design and measurements: docs/notes/expert-balance-2026-12-12.md."
 
 [flags.WW_BATCH_DRAFT]
 group = "draft"
@@ -800,7 +821,7 @@ default = "unset (off); only \"1\" enables the syncs"
 status = "active"
 source = "src/runtime.rs"
 doc = "Synchronizes every device and checks for CUDA errors after each stage (e.g. every MoE layer) to localize faults."
-note = "debug_sync (src/runtime.rs@@if !*ON.get_or_init(|| crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\")) {@@) needs \"1\"; src/batch.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ and src/prompt_lanes_forward.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ flush the deferred MoE finish for any set value. compose.yml sets 0."
+note = "debug_sync (src/runtime.rs@@if !*ON.get_or_init(|| crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\")) {@@) needs \"1\"; src/batch.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ and src/prompt_lanes_forward.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ flush the deferred MoE finish only for \"1\" as well (before white-whale:70dfce5 any set value flushed, so production's 0 ran the flush). compose.yml sets 0."
 ambiguous = true
 
 [flags.WW_DECODE_ARENA]
@@ -876,7 +897,7 @@ default = "0 (off)"
 status = "experimental"
 source = "src/decode_graph.rs"
 doc = "Captures decode CUDA graphs: 1 = FFN-entry prototype, 2 = attention + dense segments."
-note = "Any other value is off. Refused by hop fusion, upload stream and prompt release audits. While on (1 or 2), POST /admin/flags refuses every change with 400: captured graphs keep the kernel variants, grids and tile switches they were captured with. Ledger: merged default-off, not promoted."
+note = "Any other value is off. The boot value sets the graph arena and turns hop fusion, the upload stream and prompt buffer release off (their refusal lists). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_DECODE_GRAPH\", accepts: \"0, 1 or 2 (only 0 or this boot's value)\",@@), but only between 0 and the boot's own value (src/decode_graph.rs@@pub(crate) fn runtime_refusal(view: Option<&str>, boot: Option<&str>) -> Option<String> {@@): 0 runs a graph boot's steps eagerly. Every runtime flag change drops all captured graphs at the next step (src/decode_graph.rs@@pub(crate) fn observe_flags(rt: &mut Runtime, generation: u64) {@@); they are recaptured after one warm-up sighting per shape. /metrics decode_graph adds active_mode, steps, last_step (graph replays, captures, misses, host syncs), flag_invalidations, graph_evictions, host_syncs by decision point and capture_host_syncs (must stay 0). Ledger: merged default-off, not promoted; docs/notes/decode-graph-50k-2026-12-12.md."
 
 [flags.WW_DECODE_GRAPH_BUCKETS]
 group = "decode"
@@ -902,8 +923,8 @@ kind = "int"
 default = "2048"
 status = "experimental"
 source = "src/decode_graph.rs"
-doc = "Maximum number of executable decode graphs held at once."
-note = "Unparseable values read as 2048."
+doc = "Maximum number of executable decode graphs held at once; at the limit the least recently launched graph is evicted to record a new shape."
+note = "Unparseable values read as 2048. 0 keeps every shape eager (nothing to evict, counted graph_limit). Evictions: /metrics decode_graph graph_evictions (src/decode_graph.rs@@fn evict_lru(rt: &mut Runtime) -> bool {@@)."
 
 [flags.WW_DECODE_GRAPH_STRICT]
 group = "observability"
@@ -1014,7 +1035,7 @@ default = "off"
 status = "experimental"
 source = "native/dense.cu"
 doc = "stable_dot mode 5/6 projections use 8 tokens per block at batch >= 12 and 16 at batch >= 32 instead of always 4."
-note = "Native reads v[0]=='1' (native/dense.cu@@static const bool adaptive = [] { const char *v = ds_getenv_flag(\"WW_DOT_TILE\"); return v && v[0] == '1'; }();@@); src/decode_graph.rs@@tile_switches_for(crate::env::var(\"WW_DOT_TILE\").as_deref() == Ok(\"1\"), upto)@@ needs exactly \"1\" and then adds a graph tile switch at batch 12. Both default off. Ledger: rejected."
+note = "Native reads v[0]=='1' (native/dense.cu@@static const bool adaptive = [] { const char *v = ds_getenv_flag(\"WW_DOT_TILE\"); return v && v[0] == '1'; }();@@); src/decode_graph.rs@@(crate::env::var(\"WW_DOT_TILE\").as_deref() == Ok(\"1\"), upto)@@ needs exactly \"1\" and then adds a graph tile switch at batch 12. Both default off. Ledger: rejected."
 
 [flags.WW_DRAFTER]
 group = "draft"
@@ -1153,6 +1174,33 @@ status = "active"
 source = "native/residual.cu"
 doc = "Use the load-hoisted expand_prepare_v2 / prepare_v2 kernels for every fused expand/prepare and branch prepare (same arithmetic, norm weights loaded up front)."
 note = "Native read requires exactly \"1\" (native/residual.cu@@extern \"C\" int ds_hc_v2_parse(const char *value) {@@). Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_EXPAND_PREPARE_V2\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@."
+
+[flags.WW_EXPERT_BALANCE]
+group = "decode"
+kind = "bool"
+default = "unset (off); \"1\" enables"
+status = "experimental"
+source = "src/moe/balance.rs"
+doc = "Decode expert balance: on a waiting expert-parallel decode pass, each WW_BALANCE_PLAN replica present in the step's routes runs on the GPU with fewer expert jobs (most jobs first, then ascending expert id; the primary may carry WW_EXPERT_BALANCE_BIAS jobs more); every other expert keeps its parity GPU. Placement only: every routed row still lands in its rank slot and the finish adds the slots in rank order, so outputs are meant to be bit-identical (GPU test cuda_expert_balance_identity)."
+note = "Inert without a WW_BALANCE_PLAN, on drafter layers, with WW_GPU_DISPATCH_VERIFY=1, on CPU-expert layers and on the no-wait path. Runtime-switchable via /admin/flags on an idle engine only (409 while a session is resident or waiting) until the identity test and bracket pass. Counters: /metrics decode_moe.expert_balance_passes / expert_balance_movable_jobs / expert_balance_moved_jobs, expert_jobs_dev0 / expert_jobs_dev1. Design: docs/notes/expert-balance-2026-12-12.md; plan: benchmarks/harness/plans/expert-balance.md."
+
+[flags.WW_EXPERT_BALANCE_BIAS]
+group = "decode"
+kind = "int"
+default = "1"
+status = "experimental"
+source = "src/moe/balance.rs"
+doc = "Jobs the primary GPU (the layer owner, whose expert chain starts first) may carry above the peer when WW_EXPERT_BALANCE places the replicated experts; -8..=8. The default 1 matches session O's ~11 us later start of the peer chain (about one job)."
+note = "Invalid values fall back to 1 at boot; /admin/flags refuses them (400). Runtime-switchable via /admin/flags on an idle engine only (it moves a balanced pass's experts like WW_EXPERT_BALANCE) (src/moe/balance.rs@@pub(crate) fn valid_bias(v: &str) -> bool {@@)."
+
+[flags.WW_EXPERT_BALANCE_TIMING]
+group = "observability"
+kind = "bool"
+default = "unset (off); \"1\" enables"
+status = "experimental"
+source = "src/moe/balance.rs"
+doc = "CUDA timing events on every expert-parallel waiting decode pass: each GPU's expert chain and the primary's wait from its chain's end to the landed peer collect, harvested without blocking into /metrics decode_moe.expert_ms_dev0 / expert_ms_dev1 / hop_wait_ms (and expert_timing_spans). Costs three event pairs per layer pass, so leave it off in speed arms."
+note = "Runtime-switchable via /admin/flags. Spans that do not fit the 1,024-entry ring per device are skipped. Expert jobs per device (expert_jobs_dev0 / expert_jobs_dev1) are counted without it whenever WW_EXPERT_BALANCE=1 or WW_STEP_TIMING=1."
 
 [flags.WW_EXPERT_EPILOGUE_FUSE]
 group = "decode"
@@ -1880,8 +1928,8 @@ kind = "bool"
 default = "0 (wait for proof)"
 status = "experimental"
 source = "src/own_output.rs"
-doc = "WW_IDLE_OWN_OUTPUT: whether a conversation's response is replayed before any re-send of that conversation proved that its client re-sends what the engine renders. 0 = wait for proof (the conversation's first turn is never replayed; its second turn's admission checks the prediction without a replay), 1 = replay the first turn too (a client whose re-sends never match then pays for one replay)."
-note = "0, 1 or unset; other values fail boot (src/own_output.rs@@pub(crate) fn parse_first(v: Option<&str>) -> Result<bool> {@@). Read when a response finishes; runtime-switchable via /admin/flags at any time. Not replayed for this reason: /metrics own_output skipped_by_reason.unproven."
+doc = "WW_IDLE_OWN_OUTPUT: whether a conversation's response is replayed before any re-send of that conversation proved that its client re-sends what the engine renders. 0 = wait for proof (the conversation's first turn is never replayed; its second turn's admission checks the prediction without a replay), 1 = replay the first turn too (a client whose re-sends never match then pays for one replay). Independent of this flag (round 4), a conversation whose first finished prompt already shows a re-sent reasoning in a tool-call turn of its history (<｜Assistant｜><think>, a non-empty reasoning, </think>, a tool-call block, <｜end▁of▁sentence｜>) is credited as if proven until its first re-send is checked: its first turn replays, long steps included while alone; at most one such credited conversation waits for its first check at a time, engine-wide (a client whose requests never link to their conversation gets one wasted replay, not one per request). Codex-like clients (reasoning dropped) never show one."
+note = "0, 1 or unset; other values fail boot (src/own_output.rs@@pub(crate) fn parse_first(v: Option<&str>) -> Result<bool> {@@). Read when a response finishes; runtime-switchable via /admin/flags at any time. Not replayed for this reason: /metrics own_output skipped_by_reason.unproven; conversations credited by the round 4 prompt proof: own_output.prompt_proofs (src/own_output.rs@@pub(crate) fn resent_reasoning_in_tool_turn(prompt: &[u32], t: Tokens) -> bool {@@)."
 
 [flags.WW_IDLE_OWN_OUTPUT_STEP_ROWS]
 group = "prefix"
@@ -1889,7 +1937,7 @@ kind = "int"
 default = "1024"
 status = "experimental"
 source = "src/own_output.rs"
-doc = "WW_IDLE_OWN_OUTPUT: the largest replay step (rows) that may run while another client could arrive during it. The replay runs the next prompt's cold steps, which are never split, so a replay whose largest step is above the bound starts only while its conversation is alone (it is proven, it finished with no other session resident or waiting and nothing was admitted since); otherwise it is skipped. 0 = no bound. Session N measured 135-195 ms per step up to 896 rows and 1,243 ms at 12,288."
+doc = "WW_IDLE_OWN_OUTPUT: the largest replay step (rows) that may run while another client could arrive during it. The replay runs the next prompt's cold steps, which are never split, so a replay whose largest step is above the bound starts only while its conversation is alone (it is proven or credited by the round 4 prompt proof, it finished with no other session resident or waiting and nothing was admitted since); otherwise it is skipped. 0 = no bound. Session N measured 135-195 ms per step up to 896 rows and 1,243 ms at 12,288."
 note = "0..=524288, else boot fails (src/own_output.rs@@pub(crate) fn parse_step_rows(v: Option<&str>) -> Result<usize> {@@); empty = 1024. Read when a replay is admitted (the steps are computed as the replay will run them: src/model.rs@@fn replay_step_rows(pos: usize, prompt: usize, points: &[usize], clips: &[usize], rule: StepRule, until: usize) -> Vec<usize> {@@); runtime-switchable via /admin/flags at any time. Skips: /metrics own_output skipped_by_reason.step_rows."
 
 [flags.WW_IDLE_OWN_OUTPUT_RAM_WATERMARK]
@@ -1904,11 +1952,11 @@ note = "0..=100, else boot fails (src/own_output.rs@@pub(crate) fn parse_waterma
 [flags.WW_IDLE_OWN_OUTPUT_MAX_ROWS]
 group = "prefix"
 kind = "int"
-default = "16384"
+default = "24576"
 status = "experimental"
 source = "src/own_output.rs"
-doc = "WW_IDLE_OWN_OUTPUT: the most rows one idle replay may prefill, from where its admission restored up to the response's end block. A replay over the cap is skipped (counted as replays_capped). 0 = no cap. The session length does not matter: an own-output replay prefills only what its next prompt would compute above its best restore."
-note = "0..=524288, else boot fails (src/own_output.rs@@pub(crate) fn parse_max_rows(v: Option<&str>) -> Result<usize> {@@); empty = 16384. Read when a replay is admitted; runtime-switchable via /admin/flags at any time (no key or schedule depends on it)."
+doc = "WW_IDLE_OWN_OUTPUT: the most rows one idle replay may prefill, from where its admission restored up to the response's end block. A replay over the cap is skipped (counted as replays_capped). 0 = no cap. The session length does not matter: an own-output replay prefills only what its next prompt would compute above its best restore. WW_IDLE_OWN_OUTPUT_STEP_ROWS still applies per cold step within the cap. Round 4 raised the default from 16,384: after an 8,192-token length stop whose next prompt crosses a chunk multiple the replay restores at the chunk multiple below the previous prompt (session P: ~17.6k rows from 36,864)."
+note = "0..=524288, else boot fails (src/own_output.rs@@pub(crate) fn parse_max_rows(v: Option<&str>) -> Result<usize> {@@); empty = 24576. Read when a replay is admitted; runtime-switchable via /admin/flags at any time (no key or schedule depends on it)."
 
 [flags.WW_IDLE_TOOL_PREFILL_MAX_TOKENS]
 group = "prefix"
@@ -3215,6 +3263,24 @@ status = "experimental"
 source = "src/spec_sampling.rs"
 doc = "WW_SPEC_SAMPLING's adaptive draft, a threshold in (0, 1]. At each learned draft position whose drafter max probability max q reaches it, the drafter takes the argmax and stores a one-hot q row, so the position accepts with p(argmax), the greedy draft's rate; elsewhere it samples from q as without it. q is taken at the draft temperature, softmax(drafter row / (T x WW_SPEC_SAMPLING_DRAFT_TEMP)), the q the verification uses; a draft temperature below 1 therefore raises max q and the argmax share. The choice reads only q, so committed tokens stay distributed exactly as p and the verification is unchanged. 1 = the pure sampled draft (same as unset); empty = off. Server-wide /metrics counters, not on the per-request line: API.md, Sampling."
 note = "Read once per step at proposal time; a stored round verifies with the rows it was drawn with. Decided in the drafter's existing scoring pass: an argmax and a softmax normaliser are reduced beside the Gumbel draw, with no extra vocabulary read and one 4-byte store per argmax position. Bracket plan benchmarks/harness/plans/adaptive-draft-bracket.md; docs/notes/spec-sampling-2026-12-10.md, Adaptive draft."
+
+[flags.WW_SPEC_VERIFY_SPLIT]
+group = "draft"
+kind = "int"
+default = "unset (off: one block per verify row)"
+status = "experimental"
+source = "src/spec_verify_split.rs"
+doc = "WW_SPEC_SAMPLING's verification (min(1, p/q) acceptance, residual and bonus draws) spread over this many GPU blocks per verify row instead of one, in 1..=256; empty or 0 = the single-block kernel. Outputs are bit-identical to the single-block kernel at every value: the softmax normalisers keep the kernel's per-thread summation order and the draws are reduced with an order-independent tie rule. /metrics spec_sampling verify_split_rounds."
+note = "Read once per verification. The single-block kernel is 0.617 ms of the planning T = 1 step at ~3.4 rows (session O); the split runs three launches (normalisers as 16 one-warp blocks per row, the residual over N blocks per row, a per-row finish). Bracket: benchmarks/harness/plans/planning-gap-round.md step 3; docs/notes/planning-gap-ledger-2026-12-12.md section 10. This installation: 64 since 2026-12-12, session Q (deploy/profiles/tp2-prefill.yml, production.env, the workstation's rotation template): planning C1 T = 1 step -0.32 to -0.40 ms (+2.0 to +2.5 % tok/s) at seeds 1000 and 20261210 with identical texts; 16 / 32 / 64 gave -0.28 / -0.33 / -0.36 ms on half A (benchmarks/reports/session-q-20261212.md)."
+
+[flags.WW_SPEC_SAMPLING_DEVICE]
+group = "draft"
+kind = "bool"
+default = "unset (off); only \"1\" enables"
+status = "experimental"
+source = "src/spec_feed.rs"
+doc = "WW_SPEC_SAMPLING's sampled draft ids stay on the GPU: no blocking read-back between the draw and the verify forward. The forward's embedding takes the drafted rows' ids from the device, and the host waits for their asynchronous copy only at the layer-0 Engram gather, after that layer's attention was issued. Draws, acceptances, residual draws and committed tokens are identical to the flag-off path (same kernels, same keys, same ids). /metrics spec_sampling host_roundtrips, device_feed_steps, device_feed_stalls, device_feed_eager: API.md, Sampling."
+note = "Read once per step at the draw; a stored round resolves by what it stored, so a flip between steps never mixes the paths. No decode-graph interaction: the draw, the embedding and the verification are outside every captured segment, and nothing is fed while a capture records. Needs the device embedding gather (WW_GPU_EMBED=1) and one home; two-home steps, the pipelined decode lanes (WW_DECODE_PIPELINE=1) and the host embedding resolve before the forward instead (device_feed_eager). docs/notes/planning-gap-ledger-2026-12-12.md, Built."
 
 [flags.WW_SPLIT_ARGMAX]
 group = "decode"

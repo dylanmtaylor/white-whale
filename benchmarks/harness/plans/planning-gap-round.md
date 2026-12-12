@@ -1,6 +1,6 @@
 # Planning-gap round: trace, lookup arms, then the ranked levers (plan, 2026-12-12)
 
-**Status: steps 1 and 2 run in [session O](../../reports/session-o-20261212.md) (2026-12-12): the T = 1 trace re-targets step 3 to a split `spec_verify_rows`; no lookup arm promoted. Steps 3–9 not run.** GPU plan for the [planning-gap ledger](../../../docs/notes/planning-gap-ledger-2026-12-12.md):
+**Status: steps 1 and 2 run in [session O](../../reports/session-o-20261212.md) (2026-12-12): the T = 1 trace re-targets step 3 to a split `spec_verify_rows`; no lookup arm promoted. Step 3 run in [session Q](../../reports/session-q-20261212.md) (2026-12-12): `WW_SPEC_VERIFY_SPLIT=64` promoted, the device feed not; steps 6 (balance) measured, not promoted, and 7 (graphs) killed in the same session. Steps 4, 5, 8, 9 not run.** GPU plan for the [planning-gap ledger](../../../docs/notes/planning-gap-ledger-2026-12-12.md):
 planning C1 T = 1, vLLM 188.0 against White Whale 161.8 tok/s (session H P). Nothing here has used a GPU.
 
 **Order.**
@@ -150,9 +150,56 @@ Then the T = 1 halves on the held engine as in step 2 (arms C, X, C per seed).
 | 4 | Async in-layer copies (2), `S` | −0.15 ms | 2–3 d | −0.08 ms on `plan1` and on T = 1 | < −0.05 ms | Bit-exact; C1 404k expected −0.10 |
 | 5 | PDL on dense, hop and MoE chains (3) | −0.24 to −0.47 ms | 5–9 d | −0.2 ms on `plan1`, −0.15 at T = 1 | GPU probe first (½ day): if the attribute has no effect on the legacy NULL stream, stop and cost a stream migration separately | Bit-exact by construction; `griddepcontrol.wait` before the first dependent read ([C1 launch removal §2c](../../../docs/notes/c1-launch-removal-2026-12-08.md)) |
 | 6 | EP expert balance at decode (4) | −0.2 to −0.4 ms (C3 −0.3 to −0.5) | 3–5 d + study | −0.15 ms on `plan1` and −0.3 ms per C3 step (planning C3 H1 greedy, `c3-runtime-bracket.md` controls) | Flag waits (`res_launch`) on the path fall < 30 % in a trace | Placement is likely boot-only: cold boots C / X / C with `PRIME=warm` on one tier; check the collect summation order for exactness |
-| 7 | Decode graphs at planning (5): F9 stage B/C revived, then the expert pass | `A` −0.31 to −0.38; `AB` −0.32 to −0.60 ms | 10–12 d + 8–12 d | `A`: −0.25 ms on top of PDL on `plan1` | Before building: a fresh replay of the step-1 capture with PDL in force shows `A` < −0.25 ms; after: < −0.15 ms measured | `WW_DECODE_GRAPH` refuses `/admin/flags`: cold-boot arms, or first make it dispatch-only with the flag-store epoch in the fingerprints (C1 launch removal §2a) |
+| 7 | Decode graphs at planning (5): F9 stage B/C revived, then the expert pass | `A` −0.31 to −0.38; `AB` −0.32 to −0.60 ms | 10–12 d + 8–12 d | `A`: −0.25 ms on top of PDL on `plan1` | Before building: a fresh replay of the step-1 capture with PDL in force shows `A` < −0.25 ms; after: < −0.15 ms measured | 2026-12-12: `WW_DECODE_GRAPH` is now runtime-switchable between 0 and the boot mode, and a flag change recaptures (`feature/decode-graphs-50k`). Measure first with the same-boot bracket of the [decode-graph plan](decode-graph-50k.md); build L2 only on its go ([note §5](../../../docs/notes/decode-graph-50k-2026-12-12.md#5-recommendation-kill-rule-and-gpu-plan)) |
 | 8 | Cheaper launches (6), `E` | −0.20 ms | 3–5 d | −0.1 ms on `plan1` | < −0.05 ms | Bit-exact |
 | 9 | Drafter kernels (7): fused `markov_parts`; then the drafter dense split | −0.1; −0.2 to −0.3 ms | 2 d; 5–8 d | −0.07; −0.15 ms on `plan1` | Below half the bar | The split must keep the split-K partition count of the full matrix (R4-6 §0.2) to stay bit-exact |
+
+### Step 3 as built: `WW_SPEC_VERIFY_SPLIT` and `WW_SPEC_SAMPLING_DEVICE` (2026-12-12, branch `feature/sampling-diet`)
+
+What was built, why it is exact, and why the per-half verification was not:
+[ledger §10](../../../docs/notes/planning-gap-ledger-2026-12-12.md#10-built-the-split-verification-and-device-resident-draft-ids-2026-12-12).
+Both flags are runtime-switchable and bit-identical by construction (same draws, same verification arithmetic), so
+the T = 1 gate is **identity**, not a distribution gate. Modelled: split −0.5 to −0.58 ms per sampled step, feed
+−0.03 to −0.08 ms. One held boot.
+
+1. **GPU tests first** (serving profile stopped; ~15 min):
+
+   ```bash
+   env -u SHELLOPTS bash tools/test_gpu.sh spec_verify_split_kernel -- --nocapture
+   env -u SHELLOPTS bash tools/test_gpu.sh spec_sampling_device_kernels -- --nocapture
+   # then the checkpoint test cuda_spec_sampling_verify_split_matches with the production decode path (command in
+   # tools/test_gpu.sh, "Split verification and device feed"); it fails on the first step whose tokens differ
+   ```
+
+   Pass: all three green (0 rows differ; every arm's per-step tokens and counters equal the control's). A difference
+   stops the step (no bracket).
+2. **Image:** `deploy/build-image.sh host` from the branch; production stays on `white-whale:a4421c3`.
+3. **Warm bracket** (greedy identity and guards; both flags act only on sampled sessions, so these arms must be flat
+   and hash-identical):
+
+   ```bash
+   WW_IMAGE=white-whale:<sha> STOP_PRODUCTION=1 HOLD=1 PRIME=cold PHASES=c6,c1,25k,plan1,needle \
+     env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C X1:WW_SPEC_VERIFY_SPLIT=32,WW_SPEC_SAMPLING_DEVICE=1 C
+   ```
+
+4. **Planning T = 1 on the held engine**, `/metrics` before and after each run:
+
+   | # | Runs | Flip specs | Approx. min |
+   |---:|---|---|---:|
+   | 1 | Seed 1000, half A: C, S16, S32, S64, C | `S16:WW_SPEC_VERIFY_SPLIT=16` (then 32, 64), `C` | 5 × 3–5 |
+   | 2 | Seed 1000, halves A + B: C, S, SF, C (S = the best N of run 1; SF = S + `WW_SPEC_SAMPLING_DEVICE=1`) | | 8 × 3–5 |
+   | 3 | Seed 20261210, halves A + B: C, S, SF, C | | 8 × 4–6 |
+
+| Gate | Pass |
+|---|---|
+| T = 1 identity | Per task and seed, every arm's committed text hash equals both neighbouring controls' (if C ≠ C the run is not deterministic: compare `spec_sampling` `steps` / `proposed` / `accepted` / `residual_resamples` instead) |
+| Counters | S, SF: `verify_split_rounds` delta = `steps` delta. SF: `host_roundtrips` delta 0, `device_feed_eager` 0; report `device_feed_stalls` / `device_feed_steps` |
+| G1, G4, G5 | As above (`plan1` `bd69ad3e1899`, r82 digests, guards, Xid) |
+| G2 speed | S: step ms −0.4 or better against both controls at both seeds (tokens per step are equal: same text). SF: a further −0.03 or better, else promote S alone |
+| Kill | S better than −0.25 ms at neither seed (then trace one step: the normaliser kernel's serial fold is the suspect) |
+
+Time: GPU tests ~15 min, build ~10 min (CPU only, not beside a GPU session), bracket ~1.75 h.
+Promotion: `WW_SPEC_VERIFY_SPLIT=<N>` (and `WW_SPEC_SAMPLING_DEVICE=1` if SF passes) in `deploy/profiles/tp2-prefill.yml`.
 
 **Program stop rule.** After steps 3–6: if planning T = 1 is not at least 170 tok/s on both seeds (modelled 174–179),
 re-trace (step 1) before starting step 7, and re-rank from the new replay.

@@ -188,18 +188,27 @@ fn sample_chains(
     // `WW_SPEC_SAMPLING_ADAPTIVE_TAU`: read once per step (runtime flag);
     // decided per position on device from q alone (see `spec_sampling`).
     let tau = crate::model::spec_sampling::adaptive_tau();
-    let drawn = rt.markov_sample_batch(logits, &batch, tau)?;
-    if tau.is_some() {
+    // `WW_SPEC_SAMPLING_DEVICE`: read once per step (runtime flag). On, the
+    // drawn ids stay on the device and the proposals are placeholders of the
+    // drawn length until `Model::resolve_feed` (src/spec_feed.rs); the draws
+    // themselves (kernels, keys, rng) are the same.
+    let feed = crate::model::spec_feed::enabled();
+    let drawn = rt.markov_sample_batch(logits, &batch, tau, feed)?;
+    if tau.is_some() && !feed {
         let positions: usize = batch.iter().map(|b| b.rows).sum();
-        let argmax: usize = drawn.iter().map(|d| d.2).sum();
+        let argmax: usize = drawn.iter().map(|d| d.argmax).sum();
         crate::model::spec_sampling::record_adaptive(argmax as u64, (positions - argmax) as u64);
     }
-    for ((index, (tokens, q, _)), b) in members.into_iter().zip(drawn).zip(&batch) {
-        proposals[index] = tokens.clone();
+    for ((index, d), b) in members.into_iter().zip(drawn).zip(&batch) {
+        proposals[index] = d.tokens.clone();
+        let pending = d.feed.is_some();
         requests[index].state.spec_sampling = Some(crate::model::spec_sampling::Draft {
-            q,
+            q: d.q,
             q_temperature: b.temperature,
-            tokens,
+            tokens: d.tokens,
+            feed: d.feed,
+            pending,
+            adaptive: tau.is_some(),
         });
     }
     Ok(())
