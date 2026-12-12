@@ -212,9 +212,9 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
         "generation",
         &[
             "Generation (decode) · tok/s",
-            " 1 generating ×  100.0 tok/s each",
-            "session max      100.0 tok/s",
-            "→ 1-min avg      100.0 tok/s",
+            " 1 generating, each 100.0 tok/s",
+            "session max        100.0 tok/s",
+            "→ 1-min avg        100.0 tok/s",
             "of session max [####################] 100 %",
         ],
     ),
@@ -224,16 +224,16 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
             "First token & prompt processing",
             "first token [#..........|..................] 0-2 s",
             "   98 ms last request     761 ms median of last 17",
-            "prompt processing   100.0 tok/s now",
-            "last big prompt  8964.0 tok/s (  17.2k new in   1.91 s)",
+            "prompt processing  100.0 tok/s now",
+            "last big prompt   8964 tok/s (  17.2k new in   1.91 s)",
         ],
     ),
     (
         "trends",
         &[
-            "Generation · last 5 min ·   100.0 tok/s",
+            "Generation · last 5 min ·  100.0 tok/s",
             "First token · last 5 min ·    98 ms",
-            "min   100.0 · avg   100.0 · max   100.0 tok/s",
+            "min  100.0 · avg  100.0 · max  100.0 tok/s",
         ],
     ),
     (
@@ -345,7 +345,7 @@ fn user_overview_collapses_below_120_columns() {
         "Active requests ·  1 generating ·  0 reading prompt ·  0 waiting",
         " 14 more on page 3",
         "trends, last 5 min",
-        "generation avg   100.0 tok/s (max   100.0)",
+        "generation avg  100.0 tok/s (max  100.0)",
         "efficiency   prompt cache  87 %   drafts accepted  51 %   request slots busy  1 of  6",
         "hardware   GPU 1  85 % 93.4/95.6 GiB   GPU 2  93 % 93.4/95.6 GiB   prefix cache   6.0/6.0 GiB RAM",
     ] {
@@ -409,7 +409,7 @@ fn generation_speed_renders_at_every_width() {
             );
         } else {
             assert!(
-                t.contains("generation (decode)           100.0 tok/s"),
+                t.contains("generation (decode)          100.0 tok/s"),
                 "{w}x{h}\n{t}"
             );
         }
@@ -420,7 +420,7 @@ fn generation_speed_renders_at_every_width() {
         t.lines()
             .next()
             .unwrap()
-            .ends_with("generation   100.0 tok/s"),
+            .ends_with("generation  100.0 tok/s"),
         "{t}"
     );
     // Pages 2-9: the status bar keeps the decode rate on the right.
@@ -442,7 +442,7 @@ fn generation_per_request_and_colours() {
     v["decoding"] = Value::from(3);
     let app = app_with(&v.to_string(), true);
     let t = render_checked(&app, 120, 40);
-    assert!(t.contains(" 3 generating ×   33.3 tok/s each"), "{t}");
+    assert!(t.contains(" 3 generating, each  33.3 tok/s"), "{t}");
     // Trend: at the session max green, below half of it yellow; monochrome keeps the text.
     let mut app = app_with(LIVE_V2, true);
     assert_eq!(ui::decode_style(&app).fg, Some(Color::Green));
@@ -455,7 +455,7 @@ fn generation_per_request_and_colours() {
         app.theme.color = true;
         assert_eq!(on, off, "{w}x{h}");
         assert!(
-            on.contains("session max  1000.0 tok/s") || on.contains("session max     1000.0 tok/s"),
+            on.contains("session max") && on.contains(" 1000 tok/s"),
             "{on}"
         );
     }
@@ -909,12 +909,11 @@ fn small_and_large() -> (App, App) {
 }
 
 /// Labels of page 1 that must not move when the numbers change.
-const FIXED_LABELS: [&str; 47] = [
+const FIXED_LABELS: [&str; 46] = [
     "model",
     "━━",
     "Generation (decode) · tok/s",
-    "generating ×",
-    "tok/s each",
+    "generating, each",
     "session max",
     "1-min avg",
     "of session max",
@@ -970,15 +969,35 @@ fn user_overview_labels_never_move() {
     // The snapshots really differ: no requests vs five, small vs large rates.
     assert!(a.contains("no requests yet") && !a.contains(" req_"), "{a}");
     assert_eq!(b.lines().filter(|l| l.contains(" req_")).count(), 5, "{b}");
-    assert!(
-        b.contains("12345.6 tok/s") && b.contains("12 waiting"),
-        "{b}"
-    );
+    assert!(b.contains("12346 tok/s") && b.contains("12 waiting"), "{b}");
     for l in FIXED_LABELS {
         let (pa, pb) = (label_at(&a, l), label_at(&b, l));
         assert!(pa.is_some(), "{l:?} missing\n{a}");
         assert_eq!(pa, pb, "{l:?} moved\n{a}\n{b}");
     }
+    // A third snapshot reading a prompt at 13,034 tok/s: prompt processing becomes the big number; the idle
+    // text lines of that panel give way, everything else stays put.
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    if let Some(rows) = v["requests"].as_array_mut() {
+        rows[0]["phase"] = "prefill".into();
+    }
+    let pre = app_delta(v, 13_034.0, true);
+    let c = render_checked(&pre, w, h);
+    let big = overview::big_rate(Some(13_034.0));
+    assert!(
+        c.contains(&big[0]) && c.contains(" 1 reading prompt") && c.contains(" 13034 tok/s"),
+        "{c}"
+    );
+    let idle_only = [
+        "prompt processing",
+        "tok/s now",
+        "last big prompt",
+        "new in",
+    ];
+    for l in FIXED_LABELS.iter().filter(|l| !idle_only.contains(l)) {
+        assert_eq!(label_at(&a, l), label_at(&c, l), "{l:?} moved\n{a}\n{c}");
+    }
+    assert_eq!(a.lines().count(), c.lines().count());
     // Every heading and column header drawn in both frames sits in the same place.
     for l in la.iter().filter(|l| lb.contains(l)) {
         assert_eq!(label_at(&a, l), label_at(&b, l), "{l:?} moved\n{a}\n{b}");
@@ -1360,12 +1379,19 @@ fn gauge_text_is_fixed_width() {
         Some(0.0),
         Some(7.3),
         Some(100.0),
+        Some(999.9),
         Some(9999.9),
-        Some(12345.6),
+        Some(13_034.0),
+        Some(99_999.0),
     ] {
         let b = overview::big_rate(v);
         for r in &b {
-            assert_eq!(r.chars().count(), 21, "{v:?} {b:?}");
+            assert_eq!(r.chars().count(), overview::BIG_W, "{v:?} {b:?}");
         }
+        assert_eq!(overview::f_rate(v).chars().count(), 6, "{v:?}");
     }
+    assert_eq!(overview::f_rate(Some(139.8)), " 139.8");
+    assert_eq!(overview::f_rate(Some(999.9)), " 999.9");
+    assert_eq!(overview::f_rate(Some(13_034.0)), " 13034");
+    assert_eq!(overview::f_rate(None), "   n/a");
 }

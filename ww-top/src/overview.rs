@@ -120,9 +120,23 @@ fn fx(v: Option<f64>, w: usize, prec: usize) -> String {
     }
 }
 
-/// A rate in a 7-cell field (`  128.3`, up to `99999.9`).
-fn f_rate(v: Option<f64>) -> String {
-    fx(v, 7, 1)
+/// A tok/s rate in a 6-cell field: one decimal below 1,000 (` 139.8`), whole from 1,000 (` 13034`); fixed up
+/// to 99,999 (`   n/a` when unknown).
+pub fn f_rate(v: Option<f64>) -> String {
+    match v {
+        Some(x) if x.is_finite() && x.abs() < 999.95 => format!("{x:>6.1}"),
+        Some(x) if x.is_finite() => format!("{x:>6.0}"),
+        _ => format!("{:>6}", "n/a"),
+    }
+}
+
+/// A min / avg / max value: tok/s as [`f_rate`], milliseconds whole in 7 cells.
+fn f_stat(v: Option<f64>, unit: &str) -> String {
+    if unit == "tok/s" {
+        f_rate(v)
+    } else {
+        fx(v, 7, 0)
+    }
 }
 
 /// A percentage of a ratio (0..1) in a 3-cell field plus ` %`.
@@ -457,11 +471,11 @@ pub fn speed(app: &App, width: usize) -> Vec<Line<'static>> {
 }
 
 /// `avg b <unit> (max c)`, the collapsed form.
-fn stat_short(s: Option<(f64, f64, f64)>, unit: &str, prec: usize) -> String {
+fn stat_short(s: Option<(f64, f64, f64)>, unit: &str) -> String {
     format!(
         "avg {} {unit} (max {})",
-        fx(s.map(|s| s.1), 7, prec),
-        fx(s.map(|s| s.2), 7, prec)
+        f_stat(s.map(|s| s.1), unit),
+        f_stat(s.map(|s| s.2), unit)
     )
 }
 
@@ -474,13 +488,13 @@ fn trends_line(app: &App, width: usize) -> Vec<Line<'static>> {
             vec![Span::styled("trends, last 5 min", th.title())],
             item(
                 "generation",
-                stat_short(gen_stats(&g), "tok/s", 1),
+                stat_short(gen_stats(&g), "tok/s"),
                 Style::new(),
                 th,
             ),
             item(
                 "first token",
-                stat_short(ttft_stats(&t), "ms", 0),
+                stat_short(ttft_stats(&t), "ms"),
                 Style::new(),
                 th,
             ),
@@ -593,7 +607,7 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
                 .map(|v| format!("{} tok", fmt_tok(v)))
                 .unwrap_or("-".into()),
             4 => row_speed(r, now)
-                .map(|v| format!("{v:.1} tok/s"))
+                .map(|v| format!("{} tok/s", f_rate(Some(v))))
                 .unwrap_or("-".into()),
             5 => n("ttft_ms").map(|v| f_ms(Some(v))).unwrap_or("-".into()),
             6 => match (
@@ -867,7 +881,7 @@ const GPU_GAUGE_W: usize = 10;
 pub const TTFT_SCALE_MS: f64 = 2000.0;
 const TTFT_GAUGE_W: usize = 30;
 /// Panel heights (borders included).
-const HERO_H: usize = 2 + 4;
+const HERO_H: usize = 2 + 5;
 const TREND_PANEL_H: usize = 2 + SPARK_H + 1;
 
 /// A rounded panel with a dim-accent border and a bold coloured title (recorded as a label).
@@ -911,11 +925,15 @@ fn glyph(c: char) -> [&'static str; 3] {
     }
 }
 
-/// A rate (one decimal, up to 9999.9) in 3-row block digits; always 21 cells wide (`-.-` when unknown).
+/// Cells of [`big_rate`]: six 3-cell characters and five gaps.
+pub const BIG_W: usize = 23;
+
+/// A rate in 3-row block digits from its [`f_rate`] field (one decimal below 1,000, whole from 1,000; `-`
+/// when unknown), right-aligned in `BIG_W` cells.
 pub fn big_rate(v: Option<f64>) -> [String; 3] {
     let s = match v {
-        Some(x) if x.is_finite() && (0.0..9999.95).contains(&x) => format!("{x:>6.1}"),
-        _ => "   -.-".into(),
+        Some(_) => f_rate(v),
+        None => format!("{:>6}", "-"),
     };
     let mut rows = [String::new(), String::new(), String::new()];
     for (i, c) in s.chars().enumerate() {
@@ -927,7 +945,7 @@ pub fn big_rate(v: Option<f64>) -> [String; 3] {
             row.push_str(g[r]);
         }
     }
-    rows
+    rows.map(|r| format!("{r:>BIG_W$}"))
 }
 
 /// Mean generation tok/s over the last minute of samples (while generating).
@@ -989,19 +1007,19 @@ fn hero_lines(app: &App) -> Vec<Line<'static>> {
     let right: [Vec<Span<'static>>; 3] = [
         vec![
             Span::raw(f_int(Some(n as f64), 2)),
-            Span::styled(" generating × ", th.dim()),
-            Span::raw(fx(per_req, 6, 1)),
-            Span::styled(" tok/s each", th.dim()),
+            Span::styled(" generating, each", th.dim()),
+            Span::raw(f_rate(per_req)),
+            Span::styled(" tok/s", th.dim()),
         ],
         vec![
-            Span::styled("session max     ", th.dim()),
-            Span::raw(fx(max, 6, 1)),
+            Span::styled("session max       ", th.dim()),
+            Span::raw(f_rate(max)),
             Span::styled(" tok/s", th.dim()),
         ],
         vec![
             trend_arrow(d.decode_tok_s, avg, th),
-            Span::styled(" 1-min avg     ", th.dim()),
-            Span::raw(fx(avg, 6, 1)),
+            Span::styled(" 1-min avg       ", th.dim()),
+            Span::raw(f_rate(avg)),
             Span::styled(" tok/s", th.dim()),
         ],
     ];
@@ -1009,7 +1027,7 @@ fn hero_lines(app: &App) -> Vec<Line<'static>> {
         .into_iter()
         .zip(right)
         .map(|(b, r)| {
-            let mut s = vec![Span::styled(b, hero), Span::raw("  ")];
+            let mut s = vec![Span::styled(b, hero), Span::raw(" ")];
             s.extend(r);
             Line::from(s)
         })
@@ -1046,7 +1064,7 @@ fn latency_lines(app: &App) -> Vec<Line<'static>> {
     ));
     g.push(Span::styled(" 0-2 s", th.dim()));
     let big = last_big_prompt(app);
-    vec![
+    let mut out = vec![
         Line::from(g),
         Line::from(vec![
             Span::styled(
@@ -1058,24 +1076,55 @@ fn latency_lines(app: &App) -> Vec<Line<'static>> {
             Span::styled(" median of last ", th.dim()),
             Span::raw(f_int(Some(k as f64), 2)),
         ]),
-        Line::from(vec![
+    ];
+    let reading = app.metrics().and_then(metrics::requests).map_or(0, |r| {
+        r.iter()
+            .filter(|r| r.get("phase").and_then(Value::as_str) == Some("prefill"))
+            .count()
+    });
+    let blue = th.color(Color::LightBlue);
+    if reading > 0 {
+        // A prompt is being read: prompt processing as the big number (3 rows).
+        let right: [Vec<Span<'static>>; 3] = [
+            vec![
+                Span::raw(f_int(Some(reading as f64), 2)),
+                Span::styled(" reading prompt", th.dim()),
+            ],
+            vec![Span::styled("prompt processing tok/s", th.dim())],
+            vec![
+                Span::styled("last big ", th.dim()),
+                Span::styled(f_rate(big.map(|b| b.2)), blue),
+                Span::styled(" tok/s", th.dim()),
+            ],
+        ];
+        let hero = th.accent().add_modifier(Modifier::BOLD);
+        for (b, r) in big_rate(app.derived.prompt_tok_s).into_iter().zip(right) {
+            let mut s = vec![Span::styled(b, hero), Span::raw("  ")];
+            s.extend(r);
+            out.push(Line::from(s));
+        }
+    } else {
+        out.push(Line::from(vec![
             Span::styled("prompt processing ", th.dim()),
             Span::styled(
                 f_rate(app.derived.prompt_tok_s),
-                th.color(Color::LightBlue).add_modifier(Modifier::BOLD),
+                blue.add_modifier(Modifier::BOLD),
             ),
             Span::styled(" tok/s now", th.dim()),
-        ]),
-        Line::from(vec![
+        ]));
+        out.push(Line::from(vec![
             Span::styled("last big prompt ", th.dim()),
-            Span::styled(f_rate(big.map(|b| b.2)), th.color(Color::LightBlue)),
+            Span::styled(f_rate(big.map(|b| b.2)), blue),
             Span::styled(" tok/s (", th.dim()),
             Span::raw(f_tok(big.map(|b| b.0))),
             Span::styled(" new in ", th.dim()),
             Span::raw(fx(big.map(|b| b.1), 6, 2)),
             Span::styled(" s)", th.dim()),
-        ]),
-    ]
+        ]));
+        // The third reserved row stays blank, so the panel height never changes.
+        out.push(Line::raw(""));
+    }
+    out
 }
 
 /// A trend panel: a filled sparkline in `style`, its maximum bar in `max_style`, min / avg / max under it,
@@ -1093,7 +1142,6 @@ fn trend_panel(
     max_style: Style,
     stats: Option<(f64, f64, f64)>,
     unit: &str,
-    prec: usize,
 ) {
     let th = app.theme;
     let mut title = title_spans(&format!("{name} · last 5 min · "), th);
@@ -1136,11 +1184,11 @@ fn trend_panel(
     f.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled(" min ", th.dim()),
-            Span::raw(fx(a, 7, prec)),
+            Span::raw(f_stat(a, unit)),
             Span::styled(" · avg ", th.dim()),
-            Span::raw(fx(b, 7, prec)),
+            Span::raw(f_stat(b, unit)),
             Span::styled(" · max ", th.dim()),
-            Span::styled(fx(c, 7, prec), max_style.add_modifier(Modifier::BOLD)),
+            Span::styled(f_stat(c, unit), max_style.add_modifier(Modifier::BOLD)),
             Span::styled(format!(" {unit}"), th.dim()),
         ])),
         l,
@@ -1404,7 +1452,6 @@ fn draw_full(f: &mut Frame, area: Rect, app: &App) {
         th.color(Color::Cyan),
         gen_stats(&g),
         "tok/s",
-        1,
     );
     let last = recent(app).iter().find_map(|r| num(r, "ttft_ms"));
     trend_panel(
@@ -1419,7 +1466,6 @@ fn draw_full(f: &mut Frame, area: Rect, app: &App) {
         th.color(Color::Yellow),
         ttft_stats(&t),
         "ms",
-        0,
     );
     f.render_widget(
         Paragraph::new(req).block(rpanel(th, title_spans(&req_title, th), true)),
