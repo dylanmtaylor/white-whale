@@ -132,8 +132,11 @@ class RestoreProduction(unittest.TestCase):
             subprocess.run(["bash", "-c", f"source {LIB}; WW_PORT=1 stop_production"], env=env, check=True,
                            capture_output=True)
             calls = (t / "calls").read_text().splitlines()
-            self.assertTrue(calls[0].startswith("docker compose -p models "), calls)
-            self.assertTrue(calls[0].endswith(" down --timeout 240"), calls)
+            # the existence probes (session marker, lib.sh restore_at_exit) come first; then ww down, then leftovers
+            acts = [c for c in calls if not c.startswith("docker ps ")]
+            self.assertTrue(acts[0].startswith("docker compose -p models "), calls)
+            self.assertTrue(acts[0].endswith(" down --timeout 240"), calls)
+            self.assertIn("stopped dsv41-flash-rust", (t / "out" / "production-stopped").read_text())
             self.assertIn("docker stop -t 240 dsv41-flash-rust", calls)
             self.assertNotIn("docker stop -t 240 white-whale", calls)  # ww down removed it (not listed by ps)
 

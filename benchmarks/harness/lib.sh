@@ -17,6 +17,10 @@
 #   WW_PROD_REPO     checkout production starts from (its tools/ww, compose files, plans/ and deploy/.env;
 #                     default: this checkout when it has deploy/.env, else the main worktree when that one has
 #                     deploy/.env and tools/ww, else this checkout). A linked worktree has no deploy/.env (gitignored)
+#   WW_SESSION_DIR   session directory holding the production-stopped marker (default: WW_BENCH_OUT; exported, so
+#                     nested drivers share their caller's; set one directory for every run of a multi-run session)
+#   NO_RESTORE=1     never restore production at the end of the run (restore_at_exit); only an explicit force
+#                     (warm_bracket.sh RESTORE_IF_EXPIRED=1 after an expired hold) still restores
 #   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose gives them to the
 #                     container; the samplers and GPU-in-use checks query them
 # Every driver takes ENV=VAL arguments; they are exported after production.env, so they win.
@@ -58,6 +62,11 @@ PROD_CONTAINERS=("${WW_PROD_CONTAINER:-$PROD_DEFAULT}")
 [ "${PROD_CONTAINERS[0]}" = dsv41-flash-rust ] || PROD_CONTAINERS+=(dsv41-flash-rust)
 mkdir -p "$OUT" "$OUT/prefix-scratch"
 OUT="$(cd "$OUT" && pwd)"; export WW_BENCH_OUT="$OUT"
+# Session marker: stop_production records that it stopped production, so a later run of the same session (whose own
+# start saw production down) still restores it at its end (restore_at_exit). Nested drivers inherit the export.
+export WW_SESSION_DIR="${WW_SESSION_DIR:-$OUT}"
+mkdir -p "$WW_SESSION_DIR"
+PROD_MARKER="$WW_SESSION_DIR/production-stopped"
 
 # Machine-setup names Compose interpolates (docs/notes/portability-2026-12-09.md) and the harness exports. They must
 # never reach the production stack: restore_production strips them (plus every exported WW_* (or legacy-prefix) flag that
@@ -161,8 +170,14 @@ server_up() {
 # stop_production: stop and remove every production container: `tools/ww down` (compose down of compose.yml's
 # project, without any harness setting), then docker stop + rm for any production container still there
 # (WW_PROD_CONTAINER, the pre-rename name, a container started from another copy of the compose files).
+# A production container that exists is recorded in the session marker (PROD_MARKER) and <out>/restore.log first.
 stop_production() {
-    local c
+    local c seen=()
+    for c in "${PROD_CONTAINERS[@]}"; do docker ps -aq -f "name=^$c\$" | grep -q . && seen+=("$c"); done
+    if [ ${#seen[@]} -gt 0 ]; then
+        echo "$(date -Is) $(basename "$0") $$: stopped ${seen[*]} (out $OUT)" >> "$PROD_MARKER"
+        echo "$(date -Is) stop_production: stopping ${seen[*]}; session marker $PROD_MARKER" >> "$OUT/restore.log"
+    fi
     production_env "$PROD_REPO/tools/ww" down >/dev/null 2>&1 || true
     for c in "${PROD_CONTAINERS[@]}"; do
         docker ps -aq -f "name=^$c\$" | grep -q . || continue
@@ -191,6 +206,54 @@ restore_production() {
     # shellcheck disable=SC2086  # WW_RESTORE_CMD is a command line
     production_env $cmd >> "$OUT/restore.log" 2>&1 \
         || echo "restore_production FAILED (exit $?): $cmd; output in $OUT/restore.log" >&2
+}
+
+# restore_at_exit [FORCE_REASON]: the end-of-run rule of every harness run (normal exit, error or signal: the drivers'
+# EXIT traps call it once their own engine is down). Production is restored (restore_production) when it is not
+# running and
+#   - FORCE_REASON is given (RESTORE=always; an expired hold with RESTORE_IF_EXPIRED=1), even under NO_RESTORE=1, or
+#   - NO_RESTORE=1 is not set and this is the production host: $PROD_REPO/deploy/.env exists, or the run was started
+#     with STOP_PRODUCTION=1, or a production container existed during this session (PROD_MARKER, which
+#     stop_production writes),
+# whatever production's state at the run's start (the old rule, "only when it was up at the start", left production
+# down for 2 h 10 min in session T: a later boot of the session found it already down). Decision and outcome go to
+# <out>/restore.log; a failed restore writes <out>/RESTORE-FAILED and a stderr line and returns 1.
+restore_at_exit() {
+    local force=${1:-} why="" log="$OUT/restore.log"
+    _rlog() { echo "$(date -Is) $(basename "$0") $$: $*" >> "$log"; }
+    if production_running; then _rlog "end of run: production running, no restore needed"; return 0; fi
+    if [ -n "$force" ]; then why=$force
+    elif [ -n "${NO_RESTORE:-}" ] && [ "$NO_RESTORE" != 0 ]; then
+        _rlog "end of run: production DOWN, not restored: NO_RESTORE=$NO_RESTORE"; return 0
+    elif [ -f "$PROD_REPO/deploy/.env" ]; then why="production host ($PROD_REPO/deploy/.env)"
+    elif [ "${STOP_PRODUCTION:-0}" = 1 ]; then why="started with STOP_PRODUCTION=1"
+    elif [ -s "$PROD_MARKER" ]; then why="production was stopped earlier in this session ($PROD_MARKER)"
+    else
+        _rlog "end of run: production DOWN, not restored: not the production host (no $PROD_REPO/deploy/.env," \
+              "no STOP_PRODUCTION=1, no production stopped in session $WW_SESSION_DIR)"
+        return 0
+    fi
+    _rlog "end of run: production DOWN, restoring: $why"
+    restore_production
+    if production_running; then _rlog "restore outcome: production running"; return 0; fi
+    _rlog "restore outcome: FAILED, production is not running"
+    echo "RESTORE FAILED: production is not running (restore it by hand: $PROD_REPO/tools/ww up); see $log" >&2
+    touch "$OUT/RESTORE-FAILED"
+    return 1
+}
+
+# production_postcheck: the last line of every driver, `production: up` or `production: DOWN`, from
+# `tools/ww status --json` (container state; production_running when tools/ww is missing or fails); also logged.
+production_postcheck() {
+    local st=""
+    if [ -x "$PROD_REPO/tools/ww" ]; then
+        st=$(production_env "$PROD_REPO/tools/ww" status --json 2>/dev/null | python3 -I -c 'import json, sys
+d = json.load(sys.stdin)
+print("up" if d.get("state") == "running" or d.get("legacy_containers") else "DOWN")' 2>/dev/null)
+    fi
+    if [ -z "$st" ]; then if production_running; then st=up; else st=DOWN; fi; fi
+    echo "$(date -Is) $(basename "$0") $$: post-check production: $st" >> "$OUT/restore.log"
+    echo "production: $st"
 }
 
 vram_sampler() { # vram_sampler <file> &: free VRAM of the inference GPUs every 2 s

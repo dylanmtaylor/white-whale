@@ -24,7 +24,8 @@
 # within +8 %, guards ok. Report: <out>/report.md, <out>/summary.json.
 #
 # Environment: WW_IMAGE (required), WW_BENCH_OUT (default benchmarks/results/agents/prefix-grid-<timestamp>),
-#   STOP_PRODUCTION=1 (required when production is up; restored at exit unless NO_RESTORE=1), WW_GPU_LOCK
+#   STOP_PRODUCTION=1 (required when production is up; production is restored at exit whenever it is down, lib.sh
+#   restore_at_exit, unless NO_RESTORE=1; the last line is `production: up|DOWN`), WW_GPU_LOCK
 #   (default /tmp/ds4-gpu-job.lock), WW_GPUS, WW_ENV_FILE, WW_PORT/WW_BASE as lib.sh. ENV=VAL arguments reach every boot
 #   (and the guard's BOOT_ENV). Run with `env -u SHELLOPTS bash` (the login SHELLOPTS onecmd trap). Never uses pkill.
 # Time: ~105 min by default (4 x (90 s boot + ~15 min app) + I1 + 3 cold boots x ~3 min + guard ~11 min); --dry-run
@@ -150,11 +151,10 @@ on_exit() {
     docker ps -aq -f "name=^$SERVICE\$" | grep -q . && server_down
     { echo "xid_after=$(xid_count)"; echo "end=$(date -Is)"; echo "rc=$rc"; } >> "$OUT/session.meta"
     "${PY[@]}" report --out "$OUT" 2>&1 | tee -a "$OUT/runner.log"
-    if [ "${NO_RESTORE:-0}" != 1 ] && { [ $prod_up = 1 ] || [ "${RESTORE:-}" = always ]; }; then
-        note "restoring production"
-        restore_production
-        production_running || { note "RESTORE FAILED: production is not running (restore it by hand)"; touch "$OUT/RESTORE-FAILED"; }
-    fi
+    # lib.sh restore_at_exit: the end-of-run rule (decision in restore.log); RESTORE=always restores on any host
+    local force=""; [ "${RESTORE:-}" = always ] && [ "${NO_RESTORE:-0}" != 1 ] && force="RESTORE=always"
+    restore_at_exit "$force" || note "RESTORE FAILED: production is not running (restore it by hand)"
+    production_postcheck
     echo "$rc" > "$OUT/DONE"
     exit "$rc"
 }

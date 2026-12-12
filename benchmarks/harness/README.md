@@ -50,8 +50,21 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
 | `WW_BENCH_OUT` | `benchmarks/harness/out` | Output directory (raw JSONL, server logs, `summary.log`); its `prefix-scratch/` is the run's private prefix tier |
 | `WW_ENV_FILE` | the `WW_ENV_FILE` line of `deploy/.env`, then `deploy/.env` | API key and machine-setup file (`--env-file` for Compose); kept when production is restored |
 | `WW_PROD_CONTAINER` | `container_name` of `compose.yml` (`white-whale`) | Production container. Stopping production (`STOP_PRODUCTION=1`, `server_up`) runs `tools/ww down`, then `docker stop` + `rm` for any production container left; the pre-rename container `dsv41-flash-rust` also counts as production and is stopped (one release cycle) |
-| `WW_RESTORE_CMD` | `tools/ww up` | Restores production after a run (`warm_bracket.sh` and the session drivers on exit, `gate.sh` / `profile.sh` / `perf_capture.sh` at the end; `NO_RESTORE=1` skips), with every harness setting stripped |
+| `WW_RESTORE_CMD` | `tools/ww up` | Restores production after a run (the restore rule below), with every harness setting stripped |
+| `WW_SESSION_DIR` | `WW_BENCH_OUT` | Holds the `production-stopped` marker that `stop_production` writes; exported, so nested drivers share their caller's. Give every run of a multi-run session the same directory |
+| `NO_RESTORE` | (unset) | `1`: never restore production at the end of the run (only an expired hold with `RESTORE_IF_EXPIRED=1` still does) |
 | `WW_CPUEXP_DIR` | `$WW_MODEL_DIR/recipe/cpuexp/build` | Mounted at `/cpuexp` for `WW_CPU_EXPERTS=1` experiments |
+
+**Restore rule** (`lib.sh` `restore_at_exit`, since 2026-12-13): at the end of every harness run (normal exit, error
+or signal; the `EXIT` traps of `warm_bracket.sh`, `verify_rows.sh`, `prefix_share.sh`, `prefix_grid.sh`,
+`vllm_reference.sh`, `gate.sh`, `profile.sh`, `perf_capture.sh`, and `turn_ttft.sh` at `STEP=end` or a failing step)
+production is restored with `tools/ww up` whenever it is not running and this is the production host: the
+production checkout (`WW_PROD_REPO`) has `deploy/.env`, the run was started with `STOP_PRODUCTION=1`, or a production
+container was stopped earlier in the session (the `WW_SESSION_DIR` marker). Production's state at the run's start no
+longer matters: session T left it down for 2 h 10 min because a later boot found it already stopped by an earlier
+one. `NO_RESTORE=1` never restores (nested runs under a session driver use it); `RESTORE=always` restores on any host.
+The decision and the outcome go to `<out>/restore.log` (`RESTORE-FAILED` + a stderr line on failure), and every
+driver prints `production: up` or `production: DOWN` (`tools/ww status`) as its last line.
 
 - Engine settings come from `production.env` (the current TP2 production settings: r82's, under the `WW_*` names).
 - Identity pin: every harness boot runs with `WW_THINK_STYLE=none` (`lib.sh` `HARNESS_PINS`, applied after
@@ -181,8 +194,9 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:WW_MOCK_SPE
 - **Faults**:
   - An Xid change, a fatal log line, the hang watchdog or a dead container stops the session (`FAULT`): host stacks
     are saved (`hang/hang_stacks.sh stacks` -> `fault.*`), the log is saved, cores move from the prefix tier to
-    `cores/`, the container is stopped and production is restored by the exit trap (`restore_production`; only when
-    production was up at the start, `RESTORE=always` forces it, `NO_RESTORE=1` skips).
+    `cores/`, the container is stopped and production is restored by the exit trap (the restore rule under
+    [Configuration](#configuration): whenever production is down on the production host; `RESTORE=always` forces
+    it, `NO_RESTORE=1` skips).
   - A flag that cannot be applied or verified (400, 409 after retries, mismatching `GET`) stops the session too
     (`ARM-ERROR`).
   - A process-wide fallback in the log (`hop fusion: disabled for the process`, `... disabled for this process`) is a

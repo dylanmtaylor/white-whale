@@ -94,6 +94,7 @@ ones that produced wrong conclusions when skipped (details in FINDINGS.md, "Trap
 | Net-benefit rule: promote a lever that gains somewhere and is flat elsewhere; reject on a clear regression | Levers that win on one fixture and lose on another are rejected |
 | Prefer runtime arms on a held engine (`HOLD=1`) to cold boots; slope-only arms use the shortest identity fixture | Minutes per arm instead of tens of minutes |
 | Leave production on the best qualified configuration after every session, and verify it is healthy | The engine is in daily use |
+| Every harness run restores production at its end (normal exit, error or signal) when it is down on the production host (`deploy/.env`, `STOP_PRODUCTION=1`, or a production stop earlier in the session), whatever its state at the start; `NO_RESTORE=1` is the only opt-out; the last output line is `production: up` or `production: DOWN` (`lib.sh` `restore_at_exit`, decision in `<out>/restore.log`) | Session T: the old rule (restore only when production was up at the run's start) left it down for 2 h 10 min |
 | Every command under ~10 minutes; long jobs in the background with periodic polls | Long foreground commands cannot be interrupted or redirected |
 
 Production must be restored at the end of every session (an `EXIT` trap in the driver), and scratch prefix tiers

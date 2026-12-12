@@ -7,6 +7,10 @@
 #   NSYS_DIR  Nsight Systems install mounted into the container (see nsys.yml)
 # Output: $OUT/<label>.nsys-rep and .sqlite; analyse with analysis/nsys_*.py
 H="$(dirname "$0")"; source "$H/lib.sh"
+# end of run, also on error or signal: harness engine down, lib.sh restore_at_exit (NO_RESTORE=1 skips), then the
+# `production: up|DOWN` line
+trap 'server_down; restore_at_exit; production_postcheck' EXIT
+trap 'exit 130' INT TERM HUP
 label=$1; shift
 export WW_EXTRA_COMPOSE="-f $H/nsys.yml"
 server_up WW_NVTX=1 "$@" || exit 1
@@ -19,4 +23,3 @@ kill %1 2>/dev/null; wait
 server_down
 nsys export -t sqlite -o "$OUT/$label.sqlite" --force-overwrite=true "$OUT/$label.nsys-rep" >/dev/null 2>&1
 for a in nsys_busy nsys_gap_api nsys_dep_gaps; do python3 "$H/analysis/$a.py" "$OUT/$label.sqlite"; done | tee "$OUT/$label.analysis.txt"
-[ -n "${NO_RESTORE:-}" ] || restore_production

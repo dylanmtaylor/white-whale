@@ -12,7 +12,8 @@
 #   Guard (GUARD=1): warm_bracket.sh C with PRIME=cold PHASES=$GUARD_PHASES (default c6,c1,25k,needle) on an S boot,
 #     HOLD=1; while held, SHARED404=1 (default) sends six_streams.py --shared (six 404k prompts with one common
 #     document, seed SHARED_SEED) for the share churn / RAM bound, /metrics before and after.
-# Faults: an Xid change or a fatal engine line on any boot stops the session (FAULT). Production is restored at exit.
+# Faults: an Xid change or a fatal engine line on any boot stops the session (FAULT). Production is restored at exit
+# whenever it is down (lib.sh restore_at_exit; NO_RESTORE=1 skips); the last line is `production: up|DOWN`.
 # Report: python3 benchmarks/harness/prefix_share_report.py --out <out> (run separately).
 #
 # Environment: WW_IMAGE (required), WW_BENCH_OUT (default benchmarks/results/agents/prefix-share-<timestamp>),
@@ -66,11 +67,9 @@ on_exit() {
     trap - EXIT; trap '' INT TERM HUP
     docker ps -aq -f "name=^$SERVICE\$" | grep -q . && server_down
     { echo "xid_after=$(xid_count)"; echo "end=$(date -Is)"; echo "rc=$rc"; } >> "$OUT/session.meta"
-    if [ "${NO_RESTORE:-0}" != 1 ] && [ $prod_up = 1 ]; then
-        note "restoring production"; restore_production
-        production_running || { note "RESTORE FAILED"; touch "$OUT/RESTORE-FAILED"; }
-    fi
+    restore_at_exit || note "RESTORE FAILED"   # lib.sh: the end-of-run rule, decision in restore.log
     rm -rf "$OUT/prefix-scratch" "$OUT/guard-S/prefix-scratch"
+    production_postcheck
     echo "$rc" > "$OUT/DONE"; exit "$rc"
 }
 trap on_exit EXIT
