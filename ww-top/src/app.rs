@@ -195,6 +195,8 @@ pub struct App {
     pub paused: bool,
     /// Frame of the header whale (advanced by the live view's own tick; 0 = the static first frame).
     pub anim_tick: u64,
+    /// The header whale's style (`--whale`).
+    pub whale: crate::whale::Style,
     /// nvidia-smi sampling is on (off with `--no-gpu` or without nvidia-smi).
     pub show_gpu: bool,
     pub theme: Theme,
@@ -246,6 +248,7 @@ impl App {
             interval_s,
             paused: false,
             anim_tick: 0,
+            whale: crate::whale::Style::Braille,
             show_gpu,
             theme: Theme { color: true },
             page: Page::Overview,

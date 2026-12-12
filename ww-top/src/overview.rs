@@ -16,7 +16,7 @@ use crate::metrics;
 use crate::theme::Theme;
 use crate::ui::{
     Kv, decode_style, flow_gap, fmt_bytes, fmt_dur, fmt_hms, fmt_num, fmt_rate, gauge_spans, item,
-    kv, line_w, note_label, now_s, pad, tw,
+    kv, note_label, now_s, pad, tw,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -32,10 +32,7 @@ const RECENT: usize = 20;
 /// The trends window.
 const TREND_S: f64 = 300.0;
 const GAP: usize = 3;
-/// Height of each trend sparkline (rows).
-const SPARK_H: usize = 4;
-/// Request rows reserved in the full and the collapsed layout.
-const REQ_ROWS: usize = 5;
+/// Request rows of the compact layout.
 const REQ_ROWS_SHORT: usize = 3;
 /// GPU rows reserved in the hardware block (TP2: two cards).
 const GPU_ROWS: usize = 2;
@@ -294,12 +291,12 @@ fn labelled(label: &str, lw: usize, value: Vec<Span<'static>>, th: Theme) -> Vec
 const HEALTH_W: usize = 24;
 
 /// The header: the whale (`rows` tall, 3 or 1) in its fixed `whale::field_w` field in place of a title, then
-/// revision, model, uptime, health and the generation rate.
+/// revision, model, uptime and health (the generation rate is in the panel right below, not repeated here).
 /// Every header row starts with the field (blank below the whale), so the title column never moves.
 fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
     let th = app.theme;
-    let fw = crate::whale::field_w(rows);
-    let whale = crate::whale::frame(app.anim_tick, rows);
+    let fw = crate::whale::field_w(app.whale, rows);
+    let whale = crate::whale::frame_parts(app.whale, app.anim_tick, rows);
     let mut text = header_text(app, width.saturating_sub(fw + 1));
     // As many rows as the whale is tall (the extra rows hold only the whale).
     while text.len() < whale.len() {
@@ -309,7 +306,7 @@ fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
         .enumerate()
         .map(|(i, mut l)| {
             let cell = match whale.get(i) {
-                Some(w) => whale_spans(w, i == 0, th),
+                Some(w) => whale_spans(w, th),
                 None => vec![Span::raw(" ".repeat(fw))],
             };
             let mut spans = cell;
@@ -322,24 +319,25 @@ fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
 }
 
 /// One whale row on the default background (no fill, palettes vary): the body bold white, the eye in the accent,
-/// the spout (`.` / `:` on the top row) light blue.
-fn whale_spans(row: &str, top: bool, th: Theme) -> Vec<Span<'static>> {
-    let style = |c: char| match c {
-        '°' => th.accent().add_modifier(Modifier::BOLD),
-        '.' | ':' if top => th.color(Color::LightBlue).add_modifier(Modifier::BOLD),
-        ' ' => Style::new(),
-        _ => th.color(Color::White).add_modifier(Modifier::BOLD),
+/// the spout light blue.
+fn whale_spans(row: &[(char, crate::whale::Part)], th: Theme) -> Vec<Span<'static>> {
+    use crate::whale::Part;
+    let style = |p: Part| match p {
+        Part::Eye => th.accent().add_modifier(Modifier::BOLD),
+        Part::Spout => th.color(Color::LightBlue).add_modifier(Modifier::BOLD),
+        Part::Blank => Style::new(),
+        Part::Body => th.color(Color::White).add_modifier(Modifier::BOLD),
     };
     let mut out: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
     let mut cur: Option<Style> = None;
-    for c in row.chars() {
-        let st = style(c);
+    for (c, p) in row {
+        let st = style(*p);
         if cur.is_some_and(|x| x != st) {
             out.push(Span::styled(std::mem::take(&mut run), cur.unwrap()));
         }
         cur = Some(st);
-        run.push(c);
+        run.push(*c);
     }
     if let Some(st) = cur {
         out.push(Span::styled(run, st));
@@ -388,20 +386,6 @@ fn header_text(app: &App, width: usize) -> Vec<Line<'static>> {
     };
     items.push(vec![health]);
     let mut lines = flow_gap(items, width, GAP);
-    // The generation rate on the right of the first line, when the fixed-width fields leave room for it.
-    let badge = vec![
-        Span::styled("generation ", th.dim()),
-        Span::styled(
-            format!("{} tok/s", f_rate(app.derived.decode_tok_s)),
-            decode_style(app),
-        ),
-    ];
-    let bw: usize = badge.iter().map(|s| tw(&s.content)).sum();
-    let lw = line_w(&lines[0]);
-    if lw + GAP + bw <= width {
-        lines[0].spans.push(Span::raw(" ".repeat(width - lw - bw)));
-        lines[0].spans.extend(badge);
-    }
     lines.extend(flow_gap(
         vec![
             vec![Span::styled(app.base.clone(), th.dim())],
@@ -526,7 +510,7 @@ pub fn speed(app: &App, width: usize) -> Vec<Line<'static>> {
 /// `avg b <unit> (max c)`, the collapsed form.
 fn stat_short(s: Option<(f64, f64, f64)>, unit: &str) -> String {
     format!(
-        "avg {} {unit} (max {})",
+        "avg last 5 min {} {unit} (max {})",
         f_stat(s.map(|s| s.1), unit),
         f_stat(s.map(|s| s.2), unit)
     )
@@ -538,7 +522,7 @@ fn trends_line(app: &App, width: usize) -> Vec<Line<'static>> {
     let (g, t) = trend_values(app);
     flow_gap(
         vec![
-            vec![Span::styled("trends, last 5 min", th.title())],
+            vec![Span::styled("trends", th.title())],
             item(
                 "generation",
                 stat_short(gen_stats(&g), "tok/s"),
@@ -935,7 +919,6 @@ pub const TTFT_SCALE_MS: f64 = 2000.0;
 const TTFT_GAUGE_W: usize = 30;
 /// Panel heights (borders included).
 const HERO_H: usize = 2 + 5;
-const TREND_PANEL_H: usize = 2 + SPARK_H + 1;
 
 /// A rounded panel with a dim-accent border and a bold coloured title (recorded as a label).
 fn rpanel(th: Theme, title: Vec<Span<'static>>, padded: bool) -> Panel<'static> {
@@ -1195,6 +1178,7 @@ fn trend_panel(
     max_style: Style,
     stats: Option<(f64, f64, f64)>,
     unit: &str,
+    spark_h: usize,
 ) {
     let th = app.theme;
     let mut title = title_spans(&format!("{name} · last 5 min · "), th);
@@ -1203,7 +1187,7 @@ fn trend_panel(
     let inner = block.inner(area);
     f.render_widget(block, area);
     let [s, l] =
-        Layout::vertical([Constraint::Length(SPARK_H as u16), Constraint::Length(1)]).areas(inner);
+        Layout::vertical([Constraint::Length(spark_h as u16), Constraint::Length(1)]).areas(inner);
     let per = trend_samples(app).div_ceil(s.width.max(1) as usize);
     let cols = buckets(vals, per, s.width as usize, use_max);
     let top = cols.iter().flatten().copied().fold(0.0f64, f64::max);
@@ -1308,7 +1292,7 @@ fn efficiency_panel(app: &App, width: usize) -> Vec<Line<'static>> {
 }
 
 /// Hardware panel: one gauge row per GPU (busy, memory, power, temperature), then the cache tiers.
-fn hardware_panel(app: &App, width: usize) -> Vec<Line<'static>> {
+fn hardware_panel(app: &App, width: usize, tiers: bool) -> Vec<Line<'static>> {
     let th = app.theme;
     let m = app.metrics();
     let n = |k: &str| m.and_then(|m| metrics::num(m, k));
@@ -1356,6 +1340,9 @@ fn hardware_panel(app: &App, width: usize) -> Vec<Line<'static>> {
     }
     while out.len() < GPU_ROWS {
         out.push(Line::raw(""));
+    }
+    if !tiers {
+        return out;
     }
     let tier = |label: &str,
                 ram: (&str, &str),
@@ -1428,52 +1415,140 @@ fn status_strip(app: &App, width: usize) -> Line<'static> {
     let (word, style) = overall_state(app);
     let head = format!("━━ {word:<8} ");
     let rest = width.saturating_sub(tw(&head));
-    Line::styled(
+    Line::from(Span::styled(
         format!("{head}{}", "━".repeat(rest)),
         style.add_modifier(Modifier::BOLD),
-    )
+    ))
 }
 
-/// Rows the full layout needs at `width` (the flowed panels may wrap on odd widths).
-fn full_parts(app: &App, w: usize) -> (Vec<Line<'static>>, Vec<Line<'static>>, Vec<Line<'static>>) {
+/// The panel layout's header with the status strip: the strip runs beside the whale on the header's third row
+/// when the header text leaves that row free (then no separate strip row), else on its own row after the header.
+/// Returns the lines (margin included) and whether the strip has its own row.
+fn head_with_strip(app: &App, w: usize) -> (Vec<Line<'static>>, bool) {
+    let rows = crate::whale::FULL_ROWS;
+    let fw = crate::whale::field_w(app.whale, rows);
+    let text_rows = header_text(app, w.saturating_sub(1).saturating_sub(fw + 1)).len();
+    let mut head: Vec<Line<'static>> = header(app, w.saturating_sub(1), rows)
+        .into_iter()
+        .map(|mut l| {
+            l.spans.insert(0, Span::raw(" "));
+            l
+        })
+        .collect();
+    if text_rows < head.len() {
+        let last = head.len() - 1;
+        let strip = status_strip(app, w.saturating_sub(1 + fw + 1));
+        head[last].spans.retain(|s| !s.content.is_empty());
+        head[last].spans.extend(strip.spans);
+        (head, false)
+    } else {
+        head.push(status_strip(app, w));
+        (head, true)
+    }
+}
+
+/// A size variant of the panel layout. Chosen from the terminal size only, so nothing moves between refreshes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Variant {
+    /// Sparkline rows of the trend panels (`None`: no trend panels).
+    pub trends: Option<usize>,
+    /// Request table rows.
+    pub req: usize,
+    /// Efficiency panel lines (2: gauges and totals; 1: gauges only).
+    pub eff: usize,
+    /// Cache-tier lines in the hardware panel.
+    pub tiers: bool,
+}
+
+/// Most request rows the table grows to when the terminal has rows to spare.
+pub const REQ_ROWS_MAX: usize = 8;
+
+/// The variants, fullest first; each step shrinks one thing: sparklines 4 -> 2, requests 5 -> 3, no cache-tier
+/// lines, no trend panels, efficiency gauges only. The smallest needs 24 body rows (26 terminal rows).
+pub const VARIANTS: [Variant; 6] = [
+    Variant {
+        trends: Some(4),
+        req: 5,
+        eff: 2,
+        tiers: true,
+    },
+    Variant {
+        trends: Some(2),
+        req: 5,
+        eff: 2,
+        tiers: true,
+    },
+    Variant {
+        trends: Some(2),
+        req: 3,
+        eff: 2,
+        tiers: true,
+    },
+    Variant {
+        trends: Some(2),
+        req: 3,
+        eff: 2,
+        tiers: false,
+    },
+    Variant {
+        trends: None,
+        req: 3,
+        eff: 2,
+        tiers: false,
+    },
+    Variant {
+        trends: None,
+        req: 3,
+        eff: 1,
+        tiers: false,
+    },
+];
+
+/// Rows of the panel layout in variant `v` at width `w`.
+fn variant_height(app: &App, w: usize, v: Variant) -> usize {
     let inner = w.saturating_sub(4);
-    (
-        header(app, w.saturating_sub(1), crate::whale::FULL_ROWS),
-        efficiency_panel(app, inner),
-        hardware_panel(app, inner),
-    )
+    let head = head_with_strip(app, w).0.len();
+    let eff = efficiency_panel(app, inner).len().min(v.eff);
+    let hw = hardware_panel(app, inner, v.tiers).len();
+    head + HERO_H + v.trends.map_or(0, |s| 2 + s + 1) + (2 + 1 + v.req + 1) + (2 + eff) + (2 + hw)
 }
 
-fn draw_full(f: &mut Frame, area: Rect, app: &App) {
+/// The panel-layout variant for a `w` x `h` body, or `None` below 120 columns or when even the smallest does
+/// not fit (the compact text layout then). The fullest variant grows the request table into spare rows.
+pub fn pick_variant(app: &App, w: usize, h: usize) -> Option<Variant> {
+    if w < FULL_WIDTH {
+        return None;
+    }
+    let mut v = *VARIANTS.iter().find(|v| variant_height(app, w, **v) <= h)?;
+    if v == VARIANTS[0] {
+        let spare = h - variant_height(app, w, v);
+        v.req = (v.req + spare).min(REQ_ROWS_MAX);
+    }
+    Some(v)
+}
+
+fn draw_full(f: &mut Frame, area: Rect, app: &App, v: Variant) {
     let th = app.theme;
     let w = area.width as usize;
     let inner = w.saturating_sub(4);
-    let (head, eff, hw) = full_parts(app, w);
-    let (req, heads) = requests(app, inner, REQ_ROWS);
+    let (head, _) = head_with_strip(app, w);
+    let mut eff = efficiency_panel(app, inner);
+    eff.truncate(v.eff);
+    let hw = hardware_panel(app, inner, v.tiers);
+    let (req, heads) = requests(app, inner, v.req);
     heads.iter().for_each(|h| note_label(h));
     let req_title = requests_title(app, w.saturating_sub(2));
-    let [h, strip, top, mid, rq, ef, hwr, _] = Layout::vertical([
+    let [h, top, mid, rq, ef, hwr, _] = Layout::vertical([
         Constraint::Length(head.len() as u16),
-        Constraint::Length(1),
         Constraint::Length(HERO_H as u16),
-        Constraint::Length(TREND_PANEL_H as u16),
+        Constraint::Length(v.trends.map_or(0, |s| 2 + s + 1) as u16),
         Constraint::Length(req.len() as u16 + 2),
         Constraint::Length(eff.len() as u16 + 2),
         Constraint::Length(hw.len() as u16 + 2),
         Constraint::Min(0),
     ])
     .areas(area);
-    let margin = |lines: Vec<Line<'static>>| -> Vec<Line<'static>> {
-        lines
-            .into_iter()
-            .map(|mut l| {
-                l.spans.insert(0, Span::raw(" "));
-                l
-            })
-            .collect()
-    };
-    f.render_widget(Paragraph::new(margin(head)), h);
-    f.render_widget(Paragraph::new(status_strip(app, w)), strip);
+    f.render_widget(Paragraph::new(head), h);
     let [a, b] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(top);
     f.render_widget(
         Paragraph::new(hero_lines(app)).block(rpanel(
@@ -1491,35 +1566,39 @@ fn draw_full(f: &mut Frame, area: Rect, app: &App) {
         )),
         b,
     );
-    let [a, b] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(mid);
-    let (g, t) = trend_values(app);
-    trend_panel(
-        f,
-        a,
-        app,
-        "Generation",
-        format!("{} tok/s", f_rate(app.derived.decode_tok_s)),
-        &g,
-        false,
-        th.color(Color::Green),
-        th.color(Color::Cyan),
-        gen_stats(&g),
-        "tok/s",
-    );
-    let last = recent(app).iter().find_map(|r| num(r, "ttft_ms"));
-    trend_panel(
-        f,
-        b,
-        app,
-        "First token",
-        f_ms(last),
-        &t,
-        true,
-        th.color(Color::Magenta),
-        th.color(Color::Yellow),
-        ttft_stats(&t),
-        "ms",
-    );
+    if v.trends.is_some() {
+        let [a, b] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(mid);
+        let (g, t) = trend_values(app);
+        trend_panel(
+            f,
+            a,
+            app,
+            "Generation",
+            format!("{} tok/s", f_rate(app.derived.decode_tok_s)),
+            &g,
+            false,
+            th.color(Color::Green),
+            th.color(Color::Cyan),
+            gen_stats(&g),
+            "tok/s",
+            v.trends.unwrap_or(0),
+        );
+        let last = recent(app).iter().find_map(|r| num(r, "ttft_ms"));
+        trend_panel(
+            f,
+            b,
+            app,
+            "First token",
+            f_ms(last),
+            &t,
+            true,
+            th.color(Color::Magenta),
+            th.color(Color::Yellow),
+            ttft_stats(&t),
+            "ms",
+            v.trends.unwrap_or(0),
+        );
+    }
     f.render_widget(
         Paragraph::new(req).block(rpanel(th, title_spans(&req_title, th), true)),
         rq,
@@ -1532,12 +1611,6 @@ fn draw_full(f: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(hw).block(rpanel(th, title_spans("Hardware", th), true)),
         hwr,
     );
-}
-
-/// Rows of the full layout at `width`.
-fn full_height(app: &App, w: usize) -> usize {
-    let (head, eff, hw) = full_parts(app, w);
-    head.len() + 1 + HERO_H + TREND_PANEL_H + (REQ_ROWS + 2 + 2) + eff.len() + 2 + hw.len() + 2
 }
 
 // ---------------------------------------------------------------- layout
@@ -1579,8 +1652,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let w = area.width as usize;
     let tw_ = w.saturating_sub(1);
     let h = area.height as usize;
-    if w >= FULL_WIDTH && full_height(app, w) <= h {
-        return draw_full(f, area, app);
+    if let Some(v) = pick_variant(app, w, h) {
+        return draw_full(f, area, app, v);
     }
     let titled = |title: &str, body: Vec<Line<'static>>| {
         let mut b = vec![heading(title, w, th)];

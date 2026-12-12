@@ -56,9 +56,18 @@ pub struct Args {
     /// colour and in --screen frames anyway
     #[arg(long)]
     no_animation: bool,
+    /// The page-1 header whale: `braille` (a Braille silhouette) or `ascii` (for fonts without Braille)
+    #[arg(long, value_enum, default_value_t = WhaleArg::Braille)]
+    whale: WhaleArg,
     /// Append one CSV row per sample to FILE (header written when the file is empty)
     #[arg(long, value_name = "FILE")]
     log: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum WhaleArg {
+    Braille,
+    Ascii,
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -147,6 +156,10 @@ where
         .page
         .and_then(|n| Page::from_number(n as usize))
         .unwrap_or(app.mode.start());
+    app.whale = match args.whale {
+        WhaleArg::Braille => crate::whale::Style::Braille,
+        WhaleArg::Ascii => crate::whale::Style::Ascii,
+    };
     app.theme.color = !args.no_color && env("NO_COLOR").is_none_or(|v| v.is_empty());
 
     if args.json || screen.is_some() {
