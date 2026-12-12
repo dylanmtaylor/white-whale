@@ -122,7 +122,7 @@ fn screen_pages_hide_proposed_panels_until_published() {
     assert_eq!(code, 0);
     assert!(
         live.contains("White Whale")
-            && live.contains("Speed right now")
+            && live.contains("Generation (decode) · tok/s")
             && live.contains("prompt (prefix) cache")
             && live.contains("7 counters"),
         "{live}"
@@ -165,7 +165,7 @@ fn screen_pages_hide_proposed_panels_until_published() {
 fn screen_renders_every_page() {
     let base = stub(ENGINE, None);
     let marks = [
-        "Speed right now",
+        "Generation (decode) · tok/s",
         "decode step",
         "requests 2",
         "step time (rolling window)",
@@ -262,7 +262,7 @@ fn mode_sets_only_the_start_page() {
     let (code, user) = ww_top(&["--screen", "120x40", "--base", &base]);
     assert_eq!(code, 0);
     assert!(
-        user.contains("Speed right now"),
+        user.contains("Generation (decode) · tok/s"),
         "user mode starts on page 1\n{user}"
     );
     assert!(user.contains(FULL_TABS), "{user}");
@@ -280,7 +280,7 @@ fn mode_sets_only_the_start_page() {
     let (_, p1) = ww_top(&[
         "--screen", "120x40", "--mode", "tuner", "--page", "1", "--base", &base,
     ]);
-    assert!(p1.contains("Speed right now"), "{p1}");
+    assert!(p1.contains("Generation (decode) · tok/s"), "{p1}");
     let (code, _) = ww_top(&["--screen", "120x40", "--mode", "admin", "--base", &base]);
     assert_eq!(code, 2);
 }

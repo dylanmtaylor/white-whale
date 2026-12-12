@@ -120,6 +120,22 @@ fn pct((v, w): (f64, &str)) -> String {
     format!("{:.1} %{w}", v * 100.0)
 }
 
+/// Cells of the page's percentage gauges.
+const GAUGE_W: usize = 5;
+
+/// `[#####] 51.0 %`: a percentage with a compact gauge (interval values; boot fallbacks stay plain).
+fn pct_gauge((v, w): (f64, &str)) -> String {
+    if w.is_empty() {
+        format!(
+            "{} {}",
+            crate::ui::gauge_text(Some(v), GAUGE_W, None),
+            pct((v, w))
+        )
+    } else {
+        pct((v, w))
+    }
+}
+
 /// `key: NAME from /path/.env` as `NAME (.env)`; `--api-key`, `$NAME` and `none` as they are.
 fn key_source(mode: &str) -> String {
     let s = mode.strip_prefix("key: ").unwrap_or(mode);
@@ -266,6 +282,7 @@ pub fn sections(app: &App) -> Vec<Section> {
     ));
 
     // Speculation per round.
+    let acceptance = c.ratio("draft_accepted", "draft_proposed");
     let mut spec = vec![
         kv(
             "proposed / round",
@@ -283,10 +300,8 @@ pub fn sections(app: &App) -> Vec<Section> {
         ),
         kv(
             "acceptance",
-            c.ratio("draft_accepted", "draft_proposed")
-                .map(pct)
-                .unwrap_or_else(na),
-            th.ok(),
+            acceptance.map(pct_gauge).unwrap_or_else(na),
+            th.good(acceptance.map(|a| a.0)),
         ),
     ];
     let split = paths_with(app, &["lookup", "learned"]);
@@ -332,6 +347,9 @@ pub fn sections(app: &App) -> Vec<Section> {
         )
         .map(|v| (v, " (boot)")),
     };
+    let hit = c
+        .ratio("expert_cache.hits", "expert_cache.misses")
+        .map(|(r, w)| (r / (1.0 + r), w));
     let ps = |k: &str| c.per_step(k).map(num2).unwrap_or_else(na);
     secs.push(kv_section(
         "expert cache (per step)",
@@ -346,11 +364,8 @@ pub fn sections(app: &App) -> Vec<Section> {
             kv("evictions", ps("expert_cache.evictions"), Style::new()),
             kv(
                 "hit ratio",
-                c.ratio("expert_cache.hits", "expert_cache.misses")
-                    .map(|(r, w)| (r / (1.0 + r), w))
-                    .map(pct)
-                    .unwrap_or_else(na),
-                Style::new(),
+                hit.map(pct_gauge).unwrap_or_else(na),
+                th.good(hit.map(|h| h.0)),
             ),
             kv(
                 "cold from cache",
@@ -548,14 +563,18 @@ pub fn sections(app: &App) -> Vec<Section> {
                         a.util_pct.unwrap_or(0.0) >= 50.0 && b.util_pct.unwrap_or(0.0) >= 50.0
                     })
                     .count();
+                let r = (n > 0).then(|| both as f64 / n as f64);
                 g.push(kv(
                     "both busy",
-                    if n > 0 {
-                        format!("{:.0} % of {n} samples", both as f64 / n as f64 * 100.0)
-                    } else {
-                        na()
-                    },
-                    Style::new(),
+                    r.map(|r| {
+                        format!(
+                            "{} {:.0} %, n={n}",
+                            crate::ui::gauge_text(Some(r), GAUGE_W, None),
+                            r * 100.0
+                        )
+                    })
+                    .unwrap_or_else(na),
+                    th.good(r),
                 ));
             }
         }

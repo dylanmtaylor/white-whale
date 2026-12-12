@@ -507,6 +507,68 @@ pub fn bar_line(
     Line::from(spans)
 }
 
+/// The text of a fixed-width gauge: `[#####.....]` with `w` cells inside the brackets, filled to `r` (0..=1,
+/// `None` = empty), and an optional `|` marker at ratio `marker`. The same text with and without colour.
+pub fn gauge_text(r: Option<f64>, w: usize, marker: Option<f64>) -> String {
+    let cell = |x: f64| ((x.clamp(0.0, 1.0) * w as f64).round() as usize).min(w);
+    let fill = r.map_or(0, cell);
+    let m = marker.map(|x| cell(x).min(w.saturating_sub(1)));
+    let mut s = String::from("[");
+    for i in 0..w {
+        s.push(if m == Some(i) {
+            '|'
+        } else if i < fill {
+            '#'
+        } else {
+            '.'
+        });
+    }
+    s.push(']');
+    s
+}
+
+/// [`gauge_text`] as spans: filled cells solid in `style`'s colour, empty cells dim, the marker bold.
+pub fn gauge_spans(
+    r: Option<f64>,
+    w: usize,
+    marker: Option<f64>,
+    style: Style,
+    th: Theme,
+) -> Vec<Span<'static>> {
+    let text = gauge_text(r, w, marker);
+    let kind = |c: char| match c {
+        '#' => 1,
+        '.' => 2,
+        '|' => 3,
+        _ => 0,
+    };
+    let mut out: Vec<Span<'static>> = Vec::new();
+    let mut run = String::new();
+    let mut cur = 0;
+    let flush = |run: &mut String, k: i32, out: &mut Vec<Span<'static>>| {
+        if run.is_empty() {
+            return;
+        }
+        let st = match k {
+            1 => th.solid(style),
+            2 => th.dim(),
+            3 => th.bold().patch(th.color(Color::White)),
+            _ => th.dim(),
+        };
+        out.push(Span::styled(std::mem::take(run), st));
+    };
+    for c in text.chars() {
+        let k = kind(c);
+        if k != cur {
+            flush(&mut run, cur, &mut out);
+            cur = k;
+        }
+        run.push(c);
+    }
+    flush(&mut run, cur, &mut out);
+    out
+}
+
 /// A sparkline of `vals` (missing samples as 0) in `area` under `title`; the newest samples on the right.
 pub fn spark(
     f: &mut Frame,
