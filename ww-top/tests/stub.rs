@@ -296,7 +296,12 @@ fn screen_shows_the_first_whale_frame_with_or_without_animation() {
     for out in [&plain, &still] {
         let first = out.lines().next().unwrap();
         assert!(first.starts_with(&format!(" {}", whale[0])), "{out}");
-        assert!(first.contains("White Whale"), "{out}");
+        assert!(!first.contains("White Whale"), "{out}");
+        assert_eq!(
+            out.matches("White Whale").count(),
+            1,
+            "the name once, in the footer\n{out}"
+        );
     }
     // Frames differ only in the sampled values; the whale field is the same.
     let field = |t: &str| -> Vec<String> {

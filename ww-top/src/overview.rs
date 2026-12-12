@@ -293,7 +293,8 @@ fn labelled(label: &str, lw: usize, value: Vec<Span<'static>>, th: Theme) -> Vec
 /// Width of the health field in the header (`unhealthy (/health 503)` fits; longer states are cut).
 const HEALTH_W: usize = 24;
 
-/// The header: the whale (`rows` tall, 1 or 2) in its fixed `whale::FIELD_W` field, the title text after it.
+/// The header: the whale (`rows` tall, 1 or 2) in its fixed `whale::FIELD_W` field in place of a title, then
+/// revision, model, uptime, health and the generation rate.
 /// Every header row starts with the field (blank below the whale), so the title column never moves.
 fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
     let th = app.theme;
@@ -329,10 +330,8 @@ fn header_text(app: &App, width: usize) -> Vec<Line<'static>> {
         .as_ref()
         .and_then(|s| s.model.clone())
         .unwrap_or_else(|| "?".into());
-    let mut items = vec![vec![Span::styled(
-        crate::ui::engine_name(app),
-        th.bold().patch(th.accent()),
-    )]];
+    // No title text: the whale in front of the header stands for it (the name is in the footer).
+    let mut items = Vec::new();
     if let Some(v) = crate::ui::version(app) {
         items.push(vec![Span::raw(v)]);
     }
