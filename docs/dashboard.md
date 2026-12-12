@@ -119,7 +119,7 @@ gauges (`[###..]`) for shares and ratios coloured by meaning, `n/a` dimmed, no b
 ### Subsections
 
 Pages 4 and 6 are split into subsections. Press a subsection's letter (`a`, `b`, `c`), the page's number again, or
-`]` / `[`; `--page 4b` or `--page steps/speculation` opens one directly. Where they show:
+`]` / `[`; `--page 4a` or `--page steps/speculation` opens one directly. Where they show:
 
 | Place | Text (page 4, subsection a open) |
 |---|---|
