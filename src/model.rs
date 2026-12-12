@@ -2231,15 +2231,15 @@ impl Model {
         if mode == own_output::Replay::Solo && others {
             return false;
         }
-        let (conv, proof, proven) = recorded.map_or((None, own_output::Proof::Unknown, false), |(id, proof, proven)| {
-            (Some(id), proof, proven)
-        });
-        if let Err(why) = own_output::eligible(proof, proven, own_output::first_on()) {
+        let (conv, proof, proven, hinted) = recorded
+            .map_or((None, own_output::Proof::Unknown, false, false), |s| (Some(s.id), s.proof, s.proven, s.hinted));
+        if let Err(why) = own_output::eligible(proof, proven, hinted, own_output::first_on()) {
             own_output::skipped(why, 1);
             return false;
         }
         own_output::replay_queued();
-        let meta = own_output::Meta { conv, alone: own_output::alone_at_finish(others, proven), arrivals: self.foreground_admissions };
+        let alone = own_output::alone_at_finish(others, recorded.is_some_and(|s| s.credited()));
+        let meta = own_output::Meta { conv, alone, arrivals: self.foreground_admissions };
         own_output::dropped_busy(self.idle.queue_own(ids, meta, std::time::Instant::now()));
         true
     }
@@ -2247,10 +2247,11 @@ impl Model {
     /// `WW_IDLE_OWN_OUTPUT` round 3: record the prediction `ids` (the
     /// rendered next prompt) of the finished `session` under its
     /// conversation, keyed with the prefix tier's own key chain
-    /// (`own_output::Conversations`). Returns (conversation, state, proven);
-    /// `None` when the prompt is too short to anchor (under 65 tokens) or
-    /// the keys failed.
-    fn record_prediction(&mut self, session: &Session, ids: &[u32]) -> Option<(u64, own_output::Proof, bool)> {
+    /// (`own_output::Conversations`). Returns the conversation's standing
+    /// (round 4: with the prompt proof over the finished prompt while no
+    /// re-send was checked); `None` when the prompt is too short to anchor
+    /// (under 65 tokens) or the keys failed.
+    fn record_prediction(&mut self, session: &Session, ids: &[u32]) -> Option<own_output::Standing> {
         let anchor = (session.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
         let end = own_output::replay_end(ids);
         if anchor == 0 || end < anchor {
@@ -2260,7 +2261,9 @@ impl Model {
         at.dedup();
         let keys = cached(self.prefix.chunk_keys(ids, &at, own_output::CONV_SPAN), "own-output prediction keys")?;
         let (anchor_key, end_key) = (keys[0], *keys.last()?);
-        Some(self.own_convs.finish(session.own_conv, session.prompt_len, (anchor, anchor_key), (end, end_key)))
+        let (prompt, tokens) = (&session.ids[..session.prompt_len], self.own_tokens);
+        let hint = || own_output::resent_reasoning_in_tool_turn(prompt, tokens);
+        Some(self.own_convs.finish(session.own_conv, session.prompt_len, (anchor, anchor_key), (end, end_key), hint))
     }
 
     /// `WW_IDLE_OWN_OUTPUT` round 3, at a foreground admission of `ids`: the

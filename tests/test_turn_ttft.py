@@ -381,6 +381,53 @@ class ClosedLoop(unittest.TestCase):
             self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
 
 
+class MatchedCriterion(unittest.TestCase):
+    """Round 4 (plans/turn-ttft-round2.md section 7): each request of B against the same request of A (same key, same
+    prompt length); a diverged request leaves the comparison instead of moving a median."""
+
+    def test_matched_compare(self):
+        a = [dict(key="t0/0.0", cls="first", ttft_s=1.0, prompt=100, tail=1),
+             dict(key="t0/0.1", cls="tool", ttft_s=0.3, prompt=200, tail=1),
+             dict(key="t0/1.0", cls="user", ttft_s=1.4, prompt=300, tail=1),
+             dict(key="t0/2.0", cls="user", ttft_s=1.6, prompt=400, tail=1)]
+        b = [dict(a[0], ttft_s=1.0), dict(a[1], ttft_s=0.3), dict(a[2], ttft_s=0.25),
+             dict(a[3], ttft_s=2.4, prompt=410)]   # turn 2 diverged (another text on B): unmatched
+        m = tt.matched_compare(a, b)
+        self.assertEqual((m["n"], m["unmatched"]), (3, 1))
+        self.assertEqual(m["per_class"]["user"], dict(n=1, median_a=1.4, median_b=0.25, median_delta=-1.15))
+        self.assertAlmostEqual(m["per_session"]["t0"]["delta_sum"], -1.15)
+        self.assertTrue(m["gate"]["passed"])
+        # A matched session over the noise band fails the gate even when the user median gains.
+        worse = [dict(b[0], ttft_s=2.0), *b[1:]]
+        m = tt.matched_compare(a, worse)
+        self.assertEqual(m["sessions_over_noise"], [])
+        worse = [dict(b[0], ttft_s=3.0), *b[1:]]
+        m = tt.matched_compare(a, worse)
+        self.assertEqual((m["sessions_over_noise"], m["gate"]["passed"]), (["t0"], False))
+        # No matched user turn: no gain claimed.
+        self.assertFalse(tt.matched_compare(a[:2], b[:2])["gate"]["passed"])
+
+    def test_closed_pair_matched_cli_and_planning_tools_halves(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, ttft in (("a", 1.0), ("b", 0.5)):
+                recs = [dict(task="plan-rust-async", project=PROJECT["plan-rust-async"], client=0,
+                             rows=[dict(turn=i, request=0, prompt_tokens=100 + i, restored=0, ttft_s=ttft,
+                                        own_output_wait_ms=None) for i in range(2)])]
+                Path(d, f"{name}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in recs))
+            r = subprocess.run([sys.executable, "-I", str(HARNESS / "turn_ttft.py"), "closed-pair",
+                                str(Path(d, "a.jsonl")), str(Path(d, "b.jsonl")), "--matched"],
+                               capture_output=True, text=True, env=env())
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            m = json.loads(r.stdout)["matched"]
+            self.assertEqual((m["n"], m["unmatched"], m["gate"]["passed"]), (2, 0, True))
+        a = SimpleNamespace(base="http://x", model="", tasks="h1t", history=40000, user_delay=2.0, resend="exact",
+                            clients=1, temperature=0.0, seed_base=None, transcripts="", log_cmd="")
+        argv = tt.closed_loop_argv(a)
+        self.assertEqual(argv[argv.index("--tasks") + 1], "plan-configurator-state-tools,plan-fastapi-review-tools")
+        for half in ("h1t", "h2t"):
+            self.assertTrue(all(t in tt.app_build.TASK_BY_ID for t in tt.CLOSED_TASKS[half].split(",")))
+
+
 class MockChain(unittest.TestCase):
     """app_build records a run on the mock engine; turn_ttft.py chain replays it (same bodies, same outputs, restored
     from the stored prefixes); resend --expect-cold is cold on a fresh mock and `not cold` on the used one."""

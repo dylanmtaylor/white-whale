@@ -36,6 +36,13 @@
 //!   percent of the RAM tier is skipped. With the flag on, a
 //!   whitespace-only reasoning in a re-sent assistant turn renders as an
 //!   empty one (src/chat.rs `blank_reasoning_as_empty`).
+//!
+//!   Round 4: a conversation whose first finished prompt already shows a
+//!   re-sent reasoning in a tool-call turn of its history
+//!   (`resent_reasoning_in_tool_turn`) is credited before any re-send was
+//!   checked (`Standing::hinted`): its first finish replays, long steps
+//!   included while alone, and its first checked re-send decides from there
+//!   on. `WW_IDLE_OWN_OUTPUT_MAX_ROWS` defaults to 24,576.
 //! - **(a) `WW_PREFIX_OWN_OUTPUT_KV` = `0` | `1`: decode-KV snapshot, a new
 //!   output class.** When a response finishes, the decode-written state at
 //!   its last fed position N (the KV rows above the request's last stored
@@ -98,8 +105,13 @@ fn decode_replay(code: u64) -> Replay {
 }
 
 /// `WW_IDLE_OWN_OUTPUT_MAX_ROWS` default: the most rows one replay may
-/// prefill (from where its admission restored to its end block).
-pub(crate) const MAX_ROWS_DEFAULT: usize = 16384;
+/// prefill (from where its admission restored to its end block). Round 4:
+/// 24,576 (was 16,384). An 8,192-token length stop whose next prompt crosses
+/// a chunk multiple restores at the chunk multiple below the previous prompt
+/// (session P: ~17.6k rows from 36,864), which 16,384 capped; two chunks hold
+/// every such replay of a 12,288-row chunk. `WW_IDLE_OWN_OUTPUT_STEP_ROWS`
+/// still decides, per cold step, whether a replay within the cap starts.
+pub(crate) const MAX_ROWS_DEFAULT: usize = 24576;
 pub(crate) const MAX_ROWS_MAX: usize = 524_288;
 
 /// An unsigned integer setting `0..=max` (empty or unset = `default`).
@@ -245,6 +257,10 @@ pub(crate) struct Tokens {
     pub user: Option<u32>,
     pub open: Option<u32>,
     pub close: Option<u32>,
+    /// `｜DSML｜`, the control token of every tool-call block (src/chat.rs
+    /// `DSML`). Only the round 4 prompt proof reads it
+    /// (`resent_reasoning_in_tool_turn`); missing: that proof is inert.
+    pub dsml: Option<u32>,
 }
 impl Tokens {
     pub(crate) fn of(tok: &tokenizers::Tokenizer) -> Self {
@@ -254,6 +270,7 @@ impl Tokens {
             user: tok.token_to_id("<｜User｜>"),
             open: tok.token_to_id("<think>"),
             close: tok.token_to_id("</think>"),
+            dsml: tok.token_to_id("｜DSML｜"),
         }
     }
     pub(crate) fn complete(&self) -> bool {
@@ -304,6 +321,76 @@ pub(crate) fn virtual_next(prompt: &[u32], output: &[u32], t: Tokens) -> Option<
 /// such requests are skipped, which only forgoes the reuse.)
 pub(crate) fn history_keeps_output(prompt: &[u32], tools: bool, t: Tokens) -> bool {
     tools || t.open.is_none() || prompt.last().copied() != t.open
+}
+
+/// Round 4, the prompt proof: whether `prompt` (a whole prompt) already
+/// holds an assistant **tool-call turn of its history rendered with its
+/// reasoning**, i.e. the structure the engine generates and the chat template
+/// re-renders token for token when a client returns the reasoning:
+///
+/// `<｜Assistant｜><think>` R `</think>` [text] … `｜DSML｜` (the tool-call
+/// block) … `<｜end▁of▁sentence｜>`, with R at least one token.
+///
+/// Read from the token ids alone (no prediction needed), so a conversation's
+/// first finished request can be credited before any re-send was checked.
+/// Each part rules a client class out:
+///
+/// - R non-empty: Codex (and any client that drops the reasoning) renders
+///   `<think></think>` (tools offered) or `</think>` (thinking off); a
+///   whitespace-only reasoning is rendered empty while `WW_IDLE_OWN_OUTPUT`
+///   is on (src/chat.rs `blank_reasoning_as_empty`).
+/// - `<｜Assistant｜>` then `<think>` then `</think>` then `<｜end▁of▁sentence｜>`
+///   with no `<｜User｜>` or `<｜Assistant｜>` between: an assistant message
+///   of the history (the generation prompt at the end has no end token).
+/// - A tool-call block before the end: only with tools offered, where the
+///   template keeps every reasoning (`keep_all`); without tools a
+///   reasoning before the last user text is dropped by the template, so no
+///   prompt shows one there.
+///
+/// False positives (the client shows a re-sent reasoning, its next re-send
+/// still misses): a client that re-serialises something else (tool-call
+/// arguments, trimmed reasoning, Claude Code's dropped `cd <cwd> && `), a
+/// recorded or foreign history replayed as the conversation (another
+/// engine's reasoning, a scripted chain), a reasoning summary in place of
+/// the reasoning (Responses `summary` items). Each costs one replay: the
+/// credit holds only while the conversation is `Proof::Unknown`, and its
+/// first checked re-send decides (`eligible`). `dsml` missing: false.
+pub(crate) fn resent_reasoning_in_tool_turn(prompt: &[u32], t: Tokens) -> bool {
+    let (Some(assistant), Some(eos), Some(user), Some(open), Some(close), Some(dsml)) =
+        (t.assistant, t.eos, t.user, t.open, t.close, t.dsml)
+    else {
+        return false;
+    };
+    // States: 0 outside an assistant turn; 1 in its reasoning (since
+    // `reason_from`); 2 after a non-empty reasoning's `</think>`; 3 after a
+    // tool-call block began there.
+    let (mut state, mut reason_from) = (0u8, 0usize);
+    for (i, &id) in prompt.iter().enumerate() {
+        if id == assistant {
+            state = 0;
+            if prompt.get(i + 1) == Some(&open) {
+                (state, reason_from) = (1, i + 2);
+            }
+            continue;
+        }
+        if id == user {
+            state = 0;
+            continue;
+        }
+        match state {
+            1 if id == close => state = if i > reason_from { 2 } else { 0 },
+            1 if id == eos => state = 0,
+            2 | 3 if id == eos => {
+                if state == 3 {
+                    return true;
+                }
+                state = 0;
+            }
+            2 if id == dsml => state = 3,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// `WW_IDLE_OWN_OUTPUT`: whether a replay that ingests `new_tokens` rows
@@ -603,6 +690,28 @@ struct Conversation {
     proof: Proof,
     /// A re-send of this conversation matched at least once.
     proven: bool,
+    /// Round 4: a finished prompt of the conversation already showed a
+    /// re-sent reasoning in a tool-call turn (`resent_reasoning_in_tool_turn`).
+    /// Credits the conversation only while it is `Proof::Unknown`.
+    hinted: bool,
+}
+
+/// A conversation's standing at a finish (`Conversations::finish`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Standing {
+    pub id: u64,
+    pub proof: Proof,
+    /// A re-send matched at least once.
+    pub proven: bool,
+    /// Round 4: no re-send checked yet, but the prompt proof holds.
+    pub hinted: bool,
+}
+impl Standing {
+    /// Proven, or credited by the prompt proof: the long-step exception
+    /// (`alone_at_finish`) applies.
+    pub(crate) fn credited(&self) -> bool {
+        self.proven || self.hinted
+    }
 }
 
 /// The admission-time check of one prompt (`Conversations::admit`).
@@ -681,15 +790,18 @@ impl Conversations {
     }
 
     /// A response of conversation `id` (`None`: a new one) finished: record
-    /// its prompt and prediction. Returns the conversation's id, state and
-    /// whether it was ever proven.
+    /// its prompt and prediction. Returns the conversation's standing.
+    /// `hint` (the round 4 prompt proof over the finished prompt) is called
+    /// only while the conversation is unknown and not yet hinted, so its
+    /// scan runs about once per conversation.
     pub(crate) fn finish(
         &mut self,
         id: Option<u64>,
         prompt_len: usize,
         anchor: (usize, Key),
         end: (usize, Key),
-    ) -> (u64, Proof, bool) {
+        hint: impl FnOnce() -> bool,
+    ) -> Standing {
         let found = id.and_then(|id| self.entries.iter().position(|c| c.id == id));
         let mut c = match found.and_then(|i| self.entries.remove(i)) {
             Some(c) => c,
@@ -702,13 +814,18 @@ impl Conversations {
                     end: None,
                     proof: Proof::Unknown,
                     proven: false,
+                    hinted: false,
                 }
             }
         };
         c.prompt_len = prompt_len;
         c.anchor = anchor;
         c.end = Some(end);
-        let out = (c.id, c.proof, c.proven);
+        if c.proof == Proof::Unknown && !c.hinted && hint() {
+            c.hinted = true;
+            add(PROMPT_PROOFS, 1);
+        }
+        let out = Standing { id: c.id, proof: c.proof, proven: c.proven, hinted: c.hinted && c.proof == Proof::Unknown };
         self.entries.push_back(c);
         while self.entries.len() > CONVERSATIONS {
             self.entries.pop_front();
@@ -750,13 +867,16 @@ pub(crate) enum Skip {
 
 /// Whether a conversation in state `proof` gets its replay: after a
 /// matching re-send (and through fewer than `MISS_LIMIT` misses after one),
-/// and before any re-send only with `first` (`WW_IDLE_OWN_OUTPUT_FIRST=1`).
-/// A client whose re-sends never match (Codex drops the reasoning) pays for
-/// at most its first turn's replay, and with `first` off for none.
-pub(crate) fn eligible(proof: Proof, proven: bool, first: bool) -> std::result::Result<(), Skip> {
+/// and before any re-send with `first` (`WW_IDLE_OWN_OUTPUT_FIRST=1`) or,
+/// round 4, when its prompt already showed a re-sent reasoning in a
+/// tool-call turn (`hinted`, `resent_reasoning_in_tool_turn`). A client
+/// whose re-sends never match (Codex drops the reasoning, so its prompts
+/// never hint) pays for at most its first turn's replay with `first`, and
+/// for none without; a hinted client whose re-send then misses paid for one.
+pub(crate) fn eligible(proof: Proof, proven: bool, hinted: bool, first: bool) -> std::result::Result<(), Skip> {
     match proof {
         Proof::Matches => Ok(()),
-        Proof::Unknown if first => Ok(()),
+        Proof::Unknown if first || hinted => Ok(()),
         Proof::Unknown => Err(Skip::Unproven),
         Proof::Mismatches(n) if proven && n < MISS_LIMIT => Ok(()),
         Proof::Mismatches(_) => Err(Skip::Mismatch),
@@ -776,12 +896,14 @@ pub(crate) fn step_allowed(max_step: usize, bound: usize, alone: bool) -> bool {
 }
 
 /// `Meta::alone` of a finish: no other session resident or waiting, and the
-/// conversation proven (a re-send matched at least once). An unproven
-/// conversation (`WW_IDLE_OWN_OUTPUT_FIRST=1`, a Codex-like client's first
-/// turn) never gets a step above the bound: its replay may be of no use, and
-/// any client arriving during the step would wait for all of it (review r3).
-pub(crate) fn alone_at_finish(others: bool, proven: bool) -> bool {
-    !others && proven
+/// conversation credited (`Standing::credited`: a re-send matched at least
+/// once, or round 4's prompt proof holds while no re-send was checked). An
+/// uncredited conversation (`WW_IDLE_OWN_OUTPUT_FIRST=1`, a Codex-like
+/// client's first turn) never gets a step above the bound: its replay may be
+/// of no use, and any client arriving during the step would wait for all of
+/// it (review r3).
+pub(crate) fn alone_at_finish(others: bool, credited: bool) -> bool {
+    !others && credited
 }
 
 /// `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK`: the RAM-tier bytes held by replay
@@ -935,7 +1057,8 @@ const HANDOFFS: usize = 28;
 const WAITS: usize = 29;
 const WAIT_US: usize = 30;
 const WAIT_MAX_US: usize = 31;
-const COUNTERS: usize = 32;
+const PROMPT_PROOFS: usize = 32;
+const COUNTERS: usize = 33;
 static COUNTS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 
 fn add(i: usize, n: u64) {
@@ -1061,6 +1184,9 @@ pub(crate) struct Stats {
     pub first: bool,
     pub resends_matched: u64,
     pub resends_mismatched: u64,
+    /// Round 4: conversations credited at their first finish by the prompt
+    /// proof (a re-sent reasoning in a tool-call turn of the history).
+    pub prompt_proofs: u64,
     /// Finished responses not replayed and queued replays that never ran, by
     /// reason (`busy` is part of `replays_dropped`).
     pub skipped_by_reason: SkippedByReason,
@@ -1137,6 +1263,7 @@ pub(crate) fn stats() -> Option<Stats> {
         first: first_on(),
         resends_matched: c(RESENDS_MATCHED),
         resends_mismatched: c(RESENDS_MISMATCHED),
+        prompt_proofs: c(PROMPT_PROOFS),
         skipped_by_reason: SkippedByReason {
             unproven: c(SKIP_UNPROVEN),
             mismatch: c(SKIP_MISMATCH),

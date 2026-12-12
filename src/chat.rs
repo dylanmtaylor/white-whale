@@ -1191,6 +1191,87 @@ mod tests {
         assert!(s(&anthropic("\nPlan."), true).contains("<think>\nPlan.</think>Looking."));
     }
 
+    /// `WW_IDLE_OWN_OUTPUT` round 4: the prompt proof
+    /// (src/own_output.rs `resent_reasoning_in_tool_turn`) over the real
+    /// template's control-token structure, per client: true for a client
+    /// that re-sends the reasoning of a tool-call turn (OpenAI
+    /// `reasoning_content`, the DeepSeek route's `reasoning`, Anthropic
+    /// `thinking`); false for Codex (reasoning dropped), a whitespace-only
+    /// reasoning (rendered empty with the flag on), thinking off, and a
+    /// request without tools (the template drops the earlier reasoning). A
+    /// Responses reasoning summary counts (the false-positive case the first
+    /// checked re-send settles).
+    #[test]
+    fn the_own_output_prompt_proof_reads_the_rendered_template() {
+        use crate::model::own_output::{resent_reasoning_in_tool_turn, Tokens};
+        let t = Tokens { assistant: Some(7), eos: Some(1), user: Some(3), open: Some(4), close: Some(5), dsml: Some(8) };
+        let ids = |req: &Value, blank: bool| -> Vec<u32> {
+            let (p, _, _) = render_blank(req, ThinkingDefault::On, crate::think_style::Style::None, blank).unwrap();
+            p.0.iter()
+                .map(|(s, control)| match (s.as_str(), control) {
+                    (_, false) => 1000,
+                    (ASSISTANT, true) => 7,
+                    (EOS, true) => 1,
+                    (USER, true) => 3,
+                    (OPEN, true) => 4,
+                    (CLOSE, true) => 5,
+                    (DSML, true) => 8,
+                    _ => 9,
+                })
+                .collect()
+        };
+        let user = json!({"role":"user","content":"find x"});
+        let tools = json!([{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]);
+        let call = json!([{"id":"c1","type":"function","function":{"name":"lookup","arguments":"{\"q\":\"x\"}"}}]);
+        let result = json!({"role":"tool","tool_call_id":"c1","content":"found"});
+        let openai = |field: Option<&str>, reasoning: &str, with_tools: bool| {
+            let mut assistant = json!({"role":"assistant","content":"Looking.","tool_calls":call});
+            if let Some(field) = field {
+                assistant[field] = json!(reasoning);
+            }
+            let mut req = json!({"messages":[user, assistant, result]});
+            if with_tools {
+                req["tools"] = tools.clone();
+            }
+            req
+        };
+        let anthropic = json!({"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"messages":[user,
+            {"role":"assistant","content":[{"type":"thinking","thinking":"Plan."},{"type":"text","text":"Looking."},
+                {"type":"tool_use","id":"c1","name":"lookup","input":{"q":"x"}}]},
+            {"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"found"}]}]});
+        let summary = responses_request(&json!({"model":"m","tools":[{"type":"function","name":"lookup",
+            "parameters":{"type":"object"}}],"input":[{"type":"message","role":"user","content":"find x"},
+            {"type":"reasoning","summary":[{"type":"summary_text","text":"Plan."}]},
+            {"type":"function_call","call_id":"c1","name":"lookup","arguments":"{\"q\":\"x\"}"},
+            {"type":"function_call_output","call_id":"c1","output":"found"}]}))
+        .unwrap();
+        let encrypted = responses_request(&json!({"model":"m","tools":[{"type":"function","name":"lookup",
+            "parameters":{"type":"object"}}],"input":[{"type":"message","role":"user","content":"find x"},
+            {"type":"reasoning","summary":[],"encrypted_content":"opaque"},
+            {"type":"function_call","call_id":"c1","name":"lookup","arguments":"{\"q\":\"x\"}"},
+            {"type":"function_call_output","call_id":"c1","output":"found"}]}))
+        .unwrap();
+        // Without tools the template drops a reasoning before the last user text.
+        let mut no_tools = openai(Some("reasoning_content"), "Plan.", false);
+        no_tools["messages"].as_array_mut().unwrap().push(json!({"role":"user","content":"thanks, go on"}));
+        let mut off = openai(Some("reasoning_content"), "Plan.", true);
+        off["chat_template_kwargs"] = json!({"thinking": false});
+        for (client, req, blank, want) in [
+            ("openai reasoning_content", openai(Some("reasoning_content"), "Plan.", true), true, true),
+            ("deepseek route (reasoning)", openai(Some("reasoning"), "Plan.", true), true, true),
+            ("anthropic thinking", anthropic, true, true),
+            ("responses summary", summary, true, true),
+            ("codex (dropped)", openai(None, "", true), true, false),
+            ("responses encrypted only", encrypted, true, false),
+            ("whitespace reasoning, flag on", openai(Some("reasoning_content"), " ", true), true, false),
+            ("whitespace reasoning, flag off", openai(Some("reasoning_content"), " ", true), false, true),
+            ("thinking off", off, true, false),
+            ("no tools, a later user text", no_tools, true, false),
+        ] {
+            assert_eq!(resent_reasoning_in_tool_turn(&ids(&req, blank), t), want, "{client}");
+        }
+    }
+
     #[test]
     fn tool_results_are_rendered_in_call_order() {
         let request = json!({"messages":[{"role":"user","content":"question"},{"role":"assistant","content":[
