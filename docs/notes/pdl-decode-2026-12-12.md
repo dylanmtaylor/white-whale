@@ -256,21 +256,25 @@ function's instructions, encodings and resource usage (`cuobjdump -sass`, `-res-
 | residual.cu | `expand_prepare_v2` | 6 / 6 | +2 |
 | residual.cu | `hc_proj_parts` | 1 / 1 | +4 |
 | residual.cu | `hc_proj_sum` | 1 / 1 | +2 |
-| residual.cu | `mix_update` | 1 / 1 | +355 |
+| residual.cu | `mix_update` | 1 / 1 | +2 (was +355; early trigger, below) |
 | residual.cu | `prepare` | 8 / 8 | +2 |
 | residual.cu | `prepare_v2` | 4 / 4 | +2 |
 
 - **PDL instantiations:** `ACQBULK` first, `PREEXIT` last, plus scheduling around them. The check-mode code is absent
   (no `c[0x3]` load, no `CS2UR SR_GLOBALTIMERLO` loop).
-- **`mix_update`'s PDL instantiation** keeps the warp-divergence fallback paths (`BRA.DIV` per shuffle site) that §2
-  of the review found. They are now flag-on only. The slow copies are never taken. Open: whether dropping its
-  trigger, or moving the wait into `update_mix`, removes them.
+- **`mix_update`'s PDL instantiation** triggers right after its wait (review pdl-lean F2 option 2, 2026-12-13). With
+  the trailing trigger every thread had to reach the end, so nvcc lost the early exit of the threads outside the
+  shuffle warp and added `BRA.DIV` + `WARPSYNC.COLLECTIVE` fallbacks per shuffle site (+355). Now +2, like the
+  other residual kernels; its plain instantiation is unchanged. Exact: a dependent's `griddepcontrol.wait` waits for
+  the whole grid to complete and flush, wherever the trigger sits (check mode triggers every kernel at entry). No
+  other PDL instantiation exceeds +10, so none else moved.
 
 **Tests**
 
 | Test | Checks |
 |---|---|
-| `pdl::tests::pdl_wait_placement_static_check` (adapted) | Every `ww_launch`ed definition is a template ending in `bool Pdl`, begins with `ww_pdl_wait<Pdl>();` and ends (if it triggers) with `ww_pdl_trigger<Pdl>();`. Every call site passes `WW_PDL_KERNEL(...)` whose kernels and selectors take `Pdl` last. Everywhere else they take `false`, or `true` in a `cudaFuncGetAttributes` preload |
+| `pdl::tests::pdl_wait_placement_static_check` (adapted) | Every `ww_launch`ed definition is a template ending in `bool Pdl`, begins with `ww_pdl_wait<Pdl>();` and ends (if it triggers) with `ww_pdl_trigger<Pdl>();`, or, if listed in `EARLY_TRIGGER` with a reason (`mix_update`), triggers right after the wait. Every call site passes `WW_PDL_KERNEL(...)` whose kernels and selectors take `Pdl` last. Everywhere else they take `false`, or `true` in a `cudaFuncGetAttributes` preload |
+| `pdl_static_check_early_trigger_annotation` (new) | The leading pair passes only for an annotated kernel; an annotated kernel with a trailing trigger, a statement between the pair, two triggers, none, or the trigger before the wait fails |
 | `pdl_static_check_rejects_misplaced_waits` | 17 negative cases, among them: not a template, `Pdl` not last, a site without `WW_PDL_KERNEL` or with a fixed instantiation, a plain launch of the PDL instantiation, the old untemplated wait |
 | `launch_selects_the_instantiation` (new, no launch) | Plain unless armed, outside a prompt lane and on `ds_stream()`; then the PDL instantiation with the attribute; the two are different functions |
 | `check_mode_only_in_pdl_check_builds` (new) | Native and Rust agree on the feature; `check` is refused and code 2 reads as off without it |

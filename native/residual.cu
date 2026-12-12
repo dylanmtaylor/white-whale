@@ -398,9 +398,15 @@ template <bool Pdl>
 __global__ void mix_update(float *mix, const float *projection, const float *h_inv,
                            const float *scale, const float *base) {
   ww_pdl_wait<Pdl>();  // PDL: before the HC projection (mx_sum output) and h_inv are read
+  // PDL early trigger (src/pdl_tests.rs EARLY_TRIGGER): right after the wait,
+  // not at exit. Exact: a dependent's own griddepcontrol.wait waits for this
+  // whole grid to complete and flush, wherever the trigger sits. A trailing
+  // trigger keeps every thread alive to the end, which costs nvcc the early
+  // exit of the threads outside the shuffle warp: +355 instructions of
+  // divergence fallbacks per shuffle site (review pdl-lean F2).
+  ww_pdl_trigger<Pdl>();
   const int t = blockIdx.x;
   update_mix(projection + t * controls, h_inv[t], scale, base, mix + t * controls);
-  ww_pdl_trigger<Pdl>();
 }
 
 template <typename H = float>

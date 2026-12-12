@@ -26,7 +26,9 @@
 //   - every `__global__` definition named by a `ww_launch` call site is a
 //     template whose last parameter is `bool Pdl`, and its body begins with
 //     `ww_pdl_wait<Pdl>();` (`ww_pdl_wait<Pdl, false>();` in the hop poller);
-//   - `ww_pdl_trigger<Pdl>();`, where present, is the last statement of the body;
+//   - `ww_pdl_trigger<Pdl>();`, where present, is the last statement of the body,
+//     or, for a kernel listed in src/pdl_tests.rs `EARLY_TRIGGER` (annotated
+//     at its definition), the statement right after the wait;
 //   - every `ww_launch` call site passes `WW_PDL_KERNEL(...)`, and every
 //     converted kernel (or kernel selector) named in it takes `Pdl` as its last
 //     template argument; everywhere else a converted kernel is named with
@@ -104,8 +106,10 @@ static __device__ __forceinline__ void ww_pdl_wait() {
 #endif
 }
 
-// PDL: dependents may be scheduled. Only after this kernel's last global
-// write, as `ww_pdl_trigger<Pdl>();`; nothing in the `Pdl = false` instantiation.
+// PDL: dependents may be scheduled. After this kernel's last global write,
+// as `ww_pdl_trigger<Pdl>();`, or right after the wait for an `EARLY_TRIGGER`
+// kernel (exact either way: a dependent's wait waits for this grid's
+// completion); nothing in the `Pdl = false` instantiation.
 template <bool Pdl>
 static __device__ __forceinline__ void ww_pdl_trigger() {
 #if defined(__CUDA_ARCH__)

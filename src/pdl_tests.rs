@@ -25,6 +25,18 @@ const CONVERTED: &[&str] = &[
 const WAITS: &[&str] = &["ww_pdl_wait<Pdl>();", "ww_pdl_wait<Pdl, false>();"];
 /// The accepted last statement (where a kernel triggers at all).
 const TRIGGER: &str = "ww_pdl_trigger<Pdl>();";
+/// Kernels annotated to trigger right after their wait instead of at exit
+/// (`ww_pdl_wait<Pdl>(); ww_pdl_trigger<Pdl>();` as the leading pair), each
+/// with its reason. Exact for any kernel: a dependent's own
+/// `griddepcontrol.wait` waits for the whole primary grid to complete and its
+/// memory to be visible, wherever the primary triggers (check mode triggers
+/// every kernel at entry). The trigger position only moves when a dependent
+/// may be scheduled. Listed kernels must use the leading pair (no stale
+/// entries); every other kernel keeps the trailing trigger.
+const EARLY_TRIGGER: &[(&str, &str)] = &[(
+    "mix_update",
+    "a trailing trigger keeps the idle warps alive, costing nvcc their early exit (+355 instructions, review pdl-lean F2)",
+)];
 /// The kernel argument of every `ww_launch` call (native/pdl.cuh).
 const PICK: &str = "WW_PDL_KERNEL(";
 
@@ -298,6 +310,10 @@ fn template_uses<'a>(text: &'a str, names: &BTreeSet<&str>) -> Vec<(usize, &'a s
 /// Every rule of native/pdl.cuh over a set of (file, comment-stripped text)
 /// sources. Returns (launched kernels, violations).
 fn check(sources: &[(String, String)]) -> (BTreeSet<String>, Vec<String>) {
+    check_with(sources, &EARLY_TRIGGER.iter().map(|(k, _)| *k).collect::<Vec<_>>())
+}
+
+fn check_with(sources: &[(String, String)], early: &[&str]) -> (BTreeSet<String>, Vec<String>) {
     let mut defs: BTreeMap<String, Vec<Kernel>> = BTreeMap::new();
     for (file, text) in sources {
         for k in kernels(file, text) {
@@ -353,9 +369,20 @@ fn check(sources: &[(String, String)]) -> (BTreeSet<String>, Vec<String>) {
             bad.push(format!("{}: kernel {}: ww_pdl_wait<Pdl>() must be the first statement, once", k.file, k.name));
         }
         let triggers = body.matches("ww_pdl_trigger").count();
-        if triggers > 1 || triggers == 1 && !body.ends_with(TRIGGER) {
+        if early.contains(&k.name.as_str()) {
+            let leading = WAITS.iter().any(|w| {
+                body.strip_prefix(w).is_some_and(|rest| rest.trim_start().starts_with(TRIGGER))
+            });
+            if triggers != 1 || !leading {
+                bad.push(format!(
+                    "{}: kernel {} is annotated EARLY_TRIGGER: {TRIGGER} must follow its wait directly, once",
+                    k.file, k.name
+                ));
+            }
+        } else if triggers > 1 || triggers == 1 && !body.ends_with(TRIGGER) {
             bad.push(format!(
-                "{}: kernel {}: {TRIGGER} must be the last statement (after the last global write), once",
+                "{}: kernel {}: {TRIGGER} must be the last statement (after the last global write), once \
+                 (or right after the wait with an EARLY_TRIGGER annotation)",
                 k.file, k.name
             ));
         }
@@ -433,6 +460,38 @@ fn pdl_wait_placement_static_check() {
     assert!(bad.is_empty(), "PDL rule violations:\n{}", bad.join("\n"));
     let want: BTreeSet<String> = CONVERTED.iter().map(|s| s.to_string()).collect();
     assert_eq!(launched, want, "the kernels launched through ww_launch differ from the inventory (CONVERTED)");
+    for (k, reason) in EARLY_TRIGGER {
+        assert!(launched.contains(*k), "EARLY_TRIGGER names {k}, which is not launched through ww_launch");
+        assert!(!reason.is_empty(), "EARLY_TRIGGER entry {k} has no reason");
+    }
+}
+
+/// The early-trigger annotation: an annotated kernel may (and must) put its
+/// trigger right after the wait; an unannotated one may not; an annotated one
+/// with a trailing trigger, a statement between the pair, or a second trigger
+/// is rejected.
+#[test]
+fn pdl_static_check_early_trigger_annotation() {
+    let src = |s: &str| vec![("native/x.cu".to_string(), strip_comments(s))];
+    let site = "void f() { ww_launch(WW_PDL_KERNEL(k<Pdl>), 1, 1, 0, s, y); }";
+    let early = format!(
+        "template <bool Pdl> __global__ void k(float *y) {{ ww_pdl_wait<Pdl>(); /* c */ ww_pdl_trigger<Pdl>(); y[0] = 1; }}\n{site}"
+    );
+    let (_, bad) = check_with(&src(&early), &["k"]);
+    assert!(bad.is_empty(), "{bad:?}");
+    let (_, bad) = check_with(&src(&early), &[]);
+    assert!(!bad.is_empty(), "unannotated early trigger not caught");
+    for (case, body) in [
+        ("annotated, trailing trigger", "ww_pdl_wait<Pdl>(); y[0] = 1; ww_pdl_trigger<Pdl>();"),
+        ("annotated, statement between", "ww_pdl_wait<Pdl>(); y[0] = 1; ww_pdl_trigger<Pdl>(); y[1] = 1;"),
+        ("annotated, two triggers", "ww_pdl_wait<Pdl>(); ww_pdl_trigger<Pdl>(); y[0] = 1; ww_pdl_trigger<Pdl>();"),
+        ("annotated, no trigger", "ww_pdl_wait<Pdl>(); y[0] = 1;"),
+        ("annotated, trigger before the wait", "ww_pdl_trigger<Pdl>(); ww_pdl_wait<Pdl>(); y[0] = 1;"),
+    ] {
+        let text = format!("template <bool Pdl> __global__ void k(float *y) {{ {body} }}\n{site}");
+        let (_, bad) = check_with(&src(&text), &["k"]);
+        assert!(!bad.is_empty(), "{case}: not caught");
+    }
 }
 
 /// The checker itself catches a read before the wait, a missing wait, a
