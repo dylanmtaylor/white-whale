@@ -250,7 +250,7 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
             "generating",
             "37.9k tok",
             "159.6 tok/s",
-            " 12 more on page 3 (requests)",
+            "more on page 3 (requests)",
         ],
     ),
     (
@@ -310,8 +310,15 @@ fn user_overview_blocks_at_120_and_170_columns() {
         for jargon in ["rows", "clips", "hop", "C1", "spec k", "batch_steps"] {
             assert!(!t.contains(jargon), "{w}x{h}: {jargon:?} on page 1\n{t}");
         }
-        // Five request rows.
-        assert_eq!(t.lines().filter(|l| l.contains(" req_")).count(), 5, "{t}");
+        // The request table takes the spare rows (5 to 8, by terminal size only).
+        let v = overview::pick_variant(&app, w as usize, h as usize - 2).unwrap();
+        assert_eq!(v.trends, Some(4), "{w}x{h}");
+        assert!((5..=overview::REQ_ROWS_MAX).contains(&v.req), "{v:?}");
+        assert_eq!(
+            t.lines().filter(|l| l.contains(" req_")).count(),
+            v.req,
+            "{t}"
+        );
     }
 }
 
@@ -344,8 +351,9 @@ fn user_overview_collapses_below_120_columns() {
         "generation (decode)",
         "Active requests ·  1 generating ·  0 reading prompt ·  0 waiting",
         " 14 more on page 3",
-        "trends, last 5 min",
-        "generation avg  100.0 tok/s (max  100.0)",
+        "trends",
+        "generation avg last 5 min  100.0 tok/s (max  100.0)",
+        "first token avg last 5 min",
         "efficiency   prompt cache  87 %   drafts accepted  51 %   request slots busy  1 of  6",
         "hardware   GPU 1  85 % 93.4/95.6 GiB   GPU 2  93 % 93.4/95.6 GiB   prefix cache   6.0/6.0 GiB RAM",
     ] {
@@ -414,15 +422,9 @@ fn generation_speed_renders_at_every_width() {
             );
         }
     }
-    // The header's right side from 170 columns.
+    // Page 1's header does not repeat the rate (the generation panel is right below it).
     let t = render_checked(&app, 170, 45);
-    assert!(
-        t.lines()
-            .next()
-            .unwrap()
-            .ends_with("generation  100.0 tok/s"),
-        "{t}"
-    );
+    assert!(!t.lines().next().unwrap().contains("tok/s"), "{t}");
     // Pages 2-9: the status bar keeps the decode rate on the right.
     let mut app = app;
     for p in Page::ALL.into_iter().skip(1) {
@@ -968,7 +970,14 @@ fn user_overview_labels_never_move() {
     let lb = ui::drawn_labels();
     // The snapshots really differ: no requests vs five, small vs large rates.
     assert!(a.contains("no requests yet") && !a.contains(" req_"), "{a}");
-    assert_eq!(b.lines().filter(|l| l.contains(" req_")).count(), 5, "{b}");
+    let rows = overview::pick_variant(&large, w as usize, h as usize - 2)
+        .unwrap()
+        .req;
+    assert_eq!(
+        b.lines().filter(|l| l.contains(" req_")).count(),
+        rows,
+        "{b}"
+    );
     assert!(b.contains("12346 tok/s") && b.contains("12 waiting"), "{b}");
     for l in FIXED_LABELS {
         let (pa, pb) = (label_at(&a, l), label_at(&b, l));
@@ -1013,7 +1022,6 @@ fn user_overview_labels_never_move() {
             "DeepSeek V4.1 Flash",
             "up ",
             "healthy",
-            "generation",
             "http://",
             "White Whale",
         ];
@@ -1257,20 +1265,15 @@ fn whale_replaces_the_title_and_the_name_appears_once() {
     for (w, h) in [(120, 40), (80, 24)] {
         let t = ui::render_text(&app, w, h);
         let first = t.lines().next().unwrap();
-        let whale = ww_top::whale::frame(0, if h >= 35 { 3 } else { 1 });
+        let panels = overview::pick_variant(&app, w as usize, h as usize - 2).is_some();
+        let whale = ww_top::whale::frame(0, if panels { 3 } else { 1 });
         assert!(first.starts_with(&format!(" {}", whale[0])), "{t}");
         assert!(!first.contains("White Whale"), "{t}");
         assert_eq!(t.matches("White Whale").count(), 1, "{w}x{h}\n{t}");
     }
-    // At 120 columns the generation rate is back on the right of the first header row.
+    // The header has no rate (whale, rev, model, up, health only).
     let t = ui::render_text(&app, 120, 40);
-    assert!(
-        t.lines()
-            .next()
-            .unwrap()
-            .ends_with("generation  100.0 tok/s"),
-        "{t}"
-    );
+    assert!(!t.lines().next().unwrap().contains("generation"), "{t}");
 }
 
 #[test]
@@ -1465,4 +1468,84 @@ fn gauge_text_is_fixed_width() {
     assert_eq!(overview::f_rate(Some(999.9)), " 999.9");
     assert_eq!(overview::f_rate(Some(13_034.0)), " 13034");
     assert_eq!(overview::f_rate(None), "   n/a");
+}
+
+#[test]
+fn panel_layout_adapts_to_the_rows() {
+    let app = app_with(LIVE_V2, true);
+    // From 26 terminal rows (24 body rows) at 120 columns and wider: the panel layout, shrinking step by step.
+    let mut last = None;
+    for rows in (26..=60).rev() {
+        for w in [120usize, 185] {
+            let v = overview::pick_variant(&app, w, rows - 2);
+            assert!(v.is_some(), "{w}x{rows}");
+            let t = render_checked(&app, w as u16, rows as u16);
+            assert!(
+                t.contains("╭ Generation (decode) · tok/s"),
+                "{w}x{rows}\n{t}"
+            );
+            assert!(!t.contains("Speed right now"), "{w}x{rows}");
+            // No blank space left at the bottom beyond one row.
+            let body: Vec<&str> = t.lines().collect();
+            let used = body[..rows - 2]
+                .iter()
+                .rposition(|l| !l.trim().is_empty())
+                .unwrap()
+                + 1;
+            if v.unwrap().req < overview::REQ_ROWS_MAX {
+                assert!(rows - 2 - used <= 4, "{w}x{rows}: {used} rows used\n{t}");
+            }
+        }
+        // Fewer rows never give a fuller variant: count the shrink steps taken.
+        let v = overview::pick_variant(&app, 120, rows - 2).unwrap();
+        let steps = usize::from(v.trends != Some(4))
+            + usize::from(v.req < 5)
+            + usize::from(!v.tiers)
+            + usize::from(v.trends.is_none())
+            + usize::from(v.eff < 2);
+        if let Some(prev) = last {
+            assert!(steps >= prev, "{rows} rows: {v:?}");
+        }
+        last = Some(steps);
+    }
+    assert_eq!(
+        overview::pick_variant(&app, 120, 23),
+        None,
+        "25 rows: compact"
+    );
+    assert_eq!(
+        overview::pick_variant(&app, 119, 60),
+        None,
+        "below 120 columns: compact"
+    );
+    // The steps, in order.
+    assert_eq!(
+        overview::pick_variant(&app, 120, 24),
+        Some(overview::VARIANTS[5])
+    );
+    let v = overview::pick_variant(&app, 185, 30).unwrap();
+    assert_eq!(
+        v,
+        overview::VARIANTS[3],
+        "185x32: sparklines 2, 3 requests, no cache tiers"
+    );
+    let v = overview::pick_variant(&app, 120, 58).unwrap();
+    assert_eq!(
+        (v.trends, v.req, v.tiers),
+        (Some(4), overview::REQ_ROWS_MAX, true)
+    );
+}
+
+#[test]
+fn compact_header_has_no_background() {
+    let app = app_with(LIVE_V2, true);
+    let cells = styled_cells(&app, 80, 24);
+    let row: String = cells[0].iter().map(|c| c.0.as_str()).collect();
+    assert!(
+        row.starts_with(&format!(" {}", ww_top::whale::frame(0, 1)[0])),
+        "{row}"
+    );
+    for (_, st) in &cells[0] {
+        assert!(matches!(st.bg, None | Some(Color::Reset)), "{st:?}");
+    }
 }
