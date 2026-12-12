@@ -309,9 +309,11 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
             .unwrap_or_else(|| "n/a".into())
     };
     let d = &app.derived;
-    // Subpages: 4a step timing (step time, histogram, split, queue, decode history), 4b speculation (tokens,
+    // Subpages: 4a speculation (tokens, speculation counters), 4b timing (step time, histogram, split, queue,
+    // decode history).
+    //
     // speculation counters).
-    let timing = app.sub == 0;
+    let timing = app.sub == 1;
     let mut secs = Vec::new();
 
     let p95 = n("step_time_ms.p95");

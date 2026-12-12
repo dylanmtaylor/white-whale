@@ -69,7 +69,8 @@ The `?` overlay lists the same keys.
 | Key | Action |
 |---|---|
 | `1`–`9`, `Tab` / `Shift-Tab`, `→` / `←` | Switch page ([Pages](#pages)); `Tab` and `→` go to the next page number, `Shift-Tab` and `←` to the previous one, both wrap (9 → 1, 1 → 9). Same order in both modes |
-| the open page's number again, `]` / `[` | Next / previous subsection of pages 4 and 6, wrapping ([subsections](#subsections)) |
+| `a` / `b` / `c` (pages 4 and 6) | Open that subsection ([subsections](#subsections)); elsewhere the letters do nothing |
+| the open page's number again, `]` / `[` | Next / previous subsection of pages 4 and 6, wrapping |
 | `?` | Help overlay; `Esc` or `?` closes it. On page 2 it lists the page's terms instead of the keys |
 | `q`, `Ctrl-C` | Quit. `Esc` quits too, except on the counters or flags page with a filter set, where it clears the filter |
 | `p`, space | Pause polling; resuming restarts the rate baseline (the gap would read as one long interval) |
@@ -114,17 +115,22 @@ gauges (`[###..]`) for shares and ratios coloured by meaning, `n/a` dimmed, no b
 
 ### Subsections
 
-Pages 4 and 6 are split into subsections; the footer's open tab lists them with the open one highlighted
-(`4 steps ▸ timing · speculation`), the status bar names it (`Steps & speculation ▸ b speculation`), and `?` lists
-the whole tree. Press the page's number again (or `]` / `[`) to move between them; `--page 4b` or
-`--page steps/speculation` opens one directly.
+Pages 4 and 6 are split into subsections. Press a subsection's letter (`a`, `b`, `c`), the page's number again, or
+`]` / `[`; `--page 4b` or `--page steps/speculation` opens one directly. Where they show:
+
+| Place | Text (page 4, subsection a open) |
+|---|---|
+| Footer tab row | `4 steps: [a] speculation  [b] timing`, the open subsection highlighted like the tab |
+| Footer key row | starts with `a/b subsection   ] [ next/prev` (`a/b/c` on page 6) |
+| Status bar | `Steps & speculation ▸ a speculation (b timing: press b)`; narrower `Steps & speculation ▸ a speculation · b`, then `▸ a speculation · b` |
+| `?` overlay | the page list with `4a ▸ speculation`, `4b ▸ timing`, ... and the subsection keys |
 
 I chose this over a separate navigation bar or side menu: it costs no rows or columns (the footer's tab row
 already exists), number keys keep working, and every subsection stays addressable by `--page`.
 
 | Page | Subsections |
 |---|---|
-| 4 Steps & speculation | a timing: step percentiles, histogram, forward / draft / finish split (gauges: share of the step), queue, decode tok/s history (10 rows from 36 terminal rows) · b speculation: tokens (tokens per step against spec k + 1 as a gauge), accepted / proposed gauges, `spec_sampling` and draft counters |
+| 4 Steps & speculation | a speculation (opens first): tokens (tokens per step against spec k + 1 as a gauge), accepted / proposed gauges, `spec_sampling` and draft counters · b timing: step percentiles, histogram, forward / draft / finish split (gauges: share of the step), queue, decode tok/s history (10 rows from 36 terminal rows) |
 | 6 Memory & prefix | a tiers: prefix tier and live-KV swap gauges and counters · b prefix & restores: prefix stores, restores by kind as bars against the largest kind, prefix share, own output · c expert cache: slots used, hit ratio (interval and since boot), cold fills from cache as gauges, the counters |
 
 | # | Page | Shows | Source |
@@ -132,7 +138,7 @@ already exists), number keys keep working, and every subsection stays addressabl
 | 1 | Overview (user, the default) | Six blocks: header, speed right now, trends, requests, efficiency, hardware ([Overview](#overview-page-1)) | [Overview](#overview-page-1) |
 | 2 | Engine (tuner summary) | Identity and API key source, session totals, step time (p50 / p95 / max as gauges against the max) and its split, speculation per round (acceptance gauge), expert cache (hit ratio and cold-from-cache gauges for interval values; `(boot)` fallbacks plain), prefix restores by kind, prefill, hop waits, GPUs (busy gauges, both-busy share), changed flags, errors ([Engine page](#engine-page-2)) | [Engine page](#engine-page-2) |
 | 3 | Requests | All `requests[]` rows: id, wire, phase, context, generated, TTFT ms, tok/s, accepted %, prefix rows and kind, age, tag, think style. `s` sorts. A details pane shows every field of the selected row, draft accepted/proposed and age | `/metrics` `requests[]` |
-| 4 | Steps & speculation (4a timing, 4b speculation) | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec_sampling`, `queue` |
+| 4 | Steps & speculation (4a speculation, 4b timing) | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec_sampling`, `queue` |
 | 5 | GPUs | Per GPU: utilisation, VRAM, power, SM and memory clocks, temperature, PCIe link, uuid; sparklines of utilisation, VRAM and power. Without `nvidia-smi`: a note and the engine's own VRAM view | `nvidia-smi` (query in the notes below); `/metrics` `gpu[]` |
 | 6 | Memory & prefix (6a tiers, 6b prefix & restores, 6c expert cache) | Prefix tier bars and counters, prefix stores, restores by kind, prefix share, own output, expert cache (hit ratio, hits, misses, evictions, cold fills), live-KV swap tier | `prefix_tier`, `prefix_store_*`, `prefix_grid`, `prefix_share`, `own_output`, `expert_cache`, `swap` |
 | 7 | Counters | Every numeric `/metrics` leaf (booleans as 0/1): value, change per second over the last interval, mean per second since the baseline; `/` filter, shown in the panel title (`counters · filter "prefix" · 12 of 336`); every other field name dimmed (zebra by foreground) | Flattened paths, e.g. `swap.ram_bytes`, `decode_arena_v2.classes[attention].allocs` |
@@ -571,7 +577,7 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 ### Capture 2026-12-12: pages 2–9
 
 `ww-top --screen 120x40 --page N` on 2026-12-12 against the engine on `:8001` (the `white-whale-bench` container,
-image `white-whale:70dfce5`, idle after one request; `WW_STEP_TIMING` off). Page 2, subsection 4a, subsection 6b in
+image `white-whale:70dfce5`, idle after one request; `WW_STEP_TIMING` off). Page 2, the timing subsection of page 4 (4b since speculation moved first), subsection 6b in
 full; pages 7, 8 and 9 to their first rows.
 
 ```

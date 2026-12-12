@@ -130,7 +130,7 @@ fn screen_pages_hide_proposed_panels_until_published() {
     assert!(live.contains("not published by this engine"), "{live}");
     let (_, req) = ww_top(&["--screen", "150x50", "--page", "3", "--base", &live_base]);
     assert!(req.contains("requests[] is not in /metrics"), "{req}");
-    let (_, steps) = ww_top(&["--screen", "150x50", "--page", "4", "--base", &live_base]);
+    let (_, steps) = ww_top(&["--screen", "150x50", "--page", "4b", "--base", &live_base]);
     assert!(steps.contains("not in /metrics (step_time_ms)"), "{steps}");
 
     let prop_base = stub(PROPOSED, None);
@@ -154,7 +154,7 @@ fn screen_pages_hide_proposed_panels_until_published() {
         req.contains("prefill") && req.contains("anthropic") && req.contains("65536/120034"),
         "{req}"
     );
-    let (_, steps) = ww_top(&["--screen", "150x56", "--page", "4", "--base", &prop_base]);
+    let (_, steps) = ww_top(&["--screen", "150x56", "--page", "4b", "--base", &prop_base]);
     assert!(
         steps.contains("18.40 ms") && steps.contains("since boot, idle interval"),
         "{steps}"
@@ -168,7 +168,7 @@ fn screen_renders_every_page() {
         "Generation (decode) · tok/s",
         "decode step",
         "requests 2",
-        "step time (rolling window)",
+        "tokens per step",
         "GPU sampling is off",
         "prefix tier",
         "counters · 1–",
@@ -232,7 +232,7 @@ fn screen_renders_the_engine_serializer_sample() {
             && out.contains("agent-"),
         "{out}"
     );
-    let (_, steps) = ww_top(&["--screen", "150x56", "--page", "4", "--base", &base]);
+    let (_, steps) = ww_top(&["--screen", "150x56", "--page", "4b", "--base", &base]);
     assert!(
         steps.contains("18.50 ms") && steps.contains("since boot, idle interval"),
         "{steps}"
@@ -338,7 +338,7 @@ fn whale_flag_picks_the_style() {
 fn screen_page_with_subpage() {
     let base = stub(ENGINE, None);
     for (arg, want) in [
-        ("4b", "speculation"),
+        ("4b", "histogram"),
         ("steps/speculation", "speculation"),
         ("6c", "expert cache"),
     ] {

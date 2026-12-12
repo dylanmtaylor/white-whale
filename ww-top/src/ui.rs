@@ -820,11 +820,36 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
 }
 
-/// The page title with its subpage: `Steps & speculation ▸ b speculation`.
-pub fn page_title(app: &App) -> String {
-    match app.sub_label() {
-        Some(s) => format!("{} ▸ {s}", app.page.title()),
-        None => app.page.title().to_string(),
+/// The page title with its subsection, in `room` cells: `Steps & speculation ▸ a timing (b speculation: press
+/// b)`, else `Steps & speculation ▸ a timing · b`.
+pub fn page_title(app: &App, room: usize) -> String {
+    let Some(cur) = app.sub_label() else {
+        return app.page.title().to_string();
+    };
+    let others: Vec<(char, &str)> = app
+        .page
+        .subpages()
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != app.sub)
+        .map(|(i, s)| ((b'a' + i as u8) as char, *s))
+        .collect();
+    let names: Vec<String> = others.iter().map(|(k, s)| format!("{k} {s}")).collect();
+    let keys: Vec<String> = others.iter().map(|(k, _)| k.to_string()).collect();
+    let full = format!(
+        "{} ▸ {cur} ({}: press {})",
+        app.page.title(),
+        names.join(", "),
+        keys.join("/")
+    );
+    let short = format!("{} ▸ {cur} · {}", app.page.title(), keys.join(" "));
+    if tw(&full) <= room {
+        full
+    } else if tw(&short) <= room {
+        short
+    } else {
+        // Narrow: the subsection without the page name (the footer tab names the page).
+        format!("▸ {cur} · {}", keys.join(" "))
     }
 }
 
@@ -879,7 +904,6 @@ fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
         )],
         vec![status_span(app)],
         vec![Span::raw(uptime(app))],
-        vec![Span::styled(page_title(app), th.title())],
     ];
     if app.paused {
         items.push(vec![Span::styled(
@@ -907,6 +931,13 @@ fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
     let badge = decode_badge(app, "decode");
     let bw: usize = badge.iter().map(|s| tw(&s.content)).sum();
     let w = area.width as usize;
+    // The page title, with the subsection and how to reach the others when there is room.
+    let used: usize = items
+        .iter()
+        .map(|i| i.iter().map(|s| tw(&s.content)).sum::<usize>() + 3)
+        .sum();
+    let room = w.saturating_sub(bw + 3 + used);
+    items.insert(3, vec![Span::styled(page_title(app, room), th.title())]);
     let mut lines = flow(items, w.saturating_sub(bw + 3));
     lines.truncate(1);
     if let Some(l) = lines.first_mut() {
@@ -963,22 +994,26 @@ fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
     for p in Page::ALL {
         let subs = p.subpages();
         if p == app.page && !subs.is_empty() {
-            // The active section with its subsections: `4 steps ▸ timing · speculation`, the open one
-            // highlighted like the tab, the others dim.
-            let mut text = format!(" {} {} ▸ ", p.number(), p.name());
+            // The active section with its subsections as tabs with their keys:
+            // `4 steps: [a] timing  [b] speculation`, the open one highlighted like the section tab.
+            let mut text = format!(" {} {}: ", p.number(), p.name());
             v.push(Span::styled(text.clone(), th.tab_active()));
             for (i, s) in subs.iter().enumerate() {
                 if i > 0 {
-                    v.push(Span::styled(" · ", th.dim()));
-                    text.push_str(" · ");
+                    v.push(Span::raw("  "));
+                    text.push_str("  ");
                 }
-                let st = if i == app.sub {
-                    th.tab_active()
+                let key = format!("[{}]", (b'a' + i as u8) as char);
+                if i == app.sub {
+                    v.push(Span::styled(format!("{key} {s}"), th.tab_active()));
                 } else {
-                    th.dim()
-                };
-                v.push(Span::styled(s.to_string(), st));
-                text.push_str(s);
+                    v.push(Span::styled(
+                        key.clone(),
+                        th.accent().add_modifier(Modifier::BOLD),
+                    ));
+                    v.push(Span::styled(format!(" {s}"), th.dim()));
+                }
+                text.push_str(&format!("{key} {s}"));
             }
             v.push(Span::raw(" "));
             note_label(&text);
@@ -1017,6 +1052,19 @@ fn footer_keys(app: &App) -> Vec<String> {
         Page::Overview => vec!["s snapshot"],
         _ => vec!["↑/↓ scroll", "s snapshot"],
     };
+    // Pages with subsections: their letter keys and ] [.
+    let subs = app.page.subpages().len();
+    if subs > 0 {
+        k.insert(
+            0,
+            if subs == 2 {
+                "a/b subsection"
+            } else {
+                "a/b/c subsection"
+            },
+        );
+        k.insert(1, "] [ next/prev");
+    }
     k.extend(["←/→ 1-9 pages", "? help"]);
     let mut k: Vec<String> = k.into_iter().map(String::from).collect();
     // The poll interval, named so it reads as what it is.
@@ -1082,15 +1130,16 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
 }
 
 /// Every key, for the `?` overlay and docs/dashboard.md.
-pub const HELP_KEYS: [(&str, &str); 18] = [
+pub const HELP_KEYS: [(&str, &str); 19] = [
     (
         "1-9, Tab, Shift-Tab, ← / →",
         "switch page (numeric order 1-9, wraps)",
     ),
     (
-        "same number again, [ / ]",
-        "next / previous subpage (4a 4b, 6a 6b 6c)",
+        "a / b / c (pages 4, 6)",
+        "open that subsection (4a 4b, 6a 6b 6c)",
     ),
+    ("same number again, ] / [", "next / previous subsection"),
     ("?", "this help (Esc or ? closes)"),
     ("q, Ctrl-C", "quit (Esc too, unless a filter is set)"),
     ("p, space", "pause / resume polling"),

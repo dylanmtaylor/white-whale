@@ -42,7 +42,7 @@ pub struct Args {
     #[arg(long, value_name = "COLSxROWS")]
     screen: Option<String>,
     /// Page to show first (live view) or to print (--screen): 1 overview (user), 2 engine (tuner summary),
-    /// 3 requests, 4 steps (4a timing, 4b speculation), 5 GPUs, 6 memory (6a tiers, 6b prefix & restores,
+    /// 3 requests, 4 steps (4a speculation, 4b timing), 5 GPUs, 6 memory (6a tiers, 6b prefix & restores,
     /// 6c expert cache), 7 counters, 8 flags, 9 errors [default: the mode's start page]
     /// (also by name: steps/speculation, memory/expert)
     #[arg(long, value_name = "N[a-c]|NAME[/SUB]", value_parser = parse_page)]

@@ -72,7 +72,7 @@ impl Page {
     /// again, or `]` / `[`, cycles them.
     pub fn subpages(self) -> &'static [&'static str] {
         match self {
-            Page::Steps => &["timing", "speculation"],
+            Page::Steps => &["speculation", "timing"],
             Page::Memory => &["tiers", "prefix & restores", "expert cache"],
             _ => &[],
         }
@@ -692,6 +692,13 @@ impl App {
                 f.clear();
             }
             KeyCode::Char('?') => self.help = true,
+            // On a page with subsections, their letters open them directly (letters are otherwise unused there).
+            KeyCode::Char(c @ 'a'..='c')
+                if ((c as u8 - b'a') as usize) < self.page.subpages().len() =>
+            {
+                self.sub = (c as u8 - b'a') as usize;
+                self.page_scroll = 0;
+            }
             KeyCode::Char(c @ '1'..='9') => {
                 let p = Page::from_number(c as usize - '0' as usize).unwrap();
                 if p == self.page {
