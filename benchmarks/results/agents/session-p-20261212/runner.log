@@ -1,0 +1,102 @@
+2026-12-11T15:47:47-08:00 E: boot E (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1 )
+2026-12-11T15:49:13-08:00 E: serving after 86 s
+2026-12-11T15:49:13-08:00 E: ud1
+2026-12-11T15:53:09-08:00 E: ud1 done (repeat regime: 12 of 14 requests restored beyond the in-process prediction (prom)
+2026-12-11T15:53:10-08:00 E: ud1 as udx1
+2026-12-11T15:57:02-08:00 E: udx1 done (repeat regime: 15 of 15 requests restored beyond the in-process prediction (prom)
+2026-12-11T15:58:07-08:00 E: ud2
+2026-12-11T16:02:07-08:00 E: ud2 done (repeat regime: 11 of 13 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:02:07-08:00 E: ud2 done (repeat regime: 11 of 13 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:02:12-08:00 E: ud2 as udx2
+2026-12-11T16:05:35-08:00 E: udx2 done (repeat regime: 11 of 12 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:05:35-08:00 E: udt1a
+2026-12-11T16:11:00-08:00 E: udt1a done (repeat regime: 16 of 16 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:11:00-08:00 E: udt1b
+2026-12-11T16:15:31-08:00 E: udt1b done (repeat regime: 13 of 15 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:15:31-08:00 E: udt2a
+2026-12-11T16:19:42-08:00 E: udt2a done (repeat regime: 13 of 13 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:19:42-08:00 E: udt2b
+2026-12-11T16:24:23-08:00 E: udt2b done (repeat regime: 10 of 11 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:24:24-08:00 E: udsa as udna
+2026-12-11T16:28:22-08:00 E: udna done (repeat regime: 14 of 14 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:28:22-08:00 E: udsb as udnb
+2026-12-11T16:32:56-08:00 E: udnb done (repeat regime: 10 of 11 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:32:56-08:00 E: udm1
+2026-12-11T16:38:20-08:00 E: udm1 done (repeat regime: 26 of 27 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:38:20-08:00 E: udm1s
+2026-12-11T16:42:32-08:00 E: udm1s done (repeat regime: 12 of 12 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:42:33-08:00 E: udc6
+2026-12-11T16:46:51-08:00 E: udc6 done (repeat regime: 18 of 23 requests restored beyond the in-process prediction (prom)
+2026-12-11T16:51:32-08:00 E: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T16:51:32-08:00 W: boot W (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 )
+select --kind own-exact: 3 pick(s): user plan-fastapi-review/2.0, tool plan-rust-async/2.2, any plan-dashboard-spec/2.1
+2026-12-11T16:53:11-08:00 W: serving after 85 s
+2026-12-11T16:53:11-08:00 W: ud1
+2026-12-11T16:57:57-08:00 W: ud1 done (repeat regime: 4 of 9 requests restored beyond the in-process prediction (prompt)
+2026-12-11T16:57:58-08:00 W: ud1 as udx1
+2026-12-11T17:01:52-08:00 W: udx1 done (repeat regime: 15 of 15 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:01:52-08:00 W: ud2
+2026-12-11T17:06:23-08:00 W: ud2 done (repeat regime: 9 of 12 requests restored beyond the in-process prediction (promp)
+2026-12-11T17:06:23-08:00 W: ud2 as udx2
+2026-12-11T17:09:48-08:00 W: udx2 done (repeat regime: 11 of 12 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:09:48-08:00 W: udt1a
+2026-12-11T17:15:35-08:00 W: udt1a done (repeat regime: 12 of 13 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:15:36-08:00 W: udt1b
+2026-12-11T17:20:11-08:00 W: udt1b done (repeat regime: 11 of 12 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:20:11-08:00 W: udt2a
+2026-12-11T17:23:59-08:00 W: udt2a done (repeat regime: 19 of 19 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:23:59-08:00 W: udt2b
+2026-12-11T17:27:28-08:00 W: udt2b done (repeat regime: 15 of 16 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:27:29-08:00 W: udsa as udna
+2026-12-11T17:31:29-08:00 W: udna done (repeat regime: 12 of 12 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:31:30-08:00 W: udsb as udnb
+2026-12-11T17:35:28-08:00 W: udnb done (repeat regime: 14 of 15 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:35:28-08:00 W: udm1
+2026-12-11T17:41:55-08:00 W: udm1 done (repeat regime: 25 of 28 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:41:56-08:00 W: udm1s
+2026-12-11T17:45:46-08:00 W: udm1s done (repeat regime: 10 of 15 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:45:47-08:00 W: udc6
+2026-12-11T17:50:02-08:00 W: udc6 done (repeat regime: 21 of 31 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:51:49-08:00 W: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T17:51:49-08:00 EF: boot E (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1 WW_IDLE_OWN_OUTPUT_FIRST=1)
+2026-12-11T17:53:14-08:00 EF: serving after 85 s
+2026-12-11T17:53:14-08:00 EF: ud1
+2026-12-11T17:57:10-08:00 EF: ud1 done (repeat regime: 12 of 14 requests restored beyond the in-process prediction (prom)
+2026-12-11T17:57:10-08:00 EF: ud1 as udx1
+2026-12-11T18:01:01-08:00 EF: udx1 done (repeat regime: 15 of 15 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:01:01-08:00 EF: ud2
+2026-12-11T18:05:01-08:00 EF: ud2 done (repeat regime: 11 of 13 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:05:02-08:00 EF: ud2 as udx2
+2026-12-11T18:08:23-08:00 EF: udx2 done (repeat regime: 11 of 12 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:08:24-08:00 EF: udt1a
+2026-12-11T18:13:46-08:00 EF: udt1a done (repeat regime: 16 of 16 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:13:47-08:00 EF: udt1b
+2026-12-11T18:18:16-08:00 EF: udt1b done (repeat regime: 13 of 15 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:18:17-08:00 EF: udt2a
+2026-12-11T18:22:24-08:00 EF: udt2a done (repeat regime: 13 of 13 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:22:24-08:00 EF: udt2b
+2026-12-11T18:27:02-08:00 EF: udt2b done (repeat regime: 10 of 11 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:27:02-08:00 EF: udsa as udna
+2026-12-11T18:30:56-08:00 EF: udna done (repeat regime: 14 of 14 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:30:57-08:00 EF: udsb as udnb
+2026-12-11T18:35:26-08:00 EF: udnb done (repeat regime: 10 of 11 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:35:26-08:00 EF: udm1
+2026-12-11T18:40:57-08:00 EF: udm1 done (repeat regime: 27 of 28 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:40:57-08:00 EF: udm1s
+2026-12-11T18:45:07-08:00 EF: udm1s done (repeat regime: 12 of 12 requests restored beyond the in-process prediction (prom)
+2026-12-11T18:50:34-08:00 EF: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T18:50:35-08:00 KE1: boot KE (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1 )
+2026-12-11T18:52:12-08:00 KE1: serving after 85 s
+resend cold plan-fastapi-review/2.0: restored=0 ttft=5.1862 status=same
+2026-12-11T18:52:42-08:00 KE1: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T18:52:42-08:00 guard-E-c1: warm_bracket.sh C (PRIME=warm PHASES=c1 BOOT_ENV=WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1 )
+2026-12-11T19:01:13-08:00 guard-E-c1: rc=0
+2026-12-11T19:01:14-08:00 guard-E-c6: warm_bracket.sh C (PRIME=warm PHASES=c6 BOOT_ENV=WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1 )
+2026-12-11T19:04:01-08:00 guard-E-c6: rc=0
+2026-12-11T19:07:23-08:00 restoring production
+2026-12-11T19:08:45-08:00 production restored; smoke via http://127.0.0.1:4000: pong
+verdict: incomplete
+  - missing arm runs: L/t1, L/t2, B/t1, B/t2
+  - paired chain re-send missing (pair-a and pair-b on L-pair and B-pair)
+  - gate 1 not run (L g1/g2)
+  - gate 2 not run (K re-sends)

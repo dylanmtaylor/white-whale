@@ -2,7 +2,7 @@
 
 What runs on the [benchmark workstation](../README.md#benchmark-workstation): the TP2 profile, its defaults, how production starts and the model-rotation integration. It is for the operator of that host; other hosts start from [setup](setup.md). Back to the [README](../README.md).
 
-- Current image: **`white-whale:a4421c3`** (= `latest`, since 2026-12-11 session L), container `white-whale`, settings in `deploy/profiles/tp2-prefill.yml`. Every production image and what changed: [CHANGELOG.md](../CHANGELOG.md).
+- Current image: **`white-whale:70dfce5`** (= `latest`, since 2026-12-11 session P; settings and outputs as `white-whale:a4421c3`, session L), container `white-whale`, settings in `deploy/profiles/tp2-prefill.yml`. Every production image and what changed: [CHANGELOG.md](../CHANGELOG.md).
 - The benchmark tables were measured on `tp2-r82-20261208`; every promotion since is listed in the [ledger](../benchmarks/experiment-ledger.md).
 - The prefix tier lives in `~/.cache/white-whale/prefix`.
 

@@ -1,0 +1,9 @@
+start=2026-12-11T15:58:07-08:00
+step=ud2
+cmd=python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-p-20261212/E/transcripts-ud2 --log-cmd 'docker logs -t --since {since} white-whale-bench'
+rc=0
+fatal=0
+xid_after=519
+end=2026-12-11T16:02:07-08:00
+mem_available_after=176234123264
+rc=0

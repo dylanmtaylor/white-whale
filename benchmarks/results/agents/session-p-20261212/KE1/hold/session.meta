@@ -1,0 +1,5 @@
+start 2026-12-11T18:50:47-08:00 image=white-whale:70dfce5 image_id=sha256:bedb6cd41415e040960b3021252afd903de535f9be6f15d064c2eae00970ee45 prime=none prefix_dir=/home/theo/llm/white-whale/benchmarks/results/agents/session-p-20261212/KE1/hold/prefix-scratch (0 files, 0 bytes)
+phases=c6,c1,25k session_env=WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1  wt=/home/theo/llm/white-whale prod_up=0 xid_before=519
+boot_start 2026-12-11T18:50:47-08:00
+serving 2026-12-11T18:52:11-08:00 boot_s=84
+xid_after=519 cores=0 rc=0 end 2026-12-11T18:52:38-08:00

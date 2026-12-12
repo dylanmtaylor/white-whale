@@ -21,7 +21,8 @@
 #   ud1 ud2 udt1a udt1b udt2a udt2b  closed loop (round 2 phase 3): as g1 g2 t1a t1b t2a t2b with a user think time
 #                                 (USER_DELAY, default 2 s) before every user turn after a session's first and the
 #                                 client's re-send mode (RESEND=exact|drop-reasoning|space-reasoning, default exact)
-#   udc6                          closed loop, planning set --clients 6 --history 100000 (HISTORY=): gate G-b3
+#   udc6                          closed loop, planning set --clients 6 --history 100000 (HISTORY=) --max-tokens 4096
+#                                 (MAX_TOKENS=; session N's G-b3): gate G-b3 (TASKS=plan-configurator-state fits 10 min)
 #   udsa udsb                     closed loop, H1 / H2 at T 1 with SEED= (fresh prompts on a used boot)
 #   udm1 udm1s                    closed loop, H1 --clients 2 at T 1 (SEED=), client 0 exact and client 1
 #                                 drop-reasoning (RESEND=exact,drop-reasoning; review r3 M4: the mismatching client's
@@ -64,14 +65,14 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import
 die() { echo "turn_ttft: $*" >&2; exit 2; }
 MODE=real
-case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,60p' "$0"; exit 0 ;; esac
+case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,61p' "$0"; exit 0 ;; esac
 EXTRA=()
 STEP="" ARM="" BOOT="" HALF="" PICK="" PHASE="" KEY="" SRC="" SRC_STEP="" LABEL="" SET="${SET:-}" TASKS="${TASKS:-}"
 KIND="${KIND:-turn}" TSET="${TSET:-t1}" MIN_GAP="${MIN_GAP:-}" RESEND="${RESEND:-}" USER_DELAY="${USER_DELAY:-}"
 RUN="${RUN:-}"
 for a in "$@"; do
     case $a in
-    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*|KIND=*|TSET=*|MIN_GAP=*|RESEND=*|USER_DELAY=*|HISTORY=*)
+    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*|KIND=*|TSET=*|MIN_GAP=*|RESEND=*|USER_DELAY=*|HISTORY=*|MAX_TOKENS=*)
         declare "$a" ;;
     *=*) EXTRA+=("$(ww_env_kv "$a")") ;;
     *) die "unknown argument $a (NAME=VAL only)" ;;
@@ -128,7 +129,7 @@ step_args() {
         udt1b) echo "--tasks ${TASKS:-$H2} --temperature 1 --seed-base 20261210 $u $h" ;;
         udt2a) echo "--tasks ${TASKS:-$H1} --temperature 1 --seed-base 1000 $u $h" ;;
         udt2b) echo "--tasks ${TASKS:-$H2} --temperature 1 --seed-base 1000 $u $h" ;;
-        udc6) echo "--tasks ${TASKS:-planning} --clients 6 --history ${HISTORY:-100000} $u" ;;
+        udc6) echo "--tasks ${TASKS:-planning} --clients 6 --history ${HISTORY:-100000} --max-tokens ${MAX_TOKENS:-4096} $u" ;;
         # T 1 with SEED (any base; default 20261210): fresh prompts on a boot that already ran the other steps (a
         # greedy re-run of g1 / ud1 would restore every prompt), e.g. USER_DELAY=0 SEED=777 for the fixture's own gap
         udsa) echo "--tasks ${TASKS:-$H1} --temperature 1 --seed-base $SEED $u $h" ;;

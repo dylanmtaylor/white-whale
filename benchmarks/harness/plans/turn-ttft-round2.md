@@ -1,7 +1,8 @@
 # Bracket plan: turn-TTFT round 2 — resident-first cold experts, turn steps re-bracket, own-output reuse (2026-12-11)
 
-**Phase 1 ran 2026-12-11 as [session L](../../reports/session-l-20261211.md):** rank 1 and turn steps promoted, rank 2 rejected. Phase 2 ran as [session N](../../reports/session-n-20261212.md) (not promoted). Phase 3 is open:
-its build (round 3) is on branch `feature/own-output-r3`, the session is §6.
+**Phase 1 ran 2026-12-11 as [session L](../../reports/session-l-20261211.md):** rank 1 and turn steps promoted, rank 2 rejected. Phase 2 ran as [session N](../../reports/session-n-20261212.md) (not promoted). Phase 3 (round 3, §6 with §6.1) ran
+as [session P](../../reports/session-p-20261212.md): not promoted (speed gate), production rolled onto the round 3
+image with the flag off.
 
 Design, decomposition and models:
 [docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md](../../../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md).

@@ -812,7 +812,7 @@ default = "unset (off); only \"1\" enables the syncs"
 status = "active"
 source = "src/runtime.rs"
 doc = "Synchronizes every device and checks for CUDA errors after each stage (e.g. every MoE layer) to localize faults."
-note = "debug_sync (src/runtime.rs@@if !*ON.get_or_init(|| crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\")) {@@) needs \"1\"; src/batch.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ and src/prompt_lanes_forward.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ flush the deferred MoE finish for any set value. compose.yml sets 0."
+note = "debug_sync (src/runtime.rs@@if !*ON.get_or_init(|| crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\")) {@@) needs \"1\"; src/batch.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ and src/prompt_lanes_forward.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ flush the deferred MoE finish only for \"1\" as well (before white-whale:70dfce5 any set value flushed, so production's 0 ran the flush). compose.yml sets 0."
 ambiguous = true
 
 [flags.WW_DECODE_ARENA]

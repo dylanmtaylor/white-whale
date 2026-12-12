@@ -1,0 +1,5 @@
+2026-12-11T18:50:34-08:00 EF: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T18:50:35-08:00 KE1: boot KE (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1 )
+2026-12-11T18:52:12-08:00 KE1: serving after 85 s
+resend cold plan-fastapi-review/2.0: restored=0 ttft=5.1862 status=same
+2026-12-11T18:52:42-08:00 KE1: released (Xid 519 -> 519, 0 fatal line(s))

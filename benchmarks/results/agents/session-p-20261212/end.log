@@ -1,0 +1,7 @@
+2026-12-11T19:07:23-08:00 restoring production
+2026-12-11T19:08:45-08:00 production restored; smoke via http://127.0.0.1:4000: pong
+verdict: incomplete
+  - missing arm runs: L/t1, L/t2, B/t1, B/t2
+  - paired chain re-send missing (pair-a and pair-b on L-pair and B-pair)
+  - gate 1 not run (L g1/g2)
+  - gate 2 not run (K re-sends)
