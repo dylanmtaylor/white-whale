@@ -121,21 +121,21 @@ the page scrolls, and the decode rate (`decode N tok/s`) on the right.
 
 ### Overview (page 1)
 
-From 120 columns (and 35 rows) page 1 is a set of rounded panels with gauges; every value sits in a fixed-width
+From 120 columns (and 36 rows) page 1 is a set of rounded panels with gauges; every value sits in a fixed-width
 field and every panel has a constant height, so nothing moves between refreshes.
 
 | Panel | Answers | Shows | Source |
 |---|---|---|---|
 | Header (2 rows) | Which engine and model; is it up and healthy | Engine, image label @ short revision, model, up time, healthy or not, the generation rate on the right; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
 | Status strip (1 row) | Is anything wrong right now | `━━ OK` (green), `DEGRADED` (yellow: requests waiting, last first token from 500 ms, request slots above 90 %, a GPU at 75 C or above 90 % of its power limit) or `DOWN` (red: not connected or `/health` failing) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `GET /health` |
-| Generation (decode) · tok/s (4 rows) | How fast does it generate now | The rate in 3-row block digits (accent colour; `-.-` when unknown or above 9,999.9); generating requests × tok/s each; session max; trend arrow against the 1-minute average (`↑` green above +5 %, `↓` red below −5 %, `→` grey); gauge of the rate as a share of the session max | See [speed fields](#speed-fields) |
-| First token & prompt processing (4 rows) | How long until the first token; how fast are prompts read | First-token gauge on a 0–2 s scale filled to the last request, `\|` at the median of the last 20; the two values; prompt processing tok/s now and on the last big prompt | See [speed fields](#speed-fields) |
+| Generation (decode) · tok/s (5 rows) | How fast does it generate now | The rate in 3-row block digits (accent colour; same field as every tok/s value, `-` when unknown); generating requests and tok/s each; session max; trend arrow against the 1-minute average (`↑` green above +5 %, `↓` red below −5 %, `→` grey); gauge of the rate as a share of the session max | See [speed fields](#speed-fields) |
+| First token & prompt processing (5 rows) | How long until the first token; how fast are prompts read | First-token gauge on a 0–2 s scale filled to the last request, `\|` at the median of the last 20; the two values. Then 3 reserved rows: while any request is reading a prompt, prompt processing tok/s in block digits (cyan) with the number of prompts being read and the last big prompt rate; when idle, prompt processing tok/s now and the last big prompt (rate, new tokens, seconds) as text, the third row blank | See [speed fields](#speed-fields) |
 | Generation / First token · last 5 min (5 rows each) | Was it faster or slower recently | Filled sparklines (generation green, first token magenta), the window maximum bar in cyan / yellow; current value in the title; min, avg, max under each (max in the marker colour) | The history of the speed fields, bucketed to the width |
 | Active requests (7 rows) | What is running now | Title `Active requests · N generating · N reading prompt · N waiting` (fixed-width counts; shorter wording below 68 columns). Always 5 rows (in flight first, then the newest done; blank rows when fewer, "no requests yet" when none): request, phase as a coloured badge, prompt and generated tokens, speed (green from 90 % of the session max, yellow below 50 %), first token (first-token thresholds), running for; the newest request bold, done rows dim; "N more on page 3" | `requests[]`; title: `decoding` (else `decode` rows), `prefill` rows, `waiting` |
 | Efficiency (2 rows) | How much do caching and speculation save; how full is it | Gauges: drafted tokens accepted since start, prompt cache share of the last 20 requests, request slots in use / capacity; tokens saved since start, acceptance now, peak slots, conversations held | `draft_accepted` / `draft_proposed`, `restored_prefix_tokens` / `prompt_tokens` of `requests[]`, `active` / `max_seqs`, `prefix_reused_tokens`, `peak_active`, `logical_active` / `max_live_seqs` |
 | Hardware (4 rows) | Are the GPUs and cache tiers near their limits | Per GPU: busy, memory and power gauges (memory also as used / total GiB) and the temperature (2 GPU rows reserved, also while sampling is off); prompt (prefix) cache and paused-conversation swap: RAM and disk gauges with used / capacity | `nvidia-smi`; `prefix_tier.*`, `swap.*` |
 
-Below 120 columns, or with fewer than 35 rows, the page falls back to the compact text layout: header, "Speed right
+Below 120 columns, or with fewer than 36 rows, the page falls back to the compact text layout: header, "Speed right
 now" (generation, prompt processing, time to first token as labelled lines), and trends, efficiency and hardware as
 one summary line each, the requests with 3 rows ([Layout](#layout)).
 
@@ -206,16 +206,17 @@ Nothing is cut at any size from 120 columns up; the overview also from 80 column
 | Titles | Each panel picks the longest title variant that fits its width |
 | Label/value rows | The header and "now" rows wrap between items, never inside one |
 | Section pages (2, 4, 5, 6, 9) | Blocks are laid out in as many columns as fit and scroll with `j`/`k` |
-| Overview values | Nothing moves when the numbers change. Every value sits in a fixed-width, right-aligned field sized for its largest value (`%7.1f tok/s`, `%5d ms`, `%3d %`; `n/a` padded the same way); gauges have a fixed number of cells; labels are fixed strings; panel heights are constant. Wrapping and panel placement depend on the terminal size only |
-| Overview from 120 columns | The panel layout when the height allows (35 rows of the 38 at 120x40); spare rows stay blank at the bottom |
+| Overview values | Nothing moves when the numbers change. Every value sits in a fixed-width, right-aligned field sized for its largest value (tok/s in 6 cells: one decimal below 1,000 (` 139.8`), whole from 1,000 (` 13034`), fixed up to 99,999; `%5d ms`, `%3d %`; `n/a` padded the same way); gauges have a fixed number of cells; labels are fixed strings; panel heights are constant. Wrapping and panel placement depend on the terminal size only |
+| Overview from 120 columns | The panel layout when the height allows (36 rows of the 38 at 120x40); spare rows stay blank at the bottom |
 | Overview below 120 columns, or short | The compact text layout: trends, efficiency and hardware collapse into one summary line each; the requests reserve 3 rows |
 | Overview, still too short | The summary lines go in this order: hardware, efficiency, trends; then the requests. Header and speed stay; a line under the last block names the hidden blocks |
 | Generation speed | Never hidden: the generation panel (or the speed block of the compact layout) is on page 1 at every size, and pages 2–9 show `decode N tok/s` on the right of the status bar |
 
 The tests render every page at 120x40 and 200x60, and the overview from 80 to 200 columns, and check that every
 header and title drawn appears whole (`ww-top/tests/pages.rs`). A stability test renders page 1 at 120x40 from two
-snapshots (no requests and rates near 1 tok/s; five generating requests, 12 waiting and 12,345.6 tok/s) and checks
-that every label starts at the same row and column in both frames. Page 1 renders the same text with colour on and
+snapshots (no requests and rates near 1 tok/s; five generating requests, 12 waiting and 12,346 tok/s) and checks
+that every label starts at the same row and column in both frames; a third snapshot reads a prompt at 13,034 tok/s
+(prompt processing in block digits) and moves nothing outside that panel's three reserved rows. Page 1 renders the same text with colour on and
 off at 120x40, 170x45 and 200x60 (gauges included), and without colour no cell has a colour.
 
 ## Colours
@@ -493,46 +494,48 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 
 `ww-top --screen 120x40 --page 1` on 2026-12-12 against the engine on `:8001` (a benchmark session's
 `white-whale-bench` container, image `white-whale:70dfce5`, one agent request generating). `--screen` takes two
-samples, so each trend has one column and the first-token trend has no new request yet. In colour the gauge fills
-are solid, the phase is a badge and the strip is green.
+samples, so each trend has one column and the first-token trend has no new request yet. The strip is
+`DEGRADED` because the last request's first token took 985 ms; the engine was idle between prompts, so the
+prompt-processing rows show the idle text form. In colour the gauge fills
+are solid, the phase is a badge and the strip is yellow.
 
 ```
- White Whale   rev 70dfce5   model DeepSeek V4.1 Flash   up 23m00s   healthy                    generation   139.8 tok/s
+ White Whale   rev 70dfce5   model DeepSeek V4.1 Flash   up 34m00s   healthy                     generation  141.1 tok/s
  http://127.0.0.1:8001
-━━ OK       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+━━ DEGRADED ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ╭ Generation (decode) · tok/s ─────────────────────────────╮╭ First token & prompt processing ─────────────────────────╮
-│      ▀█ ▀▀█ █▀█   █▀█   1 generating ×  139.8 tok/s each ││ first token [#..|..........................] 0-2 s       │
-│       █  ▀█ ▀▀█   █▀█  session max      139.8 tok/s      ││    96 ms last request     177 ms median of last 17       │
-│       ▀ ▀▀▀ ▀▀▀ ▀ ▀▀▀  → 1-min avg      139.8 tok/s      ││ prompt processing     0.0 tok/s now                      │
-│ of session max [####################] 100 %              ││ last big prompt  3867.0 tok/s (   1.0k new in   0.27 s)  │
+│        ▀█ █ █  ▀█    ▀█  1 generating, each 141.1 tok/s  ││ first token [###|###########...............] 0-2 s       │
+│         █ ▀▀█   █     █ session max        141.1 tok/s   ││   985 ms last request     196 ms median of last 17       │
+│         ▀   ▀   ▀ ▀   ▀ → 1-min avg        141.1 tok/s   ││ prompt processing    0.0 tok/s now                       │
+│ of session max [####################] 100 %              ││ last big prompt   8274 tok/s (  17.5k new in   2.12 s)   │
+│                                                          ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
-╭ Generation · last 5 min ·   139.8 tok/s ─────────────────╮╭ First token · last 5 min ·    96 ms ─────────────────────╮
+╭ Generation · last 5 min ·  141.1 tok/s ──────────────────╮╭ First token · last 5 min ·   985 ms ─────────────────────╮
 │█                                                         ││                                                          │
 │█                                                         ││                                                          │
 │█                                                         ││                                                          │
 │█                                                         ││                                                          │
-│ min   139.8 · avg   139.8 · max   139.8 tok/s            ││ min     n/a · avg     n/a · max     n/a ms               │
+│ min  141.1 · avg  141.1 · max  141.1 tok/s               ││ min     n/a · avg     n/a · max     n/a ms               │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
 ╭ Active requests ·  1 generating ·  0 reading prompt ·  0 waiting ────────────────────────────────────────────────────╮
 │ request             phase               prompt   generated          speed  first token  running for                  │
-│ req_6b1cae4d00115c  generating       37.9k tok    3.5k tok    132.8 tok/s        96 ms        0m26s                  │
-│ req_6b1cae1f0010cd  done             48.0k tok    8.2k tok    186.8 tok/s       253 ms        0m44s                  │
-│ req_6b1cae1b0010bc  done             47.5k tok     418 tok    182.4 tok/s        86 ms        0m02s                  │
-│ req_6b1cae180010af  done             47.1k tok     319 tok    189.1 tok/s       268 ms        0m01s                  │
-│ req_6b1cae150010a2  done             46.9k tok      81 tok    245.7 tok/s       237 ms        0m00s                  │
+│ req_6b1cb0f600185e  generating       37.9k tok     556 tok    120.7 tok/s       985 ms        0m04s                  │
+│ req_6b1cb0c200181d  done             54.4k tok    8.2k tok    165.8 tok/s      2117 ms        0m51s                  │
+│ req_6b1cb08d0017e1  done             46.1k tok    8.2k tok    163.8 tok/s      1256 ms        0m51s                  │
+│ req_6b1cb05400179f  done             37.9k tok    8.2k tok    150.4 tok/s        96 ms        0m54s                  │
+│ req_6b1cb02400175e  done             47.6k tok    8.2k tok    175.9 tok/s        75 ms        0m46s                  │
 │  12 more on page 3 (requests)                                                                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Efficiency ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ drafts accepted [########....]  64 %   prompt cache [############]  98 %   request slots [##..........]  1 of  6     │
-│ tokens saved   3.46M since start   accepted now  51 %   peak slots  1     1 of  32 conversations held                │
+│ drafts accepted [########....]  63 %   prompt cache [###########.]  93 %   request slots [##..........]  1 of  6     │
+│ tokens saved   4.77M since start   accepted now  62 %   peak slots  1     1 of  32 conversations held                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Hardware ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ GPU 1    busy [#########.]  87 %   memory [##########]  98 % 94.0/95.6 GiB   power [#####.....]  55 %    43 C        │
-│ GPU 2    busy [#########.]  94 %   memory [##########]  98 % 94.0/95.6 GiB   power [######....]  60 %    43 C        │
-│ prompt (prefix) cache      RAM [############]  99 %   5.9/6.0 GiB   disk [#...........]   9 %  5.5/64.0 GiB          │
+│ GPU 1    busy [########..]  79 %   memory [##########]  98 % 94.0/95.6 GiB   power [#####.....]  53 %    42 C        │
+│ GPU 2    busy [#########.]  85 %   memory [##########]  96 % 91.5/95.6 GiB   power [######....]  58 %    41 C        │
+│ prompt (prefix) cache      RAM [############]  99 %   5.9/6.0 GiB   disk [#...........]  12 %  7.6/64.0 GiB          │
 │ paused-conversation swap   RAM [............]   0 %  0 B/48.0 GiB   disk [............]   0 % 0 B/128.0 GiB          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-
 
 
  1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
