@@ -166,6 +166,18 @@ static inline auto ww_pdl_select(Pick pick, cudaStream_t stream, bool &attribute
     return attribute ? pick(std::true_type{}) : pick(std::false_type{});
 }
 
+// A call site's preload slot for PDL kernel `k`, claimed on first sight (-1
+// when a site yields more kernels than slots: it is then loaded every time).
+constexpr int ww_pdl_preload_slots = 4;
+static inline int ww_pdl_preload_slot(std::atomic<const void *> *kernels, const void *k) {
+    for (int s = 0; s < ww_pdl_preload_slots; ++s) {
+        const void *seen = kernels[s].load(std::memory_order_relaxed);
+        if (seen == nullptr && kernels[s].compare_exchange_strong(seen, k, std::memory_order_relaxed)) return s;
+        if (seen == k) return s;
+    }
+    return -1;
+}
+
 // Bit d set: device d is visible (`cudaGetDeviceCount`, read once; native/pdl.cu).
 extern "C" unsigned ds_pdl_device_mask();
 
@@ -174,21 +186,26 @@ extern "C" unsigned ds_pdl_device_mask();
 // is a separate function whose first launch would fall inside an armed decode
 // step, possibly while a hop poller spins on the same device. So each call
 // site loads it (`cudaFuncGetAttributes`) on each device the first time the
-// site runs there, beside its plain kernel's own first launch. Afterwards: one
-// relaxed load and a compare per launch (a static per call site: `Pick` is
-// the site's own lambda type).
+// site runs there, beside its plain kernel's own first launch. Keyed by the
+// PDL kernel the site picks now, not by the site alone: a runtime selector
+// (`expand_prepare_kernel(v2, ...)`; `WW_EXPAND_PREPARE_V2` is switchable)
+// yields another function after a flip, which is loaded then (review
+// pdl-lean F1). Afterwards: a short slot scan of relaxed loads per launch.
 template <typename Pick>
 static inline void ww_pdl_preload(Pick pick) {
-    static std::atomic<unsigned> loaded{0};
-    const unsigned have = loaded.load(std::memory_order_relaxed);
+    static std::atomic<const void *> kernels[ww_pdl_preload_slots];
+    static std::atomic<unsigned> loaded[ww_pdl_preload_slots];
+    const void *k = reinterpret_cast<const void *>(pick(std::true_type{}));
+    const int s = ww_pdl_preload_slot(kernels, k);
+    const unsigned have = s >= 0 ? loaded[s].load(std::memory_order_relaxed) : 0u;
     if (have != 0 && have == ds_pdl_device_mask()) return;
     int d = 0;
     if (cudaGetDevice(&d) != cudaSuccess || d < 0 || d >= 32 || (have >> d & 1u)) return;
     cudaFuncAttributes attr;
-    if (cudaFuncGetAttributes(&attr, pick(std::true_type{})) == cudaSuccess)
-        loaded.fetch_or(1u << d, std::memory_order_relaxed);
-    else
+    if (cudaFuncGetAttributes(&attr, k) != cudaSuccess)
         cudaGetLastError();
+    else if (s >= 0)
+        loaded[s].fetch_or(1u << d, std::memory_order_relaxed);
 }
 
 // Launch like `pick(false_type)<<<grid, block, smem, stream>>>(args...)`, or,

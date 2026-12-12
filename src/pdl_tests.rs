@@ -592,6 +592,22 @@ fn launch_selects_the_instantiation() {
 }
 
 
+/// The PDL preload is keyed by the kernel a call site picks, not by the site
+/// (review pdl-lean F1): a runtime selector that switches kernels (as
+/// `WW_EXPAND_PREPARE_V2` does) gets a slot per kernel, so a load per kernel
+/// and device; more kernels than slots fall back to loading every time.
+#[test]
+fn preload_slots_follow_the_selected_kernel() {
+    unsafe extern "C" {
+        fn ds_pdl_preload_slot_test(kernels: *const *const std::ffi::c_void, n: i32, out: *mut i32);
+    }
+    let k = |i: usize| (0x1000 * i) as *const std::ffi::c_void;
+    let seq = [k(1), k(1), k(2), k(1), k(2), k(3), k(4), k(5), k(4)];
+    let mut out = [9i32; 9];
+    unsafe { ds_pdl_preload_slot_test(seq.as_ptr(), seq.len() as i32, out.as_mut_ptr()) };
+    assert_eq!(out, [0, 0, 1, 0, 1, 2, 3, -1, 3]);
+}
+
 /// Is the attribute honoured? `ds_pdl_probe` (native/pdl.cu) on one GPU: a
 /// primary that triggers at entry and spins 200 us, and a secondary launched
 /// with the attribute that stamps its entry before its wait. On a fresh

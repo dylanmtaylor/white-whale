@@ -168,3 +168,10 @@ extern "C" int ds_pdl_probe(int device, int legacy, unsigned long long spin_ns, 
     if (stream) cudaStreamDestroy(stream);
     return int(rc);
 }
+
+// Test hook for the per-kernel preload slots (`ww_pdl_preload_slot`, no CUDA
+// call): `n` kernels looked up in order in one fresh site's slots.
+extern "C" void ds_pdl_preload_slot_test(const void *const *kernels, int n, int *out) {
+    std::atomic<const void *> slots[ww_pdl_preload_slots] = {};
+    for (int i = 0; i < n; ++i) out[i] = ww_pdl_preload_slot(slots, kernels[i]);
+}
