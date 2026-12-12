@@ -117,6 +117,7 @@ fn main() {
             "-DNDEBUG".into(),
         ];
     }
+    let pdl_check = env::var_os("CARGO_FEATURE_PDL_CHECK").is_some();
     let mut objects = Vec::new();
     for entry in fs::read_dir("native").unwrap() {
         let path = entry.unwrap().path();
@@ -161,6 +162,9 @@ fn main() {
                 } else {
                     &[][..]
                 })
+                // `pdl-check`: the `WW_PDL=check` race amplifier (native/pdl.cuh);
+                // without it no kernel carries any check-mode code.
+                .args(if pdl_check { &["-DWW_PDL_CHECK"][..] } else { &[][..] })
                 .args(if path.ends_with("attention.cu") && flash {
                     &["-DDS4_FLASHINFER_PREFILL"][..]
                 } else {

@@ -1,5 +1,5 @@
 <!-- status: measured
-conclusion: Measured in session R (2026-12-12, section 8, image white-whale:pdl-e89de80): the attribute is honoured on the legacy decode stream, also while a blocking prompt-lane stream is busy (not across a lane kernel enqueued between two decode kernels); WW_PDL=1 is exact (identity test with a discarded first pass, every bracket hash) and saves 0.36-0.51 ms per planning C1 T = 1 step (+2.1 to +3.0 % at both seeds, identical text), greedy guards flat or better (C1 404k -0.4 ms, plan1 +2 %), mixed flat; ~2,485 attributed launches per step. But the build costs ~1.2-1.5 % with the flag off (C1 404k +0.24 ms, plan1 -1.5 % against main), about 10x review M1's estimate: the merge gate (plan step 2) fails. Next: the compile-time check-mode gate (review M1), then step 2 again and an on-vs-main comparison. WW_PDL built (feature/pdl-decode, CPU only, default off, runtime-switchable): 20 kernel families on the decode step's dense, residual/norm, attention entry/tail, hop and MoE-entry chains launch with programmatic stream serialization through one helper; each waits (griddepcontrol.wait) as its first statement, checked statically over the sources; WW_PDL=check is a race amplifier for the identity test; a probe settles whether the legacy decode stream honours the attribute. Modelled -0.24 to -0.47 ms per planning step (replay model, not measured). GPU plan pdl-decode.md.
+conclusion: Lean build (section 9, feature/pdl-lean, CPU only): every converted kernel is a template on bool Pdl and the launch picks the instantiation (WW_PDL_KERNEL); the 106 plain instantiations of all 26 definitions are SASS byte-identical to main (tools/sass_diff.py; mix_update back to 586 instructions), WW_PDL=check exists only in pdl-check builds; plan step 2 re-runs next. Measured in session R (2026-12-12, section 8, image white-whale:pdl-e89de80): the attribute is honoured on the legacy decode stream, also while a blocking prompt-lane stream is busy (not across a lane kernel enqueued between two decode kernels); WW_PDL=1 is exact (identity test with a discarded first pass, every bracket hash) and saves 0.36-0.51 ms per planning C1 T = 1 step (+2.1 to +3.0 % at both seeds, identical text), greedy guards flat or better (C1 404k -0.4 ms, plan1 +2 %), mixed flat; ~2,485 attributed launches per step. But the build costs ~1.2-1.5 % with the flag off (C1 404k +0.24 ms, plan1 -1.5 % against main), about 10x review M1's estimate: the merge gate (plan step 2) fails. Next: the compile-time check-mode gate (review M1), then step 2 again and an on-vs-main comparison. WW_PDL built (feature/pdl-decode, CPU only, default off, runtime-switchable): 20 kernel families on the decode step's dense, residual/norm, attention entry/tail, hop and MoE-entry chains launch with programmatic stream serialization through one helper; each waits (griddepcontrol.wait) as its first statement, checked statically over the sources; WW_PDL=check is a race amplifier for the identity test; a probe settles whether the legacy decode stream honours the attribute. Modelled -0.24 to -0.47 ms per planning step (replay model, not measured). GPU plan pdl-decode.md.
 link: ../../benchmarks/harness/plans/pdl-decode.md
 -->
 # Programmatic dependent launch on the decode chains (2026-12-12)
@@ -205,6 +205,82 @@ built from `review/pdl-decode-rebased` `e89de801` (base `70dfce51`, so without `
   check mode only into test builds (`-DWW_PDL_CHECK`: production waits and triggers become two instructions) and
   re-measure step 2; then compare the gated image with `WW_PDL=1` against `main` directly.
 
+## 9. Lean flag-off path (2026-12-12)
+
+CPU only, branch `feature/pdl-lean`: `review/pdl-decode-probe` `3fb85353` with `origin/main` `75bf8657` merged. It
+answers §8's merge-gate failure (review M1).
+
+**What changed**
+
+| Before (§1–§8) | Now |
+|---|---|
+| One kernel per converted definition. It read the TU's check-mode `__constant__`, maybe triggered early, waited, maybe spun, and triggered at exit, also at `WW_PDL=0` | Two instantiations per definition: a template whose last parameter is `bool Pdl`. `ww_pdl_wait<Pdl>()` / `ww_pdl_trigger<Pdl>()` are empty in the `false` one |
+| `ww_launch(kernel, ...)` set the attribute when armed | `ww_launch(WW_PDL_KERNEL(kernel<..., Pdl>), ...)`: armed, it launches `<..., true>` with the attribute (`ww_pdl_select`); otherwise it launches `<..., false>` plainly |
+| `WW_PDL=check` in every build | Only with the cargo feature `pdl-check` (build.rs passes `-DWW_PDL_CHECK` to nvcc). Other builds have no constant, no early trigger, no spin and no host sync, and refuse `check` at boot and through `/admin/flags`. `configured()` refuses a boot whose native objects and crate disagree on the feature |
+| Lazy loading: the one function was loaded by the plain path at boot | The PDL instantiation is a separate function. Each call site loads it (`cudaFuncGetAttributes`) on a device the first time the site runs there, next to its plain kernel's own first load. After that, one relaxed load per launch. The hop canary also loads the four hop PDL instantiations, so none is loaded first inside an armed step while a poller spins |
+
+**SASS identity** (`python3 tools/sass_diff.py --base origin/main --table`). It compiles the six TUs that include
+`pdl.cuh` from `origin/main` `75bf8657` and from this branch with the production nvcc flags, then compares every
+function's instructions, encodings and resource usage (`cuobjdump -sass`, `-res-usage`):
+
+- **All 26 converted definitions:** every plain instantiation (106 of 106) is byte-identical to main's kernel,
+  registers included.
+- **`mix_update`:** 586 instructions, as on main (the review's 952 is gone from the flag-off path).
+- **The other 190 functions** of those TUs are identical too.
+- **Negative control** (`--base origin/review/pdl-decode-probe`): all 104 instantiations of the old build that have a
+  plain counterpart differ (+4 to +366 instructions, median +14, NOPs excluded), and `mix_update` goes from 952 to
+  586.
+
+| TU | Kernel | Plain identical | PDL instantiation: extra instructions (NOPs excluded) |
+|---|---|---|---|
+| attention.cu | `normalize_rows_v2` | 1 / 1 | +2 |
+| attention.cu | `qkv_prep` | 1 / 1 | +4 |
+| attention.cu | `window_out_rot` | 1 / 1 | +4 |
+| dense.cu | `mx_project` | 14 / 14 | +1 to +7 |
+| dense.cu | `mx_sum` | 1 / 1 | +4 |
+| dense.cu | `prepare` | 1 / 1 | +1 |
+| dense.cu | `stable_dot` | 12 / 12 | +1 to +8 |
+| dense.cu | `stable_dot(WeightStationary)` | 18 / 18 | +7 to +8 |
+| dense_grouped.cu | `mx_project(DenseGrouped)` | 3 / 3 | +3 |
+| dense_grouped.cu | `mx_sum(DenseGrouped)` | 1 / 1 | +4 |
+| dense_grouped.cu | `stable_dot(WeightStationary, DenseGrouped)` | 18 / 18 | +8 to +10 |
+| hop.cu | `hop_interleave_split` | 1 / 1 | +2 |
+| hop.cu | `hop_poll_kernel` | 1 / 1 | +2 |
+| hop.cu | `hop_push_kernel` | 1 / 1 | +4 |
+| hop.cu | `hop_signal_kernel` | 1 / 1 | +2 |
+| moe.cu | `build_decode_descriptors` | 1 / 1 | +1 |
+| moe.cu | `build_decode_descriptors_fast` | 1 / 1 | +1 |
+| moe.cu | `route_topk_kernel(RegisterState)` | 1 / 1 | +1 |
+| moe.cu | `route_topk_kernel` | 1 / 1 | +1 |
+| residual.cu | `expand_prepare` | 6 / 6 | +2 |
+| residual.cu | `expand_prepare_v2` | 6 / 6 | +2 |
+| residual.cu | `hc_proj_parts` | 1 / 1 | +4 |
+| residual.cu | `hc_proj_sum` | 1 / 1 | +2 |
+| residual.cu | `mix_update` | 1 / 1 | +355 |
+| residual.cu | `prepare` | 8 / 8 | +2 |
+| residual.cu | `prepare_v2` | 4 / 4 | +2 |
+
+- **PDL instantiations:** `ACQBULK` first, `PREEXIT` last, plus scheduling around them. The check-mode code is absent
+  (no `c[0x3]` load, no `CS2UR SR_GLOBALTIMERLO` loop).
+- **`mix_update`'s PDL instantiation** keeps the warp-divergence fallback paths (`BRA.DIV` per shuffle site) that §2
+  of the review found. They are now flag-on only. The slow copies are never taken. Open: whether dropping its
+  trigger, or moving the wait into `update_mix`, removes them.
+
+**Tests**
+
+| Test | Checks |
+|---|---|
+| `pdl::tests::pdl_wait_placement_static_check` (adapted) | Every `ww_launch`ed definition is a template ending in `bool Pdl`, begins with `ww_pdl_wait<Pdl>();` and ends (if it triggers) with `ww_pdl_trigger<Pdl>();`. Every call site passes `WW_PDL_KERNEL(...)` whose kernels and selectors take `Pdl` last. Everywhere else they take `false`, or `true` in a `cudaFuncGetAttributes` preload |
+| `pdl_static_check_rejects_misplaced_waits` | 17 negative cases, among them: not a template, `Pdl` not last, a site without `WW_PDL_KERNEL` or with a fixed instantiation, a plain launch of the PDL instantiation, the old untemplated wait |
+| `launch_selects_the_instantiation` (new, no launch) | Plain unless armed, outside a prompt lane and on `ds_stream()`; then the PDL instantiation with the attribute; the two are different functions |
+| `check_mode_only_in_pdl_check_builds` (new) | Native and Rust agree on the feature; `check` is refused and code 2 reads as off without it |
+| `arming_is_per_thread_and_per_step`, `runtime_flags` PDL test | Check arm only in a `pdl-check` build |
+| GPU `cuda_pdl_decode_identity` | Arms 0 / 1 / check / 0 with `tools/test_gpu.sh --pdl-check`; 0 / 1 / 0 without. The racecheck recipe needs `pdl-check` |
+
+**Next:** plan [pdl-decode](../../benchmarks/harness/plans/pdl-decode.md), section "Lean build (session S)": step 2
+again (flag off against the production image, ±0.3 %), identity and racecheck on a `pdl-check` build, a short
+one-seed bracket, then merge and promote `WW_PDL=1` if it still gains ≥ +1.5 %.
+
 ## Files
 
 - New: `native/pdl.cuh` (helper, device wait/trigger, check-mode constant), `native/pdl.cu` (arming, counters,
@@ -214,3 +290,7 @@ built from `review/pdl-decode-rebased` `e89de801` (base `70dfce51`, so without `
   (allow-list), `src/api.rs` (`/metrics` `pdl_*`), `src/env_registry.rs`, `tools/configuration.toml` (+
   `CONFIGURATION.md`), `benchmarks/harness/gen_override.py` (+ `override.yml`), `deploy/profiles/tp2-prefill.yml`
   (pass-through), `tools/test_gpu.sh`.
+- Lean build (§9): `native/pdl.cuh` / `pdl.cu` (two-instantiation launch, `WW_PDL_CHECK` gate, preload, select test
+  hook), the converted kernels and call sites, `Cargo.toml` + `build.rs` (`pdl-check`), `src/pdl.rs` (+ tests),
+  `src/runtime_flags.rs` (+ tests), `src/model.rs` (identity arms), `tools/sass_diff.py` (new), `tools/test_gpu.sh`
+  (`--pdl-check`), `CONTRIBUTING.md`.

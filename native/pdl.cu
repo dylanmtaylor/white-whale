@@ -8,14 +8,39 @@ thread_local unsigned long long ds_pdl_step_launches = 0;
 std::atomic<unsigned long long> ds_pdl_refused{0};
 std::atomic<unsigned> ds_pdl_check_ns{0};
 
-// Arm this thread for one decode step: `mode` 0 off, 1 on, 2 check;
-// `check_ns` the check-mode delay (used only when mode == 2). Resets the step's
-// launch count. Called by src/pdl.rs once per decode step, on the inference
-// thread, so every launch of that step sees one value.
+extern "C" unsigned ds_pdl_device_mask() {
+    static const unsigned mask = [] {
+        int n = 0;
+        if (cudaGetDeviceCount(&n) != cudaSuccess || n <= 0) {
+            cudaGetLastError();
+            return 0u;
+        }
+        return n >= 32 ? ~0u : (1u << n) - 1u;
+    }();
+    return mask;
+}
+
+// Whether this build compiled the check mode (`-DWW_PDL_CHECK`, the cargo
+// feature `pdl-check`; src/pdl.rs asserts that it agrees with its own cfg).
+extern "C" int ds_pdl_check_built() {
+#if defined(WW_PDL_CHECK)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+// Arm this thread for one decode step: `mode` 0 off, 1 on, 2 check (only in a
+// `WW_PDL_CHECK` build: elsewhere 2 arms nothing; src/pdl.rs refuses the value
+// before it gets here); `check_ns` the check-mode delay (used only when
+// mode == 2). Resets the step's launch count. Called by src/pdl.rs once per
+// decode step, on the inference thread, so every launch of that step sees one
+// value.
 extern "C" void ds_pdl_arm(int mode, unsigned check_ns) {
-    ds_pdl_armed = (mode == 1 || mode == 2) ? mode : 0;
+    const bool check = mode == 2 && ds_pdl_check_built();
+    ds_pdl_armed = mode == 1 ? 1 : check ? 2 : 0;
     ds_pdl_step_launches = 0;
-    ds_pdl_check_ns.store(mode == 2 ? check_ns : 0u, std::memory_order_relaxed);
+    ds_pdl_check_ns.store(check ? check_ns : 0u, std::memory_order_relaxed);
 }
 
 // End of the decode step: plain launches again; returns the step's PDL launches.
@@ -31,6 +56,29 @@ extern "C" unsigned long long ds_pdl_refused_launches() { return ds_pdl_refused.
 // Test hook: whether ww_launch on `ds_stream()` of this thread would carry the
 // attribute now (the CPU plumbing test; no CUDA call).
 extern "C" int ds_pdl_armed_mode() { return ds_pdl_armed; }
+
+// Test hook for the launch-time choice (`ww_pdl_select`, no launch): a
+// two-instantiation marker kernel picked as `ww_launch` would pick it on
+// this thread, with prompt lane `lane` entered (-1: none) and on `ds_stream()`
+// (`other_stream` = 0) or another stream. out[0] / out[1] = the plain / PDL
+// instantiation, out[2] = the chosen one; returns whether the attribute would
+// be set. Only cudaGetDevice is called (inside ds_stream()).
+namespace {
+template <bool Pdl>
+__global__ void pdl_select_marker(int *) {}
+} // namespace
+extern "C" int ds_pdl_select_test(int lane, int other_stream, const void **out) {
+    const int saved = ds_prompt_lane;
+    ds_prompt_lane = lane;
+    const cudaStream_t stream = other_stream ? reinterpret_cast<cudaStream_t>(uintptr_t(0x1000)) : ds_stream();
+    bool attribute = false;
+    const auto chosen = ww_pdl_select(WW_PDL_KERNEL(pdl_select_marker<Pdl>), stream, attribute);
+    ds_prompt_lane = saved;
+    out[0] = reinterpret_cast<const void *>(pdl_select_marker<false>);
+    out[1] = reinterpret_cast<const void *>(pdl_select_marker<true>);
+    out[2] = reinterpret_cast<const void *>(chosen);
+    return attribute ? 1 : 0;
+}
 
 // ---- Probe: is the attribute honoured on this stream? ----------------------
 // The primary triggers its dependents at entry, then spins `spin_ns` and stamps

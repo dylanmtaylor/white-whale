@@ -290,7 +290,8 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_PREFIX_SHARE_WINDOW_MS", &["1", "2000", "4097", "60000"]),
         ("WW_PREFIX_SHARE_MIN_TOKENS", &["1", "4096", "4097", "524288"]),
         ("WW_COLD_RESIDENT_FIRST", &["0", "1", "probe"]),
-        ("WW_PDL", &["0", "1", "check"]),
+        // `check` only in `pdl-check` builds (src/pdl.rs `CHECK_BUILT`; refused otherwise, see the PDL test below).
+        ("WW_PDL", if crate::pdl::CHECK_BUILT { &["0", "1", "check"][..] } else { &["0", "1"][..] }),
         ("WW_EXPERT_BALANCE_BIAS", &["-8", "-1", "0", "1", "2", "8"]),
         ("WW_DECODE_GRAPH", &["0", "1", "2"]),
         ("WW_IDLE_OWN_OUTPUT", &["0", "1", "solo"]),
@@ -1080,13 +1081,16 @@ fn pdl_switches_at_runtime_and_is_read_per_step() {
     let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let boot = now();
     assert_eq!(boot, parse(crate::env::var("WW_PDL").ok().as_deref()).unwrap());
-    for (v, want) in [("1", Mode::On), ("check", Mode::Check), ("0", Mode::Off), ("", Mode::Off)] {
+    let check = crate::pdl::CHECK_BUILT.then_some(("check", Mode::Check));
+    for (v, want) in [("1", Mode::On)].into_iter().chain(check).chain([("0", Mode::Off), ("", Mode::Off)]) {
         assert!(matches!(adopt_global(&[("WW_PDL", v)], true), Outcome::Applied { .. }), "{v:?}: not idle-only");
         assert_eq!(now(), want, "{v:?}");
         assert_eq!(now(), parse(Some(v)).unwrap(), "{v:?}: runtime value = boot parse");
     }
     adopt_global(&[("WW_PDL", "1")], false);
-    for bad in ["2", "on", "Check", " 1"] {
+    // `check` outside a `pdl-check` build: refused like any invalid value.
+    let refused = ["2", "on", "Check", " 1", "check"];
+    for bad in &refused[..refused.len() - usize::from(crate::pdl::CHECK_BUILT)] {
         let e = global().parse(&set(&[("WW_PDL", bad)])).unwrap_err();
         assert!(e.starts_with(&format!("WW_PDL={bad:?} is invalid")), "{e}");
     }
@@ -1099,11 +1103,17 @@ fn pdl_switches_at_runtime_and_is_read_per_step() {
     };
     let none = |_: &str| None;
     assert!(condition_refusal(&view(&[("WW_PDL", "1")]), none, None).is_none());
-    let graph = view(&[("WW_PDL", "check"), ("WW_DECODE_GRAPH", "2")]);
-    assert!(condition_refusal(&graph, none, None).unwrap().contains("WW_DECODE_GRAPH=2"));
+    // On a graph boot (the decode-graph condition itself refuses mode 2 on any other boot).
+    let g2 = |name: &str| (name == "WW_DECODE_GRAPH").then(|| "2".to_string());
+    let graph = view(&[("WW_PDL", "1"), ("WW_DECODE_GRAPH", "2")]);
+    let e = condition_refusal(&graph, g2, None).unwrap();
+    assert!(e.contains("WW_PDL=1 with WW_DECODE_GRAPH=2"), "{e}");
     let moe = |name: &str| (name == "WW_MOE_CUDA_GRAPH").then(|| "1".to_string());
     assert!(condition_refusal(&view(&[("WW_PDL", "1")]), moe, None).unwrap().contains("WW_MOE_CUDA_GRAPH=1"));
-    assert!(condition_refusal(&view(&[("WW_PDL", "0"), ("WW_DECODE_GRAPH", "2")]), none, None).is_none());
+    assert!(condition_refusal(&view(&[("WW_PDL", "0"), ("WW_DECODE_GRAPH", "2")]), g2, None).is_none());
+    // A graph boot that switched its graphs off at runtime (WW_DECODE_GRAPH=0) still refuses it.
+    let e = condition_refusal(&view(&[("WW_PDL", "1"), ("WW_DECODE_GRAPH", "0")]), g2, None).unwrap();
+    assert!(e.contains("WW_PDL=1 with WW_DECODE_GRAPH=2"), "{e}");
 }
 
 /// `WW_PREFIX_SHARE*`: the merged configuration (`prefix_share::effective`),

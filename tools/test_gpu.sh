@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # White Whale GPU suite: the #[ignore]d CUDA/checkpoint tests (docs/testing.md, "GPU and checkpoint tests").
 #
-# Usage: env -u SHELLOPTS bash tools/test_gpu.sh [--no-features] [TEST_FILTER] [-- extra libtest args]
+# Usage: env -u SHELLOPTS bash tools/test_gpu.sh [--no-features | --pdl-check] [TEST_FILTER] [-- extra libtest args]
 #   --no-features   build without recipe-prefill,flashinfer-prefill (default: the production feature set,
 #                   which also compiles the feature-only GPU tests; needs WW_FLASHINFER_DIR)
+#   --pdl-check     the production feature set plus pdl-check (the WW_PDL=check race amplifier; test builds only)
 #   TEST_FILTER     optional libtest name filter (e.g. cuda_index)
 #
 # Needs exclusive use of both inference GPUs: stop the serving profile first (docs/testing.md has the
@@ -77,15 +78,16 @@
 #   legacy default stream the engine decodes on (printed; the plan's go / no-go):
 #     env -u SHELLOPTS bash tools/test_gpu.sh cuda_pdl_probe -- --nocapture
 #   end-to-end identity (checkpoint; ~2k and ~34k prompts, arms 0 / 1 / check / 0 flipped through the runtime cell,
-#   >= 200 decode steps per arm, tokens + target attention snapshot, PDL launches > 0 exactly in the PDL arms). It
-#   needs the production decode path (hop fusion, HC side stream, grouped attention, ...); take production.env's
-#   WW_* settings without its container paths (this script then overrides the prefix tier settings):
+#   >= 200 decode steps per arm, tokens + target attention snapshot, PDL launches > 0 exactly in the PDL arms). The
+#   check arm needs a pdl-check build (--pdl-check; without it the arms are 0 / 1 / 0). It needs the production
+#   decode path (hop fusion, HC side stream, grouped attention, ...); take production.env's WW_* settings without its
+#   container paths (this script then overrides the prefix tier settings):
 #     env $(grep -E '^WW_' benchmarks/harness/production.env | grep -vE '^WW_(COLD_PLAN|SWAP_DIR|PREFIX_DIR)=' | xargs) \
-#       env -u SHELLOPTS bash tools/test_gpu.sh cuda_pdl_decode_identity -- --nocapture
+#       env -u SHELLOPTS bash tools/test_gpu.sh --pdl-check cuda_pdl_decode_identity -- --nocapture
 #   compute-sanitizer racecheck on a few check-mode decode steps of the short prompt (shared-memory hazards of the
 #   converted kernels with the early trigger; racecheck does not see inter-grid global-memory races, the check arm of
 #   the identity test does). Build the test binary with `cargo test --release --locked --features
-#   recipe-prefill,flashinfer-prefill --no-run` (it prints the unit-test binary: target/release/deps/white_whale-<hash>,
+#   recipe-prefill,flashinfer-prefill,pdl-check --no-run` (it prints the unit-test binary: target/release/deps/white_whale-<hash>,
 #   or target/release/build/white-whale/<hash>/out/white_whale-<hash> with newer cargo), then with the
 #   same production WW_* settings, the variables this script exports and WW_TEST_PDL_RACECHECK=1:
 #     compute-sanitizer --tool racecheck --racecheck-report hazard \
@@ -97,6 +99,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source tools/ww_env.sh; ww_env_import  # legacy-prefix exports -> WW_*
 features=(--features recipe-prefill,flashinfer-prefill)
 if [[ ${1:-} == --no-features ]]; then features=(); shift; fi
+if [[ ${1:-} == --pdl-check ]]; then
+    features=(--features "recipe-prefill,flashinfer-prefill,pdl-check"); shift
+fi
 filter=()
 if [[ $# -gt 0 && $1 != -- ]]; then filter=("$1"); shift; fi
 [[ ${1:-} == -- ]] && shift

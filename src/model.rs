@@ -5991,6 +5991,10 @@ mod tests {
         // `WW_TEST_PDL_RACECHECK=1`: the compute-sanitizer recipe (tools/test_gpu.sh, PDL section): the
         // short prompt only, one check arm, a few decode steps.
         let racecheck = crate::env::var("WW_TEST_PDL_RACECHECK").as_deref() == Ok("1");
+        ensure!(
+            !racecheck || crate::pdl::CHECK_BUILT,
+            "WW_TEST_PDL_RACECHECK=1 runs the check arm: build with the cargo feature pdl-check"
+        );
         let max_tokens = crate::env::var("WW_TEST_PDL_TOKENS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -6015,7 +6019,13 @@ mod tests {
                 ids.len(), out.len());
             Ok((out, target, steps, pdl))
         };
-        let arms: &[Mode] = if racecheck { &[Mode::Check] } else { &[Mode::Off, Mode::On, Mode::Check, Mode::Off] };
+        // The check arm exists only in `pdl-check` builds (src/pdl.rs `CHECK_BUILT`).
+        let full: &[Mode] = if crate::pdl::CHECK_BUILT {
+            &[Mode::Off, Mode::On, Mode::Check, Mode::Off]
+        } else {
+            &[Mode::Off, Mode::On, Mode::Off]
+        };
+        let arms: &[Mode] = if racecheck { &[Mode::Check] } else { full };
         let both = [&short, &long];
         let prompts = if racecheck { &both[..1] } else { &both[..] };
         let result = (|| -> Result<()> {

@@ -140,25 +140,26 @@ __device__ __forceinline__ void mx_project_tile(const uint2 *weights,const unsig
         if (threadIdx.x == 0) counters[tc.y() * tc.gx() + tc.x()] = 0;
     }
 }
-template<bool PerRowScale, int TokenTiles = 1, bool Fused = false>
+template<bool PerRowScale, int TokenTiles = 1, bool Fused = false, bool Pdl>
 __global__ void mx_project(const uint2 *weights,const unsigned char *scales,
         const __nv_bfloat16 *input,float *partial,int rows,int cols,int batch,int groups,int splits,
         const float *x32 = nullptr, float *result = nullptr, int *counters = nullptr, int round = 0) {
-    ww_pdl_wait();  // PDL: before the input / partial / counter accesses of the tile body
+    ww_pdl_wait<Pdl>();  // PDL: before the input / partial / counter accesses of the tile body
     mx_project_tile<PerRowScale, TokenTiles, Fused, true>(weights, scales, input, partial, rows, cols, batch,
         groups, splits, x32, result, counters, round, TileCoord<true>{});
-    ww_pdl_trigger();
+    ww_pdl_trigger<Pdl>();
 }
 #ifndef DS4_MXFP8_TILES_ONLY
+template<bool Pdl>
 __global__ void mx_sum(const float *parts,float *result,size_t count,int splits,bool round) {
-    ww_pdl_wait();  // PDL: before the split partials (written by the projection) are read
+    ww_pdl_wait<Pdl>();  // PDL: before the split partials (written by the projection) are read
     size_t i=size_t(blockIdx.x)*blockDim.x+threadIdx.x;
     if(i<count){
         float v=0;
         for(int k=0;k<splits;++k)v+=parts[size_t(k)*count+i];
         result[i]=round?__bfloat162float(__float2bfloat16_rn(v)):v;
     }
-    ww_pdl_trigger();
+    ww_pdl_trigger<Pdl>();
 }
 #endif
 
@@ -166,11 +167,11 @@ __global__ void mx_sum(const float *parts,float *result,size_t count,int splits,
 // split dot product. Splits and FP32 reduction order depend only on K.
 // T tokens per block share each weight load. Every token's sum runs in the
 // same order for any T, so the tile size changes only the weight re-reads.
-template<typename W, bool Fused = false, int T = 4>
+template<typename W, bool Fused = false, int T = 4, bool Pdl>
 __global__ void stable_dot(const W *weights,const float *x,float *parts,int rows,
                            int cols,int batch,int groups,int splits,
                            float *result = nullptr, int *counters = nullptr, int round = 0) {
-    ww_pdl_wait();  // PDL: before x (the upstream activation), parts and counters are touched
+    ww_pdl_wait<Pdl>();  // PDL: before x (the upstream activation), parts and counters are touched
     int row=blockIdx.x,first=blockIdx.y*T,tid=threadIdx.x;
     int group=row/(rows/groups);
     int start=blockIdx.z*1024,end=min(start+1024,cols);
@@ -217,7 +218,7 @@ __global__ void stable_dot(const W *weights,const float *x,float *parts,int rows
         }
         if (tid == 0) counters[blockIdx.y * gridDim.x + blockIdx.x] = 0;
     }
-    ww_pdl_trigger();
+    ww_pdl_trigger<Pdl>();
 }
 
 // `WW_STABLE_DOT_WS=1`: weight-stationary form of `stable_dot` (an overload
@@ -298,10 +299,10 @@ __device__ __forceinline__ void stable_dot_ws_tile(const W *weights, const float
 // columns (start + tid + 128 i), its `fmaf` chain, the warp tree and the
 // combine depend on neither R nor TB; R only sets how many rows share a
 // thread's x registers and TB how many tokens a CTA loops over.
-template<typename W, int R, int TB>
+template<typename W, int R, int TB, bool Pdl>
 __global__ void __launch_bounds__(128) stable_dot(WeightStationary, const W *weights, const float *x, float *parts,
                                                      int rows, int cols, int batch, int groups) {
-    ww_pdl_wait();  // PDL: before the tile body (weights first, then x); weight prefetch before it is stage 4
+    ww_pdl_wait<Pdl>();  // PDL: before the tile body (weights first, then x); weight prefetch before it is stage 4
     stable_dot_ws_tile<W, R, TB, true>(weights, x, parts, rows, cols, batch, groups, TileCoord<true>{}, threadIdx.x);
-    ww_pdl_trigger();
+    ww_pdl_trigger<Pdl>();
 }

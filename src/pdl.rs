@@ -1,17 +1,23 @@
 //! `WW_PDL` (docs/notes/pdl-decode-2026-12-12.md): programmatic dependent
 //! launch on the decode step's same-stream kernel chains.
 //!
-//! The native side (`native/pdl.cuh`) launches the converted kernels through
-//! `ww_launch`, which sets `cudaLaunchAttributeProgrammaticStreamSerialization`
-//! while the issuing thread is armed. Every converted kernel begins with
-//! `ww_pdl_wait()` (`griddepcontrol.wait`), so the arithmetic, its order and
-//! every value are unchanged: the attribute only lets a kernel's CTAs be
-//! scheduled while its same-stream predecessor drains.
+//! The native side (`native/pdl.cuh`) compiles every converted kernel twice,
+//! as a template on `bool Pdl`, and `ww_launch` chooses at launch time: the
+//! `Pdl = true` instantiation with `cudaLaunchAttributeProgrammaticStreamSerialization`
+//! while the issuing thread is armed, else the `Pdl = false` one, which is the
+//! pre-PDL kernel unchanged (no mode read, no wait, no trigger; SASS
+//! byte-identical, tools/sass_diff.sh). The PDL instantiation begins with
+//! `griddepcontrol.wait` and ends with `griddepcontrol.launch_dependents`, so
+//! the arithmetic, its order and every value are unchanged: the attribute only
+//! lets a kernel's CTAs be scheduled while its same-stream predecessor drains.
 //!
 //! Values: unset, empty or `0` (off), `1` (on), `check` (on, plus the race
 //! amplifier of `native/pdl.cuh`: every converted kernel triggers its
 //! dependents at entry and spins [`CHECK_DELAY_NS`] after its wait, so a
 //! missing or late wait shows up as different tokens in the identity test).
+//! `check` exists only in builds with the cargo feature `pdl-check`
+//! ([`CHECK_BUILT`]; nvcc gets `-DWW_PDL_CHECK`): a production build refuses
+//! it at boot and through `/admin/flags`, and its kernels carry no check code.
 //!
 //! Read once per decode step: [`arm`] reads the value (runtime cell, else the
 //! boot environment) at the start of `Model::decode_group`'s target forward and
@@ -28,6 +34,10 @@ use std::sync::OnceLock;
 
 /// Check-mode spin after each converted kernel's wait (`WW_PDL=check`).
 pub(crate) const CHECK_DELAY_NS: u32 = 2_000;
+
+/// Whether this build carries the check mode (cargo feature `pdl-check`; the
+/// native side reports the same through `ds_pdl_check_built`).
+pub(crate) const CHECK_BUILT: bool = cfg!(feature = "pdl-check");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -52,7 +62,7 @@ impl Mode {
     pub(crate) fn from_code(code: u64) -> Self {
         match code {
             1 => Mode::On,
-            2 => Mode::Check,
+            2 if CHECK_BUILT => Mode::Check,
             _ => Mode::Off,
         }
     }
@@ -69,8 +79,15 @@ pub(crate) fn parse(value: Option<&str>) -> Result<Mode> {
     Ok(match value {
         None | Some("" | "0") => Mode::Off,
         Some("1") => Mode::On,
-        Some("check") => Mode::Check,
-        Some(other) => bail!("WW_PDL must be 0, 1 or check (got {other:?})"),
+        Some("check") if CHECK_BUILT => Mode::Check,
+        Some("check") => bail!(
+            "WW_PDL=check needs a build with the cargo feature pdl-check (the race amplifier is compiled only into \
+             test and diagnostic builds); use 0 or 1"
+        ),
+        Some(other) => bail!(
+            "WW_PDL must be 0, 1{} (got {other:?})",
+            if CHECK_BUILT { " or check" } else { "" }
+        ),
     })
 }
 
@@ -111,6 +128,9 @@ static BOOT: OnceLock<Mode> = OnceLock::new();
 /// Validate `WW_PDL` at boot (an invalid value or a graph boot is a startup
 /// error) and return the boot line when it is on.
 pub(crate) fn configured() -> Result<Option<String>> {
+    if (unsafe { ds_pdl_check_built() } != 0) != CHECK_BUILT {
+        bail!("WW_PDL: the native objects and the Rust crate disagree on the pdl-check feature (rebuild)");
+    }
     let mode = parse(crate::env::var("WW_PDL").ok().as_deref())?;
     let moe_graph = crate::env::var("WW_MOE_CUDA_GRAPH").as_deref() == Ok("1");
     if let Some(why) = refusal(mode, crate::decode_graph::mode(), moe_graph) {
@@ -139,6 +159,7 @@ unsafe extern "C" {
     fn ds_pdl_arm(mode: i32, check_ns: u32);
     fn ds_pdl_disarm() -> u64;
     fn ds_pdl_refused_launches() -> u64;
+    fn ds_pdl_check_built() -> i32;
 }
 
 static STEPS: AtomicU64 = AtomicU64::new(0);

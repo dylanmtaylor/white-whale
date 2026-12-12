@@ -15,6 +15,9 @@ default-members = ["."]
 [features]
 recipe-prefill = []
 flashinfer-prefill = []
+# `WW_PDL=check` (the PDL race amplifier, native/pdl.cuh): test and diagnostic builds
+# only; build.rs passes `-DWW_PDL_CHECK` to nvcc. Production images never set it.
+pdl-check = []
 
 [dependencies]
 anyhow = "1"

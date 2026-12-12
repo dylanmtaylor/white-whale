@@ -20,8 +20,13 @@ const CONVERTED: &[&str] = &[
 ];
 
 /// The accepted first statements: the wait, or the poller's wait without the
-/// check-mode early trigger (native/pdl.cuh).
-const WAITS: &[&str] = &["ww_pdl_wait();", "ww_pdl_wait<false>();"];
+/// check-mode early trigger (native/pdl.cuh). Both compile to nothing in the
+/// `Pdl = false` instantiation.
+const WAITS: &[&str] = &["ww_pdl_wait<Pdl>();", "ww_pdl_wait<Pdl, false>();"];
+/// The accepted last statement (where a kernel triggers at all).
+const TRIGGER: &str = "ww_pdl_trigger<Pdl>();";
+/// The kernel argument of every `ww_launch` call (native/pdl.cuh).
+const PICK: &str = "WW_PDL_KERNEL(";
 
 /// Functions that return a kernel pointer, and the kernels they can return.
 const SELECTORS: &[(&str, &[&str])] = &[
@@ -98,12 +103,15 @@ fn matching(b: &[u8], open: usize) -> Option<usize> {
     None
 }
 
-/// A `__global__` definition: its name and body (between the braces).
+/// A `__global__` definition: its name, body (between the braces) and whether
+/// it is a template whose last parameter is `bool Pdl` (the text before
+/// `__global__` ends with `bool Pdl>`).
 #[derive(Debug)]
 struct Kernel {
     file: String,
     name: String,
     body: String,
+    pdl_template: bool,
 }
 
 fn kernels(file: &str, text: &str) -> Vec<Kernel> {
@@ -157,7 +165,12 @@ fn kernels(file: &str, text: &str) -> Vec<Kernel> {
             continue; // a declaration
         }
         let Some(end) = matching(b, j) else { continue };
-        out.push(Kernel { file: file.to_string(), name, body: text[j + 1..end].to_string() });
+        // `template <..., bool Pdl>` right before `__global__` (no statement or
+        // block between the `template` keyword and the definition).
+        let header = text[..start].trim_end();
+        let pdl_template = header.ends_with("bool Pdl>")
+            && header.rfind("template").is_some_and(|t| !header[t..].contains([';', '}', '{']));
+        out.push(Kernel { file: file.to_string(), name, body: text[j + 1..end].to_string(), pdl_template });
     }
     out
 }
@@ -197,6 +210,91 @@ fn identifiers(expr: &str) -> Vec<&str> {
     expr.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect()
 }
 
+/// Byte ranges of the argument of every `WW_PDL_KERNEL(...)` in `text`.
+fn pick_spans(text: &str) -> Vec<(usize, usize)> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(PICK) {
+        let open = from + at + PICK.len() - 1;
+        from = open + 1;
+        if let Some(close) = matching(b, open) {
+            out.push((open, close));
+        }
+    }
+    out
+}
+
+/// Byte ranges of the bodies of the definitions of function `name`
+/// (`name(...) {...}`; calls and declarations are skipped).
+fn definition_spans(text: &str, name: &str) -> Vec<(usize, usize)> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(name) {
+        let s = from + at;
+        from = s + name.len();
+        if s > 0 && ident_char(b[s - 1]) || b.get(from) != Some(&b'(') {
+            continue;
+        }
+        let Some(close) = matching(b, from) else { continue };
+        let mut j = close + 1;
+        while j < b.len() && b[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if b.get(j) == Some(&b'{') {
+            if let Some(end) = matching(b, j) {
+                out.push((j, end));
+            }
+        }
+    }
+    out
+}
+
+/// Every `name<args>` of one of `names` in `text`: (offset, name, last
+/// template argument, trimmed). Comparisons (`a < b`) never follow a kernel
+/// name directly, so `<` right after the identifier opens the argument list.
+fn template_uses<'a>(text: &'a str, names: &BTreeSet<&str>) -> Vec<(usize, &'a str, &'a str)> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if !ident_char(b[i]) || i > 0 && ident_char(b[i - 1]) {
+            i += 1;
+            continue;
+        }
+        let s = i;
+        while i < b.len() && ident_char(b[i]) {
+            i += 1;
+        }
+        let word = &text[s..i];
+        if !names.contains(word) || b.get(i) != Some(&b'<') {
+            continue;
+        }
+        let (mut depth, mut paren, mut last) = (0i32, 0i32, i + 1);
+        let mut k = i;
+        while k < b.len() {
+            match b[k] {
+                b'<' if paren == 0 => depth += 1,
+                b'>' if paren == 0 => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                b'(' => paren += 1,
+                b')' => paren -= 1,
+                b',' if depth == 1 && paren == 0 => last = k + 1,
+                _ => {}
+            }
+            k += 1;
+        }
+        out.push((s, word, text[last..k.min(b.len())].trim()));
+        i = k;
+    }
+    out
+}
+
 /// Every rule of native/pdl.cuh over a set of (file, comment-stripped text)
 /// sources. Returns (launched kernels, violations).
 fn check(sources: &[(String, String)]) -> (BTreeSet<String>, Vec<String>) {
@@ -213,6 +311,9 @@ fn check(sources: &[(String, String)]) -> (BTreeSet<String>, Vec<String>) {
             continue; // the helper's own definition
         }
         for site in launch_sites(text) {
+            if !(site.starts_with(PICK) && site.ends_with(')')) {
+                bad.push(format!("{file}: ww_launch({site}, ...) must pass {PICK}...) (both instantiations)"));
+            }
             let mut names: Vec<String> = Vec::new();
             for word in identifiers(&site) {
                 if defs.contains_key(word) {
@@ -233,7 +334,13 @@ fn check(sources: &[(String, String)]) -> (BTreeSet<String>, Vec<String>) {
             let body = k.body.trim_start();
             if !WAITS.iter().any(|w| body.starts_with(w)) {
                 bad.push(format!(
-                    "{}: kernel {} is launched through ww_launch but its body does not begin with ww_pdl_wait();",
+                    "{}: kernel {} is launched through ww_launch but its body does not begin with ww_pdl_wait<Pdl>();",
+                    k.file, k.name
+                ));
+            }
+            if !k.pdl_template {
+                bad.push(format!(
+                    "{}: kernel {} is launched through ww_launch but is not a template ending in `bool Pdl`",
                     k.file, k.name
                 ));
             }
@@ -243,14 +350,47 @@ fn check(sources: &[(String, String)]) -> (BTreeSet<String>, Vec<String>) {
         let body = k.body.trim();
         let waits = body.matches("ww_pdl_wait").count();
         if waits > 1 || waits == 1 && !WAITS.iter().any(|w| body.starts_with(w)) {
-            bad.push(format!("{}: kernel {}: ww_pdl_wait() must be the first statement, once", k.file, k.name));
+            bad.push(format!("{}: kernel {}: ww_pdl_wait<Pdl>() must be the first statement, once", k.file, k.name));
         }
-        let triggers = body.matches("ww_pdl_trigger()").count();
-        if triggers > 1 || triggers == 1 && !body.ends_with("ww_pdl_trigger();") {
+        let triggers = body.matches("ww_pdl_trigger").count();
+        if triggers > 1 || triggers == 1 && !body.ends_with(TRIGGER) {
             bad.push(format!(
-                "{}: kernel {}: ww_pdl_trigger() must be the last statement (after the last global write), once",
+                "{}: kernel {}: {TRIGGER} must be the last statement (after the last global write), once",
                 k.file, k.name
             ));
+        }
+    }
+    // The instantiation rule: inside a `WW_PDL_KERNEL(...)` and inside a kernel
+    // selector's body a converted kernel (or selector) takes `Pdl` as its last
+    // template argument, so the armed launch gets the PDL instantiation and the
+    // plain launch the other; everywhere else (plain `<<<>>>` launches,
+    // attribute queries, CPU dispatch tests) it takes `false`, except the
+    // preloads of the PDL instantiations (`cudaFuncGetAttributes`, `true`).
+    let names: BTreeSet<&str> =
+        launched.iter().map(String::as_str).chain(SELECTORS.iter().map(|(s, _)| *s)).collect();
+    for (file, text) in sources {
+        if file.ends_with("pdl.cuh") {
+            continue;
+        }
+        let mut inside = pick_spans(text);
+        for (selector, _) in SELECTORS {
+            inside.extend(definition_spans(text, selector));
+        }
+        for (at, name, last) in template_uses(text, &names) {
+            let want: &[&str] = if inside.iter().any(|&(s, e)| s < at && at < e) {
+                &["Pdl"]
+            } else if text[..at].trim_end().ends_with("cudaFuncGetAttributes(&attr,") {
+                &["true"]
+            } else {
+                &["false"]
+            };
+            if !want.contains(&last) {
+                let line = text[..at].matches('\n').count() + 1;
+                bad.push(format!(
+                    "{file}:{line}: {name}<..., {last}>: the last template argument must be {} here",
+                    want.join(" or ")
+                ));
+            }
         }
     }
     for (file, text) in sources {
@@ -279,11 +419,14 @@ fn native_sources() -> Vec<(String, String)> {
     out
 }
 
-/// The conservative static check of the wait placement (design note §2): every
-/// kernel that can carry the attribute begins with `ww_pdl_wait();` in every
-/// one of its definitions (so no global read or write precedes the wait on any
-/// path, early returns included), a trigger is only ever the last statement,
-/// and no other file sets the attribute or uses `griddepcontrol`.
+/// The conservative static check of the wait placement (design note §2, §9):
+/// every kernel that can carry the attribute is a template ending in
+/// `bool Pdl` and begins with `ww_pdl_wait<Pdl>();` in every one of its
+/// definitions (so no global read or write precedes the wait on any path,
+/// early returns included), a trigger is only ever the last statement, every
+/// call site passes both instantiations through `WW_PDL_KERNEL(...)` with
+/// `Pdl` as the last template argument (`false` everywhere else), and no other
+/// file sets the attribute or uses `griddepcontrol`.
 #[test]
 fn pdl_wait_placement_static_check() {
     let (launched, bad) = check(&native_sources());
@@ -293,43 +436,66 @@ fn pdl_wait_placement_static_check() {
 }
 
 /// The checker itself catches a read before the wait, a missing wait, a
-/// trigger before a later write and a stray attribute.
+/// trigger before a later write, a stray attribute, a kernel that is not a
+/// two-instantiation template, a call site without `WW_PDL_KERNEL` or with a
+/// fixed instantiation, and a plain launch of the PDL instantiation.
 #[test]
 fn pdl_static_check_rejects_misplaced_waits() {
     let src = |s: &str| vec![("native/x.cu".to_string(), strip_comments(s))];
     let good = r#"
-        template <int N> __global__ void __launch_bounds__(128, 2) k(const float *x, float *y) {
-            ww_pdl_wait();  // comment
+        template <int N, bool Pdl> __global__ void __launch_bounds__(128, 2) k(const float *x, float *y) {
+            ww_pdl_wait<Pdl>();  // comment
             y[threadIdx.x] = x[threadIdx.x];
-            ww_pdl_trigger();
+            ww_pdl_trigger<Pdl>();
         }
-        void f() { ww_launch(k<4>, 1, 128, 0, ds_stream(), x, y); }
+        template <bool Pdl>
+        __global__ void j(float *y) { ww_pdl_wait<Pdl, false>(); y[0] = 1; }
+        void f() {
+            ww_launch(WW_PDL_KERNEL(k<4, Pdl>), 1, 128, 0, ds_stream(), x, y);
+            ww_launch(WW_PDL_KERNEL(static_cast<Fn>(j<Pdl>)), 1, 1, 0, ds_stream(), y);
+            j<false><<<1, 1>>>(y);
+            HOP_TRY(cudaFuncGetAttributes(&attr, j<true>));
+        }
     "#;
     let (launched, bad) = check(&src(good));
     assert!(bad.is_empty(), "{bad:?}");
-    assert_eq!(launched.into_iter().collect::<Vec<_>>(), vec!["k".to_string()]);
+    assert_eq!(launched.into_iter().collect::<Vec<_>>(), vec!["j".to_string(), "k".to_string()]);
+    let ok_kernel = "template <bool Pdl> __global__ void k(float *y) { ww_pdl_wait<Pdl>(); y[0] = 1; }\n";
+    let site = "void f() { ww_launch(WW_PDL_KERNEL(k<Pdl>), 1, 1, 0, s, y); }";
     for (case, text) in [
-        ("read before the wait", "__global__ void k(const float *x, float *y) { float v = x[0]; ww_pdl_wait(); y[0] = v; }\nvoid f() { ww_launch(k, 1, 1, 0, s, x, y); }"),
-        ("no wait", "__global__ void k(float *y) { y[0] = 1; }\nvoid f() { ww_launch(static_cast<Fn>(k), 1, 1, 0, s, y); }"),
-        ("early return before the wait", "__global__ void k(float *y) { if (threadIdx.x) return; ww_pdl_wait(); y[0] = 1; }\nvoid f() { ww_launch(k, 1, 1, 0, s, y); }"),
-        ("trigger before a write", "__global__ void k(float *y) { ww_pdl_wait(); ww_pdl_trigger(); y[0] = 1; }\nvoid f() { ww_launch(k, 1, 1, 0, s, y); }"),
-        ("raw attribute", "void f() { cfg.id = cudaLaunchAttributeProgrammaticStreamSerialization; }"),
-        ("unknown kernel", "void f() { ww_launch(pick(v2), 1, 1, 0, s, y); }"),
-        ("second definition behind another attribute", "__global__ void k(float *y) { ww_pdl_wait(); y[0] = 1; }\n__global__ void __maxnreg__(64) k(int *y) { y[0] = 1; }\nvoid f() { ww_launch(k, 1, 1, 0, s, y); }"),
-        ("second definition without the wait", "__global__ void k(float *y) { ww_pdl_wait(); y[0] = 1; }\n__global__ void k(int *y) { y[0] = 1; }\nvoid f() { ww_launch(k, 1, 1, 0, s, y); }"),
+        ("read before the wait", "template <bool Pdl> __global__ void k(const float *x, float *y) { float v = x[0]; ww_pdl_wait<Pdl>(); y[0] = v; }\nvoid f() { ww_launch(WW_PDL_KERNEL(k<Pdl>), 1, 1, 0, s, x, y); }".to_string()),
+        ("no wait", format!("template <bool Pdl> __global__ void k(float *y) {{ y[0] = 1; }}\n{site}")),
+        ("the pre-template wait", format!("template <bool Pdl> __global__ void k(float *y) {{ ww_pdl_wait(); y[0] = 1; }}\n{site}")),
+        ("early return before the wait", format!("template <bool Pdl> __global__ void k(float *y) {{ if (threadIdx.x) return; ww_pdl_wait<Pdl>(); y[0] = 1; }}\n{site}")),
+        ("trigger before a write", format!("template <bool Pdl> __global__ void k(float *y) {{ ww_pdl_wait<Pdl>(); ww_pdl_trigger<Pdl>(); y[0] = 1; }}\n{site}")),
+        ("trigger of a fixed instantiation", format!("template <bool Pdl> __global__ void k(float *y) {{ ww_pdl_wait<Pdl>(); y[0] = 1; ww_pdl_trigger<true>(); }}\n{site}")),
+        ("not a template", format!("__global__ void k(float *y) {{ ww_pdl_wait<Pdl>(); y[0] = 1; }}\n{site}")),
+        ("Pdl not the last template parameter", format!("template <bool Pdl, int N> __global__ void k(float *y) {{ ww_pdl_wait<Pdl>(); y[0] = 1; }}\n{site}")),
+        ("site without WW_PDL_KERNEL", format!("{ok_kernel}void f() {{ ww_launch(k<Pdl>, 1, 1, 0, s, y); }}")),
+        ("site with a fixed instantiation", format!("{ok_kernel}void f() {{ ww_launch(WW_PDL_KERNEL(k<true>), 1, 1, 0, s, y); }}")),
+        ("site with the plain instantiation", format!("{ok_kernel}void f() {{ ww_launch(WW_PDL_KERNEL(k<false>), 1, 1, 0, s, y); }}")),
+        ("plain launch of the PDL instantiation", format!("{ok_kernel}{site}\nvoid g() {{ k<true><<<1, 1>>>(y); }}")),
+        ("plain launch with Pdl outside a site", format!("{ok_kernel}{site}\ntemplate <bool Pdl> void g() {{ k<Pdl><<<1, 1>>>(y); }}")),
+        ("raw attribute", "void f() { cfg.id = cudaLaunchAttributeProgrammaticStreamSerialization; }".to_string()),
+        ("unknown kernel", "void f() { ww_launch(WW_PDL_KERNEL(pick(v2)), 1, 1, 0, s, y); }".to_string()),
+        ("second definition behind another attribute", format!("{ok_kernel}template <bool Pdl> __global__ void __maxnreg__(64) k(int *y) {{ y[0] = 1; }}\n{site}")),
+        ("second definition without the wait", format!("{ok_kernel}template <bool Pdl> __global__ void k(int *y) {{ y[0] = 1; }}\n{site}")),
     ] {
-        let (_, bad) = check(&src(text));
+        let (_, bad) = check(&src(&text));
         assert!(!bad.is_empty(), "{case}: not caught");
     }
     // A wait inside a comment does not count.
-    let (_, bad) = check(&src("__global__ void k(float *y) { /* ww_pdl_wait(); */ y[0] = 1; }\nvoid f() { ww_launch(k, 1, 1, 0, s, y); }"));
+    let (_, bad) = check(&src(&format!("template <bool Pdl> __global__ void k(float *y) {{ /* ww_pdl_wait<Pdl>(); */ y[0] = 1; }}\n{site}")));
     assert!(!bad.is_empty());
 }
 
 #[test]
 fn parse_is_strict_and_matches_the_registry_encoding() {
-    for (v, want) in [(None, Mode::Off), (Some(""), Mode::Off), (Some("0"), Mode::Off), (Some("1"), Mode::On),
-                      (Some("check"), Mode::Check)] {
+    let check = CHECK_BUILT.then_some((Some("check"), Mode::Check));
+    for (v, want) in [(None, Mode::Off), (Some(""), Mode::Off), (Some("0"), Mode::Off), (Some("1"), Mode::On)]
+        .into_iter()
+        .chain(check)
+    {
         assert_eq!(parse(v).unwrap(), want, "{v:?}");
         assert_eq!(encode(v), want.code());
         assert_eq!(Mode::from_code(want.code()), want);
@@ -338,6 +504,22 @@ fn parse_is_strict_and_matches_the_registry_encoding() {
         assert!(parse(Some(bad)).is_err(), "{bad:?}");
         assert!(!valid(bad), "{bad:?}");
         assert_eq!(encode(Some(bad)), 0, "{bad:?}: an invalid value reads as off");
+    }
+}
+
+/// `check` is a `pdl-check` build's value only: a production build refuses it
+/// at boot (`parse`, hence `configured`) and in the runtime registry
+/// (`valid`), the cell code 2 reads as off, and the native side was compiled
+/// the same way (`-DWW_PDL_CHECK` exactly with the feature).
+#[test]
+fn check_mode_only_in_pdl_check_builds() {
+    assert_eq!(unsafe { ds_pdl_check_built() } != 0, CHECK_BUILT, "build.rs passes -DWW_PDL_CHECK with the feature");
+    assert_eq!(valid("check"), CHECK_BUILT);
+    assert_eq!(Mode::from_code(2), if CHECK_BUILT { Mode::Check } else { Mode::Off });
+    if !CHECK_BUILT {
+        let e = parse(Some("check")).unwrap_err().to_string();
+        assert!(e.contains("pdl-check"), "{e}");
+        assert_eq!(encode(Some("check")), 0);
     }
 }
 
@@ -352,7 +534,8 @@ fn graph_boots_refuse_pdl() {
 
 /// The native arming plumbing (no CUDA call): `ds_pdl_arm` sets this thread's
 /// mode for `ww_launch`, another thread stays unarmed, and `ds_pdl_disarm`
-/// returns the step's launch count (0 here: nothing was launched).
+/// returns the step's launch count (0 here: nothing was launched). Code 2
+/// (check) arms only in a `pdl-check` build.
 #[test]
 fn arming_is_per_thread_and_per_step() {
     unsafe extern "C" {
@@ -360,9 +543,10 @@ fn arming_is_per_thread_and_per_step() {
     }
     unsafe {
         assert_eq!(ds_pdl_armed_mode(), 0);
-        for (mode, want) in [(Mode::On, 1), (Mode::Check, 2), (Mode::Off, 0)] {
-            ds_pdl_arm(mode.code() as i32, CHECK_DELAY_NS);
-            assert_eq!(ds_pdl_armed_mode(), want);
+        let check = if CHECK_BUILT { 2 } else { 0 };
+        for (mode, want) in [(Mode::On.code(), 1), (2, check), (Mode::Off.code(), 0)] {
+            ds_pdl_arm(mode as i32, CHECK_DELAY_NS);
+            assert_eq!(ds_pdl_armed_mode(), want, "code {mode}");
             let other = std::thread::spawn(|| ds_pdl_armed_mode()).join().unwrap();
             assert_eq!(other, 0, "arming is per thread");
             assert_eq!(ds_pdl_disarm(), 0);
@@ -372,6 +556,39 @@ fn arming_is_per_thread_and_per_step() {
         assert_eq!(ds_pdl_armed_mode(), 0, "an unknown code arms nothing");
         ds_pdl_disarm();
     }
+}
+
+/// The launch-time choice between the two instantiations (`ww_pdl_select`,
+/// native/pdl.cuh; nothing is launched): the plain instantiation unless this
+/// thread is armed, outside a prompt lane, on `ds_stream()`; then the PDL one
+/// with the attribute. The two are different functions.
+#[test]
+fn launch_selects_the_instantiation() {
+    unsafe extern "C" {
+        fn ds_pdl_select_test(lane: i32, other_stream: i32, out: *mut *const std::ffi::c_void) -> i32;
+    }
+    let select = |lane: i32, other: i32| {
+        let mut out = [std::ptr::null(); 3];
+        let attribute = unsafe { ds_pdl_select_test(lane, other, out.as_mut_ptr()) };
+        assert!(!out[0].is_null() && !out[1].is_null() && out[0] != out[1], "two instantiations");
+        (attribute, out[2] == out[1], out[2] == out[0])
+    };
+    let plain = (0, false, true);
+    let pdl = (1, true, false);
+    // Unarmed: plain everywhere.
+    for (lane, other) in [(-1, 0), (0, 0), (1, 0), (-1, 1)] {
+        assert_eq!(select(lane, other), plain, "unarmed, lane {lane}, other stream {other}");
+    }
+    for code in [Mode::On.code() as i32, 2] {
+        unsafe { ds_pdl_arm(code, CHECK_DELAY_NS) };
+        let armed = code == 1 || CHECK_BUILT;
+        assert_eq!(select(-1, 0), if armed { pdl } else { plain }, "armed {code}, decode stream");
+        assert_eq!(select(0, 0), plain, "armed {code}, prompt lane A");
+        assert_eq!(select(1, 0), plain, "armed {code}, prompt lane B");
+        assert_eq!(select(-1, 1), plain, "armed {code}, another stream");
+        unsafe { ds_pdl_disarm() };
+    }
+    assert_eq!(select(-1, 0), plain, "disarmed again");
 }
 
 

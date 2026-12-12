@@ -1,6 +1,6 @@
 # Programmatic dependent launch on the decode chains: probe, identity and warm bracket (plan, 2026-12-12)
 
-**Status: run in session R (2026-12-12), [note §8](../../../docs/notes/pdl-decode-2026-12-12.md#8-measured-session-r-2026-12-12): step 2 fails (flag-off cost), steps 0, 1 (identity) and 3 pass; racecheck not run.** GPU plan for the [PDL note](../../../docs/notes/pdl-decode-2026-12-12.md): settle whether the driver
+**Status: run in session R (2026-12-12), [note §8](../../../docs/notes/pdl-decode-2026-12-12.md#8-measured-session-r-2026-12-12): step 2 fails (flag-off cost), steps 0, 1 (identity) and 3 pass; racecheck not run. Lean build ready on `feature/pdl-lean` ([note §9](../../../docs/notes/pdl-decode-2026-12-12.md#9-lean-flag-off-path-2026-12-12)): run the section "Lean build (session S)" below next.** GPU plan for the [PDL note](../../../docs/notes/pdl-decode-2026-12-12.md): settle whether the driver
 honours the attribute on the engine's legacy decode stream, prove `WW_PDL` exact, then measure it on one held engine
 with runtime flips. Image built from `feature/pdl-decode` (or a later `main` with it merged). Nothing here has used a
 GPU.
@@ -105,6 +105,60 @@ The first pass of a text after a hold starts is 0.2–0.5 ms slow (session M): o
 | G2 between −0.1 and −0.2 ms at both seeds, guards flat | Keep default off; extend the scope (note §6) and re-measure the larger set |
 | G2 > −0.1 ms at both seeds | Close the launch lever at planning; record with the probe result and the per-step launch count |
 | G1 or G4 fails | Reject; record the arm and the first difference |
+
+## Lean build (session S)
+
+Added 2026-12-12 after session R. The lean build is `feature/pdl-lean`
+([note §9](../../../docs/notes/pdl-decode-2026-12-12.md#9-lean-flag-off-path-2026-12-12)): each converted kernel has
+two instantiations, picked at launch, and the plain ones are SASS byte-identical to `main` (`tools/sass_diff.py`).
+`WW_PDL=check` exists only in `pdl-check` builds. Run the steps in this order; a failed gate stops the sequence.
+
+| Step | What | GPU time |
+|---:|---|---:|
+| L0 | CPU, before GPU time: `python3 tools/sass_diff.py --base origin/main` exits 0 on the commit the image is built from | – |
+| L1 | Step 2 again: the lean image at `WW_PDL` unset against the production image | ~60 min |
+| L2 | Identity, then racecheck, on a `pdl-check` build | ~35 min + ≤ 45 min |
+| L3 | Short bracket, one seed: `C P C` on the held lean image | ~60 min |
+| L4 | Merge and promote, or record | CPU |
+
+**L1, flag-off guard.** Build the image without `pdl-check` (`deploy/build-image.sh host` never sets it). Run cold
+boots A/B/A: production, lean, production.
+
+```bash
+for img in white-whale:<production sha> white-whale:<lean sha> white-whale:<production sha>; do
+  WW_IMAGE=$img STOP_PRODUCTION=1 PRIME=cold PHASES=c6,c1,25k,plan1 \
+    env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C
+done
+```
+
+| Gate | Pass |
+|---|---|
+| `plan1` hash | `2bb91304ddcd` on all three |
+| C1 404k step, C6 404k forward, 25k C6 tok/s, `plan1` tok/s | lean within ±0.3 % of the mean of the two production arms, on each |
+
+Outside ±0.3 % while the SASS check passes: the cost is host-side (`ww_launch`'s per-launch preload check and
+selection). Record it and stop before L2.
+
+**L2, identity and racecheck.** Use `tools/test_gpu.sh --pdl-check` (the check arm needs the feature): the identity
+command of the PDL section, then the racecheck recipe with a test binary built with `pdl-check`. Gates as in step 1
+(tokens and snapshots equal in 0 / 1 / check / 0, PDL launches > 0 exactly in the PDL arms, 0 hazards).
+
+**L3, short bracket.** Hold the lean image (`HOLD=1`, phases `c1,plan1`), arms `C P:WW_PDL=1 C`. Then planning
+C1 T = 1 at seed 1000 only, halves A and B, arms C, P, C, opening with a control.
+
+| Gate | Pass |
+|---|---|
+| Hashes | `plan1` `2bb91304ddcd` in every arm |
+| Speed | planning T = 1, P against both neighbouring C arms: **≥ +1.5 % tok/s** |
+| Guards | C1 404k ≤ C spread + 0.1 ms; `pdl_refused` 0; Xid unchanged |
+
+**L4, decision.**
+
+| Result | Verdict |
+|---|---|
+| L1–L3 pass | Merge `feature/pdl-lean` into `main` and promote `WW_PDL=1` in `deploy/profiles/tp2-prefill.yml` (CHANGELOG, ledger, workstation) |
+| L1 passes, L3 below +1.5 % | Merge with the default off (it now costs nothing) and record the gain |
+| L1 fails | Do not merge; record the cost and its source |
 
 ## Records
 
