@@ -428,6 +428,11 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
                 fmt_opt(d.prompt_tok_s, ""),
                 th.series("prompt"),
             ),
+            kv(
+                "prompt session max",
+                fmt_opt((app.prompt_max > 0.0).then_some(app.prompt_max), ""),
+                th.series("prompt"),
+            ),
             kv("steps/s", fmt_opt(d.steps_per_s, ""), Style::new()),
             // Tokens per step against the most a step can give (spec k + 1).
             kv(

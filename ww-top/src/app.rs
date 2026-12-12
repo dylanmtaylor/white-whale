@@ -242,6 +242,9 @@ pub struct App {
     pub mode: Mode,
     /// Highest decode tok/s seen since start or the last baseline reset (the throughput line's trend).
     pub decode_max: f64,
+    /// The highest prompt-processing (prefill) rate seen, on the same basis as `decode_max` (since ww-top
+    /// started or `r`; `/metrics` publishes no since-boot maximum).
+    pub prompt_max: f64,
     /// The last non-zero `tok_s_recent` seen per request id: a finished request without timings keeps it.
     pub last_rate: HashMap<String, f64>,
     /// Per GPU index, its time series.
@@ -288,6 +291,7 @@ impl App {
             history: VecDeque::new(),
             mode: Mode::User,
             decode_max: 0.0,
+            prompt_max: 0.0,
             last_rate: HashMap::new(),
             gpu_history: Vec::new(),
             flags_first: None,
@@ -396,6 +400,9 @@ impl App {
                 if let Some(v) = self.derived.decode_tok_s {
                     self.decode_max = self.decode_max.max(v);
                 }
+                if let Some(v) = self.derived.prompt_tok_s {
+                    self.prompt_max = self.prompt_max.max(v);
+                }
                 self.history.push_back(self.derived.clone());
                 while self.history.len() > HISTORY {
                     self.history.pop_front();
@@ -480,6 +487,7 @@ impl App {
         self.prev_ok = None;
         self.history.clear();
         self.decode_max = 0.0;
+        self.prompt_max = 0.0;
         self.derived = Derived::default();
     }
 

@@ -1137,21 +1137,27 @@ fn latency_lines(app: &App, inner: usize) -> Vec<Line<'static>> {
             .count()
     });
     let blue = th.color(Color::LightBlue);
+    // The highest prompt-processing rate seen, like the generation session max.
+    let pmax = (app.prompt_max > 0.0).then_some(app.prompt_max);
     if reading > 0 {
         // A prompt is being read: prompt processing as the big number (3 rows).
         let right: [Vec<Span<'static>>; 3] = [
             vec![
                 Span::raw(f_int(Some(reading as f64), 2)),
-                Span::styled(if wide { " reading prompt" } else { " reading" }, th.dim()),
+                Span::styled(
+                    if wide {
+                        " reading · prompt tok/s"
+                    } else {
+                        " reading"
+                    },
+                    th.dim(),
+                ),
             ],
-            vec![Span::styled(
-                if wide {
-                    "prompt processing tok/s"
-                } else {
-                    "prompt tok/s"
-                },
-                th.dim(),
-            )],
+            vec![
+                Span::styled(if wide { "session max " } else { "max  " }, th.dim()),
+                Span::styled(f_rate(pmax), blue),
+                Span::styled(" tok/s", th.dim()),
+            ],
             vec![
                 Span::styled(if wide { "last big " } else { "last " }, th.dim()),
                 Span::styled(f_rate(big.map(|b| b.2)), blue),
@@ -1192,8 +1198,12 @@ fn latency_lines(app: &App, inner: usize) -> Vec<Line<'static>> {
             lb.push(Span::styled(" tok/s", th.dim()));
         }
         out.push(Line::from(lb));
-        // The third reserved row stays blank, so the panel height never changes.
-        out.push(Line::raw(""));
+        // The third reserved row: the session max (the panel height never changes).
+        out.push(Line::from(vec![
+            Span::styled("session max       ", th.dim()),
+            Span::styled(f_rate(pmax), blue),
+            Span::styled(" tok/s", th.dim()),
+        ]));
     }
     out
 }
