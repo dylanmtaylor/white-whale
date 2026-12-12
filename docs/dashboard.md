@@ -140,6 +140,10 @@ only; the row counts below are at 120 columns, narrower terminals can need up to
 | 24 | Efficiency gauges only (no totals line) |
 | below 24, or below 100 columns | The compact text layout |
 
+The fullest variant that fits is chosen from its exact height at the current width; the rows it leaves free are
+filled, never left blank: first the trend panels come back with 2-row sparklines (when dropped and 5 rows are
+free), then the request table grows up to 8 rows, then the sparklines grow up to 4 rows.
+
 
 | Panel | Answers | Shows | Source |
 |---|---|---|---|
@@ -242,7 +246,7 @@ Nothing is cut at any size from 120 columns up; the overview also from 80 column
 | Label/value rows | The header and "now" rows wrap between items, never inside one |
 | Section pages (2, 4, 5, 6, 9) | Blocks are laid out in as many columns as fit and scroll with `j`/`k` |
 | Overview values | Nothing moves when the numbers change. Every value sits in a fixed-width, right-aligned field sized for its largest value (tok/s in 6 cells: one decimal below 1,000 (` 139.8`), whole from 1,000 (` 13034`), fixed up to 99,999; `%5d ms`, `%3d %`; `n/a` padded the same way); gauges have a fixed number of cells; labels are fixed strings; panel heights are constant. Wrapping and panel placement depend on the terminal size only |
-| Overview from 100 columns | The panel layout from 26 rows, shrinking step by step ([Overview](#overview-page-1)); spare rows go to the request table (up to 8 rows) |
+| Overview from 100 columns | The panel layout from 26 rows, shrinking step by step ([Overview](#overview-page-1)); spare rows bring back the trend panels, then grow the request table (up to 8 rows) and the sparklines |
 | Overview below 100 columns, or below 26 rows | The compact text layout (header, status strip, fixed-width fields as in the panels): trends (`avg last 5 min`), efficiency and hardware collapse into one summary line each; the requests reserve 3 rows |
 | Overview, still too short | The summary lines go in this order: hardware, efficiency, trends; then the requests. Header and speed stay; a line under the last block names the hidden blocks |
 | Generation speed | Never hidden: the generation panel (or the speed block of the compact layout) is on page 1 at every size, and pages 2–9 show `decode N tok/s` on the right of the status bar |

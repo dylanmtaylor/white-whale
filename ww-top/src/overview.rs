@@ -1567,9 +1567,33 @@ pub fn pick_variant(app: &App, w: usize, h: usize) -> Option<Variant> {
         return None;
     }
     let mut v = *VARIANTS.iter().find(|v| variant_height(app, w, **v) <= h)?;
-    if v == VARIANTS[0] {
-        let spare = h - variant_height(app, w, v);
-        v.req = (v.req + spare).min(REQ_ROWS_MAX);
+    // Fill the spare rows (heights are exact for this width): first the trend panels (2-row sparklines) when
+    // they were dropped, then request rows up to `REQ_ROWS_MAX`, then taller sparklines (up to 4 rows).
+    let fits = |v: Variant| variant_height(app, w, v) <= h;
+    if v.trends.is_none()
+        && fits(Variant {
+            trends: Some(2),
+            ..v
+        })
+    {
+        v.trends = Some(2);
+    }
+    while v.req < REQ_ROWS_MAX
+        && fits(Variant {
+            req: v.req + 1,
+            ..v
+        })
+    {
+        v.req += 1;
+    }
+    while let Some(s) = v.trends.filter(|s| *s < 4) {
+        if !fits(Variant {
+            trends: Some(s + 1),
+            ..v
+        }) {
+            break;
+        }
+        v.trends = Some(s + 1);
     }
     Some(v)
 }

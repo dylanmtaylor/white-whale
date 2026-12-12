@@ -1637,3 +1637,20 @@ fn top_panels_fit_from_100_columns() {
         }
     }
 }
+
+#[test]
+fn panels_fill_the_rows() {
+    let app = app_with(LIVE_V2, true);
+    // 110x30: the spare rows become the trend panels or request rows, not blank space.
+    let v = overview::pick_variant(&app, 110, 28).unwrap();
+    assert!(v.trends.is_some() || v.req > 3, "{v:?}");
+    for (w, h) in [(110u16, 30u16), (185, 32), (100, 26), (120, 30), (140, 34)] {
+        let t = render_checked(&app, w, h);
+        let lines: Vec<&str> = t.lines().collect();
+        let last_body = lines[h as usize - 3];
+        assert!(
+            !last_body.trim().is_empty(),
+            "{w}x{h}: blank last body row\n{t}"
+        );
+    }
+}
