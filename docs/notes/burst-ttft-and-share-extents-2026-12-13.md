@@ -1,5 +1,5 @@
 <!-- status: promoted
-conclusion: Round 2 (section 9, CPU): an entry-level replay of session W reproduces every arm's RAM bytes, burst counters and wave-1 restore sources; FCFS + burst lost prompts 1-2's last_prefix to the last prompt's last_compute / last_prefix, whose asynchronous images land after the burst closed (LRU), and rr lost the prompts that finished a step early. Built WW_PREFIX_EVICT=chain (superseded entries first, shallowest first; then LRU; protected last checkpoints after both, WW_PREFIX_PROTECT_LAST): all six kept under both orders at 6 GiB; a larger RAM tier is not proposed (~1.3 GiB host headroom). GPU plan section 8 of the bracket plan. Session W (2026-12-13, section 8): B1 promoted (WW_PREFIX_SHARE_EXTENT=step in production on white-whale:f82531f: six cold 25.6k edits 3.46 / 3.54 -> 2.63 / 2.63 s, every hash = a cold WW_PREFIX_SHARE=0 reference); A measured, not promoted (FCFS + WW_PREFIX_EVICT=burst: prime first / mean / last 30.9 / 107.0 / 183.0 s with identical hashes, but the first warm C6 wave -3.9 % against rr, gate +-3 %; plain FCFS -9.2 %). Original conclusion: CPU design study of the two prompt-side gaps to vLLM. (A) Burst TTFT: vLLM's 49 / 159 / 269 s is first-come-first-served on a slower prefill; the same order here (arrival:short=32768, scaled from r82 V3a/V3b to the 2026-12-09 production rates) predicts 30.5 / 106.9 / 183.8 s for the six-client 404k prime (rr: 180.3 / 181.0 / 181.2). The decode-wave loss that blocked r81/r82 is not GPU sharing but the 6 GiB RAM prefix tier's LRU: staggered prompts store their whole checkpoint sets one after another, so the earliest prompts' last_prefix snapshots go to disk (3 of 6 predicted and measured for V3a). A burst-aware eviction (WW_PREFIX_EVICT=burst: inside one burst evict the shallowest position first) keeps rr's retained set, predicted to bring the first warm wave back within +-3 % of rr. Hybrids, shortest-remaining-first and decode priority do not beat plain FCFS on mean or last TTFT (decode work is conserved); the 768-token cold burst completes +4.4 % later under FCFS from small-batch decode (still 75–79 s ahead of vLLM). A per-request priority hint is worth a two-class field after A1, not before. (B) The six-edit fan-out: the shared extent can be any cold step end both prompts have, not only a chunk multiple; for the fixture that is last_prefix 25,600 (first differing token 25,603, checked with the pack tokenizer), a legacy checkpoint every request already stores, so no schedule or numerics change: modelled 3.44 -> ~2.5 s on session G's image (~2.8 -> ~2.2 s on today's production, baseline unmeasured since session L). The share window never fires under rr (the clock restarts every step the leader advances; a prefilling leader has no stream to back up); under arrival order a masked leader ages it and the followers lose the dedup, so the clock must count only steps the leader was offered a chunk. GPU plan burst-order-bracket.md.
+conclusion: Review fix C1 (section 9.7): under chain + WW_PREFIX_PROTECT_LAST an idle own-output or tool-replay image (RAM-only) supersedes its conversation's older entries and takes over their protection, so it is no longer evicted before every protected last_prefix; protect off: unchanged. Round 2 (section 9, CPU): an entry-level replay of session W reproduces every arm's RAM bytes, burst counters and wave-1 restore sources; FCFS + burst lost prompts 1-2's last_prefix to the last prompt's last_compute / last_prefix, whose asynchronous images land after the burst closed (LRU), and rr lost the prompts that finished a step early. Built WW_PREFIX_EVICT=chain (superseded entries first, shallowest first; then LRU; protected last checkpoints after both, WW_PREFIX_PROTECT_LAST): all six kept under both orders at 6 GiB; a larger RAM tier is not proposed (~1.3 GiB host headroom). GPU plan section 8 of the bracket plan. Session W (2026-12-13, section 8): B1 promoted (WW_PREFIX_SHARE_EXTENT=step in production on white-whale:f82531f: six cold 25.6k edits 3.46 / 3.54 -> 2.63 / 2.63 s, every hash = a cold WW_PREFIX_SHARE=0 reference); A measured, not promoted (FCFS + WW_PREFIX_EVICT=burst: prime first / mean / last 30.9 / 107.0 / 183.0 s with identical hashes, but the first warm C6 wave -3.9 % against rr, gate +-3 %; plain FCFS -9.2 %). Original conclusion: CPU design study of the two prompt-side gaps to vLLM. (A) Burst TTFT: vLLM's 49 / 159 / 269 s is first-come-first-served on a slower prefill; the same order here (arrival:short=32768, scaled from r82 V3a/V3b to the 2026-12-09 production rates) predicts 30.5 / 106.9 / 183.8 s for the six-client 404k prime (rr: 180.3 / 181.0 / 181.2). The decode-wave loss that blocked r81/r82 is not GPU sharing but the 6 GiB RAM prefix tier's LRU: staggered prompts store their whole checkpoint sets one after another, so the earliest prompts' last_prefix snapshots go to disk (3 of 6 predicted and measured for V3a). A burst-aware eviction (WW_PREFIX_EVICT=burst: inside one burst evict the shallowest position first) keeps rr's retained set, predicted to bring the first warm wave back within +-3 % of rr. Hybrids, shortest-remaining-first and decode priority do not beat plain FCFS on mean or last TTFT (decode work is conserved); the 768-token cold burst completes +4.4 % later under FCFS from small-batch decode (still 75–79 s ahead of vLLM). A per-request priority hint is worth a two-class field after A1, not before. (B) The six-edit fan-out: the shared extent can be any cold step end both prompts have, not only a chunk multiple; for the fixture that is last_prefix 25,600 (first differing token 25,603, checked with the pack tokenizer), a legacy checkpoint every request already stores, so no schedule or numerics change: modelled 3.44 -> ~2.5 s on session G's image (~2.8 -> ~2.2 s on today's production, baseline unmeasured since session L). The share window never fires under rr (the clock restarts every step the leader advances; a prefilling leader has no stream to back up); under arrival order a masked leader ages it and the followers lose the dedup, so the clock must count only steps the leader was offered a chunk. GPU plan burst-order-bracket.md.
 link: ../../benchmarks/harness/plans/burst-order-bracket.md
 -->
 # Burst TTFT ordering and sub-chunk share extents (2026-12-13)
@@ -524,8 +524,10 @@ Reference: [CONFIGURATION.md](../../CONFIGURATION.md), `src/prefix_evict.rs`, `P
 
 - **Kept out:** a durable newcomer stays out of RAM when it is itself superseded (victim in class 2 or 3), or when the
   victim is protected and the newcomer is not. An awaited share extent is always inserted (review M1).
-- **Untouched:** pins (pending, share) are never victims; RAM-only stores (share points, own-output images) never
-  supersede, are never protected and are always inserted. No burst state is used.
+- **Untouched:** pins (pending, share) are never victims; RAM-only stores are always inserted. Share points and
+  own-output KV snapshots never supersede and are never protected. Idle own-output and tool-replay images do both when
+  `WW_PREFIX_PROTECT_LAST=1` (§9.7, review C1); with protection off they are class 2 like the others. No burst state
+  is used.
 - **Cost:** one extra pass over the prompt's token keys per durable store (the same SHA chain `keys_at` computes for
   the store key), only under `chain`.
 - **Shared prefixes:** a checkpoint several prompts pass through (a common system prompt, a fan-out's chunk
@@ -560,4 +562,30 @@ Raising `WW_PREFIX_RAM_MIB` to 8–12 GiB is **not proposed**: the host has no 4
 
 - The requirements budget gives the same answer: ~236 GB (~220 GiB) against 214.8 GiB allowed.
 - `chain` makes the larger tier unnecessary for this fixture: 6 GiB holds the six `last_prefix` with 2 GB to spare.
+
+### 9.7 Review fix C1: idle replay images take over the protection (2026-12-13, CPU)
+
+[Review](burst-evict-r2-2026-12-13-review.md) C1 (high): idle own-output and idle tool-replay images are RAM-only
+(`Model::store_replay`, `src/model.rs`), so §9.5 left them in class 2. Production runs `WW_IDLE_OWN_OUTPUT=1`, and
+that image is the snapshot the next turn restores (no disk copy). With protection on, pressure evicted every such image
+before any protected `last_prefix`, the reverse of `oldest`.
+
+**Fixed** (branch `review/burst-evict-r2-fixes`):
+
+| Store | `chain`, protect off | `chain` + protect |
+|---|---|---|
+| Durable checkpoint | supersedes; not protected | supersedes; protected |
+| Idle replay image (RAM-only) | as before: class 2, supersedes nothing | supersedes the older entries of its prefix; protected only when it superseded a protected key (the protection moves to the newest image; one slot pair per conversation, the 64-key cap unchanged) |
+| Share point, own-output KV snapshot (RAM-only) | class 2 | class 2 (unchanged) |
+
+- The superseded `last_prefix` (on disk) becomes a class-1 victim; a deeper image of the same conversation supersedes
+  the previous image and takes the protection again. A restore of the image releases it, as for any protected key.
+- Tests (`src/prefix.rs`): `protect_last_moves_to_the_idle_replay_image` (four RAM slots, conversation A's protected
+  `last_prefix` + two other protected checkpoints + A's image, then a fourth durable store: the `last_prefix` goes, the
+  image stays; without the marking the image was the victim) and `replay_store_is_inert_without_protect_last` (protect
+  off: same residents, supersession and protection with and without the marking).
+- `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 751 passed, 0 failed (122 ignored);
+  `python3 -m unittest discover -s tests`: 351 OK (5 skipped).
+- Not measured on the GPU. Before promoting protection: the multi-turn `WW_IDLE_OWN_OUTPUT=1` run at six 404k sessions
+  (plan §8.2 block 2).
 

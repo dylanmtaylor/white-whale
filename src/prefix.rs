@@ -493,6 +493,11 @@ pub struct PrefixCache {
     evict_mode: Option<evict::Mode>,
     /// Tests: `WW_PREFIX_PROTECT_LAST` for this tier, instead of the flag.
     protect_mode: Option<bool>,
+    /// The RAM-only store being keyed is an idle own-output or tool replay
+    /// image (`Model::store_replay`), not a share point: under `chain` with
+    /// `WW_PREFIX_PROTECT_LAST` it supersedes the older entries of its
+    /// prefix and takes over their protection (review C1).
+    replay_store: bool,
 }
 
 /// An asynchronous store not yet published (`crate::prefix_store`).
@@ -583,6 +588,7 @@ impl PrefixCache {
             superseded: HashSet::new(),
             protected: VecDeque::new(),
             protect_mode: None,
+            replay_store: false,
             chunk: PREFIX_BLOCK_TOKENS,
             capacity,
             ram_limit,
@@ -1047,6 +1053,11 @@ impl PrefixCache {
             .or(protected.map(|i| (i, evict::Victim::Protected)))
     }
 
+    /// Mark the next RAM-only stores as idle replay images (`Model::store_replay`).
+    pub(crate) fn set_replay_store(&mut self, on: bool) {
+        self.replay_store = on;
+    }
+
     /// `WW_PREFIX_PROTECT_LAST` in effect for this tier (tests may fix it).
     fn protect_on(&self) -> bool {
         self.protect_mode.unwrap_or_else(evict::protect_now)
@@ -1069,8 +1080,11 @@ impl PrefixCache {
     /// at a store point) whose key is `tokens`' key at a smaller tagged
     /// position, and its DSpark sidecar, is superseded and loses its protection; with `WW_PREFIX_PROTECT_LAST` the
     /// new target and sidecar keys are protected. One pass over the tokens,
-    /// shared with the store's own key (`keys_at`).
-    fn chain_store(&mut self, tokens: &[u32], pos: usize, span: usize) -> Result<Key> {
+    /// shared with the store's own key (`keys_at`). `ram_only` (an idle
+    /// replay image, protection on): the new keys are protected only when
+    /// they superseded a protected key, i.e. the protection moves to the
+    /// newest snapshot of the conversation (review C1).
+    fn chain_store(&mut self, tokens: &[u32], pos: usize, span: usize, ram_only: bool) -> Result<Key> {
         // Candidates: the positions of the tagged entries (RAM, in flight, or
         // keyed at a store point and not yet published) below `pos`.
         let live = self.live_keys();
@@ -1085,8 +1099,10 @@ impl PrefixCache {
         positions.dedup();
         let keys = self.keys_at(tokens, &positions, span)?;
         let key = keys.last().map(|(_, k)| *k).expect("the store position is in the list");
+        let mut inherited = false;
         for (_, below) in &keys[..keys.len() - 1] {
             for k in [*below, self.draft_key_of(below)] {
+                inherited |= self.is_protected(&k);
                 // Unconditionally: a sidecar that never landed (no drafter)
                 // must not keep a protection slot.
                 self.protected.retain(|p| p != &k);
@@ -1095,7 +1111,7 @@ impl PrefixCache {
                 }
             }
         }
-        let protect = self.protect_on();
+        let protect = self.protect_on() && (!ram_only || inherited);
         for k in [key, self.draft_key_of(&key)] {
             // A stale mark (a dropped share point, a kept-out store) must not
             // follow the deepest store of its prefix, protection on or off.
@@ -1539,8 +1555,12 @@ impl PrefixCache {
         }
         // `WW_PREFIX_EVICT=chain`: a durable store supersedes the shallower
         // entries of its prefix (and is protected with `WW_PREFIX_PROTECT_LAST`).
-        if !ram_only && self.evict_mode.unwrap_or_else(evict::mode_now) == evict::Mode::Chain {
-            let chained = self.chain_store(tokens, pos, span)?;
+        // With protection on, so does an idle replay image (RAM-only, the
+        // snapshot the next turn restores), which takes over the protection
+        // of the entries it supersedes (review C1). Share points stay out.
+        let replay = ram_only && self.replay_store && self.protect_on();
+        if (!ram_only || replay) && self.evict_mode.unwrap_or_else(evict::mode_now) == evict::Mode::Chain {
+            let chained = self.chain_store(tokens, pos, span, ram_only)?;
             debug_assert_eq!(chained, key);
         }
         // `WW_PREFIX_EVICT`: the store belongs to the burst open at its store
@@ -1845,6 +1865,7 @@ impl PrefixCache {
             superseded: HashSet::new(),
             protected: VecDeque::new(),
             protect_mode: None,
+            replay_store: false,
         }
     }
 
@@ -2187,6 +2208,7 @@ mod tests {
             superseded: HashSet::new(),
             protected: VecDeque::new(),
             protect_mode: None,
+            replay_store: false,
         };
         let line = make(grid::FILE_PREFIX).boot_line();
         assert!(line.contains("(2 snapshots, 3 MiB of 16 MiB disk; 1 legacy snapshots, 3 MiB, share the LRU)"), "{line}");
@@ -2250,6 +2272,7 @@ mod tests {
             superseded: HashSet::new(),
             protected: VecDeque::new(),
             protect_mode: None,
+            replay_store: false,
         };
         let mut data = vec![0u8; 16 + 40 * 512 * 2 + 3 * (2 * 512 * 4) + 584 + 132];
         data[..8].copy_from_slice(b"DS4ATT01");
@@ -2352,6 +2375,7 @@ mod tests {
             superseded: HashSet::new(),
             protected: VecDeque::new(),
             protect_mode: None,
+            replay_store: false,
         };
         let mut cache = make();
         let mut capacity = make();
@@ -2448,6 +2472,7 @@ mod tests {
             superseded: HashSet::new(),
             protected: VecDeque::new(),
             protect_mode: None,
+            replay_store: false,
         };
         let tokens: Vec<_> = (0..1024).map(|n| n as u32).collect();
         let all = cache.keys(&tokens, 768, 128)?;
@@ -2493,6 +2518,7 @@ mod tests {
             superseded: HashSet::new(),
             protected: VecDeque::new(),
             protect_mode: None,
+            replay_store: false,
         };
         let mut cache = make();
         cache.write_draft(&[1], 1, 128, &payload(1), false)?;
@@ -3064,6 +3090,77 @@ mod tests {
             assert_eq!(c.protected.len(), 2 * (p + 1), "prompt {p}");
             assert!(c.superseded.len() >= 6 * (p + 1));
         }
+        Ok(())
+    }
+
+    /// Review C1 scenario: conversation A's protected `last_prefix` (durable,
+    /// at 4096), two other conversations' protected checkpoints, then A's idle
+    /// own-output image at 6336 (RAM-only) and a durable store under memory
+    /// pressure. Returns the tier and the keys of A's `last_prefix` and image;
+    /// `replay` marks the image as an idle replay store.
+    fn c1_scenario(protect: bool, replay: bool) -> Result<(PrefixCache, Key, Key)> {
+        const B: usize = 1_000;
+        let mut c = PrefixCache::ram_only_for_tests(4 * B)
+            .with_evict_mode_for_tests(evict::Mode::Chain)
+            .with_protect_for_tests(protect);
+        let a = w_prompt(0);
+        c.store_for_tests(&a, 4_096, B, false)?;
+        c.store_for_tests(&w_prompt(1), 6_272, B, false)?;
+        c.store_for_tests(&w_prompt(2), 6_272, B, false)?;
+        let last = c.chunk_keys(&a, &[4_096], 128)?[0];
+        let image = c.chunk_keys(&a, &[6_336], 128)?[0];
+        let protected_before = c.protected.len();
+        c.set_replay_store(replay);
+        c.store_for_tests(&a, 6_336, B, true)?;
+        c.set_replay_store(false);
+        assert_eq!(c.protected.len(), protected_before, "the protection moves, the count stays");
+        // Pressure: a fourth conversation's durable checkpoint needs one slot.
+        c.store_for_tests(&w_prompt(3), 6_272, B, false)?;
+        c.check_invariants();
+        Ok((c, last, image))
+    }
+
+    /// Review C1: under `chain` + protect an idle own-output image (RAM-only,
+    /// the snapshot the next turn restores) supersedes its conversation's
+    /// protected `last_prefix` and takes over the protection, so under
+    /// pressure the superseded `last_prefix` (on disk) goes first and the
+    /// image stays; without the replay marking the image was the first victim.
+    #[test]
+    fn protect_last_moves_to_the_idle_replay_image() -> Result<()> {
+        let (c, last, image) = c1_scenario(true, true)?;
+        assert!(c.is_protected(&image) && !c.is_protected(&last), "protection moved to the image");
+        assert!(c.ram.iter().any(|(k, _)| *k == image), "the image survives");
+        assert!(!c.ram.iter().any(|(k, _)| *k == last), "the superseded last_prefix went first");
+        assert_eq!(c.ram.len(), 4, "one victim");
+        for p in 1..4 {
+            assert!(c.in_ram_for_tests(&w_prompt(p), 6_272)?, "prompt {p} kept");
+        }
+        // Before the fix (RAM-only stores outside the chain): the image went.
+        let (old, last, image) = c1_scenario(true, false)?;
+        assert!(!old.ram.iter().any(|(k, _)| *k == image) && old.ram.iter().any(|(k, _)| *k == last));
+        // A deeper replay image of the same conversation takes it over again.
+        let (mut c, _, image) = c1_scenario(true, true)?;
+        c.set_replay_store(true);
+        c.store_for_tests(&w_prompt(0), 6_400, 1_000, true)?;
+        c.set_replay_store(false);
+        let deeper = c.chunk_keys(&w_prompt(0), &[6_400], 128)?[0];
+        assert!(c.is_protected(&deeper) && !c.is_protected(&image));
+        assert!(!c.ram.iter().any(|(k, _)| *k == image), "the superseded image is the next victim");
+        assert!(c.protected.len() <= evict::PROTECT_MAX_KEYS);
+        c.check_invariants();
+        Ok(())
+    }
+
+    /// Review C1, protection off: the replay marking changes nothing (no
+    /// supersession, no protection, the same victims as a share-point store).
+    #[test]
+    fn replay_store_is_inert_without_protect_last() -> Result<()> {
+        let (marked, _, image) = c1_scenario(false, true)?;
+        let (plain, _, _) = c1_scenario(false, false)?;
+        assert_eq!(resident(&marked), resident(&plain));
+        assert_eq!(marked.superseded, plain.superseded);
+        assert_eq!(marked.protected, plain.protected);
+        assert!(marked.protected.is_empty() && !marked.superseded.contains(&image));
         Ok(())
     }
 
