@@ -13,11 +13,21 @@ def inspect(folder):
             header = f.read(72)
             kind = f.read(8)
             pos = int.from_bytes(f.read(8), "little")
-            if (header[:8] != b"DS4KV004" or header[8:40].hex() != p.stem or
+            # Payload checksum named by the magic (WW_PREFIX_CHECKSUM): DS4KV004 SHA-256, DS4KV4B3 BLAKE3,
+            # DS4KV4X3 XXH3-128 (canonical big-endian 16 bytes, then 16 zero bytes).
+            if (header[:8] not in (b"DS4KV004", b"DS4KV4B3", b"DS4KV4X3") or header[8:40].hex() != p.stem or
                     kind not in (b"DS4ATT01", b"DS4DRF01") or pos == 0):
                 raise ValueError(f"invalid snapshot header in {p.name}")
             f.seek(72)
-            if hashlib.file_digest(f, "sha256").digest() != header[40:72]:
+            if header[:8] == b"DS4KV4B3":
+                import blake3  # third-party: `uv run --with blake3`
+                digest = blake3.blake3(f.read()).digest()
+            elif header[:8] == b"DS4KV4X3":
+                import xxhash  # third-party: `uv run --with xxhash`
+                digest = xxhash.xxh3_128_digest(f.read()) + bytes(16)
+            else:
+                digest = hashlib.file_digest(f, "sha256").digest()
+            if digest != header[40:72]:
                 raise ValueError(f"invalid payload checksum in {p.name}")
         snapshots[p.stem] = (kind.decode(), pos, header[40:72])
     if not snapshots:

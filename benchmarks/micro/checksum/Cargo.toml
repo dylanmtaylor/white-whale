@@ -1,0 +1,31 @@
+# Prefix snapshot checksum micro-benchmark (docs/notes/context-restore-400k-2026-12-13.md §8.3).
+# Its own workspace: not part of the engine build. Run (CPU only, no GPU, no container; build gate as for any cargo):
+#   portable: cargo run --release --locked -- [memory|all] [DIR]
+#   native:   RUSTFLAGS="-C target-cpu=znver5" cargo run --release --locked --features native --target-dir target/native -- [memory|all] [DIR]
+# memory: in-memory hashes only (no disk I/O); all (default): also page-cache and cold-file reads. DIR: where the 723 MB
+# test file is written (default: ./target; use the prefix tier's drive).
+[package]
+name = "checksum-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+# gxhash needs AES + SSE2 (or AVX2) as compile-time target features: native builds only.
+native = ["dep:gxhash"]
+
+[dependencies]
+sha2 = "0.10.9"
+blake3 = { version = "1.8", features = ["rayon"] }
+twox-hash = { version = "2", default-features = false, features = ["std", "xxhash3_128"] }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+crc32c = "0.6"
+gxhash = { version = "3", optional = true }
+rayon = "1"
+libc = "0.2"
+tempfile = "3"
+
+[profile.release]
+debug = 1

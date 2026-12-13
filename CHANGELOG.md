@@ -9,6 +9,18 @@ tag, date, change and record. Back to the [README](README.md).
 
 Each image is the previous engine plus the listed change; outputs at temperature 0 are bit-identical across all of them, except multi-turn prompts from `white-whale:a4421c3` on (turn-boundary steps give a prompt with an assistant start in its last chunk a new cold schedule, deterministic and equal whether restored or cold) and again from `white-whale:34713c6` on (own-output end clips, same property). Any older tag is a rollback ([procedure](docs/operate.md#upgrade-and-rollback)).
 
+**Next image (unreleased, `feature/restore-offthread`):**
+
+- New prefix snapshot files carry an XXH3-128 checksum instead of SHA-256 (`WW_PREFIX_CHECKSUM` default `xxh3`; the
+  file magic names the algorithm). The hash takes 15.5 ms instead of 320.8 ms per 723 MB snapshot
+  ([note §8.3](docs/notes/context-restore-400k-2026-12-13.md#83-snapshot-checksum-ww_prefix_checksum)).
+- Spilled live-KV swap images (`WW_SWAP_*`, anonymous files) use the same algorithm; their digest stays in memory.
+- Existing SHA-256 files keep verifying, and outputs are unchanged.
+- **Rollback:** an older image does not know the new magic, so it discards the files written by this one (one cold
+  prefill each).
+- Off by default: `WW_PREFIX_RESTORE_ASYNC` (disk restores off the scheduler thread) and `WW_AGENT_TEXT_CACHE_MIB`
+  (default 32).
+
 | Image | Since | Change | Record |
 |---|---|---|---|
 | `white-whale:f82531f` (= `latest`) | 2026-12-13 | `WW_PREFIX_SHARE_EXTENT=step`: a shared-prefix follower may restore its leader at a common cold step end above the last full chunk (`last_prefix` or a turn clip both cold schedules have), not only at a chunk multiple. Six concurrent cold 25.6k edits: slowest first token **3.46 / 3.54 → 2.63 / 2.63 s** (followers restore 25,600 and prefill 25 rows instead of 1,049; vLLM 2.7–3.1 s); every leader and follower hash equals a cold `WW_PREFIX_SHARE=0` reference; fallbacks 0; 404k shared fan-out flat (37.2 vs 37.0 s). Also brings, default off and runtime-switchable: `WW_PROMPT_ORDER` at runtime, `WW_PREFIX_EVICT=oldest\|burst` (+ `WW_PREFIX_EVICT_BURST_S`) and the masked-step share window (measured in session W: arrival order + `burst` eviction cut the six-client 404k prime's first / mean TTFT 180 / 181 → 31 / 107 s with identical texts, but the first warm C6 wave stayed −4.0 % below round robin; not promoted). Flags-off identity on the image (prime, coding `A1_TURN1`, C1, planning `c72046787758`) | [session W](benchmarks/reports/session-w-20261213.md) |

@@ -693,6 +693,14 @@ pub(crate) static PREFIX_EVICT: Override = Override::new();
 pub(crate) static PREFIX_EVICT_BURST_S: Override = Override::new();
 /// `WW_PREFIX_PROTECT_LAST`: 0 off, 1 on (src/prefix_evict.rs `protect_now`).
 pub(crate) static PREFIX_PROTECT_LAST: Override = Override::new();
+/// `WW_PREFIX_RESTORE_ASYNC`: 0 off, 1 on; `WW_PREFIX_RESTORE_READERS`: the
+/// slot count (src/prefix_restore.rs; read when a job is queued).
+pub(crate) static PREFIX_RESTORE_ASYNC: Override = Override::new();
+pub(crate) static PREFIX_RESTORE_READERS: Override = Override::new();
+/// `WW_PREFIX_CHECKSUM`: 0 sha256, 1 blake3, 2 xxh3 (src/prefix.rs; read at each disk store).
+pub(crate) static PREFIX_CHECKSUM: Override = Override::new();
+/// `WW_AGENT_TEXT_CACHE_MIB`: the text cache budget in MiB (src/chat.rs; read at each insert).
+pub(crate) static AGENT_TEXT_CACHE_MIB: Override = Override::new();
 /// `WW_COLD_RESIDENT_FIRST`: 0 off, 1 on, 2 probe (src/moe.rs).
 pub(crate) static COLD_RESIDENT_FIRST: Override = Override::new();
 /// `WW_PDL`: 0 off, 1 on, 2 check (`pdl-check` builds only; src/pdl.rs; read once per decode step).
@@ -863,7 +871,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 81] = [
+pub(crate) static FLAGS: [Flag; 85] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1127,6 +1135,22 @@ pub(crate) static FLAGS: [Flag; 81] = [
     // `chain` protections: read at every durable store and every eviction.
     Flag { name: "WW_PREFIX_PROTECT_LAST", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&PREFIX_PROTECT_LAST), idle_only: false },
+    // Asynchronous disk restores (src/prefix_restore.rs): read when a job is
+    // queued (the readers limit also at each retry); reads already started
+    // finish and are used. The same bytes are restored either way.
+    Flag { name: "WW_PREFIX_RESTORE_ASYNC", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&PREFIX_RESTORE_ASYNC), idle_only: false },
+    Flag { name: "WW_PREFIX_RESTORE_READERS", accepts: "1..=16", valid: crate::prefix::restore_pool::valid_readers,
+           encode: crate::prefix::restore_pool::encode_readers,
+           target: Target::Cell(&PREFIX_RESTORE_READERS), idle_only: false },
+    // Snapshot file checksum (src/prefix.rs `Checksum`): read at each disk
+    // store; every file names its algorithm, and reads accept both.
+    Flag { name: "WW_PREFIX_CHECKSUM", accepts: "sha256, blake3 or xxh3", valid: crate::prefix::valid_checksum,
+           encode: crate::prefix::encode_checksum, target: Target::Cell(&PREFIX_CHECKSUM), idle_only: false },
+    // Text cache budget (src/chat.rs `TextCache`): read at each insert; a
+    // smaller budget evicts at the next insert. Cached ids equal a fresh encode.
+    Flag { name: "WW_AGENT_TEXT_CACHE_MIB", accepts: "1..=1024", valid: crate::chat::valid_text_cache_mib,
+           encode: crate::chat::encode_text_cache_mib, target: Target::Cell(&AGENT_TEXT_CACHE_MIB), idle_only: false },
     // Resident-first cold experts (src/moe.rs `cold_resident_first`): read
     // once per wide prompt group, so a prompt step sees one value. Pure
     // dispatch (no state whose layout depends on it), but idle only until the

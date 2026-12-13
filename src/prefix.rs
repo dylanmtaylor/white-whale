@@ -18,9 +18,134 @@ use std::{
 };
 
 pub(crate) type Key = [u8; 32];
+/// The snapshot namespace's magic (hashed into every key) and the file magic
+/// of a snapshot whose payload checksum is SHA-256.
 const MAGIC: &[u8; 8] = b"DS4KV004";
+/// File magics of snapshots whose payload checksum is BLAKE3 / XXH3-128
+/// (`WW_PREFIX_CHECKSUM`). Same header layout and key; only the 32-byte
+/// digest field's algorithm differs (XXH3-128: its canonical big-endian 16
+/// bytes, then 16 zero bytes).
+const MAGIC_BLAKE3: &[u8; 8] = b"DS4KV4B3";
+const MAGIC_XXH3: &[u8; 8] = b"DS4KV4X3";
 const HEADER: usize = 8 + 32 + 32;
+
+/// `WW_PREFIX_CHECKSUM`: the payload checksum written into new snapshot
+/// files. A file names its algorithm in its magic, and reads verify every
+/// file with the algorithm it names, so files of any kind restore under any
+/// setting. Verification is never skipped. The threat is corruption of our
+/// own files (truncation, partial writes, bit rot), not an adversary, so a
+/// non-cryptographic 128-bit hash (XXH3-128) is an adequate guard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Checksum {
+    Sha256,
+    Blake3,
+    Xxh3,
+}
+/// One checksum computed over a payload in pieces (`read_file` hashes each
+/// chunk while the next one is read).
+pub(crate) enum Streaming {
+    Sha256(Sha256),
+    Blake3(Box<blake3::Hasher>),
+    Xxh3(Box<twox_hash::XxHash3_128>),
+}
+impl Streaming {
+    pub(crate) fn update(&mut self, data: &[u8]) {
+        match self {
+            Self::Sha256(h) => h.update(data),
+            Self::Blake3(h) => {
+                h.update(data);
+            }
+            Self::Xxh3(h) => h.write(data),
+        }
+    }
+    pub(crate) fn finish(self) -> [u8; 32] {
+        match self {
+            Self::Sha256(h) => h.finalize().into(),
+            Self::Blake3(h) => *h.finalize().as_bytes(),
+            Self::Xxh3(h) => xxh3_field(h.finish_128()),
+        }
+    }
+}
+/// The 32-byte digest field of an XXH3-128 value.
+fn xxh3_field(value: u128) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out[..16].copy_from_slice(&value.to_be_bytes());
+    out
+}
+impl Checksum {
+    fn magic(self) -> &'static [u8; 8] {
+        match self {
+            Self::Sha256 => MAGIC,
+            Self::Blake3 => MAGIC_BLAKE3,
+            Self::Xxh3 => MAGIC_XXH3,
+        }
+    }
+    fn of_magic(magic: &[u8]) -> Option<Self> {
+        [Self::Sha256, Self::Blake3, Self::Xxh3].into_iter().find(|c| c.magic() == magic)
+    }
+    /// The 32-byte digest field of a payload, on this thread (readers run in
+    /// parallel beside decode, so a hash takes no other cores). XXH3 uses
+    /// `twox-hash`, which picks AVX2 at run time (the engine is built without
+    /// a target CPU, so a compile-time choice would run its SSE2 path).
+    pub(crate) fn digest(self, data: &[u8]) -> [u8; 32] {
+        match self {
+            Self::Sha256 => Sha256::digest(data).into(),
+            Self::Blake3 => *blake3::hash(data).as_bytes(),
+            Self::Xxh3 => xxh3_field(twox_hash::XxHash3_128::oneshot(data)),
+        }
+    }
+    pub(crate) fn streaming(self) -> Streaming {
+        match self {
+            Self::Sha256 => Streaming::Sha256(Sha256::new()),
+            Self::Blake3 => Streaming::Blake3(Box::new(blake3::Hasher::new())),
+            Self::Xxh3 => Streaming::Xxh3(Box::new(twox_hash::XxHash3_128::new())),
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Sha256 => "sha256",
+            Self::Blake3 => "blake3",
+            Self::Xxh3 => "xxh3",
+        }
+    }
+}
+/// `WW_PREFIX_CHECKSUM`: unset, empty or `xxh3` = XXH3-128 (the default since
+/// 2026-12-13, §8.3 of docs/notes/context-restore-400k-2026-12-13.md); `sha256`; `blake3`.
+pub(crate) fn parse_checksum(value: Option<&str>) -> Result<Checksum> {
+    match value.map(str::trim) {
+        None | Some("") | Some("xxh3") => Ok(Checksum::Xxh3),
+        Some("sha256") => Ok(Checksum::Sha256),
+        Some("blake3") => Ok(Checksum::Blake3),
+        Some(other) => anyhow::bail!("WW_PREFIX_CHECKSUM must be sha256, blake3 or xxh3, got {other:?}"),
+    }
+}
+pub(crate) fn valid_checksum(v: &str) -> bool {
+    matches!(v, "sha256" | "blake3" | "xxh3")
+}
+pub(crate) fn encode_checksum(v: Option<&str>) -> u64 {
+    match parse_checksum(v) {
+        Ok(Checksum::Sha256) => 0,
+        Ok(Checksum::Blake3) => 1,
+        _ => 2,
+    }
+}
+/// The algorithm for the next disk store (a runtime override wins).
+pub(crate) fn checksum_now() -> Checksum {
+    static BOOT: std::sync::OnceLock<Checksum> = std::sync::OnceLock::new();
+    match crate::runtime_flags::PREFIX_CHECKSUM.get() {
+        Some(1) => Checksum::Blake3,
+        Some(0) => Checksum::Sha256,
+        Some(_) => Checksum::Xxh3,
+        None => *BOOT.get_or_init(|| {
+            parse_checksum(crate::env::var("WW_PREFIX_CHECKSUM").ok().as_deref()).unwrap_or(Checksum::Xxh3)
+        }),
+    }
+}
 const MIB: usize = 1 << 20;
+/// `WW_PREFIX_RESTORE_ASYNC` readers read a snapshot in pieces of this size and
+/// hash each piece while the next is read (`read_file_with`).
+const PIPELINE_CHUNK: usize = 64 * MIB;
 /// Keep KV prefix keys on the same block boundary used by the vLLM profile,
 /// independent of the engine's physical prefill batch size.
 pub const PREFIX_BLOCK_TOKENS: usize = 64;
@@ -120,6 +245,8 @@ fn namespace_with(root: &Path, chunk: usize, grid: bool) -> Result<Sha256> {
 
 #[path = "prefix_evict.rs"]
 pub(crate) mod evict;
+#[path = "prefix_restore.rs"]
+pub(crate) mod restore_pool;
 
 /// RAM-tier counters for `/metrics` (reported in the `prompt_order` block).
 pub(crate) mod tier_stats {
@@ -498,6 +625,12 @@ pub struct PrefixCache {
     /// `WW_PREFIX_PROTECT_LAST` it supersedes the older entries of its
     /// prefix and takes over their protection (review C1).
     replay_store: bool,
+    /// `WW_PREFIX_RESTORE_ASYNC` (src/prefix_restore.rs): disk restores read
+    /// and verified off the scheduler thread, staged until their admission.
+    readers: restore_pool::Pool,
+    /// The last `restore_at`'s disk read (read + SHA-256 wall time, on the
+    /// scheduler thread or in a reader): `requests[].restore_disk_ms`.
+    last_disk: Option<std::time::Duration>,
 }
 
 /// An asynchronous store not yet published (`crate::prefix_store`).
@@ -533,6 +666,9 @@ impl PrefixCache {
         grid::set_active(grid);
         // `WW_PREFIX_EVICT` / `_BURST_S`: a bad value fails the boot.
         evict::validate_env()?;
+        // `WW_PREFIX_RESTORE_ASYNC` / `_READERS`: a bad value fails the boot.
+        restore_pool::validate_env()?;
+        parse_checksum(crate::env::var("WW_PREFIX_CHECKSUM").ok().as_deref())?;
         let ram_limit = mib_env("WW_PREFIX_RAM_MIB", 2048)?;
         let disk_limit = mib_env("WW_PREFIX_DISK_MIB", 65536)?;
         let mut dir = crate::env::var_os("WW_PREFIX_DIR")
@@ -589,6 +725,8 @@ impl PrefixCache {
             protected: VecDeque::new(),
             protect_mode: None,
             replay_store: false,
+            readers: restore_pool::Pool::default(),
+            last_disk: None,
             chunk: PREFIX_BLOCK_TOKENS,
             capacity,
             ram_limit,
@@ -1368,29 +1506,78 @@ impl PrefixCache {
         tier_stats::SNAPSHOTS[Self::snapshot_class(file)].fetch_add(1, Relaxed);
     }
     fn read_blob(&self, path: &Path, key: &Key, max_payload: usize) -> Result<Vec<u8>> {
+        Self::read_file(path, key, max_payload, self.disk_limit)
+    }
+    /// `read_blob` without the tier: the synchronous restore and the
+    /// asynchronous readers (`restore_pool`) run this same function.
+    fn read_file(path: &Path, key: &Key, max_payload: usize, disk_limit: usize) -> Result<Vec<u8>> {
+        Self::read_file_with(path, key, max_payload, disk_limit, None)
+    }
+    /// `read_file`; with `pipeline` = `Some(chunk)` the payload is read in
+    /// chunks on a scoped reader thread while this thread hashes the chunks
+    /// already read (the asynchronous readers, `PIPELINE_CHUNK`). The same
+    /// bytes, the same digest: only the overlap of read and hash differs.
+    fn read_file_with(
+        path: &Path,
+        key: &Key,
+        max_payload: usize,
+        disk_limit: usize,
+        pipeline: Option<usize>,
+    ) -> Result<Vec<u8>> {
         let mut f = File::open(path)?;
         let total: usize = f.metadata()?.len().try_into()?;
         // The checkpoint uses fewer than 2 KiB of compressed KV per token,
         // plus at most 5 MiB for the forty sliding windows.
         ensure!(
-            total >= HEADER && total <= self.disk_limit && total <= HEADER + max_payload,
+            total >= HEADER && total <= disk_limit && total <= HEADER + max_payload,
             "invalid KV file size"
         );
         let mut header = [0u8; HEADER];
         f.read_exact(&mut header)?;
+        let checksum = Checksum::of_magic(&header[..8]);
         ensure!(
-            &header[..8] == MAGIC && &header[8..40] == key,
+            checksum.is_some() && &header[8..40] == key,
             "wrong KV file identity"
         );
         let mut data = vec![0u8; total - HEADER];
-        f.read_exact(&mut data)?;
-        ensure!(
-            Sha256::digest(&data)[..] == header[40..],
-            "damaged KV payload"
-        );
+        // The algorithm the file names (`WW_PREFIX_CHECKSUM` at its store).
+        let checksum = checksum.unwrap();
+        let digest = match pipeline.filter(|&chunk| chunk > 0 && data.len() > chunk) {
+            None => {
+                f.read_exact(&mut data)?;
+                checksum.digest(&data)
+            }
+            Some(chunk) => Self::read_hashed(&mut f, &mut data, checksum, chunk)?,
+        };
+        ensure!(digest[..] == header[40..], "damaged KV payload");
         // Preserve recently restored prefixes when trimming the disk store.
         let _ = f.set_modified(SystemTime::now());
         Ok(data)
+    }
+    /// Fill `data` from `f` in `chunk`-byte pieces on a scoped reader thread
+    /// while this thread hashes each piece once it is read; the digest of the
+    /// whole payload, as `checksum.digest(data)` computes it.
+    fn read_hashed(f: &mut File, data: &mut [u8], checksum: Checksum, chunk: usize) -> Result<[u8; 32]> {
+        let mut hasher = checksum.streaming();
+        std::thread::scope(|scope| {
+            let (filled, pieces) = std::sync::mpsc::sync_channel::<&[u8]>(2);
+            let targets = data.chunks_mut(chunk);
+            let reader = scope.spawn(move || -> std::io::Result<()> {
+                for piece in targets {
+                    f.read_exact(piece)?;
+                    let piece: &[u8] = piece;
+                    if filled.send(piece).is_err() {
+                        break;
+                    }
+                }
+                Ok(())
+            });
+            for piece in pieces {
+                hasher.update(piece);
+            }
+            reader.join().map_err(|_| anyhow::anyhow!("prefix reader thread panicked"))??;
+            Ok(hasher.finish())
+        })
     }
     fn discard(&self, path: &Path, key: &Key, max_payload: usize, valid: impl Fn(&[u8]) -> bool) {
         if let Some(dir) = &self.dir {
@@ -1441,6 +1628,7 @@ impl PrefixCache {
             return Ok(None);
         }
         self.land(true);
+        self.last_disk = None;
         let mut timing = Host::start("prefix");
         for (pos, key) in self.keys_at(tokens, positions, span)?.into_iter().rev() {
             if let Some(i) = self.ram.iter().position(|(k, _)| k == &key) {
@@ -1467,25 +1655,43 @@ impl PrefixCache {
                 eprintln!("prefix tier=ram tokens={pos}");
                 return Ok(Some((pos, state, timing)));
             }
+            // `WW_PREFIX_RESTORE_ASYNC`: bytes a reader already read and
+            // verified (the same `read_file`) are this position's disk hit.
+            // A failed read, or bytes that do not decode, fall through to the
+            // synchronous read below: today's fallback, unchanged.
+            match self.readers.take(&key) {
+                Some(Ok((data, read))) => match Self::decode_target(&data, pos, Tier::Disk, &mut timing) {
+                    Ok(state) => {
+                        if let Some(profile) = &mut timing {
+                            profile.async_read(read);
+                        }
+                        restore_pool::stats::consumed();
+                        self.disk_hit(key, pos, data, read);
+                        eprintln!("prefix tier=disk tokens={pos} async read_ms={:.0}", read.as_secs_f64() * 1e3);
+                        return Ok(Some((pos, state, timing)));
+                    }
+                    Err(e) => eprintln!("prefix async restore at {pos} tokens undecodable, reading again: {e:#}"),
+                },
+                Some(Err(e)) => eprintln!("prefix async read at {pos} tokens failed, reading again: {e}"),
+                None => (),
+            }
             if let Some(path) = self.file(&key) {
                 if !path.exists() {
                     continue;
                 }
+                let begun = std::time::Instant::now();
                 let read = self
                     .read_blob(&path, &key, 6 * MIB + 2048 * pos)
                     .and_then(|data| {
+                        let took = begun.elapsed();
                         let data = Bytes::from(data);
                         let state = Self::decode_target(&data, pos, Tier::Disk, &mut timing)?;
-                        Ok((state, data))
+                        Ok((state, data, took))
                     });
                 match read {
-                    Ok((state, data)) => {
-                        self.tag(key, pos);
-                        self.forget_chain(&key);
-                        self.remember(key, data, true);
-                        evict::looked_up(evict::Lookup::Disk);
-                        tier_stats::RESTORED_DISK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        tier_stats::RESTORE_TOKENS.fetch_add(pos as u64, std::sync::atomic::Ordering::Relaxed);
+                    Ok((state, data, took)) => {
+                        restore_pool::stats::sync_read(took);
+                        self.disk_hit(key, pos, data, took);
                         eprintln!("prefix tier=disk tokens={pos}");
                         return Ok(Some((pos, state, timing)));
                     }
@@ -1502,6 +1708,60 @@ impl PrefixCache {
             evict::looked_up(evict::Lookup::Miss);
         }
         Ok(None)
+    }
+    /// A disk restore's bookkeeping, synchronous or staged: tag, chain,
+    /// insert into RAM, counters, the read time.
+    fn disk_hit(&mut self, key: Key, pos: usize, data: Bytes, read: std::time::Duration) {
+        self.tag(key, pos);
+        self.forget_chain(&key);
+        self.remember(key, data, true);
+        evict::looked_up(evict::Lookup::Disk);
+        tier_stats::RESTORED_DISK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        tier_stats::RESTORE_TOKENS.fetch_add(pos as u64, std::sync::atomic::Ordering::Relaxed);
+        self.last_disk = Some(read);
+    }
+    /// The last `restore_at`'s disk read time (read + SHA-256; `None`: a RAM
+    /// hit, a miss, or no lookup).
+    pub(crate) fn last_disk_read(&self) -> Option<std::time::Duration> {
+        self.last_disk
+    }
+    /// `WW_PREFIX_RESTORE_ASYNC` (src/prefix_restore.rs): start reading the
+    /// snapshot `restore_at` would read from disk for these candidates, off
+    /// this thread. Walks the keys deepest first as `restore_at` does: a key
+    /// in RAM (or an asynchronous store in flight, which lands in RAM before
+    /// the lookup) means the admission restores from RAM, so nothing is read;
+    /// the first key with a disk file is read, or the read of it already
+    /// started is joined. `readers`: the slot limit.
+    pub(crate) fn prefetch(
+        &self,
+        tokens: &[u32],
+        positions: &[usize],
+        span: usize,
+        readers: usize,
+    ) -> Result<restore_pool::Prefetch> {
+        use restore_pool::Prefetch;
+        if self.dir.is_none() || positions.is_empty() {
+            return Ok(Prefetch::NotNeeded);
+        }
+        for (pos, key) in self.keys_at(tokens, positions, span)?.into_iter().rev() {
+            if self.ram.iter().any(|(k, _)| k == &key) || self.inflight.iter().any(|s| s.key == key) {
+                return Ok(Prefetch::NotNeeded);
+            }
+            if let Some(ticket) = self.readers.join(&key) {
+                return Ok(Prefetch::Started(ticket));
+            }
+            let Some(path) = self.file(&key).filter(|p| p.exists()) else { continue };
+            let (max_payload, disk_limit) = (6 * MIB + 2048 * pos, self.disk_limit);
+            return Ok(self.readers.start(key, readers, move || {
+                Self::read_file_with(&path, &key, max_payload, disk_limit, Some(PIPELINE_CHUNK))
+            }));
+        }
+        Ok(Prefetch::NotNeeded)
+    }
+    /// A reader slot is free under `readers`: a job refused with
+    /// `Prefetch::Full` may try again.
+    pub(crate) fn restore_room(&self, readers: usize) -> bool {
+        self.readers.has_room(readers)
     }
     pub fn store(
         &mut self,
@@ -1799,6 +2059,8 @@ impl PrefixCache {
                 // Hash and write in the background: the serving thread (and
                 // both GPUs) otherwise wait ~0.6 s per store point.
                 let (bytes, disk_limit) = (data.clone(), self.disk_limit);
+                // `WW_PREFIX_CHECKSUM`, read at the store; the file names it.
+                let checksum = checksum_now();
                 self.persists.retain(|h| !h.is_finished());
                 self.persists.push(std::thread::spawn(move || {
                     let persist = || -> Result<()> {
@@ -1809,9 +2071,9 @@ impl PrefixCache {
                         }
                         Self::trim_disk_in(dir, disk_limit, (bytes.len() + HEADER) as u64)?;
                         let mut f = tempfile::NamedTempFile::new_in(dir)?;
-                        f.write_all(MAGIC)?;
+                        f.write_all(checksum.magic())?;
                         f.write_all(&key)?;
-                        f.write_all(&Sha256::digest(&bytes))?;
+                        f.write_all(&checksum.digest(&bytes))?;
                         f.write_all(&bytes)?;
                         f.persist(&path)?;
                         Self::note_disk_write(&path, (bytes.len() + HEADER) as u64);
@@ -1866,7 +2128,17 @@ impl PrefixCache {
             protected: VecDeque::new(),
             protect_mode: None,
             replay_store: false,
+            readers: restore_pool::Pool::default(),
+            last_disk: None,
         }
+    }
+
+    /// Tests: a tier with a disk directory (chunk 1, 10 MiB disk) and `ram_limit` of RAM.
+    pub(crate) fn disk_for_tests(dir: &Path, ram_limit: usize) -> Self {
+        let mut cache = Self::ram_only_for_tests(ram_limit);
+        cache.dir = Some(dir.into());
+        cache.disk_limit = 10 * MIB;
+        cache
     }
 
     /// This tier evicts in `mode`, whatever the process flag says.
@@ -2209,6 +2481,8 @@ mod tests {
             protected: VecDeque::new(),
             protect_mode: None,
             replay_store: false,
+            readers: restore_pool::Pool::default(),
+            last_disk: None,
         };
         let line = make(grid::FILE_PREFIX).boot_line();
         assert!(line.contains("(2 snapshots, 3 MiB of 16 MiB disk; 1 legacy snapshots, 3 MiB, share the LRU)"), "{line}");
@@ -2273,6 +2547,8 @@ mod tests {
             protected: VecDeque::new(),
             protect_mode: None,
             replay_store: false,
+            readers: restore_pool::Pool::default(),
+            last_disk: None,
         };
         let mut data = vec![0u8; 16 + 40 * 512 * 2 + 3 * (2 * 512 * 4) + 584 + 132];
         data[..8].copy_from_slice(b"DS4ATT01");
@@ -2376,6 +2652,8 @@ mod tests {
             protected: VecDeque::new(),
             protect_mode: None,
             replay_store: false,
+            readers: restore_pool::Pool::default(),
+            last_disk: None,
         };
         let mut cache = make();
         let mut capacity = make();
@@ -2473,6 +2751,8 @@ mod tests {
             protected: VecDeque::new(),
             protect_mode: None,
             replay_store: false,
+            readers: restore_pool::Pool::default(),
+            last_disk: None,
         };
         let tokens: Vec<_> = (0..1024).map(|n| n as u32).collect();
         let all = cache.keys(&tokens, 768, 128)?;
@@ -2519,6 +2799,8 @@ mod tests {
             protected: VecDeque::new(),
             protect_mode: None,
             replay_store: false,
+            readers: restore_pool::Pool::default(),
+            last_disk: None,
         };
         let mut cache = make();
         cache.write_draft(&[1], 1, 128, &payload(1), false)?;

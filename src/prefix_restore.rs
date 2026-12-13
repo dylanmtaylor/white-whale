@@ -1,0 +1,423 @@
+//! `WW_PREFIX_RESTORE_ASYNC` and `WW_PREFIX_RESTORE_READERS`: disk prefix
+//! restores read and verified off the scheduler thread, in parallel, from the
+//! moment a request is queued (docs/notes/context-restore-400k-2026-12-13.md,
+//! E1, and its "Built" section).
+//!
+//! Without the flag a disk restore runs inside `PrefixCache::restore_at` on
+//! the scheduler thread: `read_exact` of the whole snapshot plus SHA-256 over
+//! it (0.42-0.51 s at ~401k tokens), one admission after another, with both
+//! GPUs idle.
+//!
+//! With the flag:
+//!
+//! - **Start.** When a job enters the scheduler's waiting list,
+//!   `Model::prefetch_restore` computes the admission's restore candidates (the
+//!   same function `start_request` uses) and `PrefixCache::prefetch` walks them
+//!   deepest first, as `restore_at` does. A key in the RAM tier (or an
+//!   asynchronous store in flight) ends the walk with nothing to do; the first
+//!   key with a disk file gets a reader (or joins the reader already reading
+//!   it). The reader runs `PrefixCache::read_file`, the exact function the
+//!   synchronous path calls: size and identity checks, the whole payload, its
+//!   SHA-256 against the header.
+//! - **Ordering guarantee.** A job holding a [`Ticket`] is not runnable
+//!   (`Waiting::runnable`) until the ticket's read has landed (bytes or an
+//!   error), so it is never admitted to prefill before its bytes exist. Other
+//!   jobs and resident sessions keep running meanwhile; admission order among
+//!   ready jobs is unchanged (FIFO), only a job whose read is in flight is
+//!   passed over.
+//! - **Use.** At admission `restore_at` walks the candidates exactly as before.
+//!   At each position it checks RAM first (as before), then the staged bytes of
+//!   that key ([`Pool::take`]), then the disk file (as before). Staged bytes go
+//!   through the same decode and the same `remember` as a synchronous disk hit,
+//!   so the same bytes are restored (SHA-256 checked) and the tiers end in the
+//!   same state.
+//! - **Failure.** A read that failed (or bytes that do not decode) fall through
+//!   to the synchronous path for that key, which reads the file again and, if
+//!   it is still bad, discards it and continues with the next shallower
+//!   candidate: exactly today's fallback, down to a cold prefill.
+//! - **Bound.** A reader slot is held from the read's start until its bytes are
+//!   taken by an admission or dropped (the job was admitted elsewhere, cancelled
+//!   or restored deeper from RAM). At most `WW_PREFIX_RESTORE_READERS` slots
+//!   exist (reads in flight plus landed bytes not yet taken), so staging is at
+//!   most that many snapshot images (0.72 GB each at ~401k tokens). A job that
+//!   finds every slot busy is retried when one frees; if it is admitted before
+//!   that, it reads synchronously as today (`/metrics` `sync_reads`).
+//! - **Runtime switch.** Both flags are read when a job is queued (and the
+//!   readers limit again at each retry). Turning the flag off leaves started
+//!   reads to finish; their bytes are still used by their admission.
+use super::Key;
+use anyhow::{bail, Result};
+use bytes::Bytes;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// `WW_PREFIX_RESTORE_READERS` default and bounds.
+pub(crate) const READERS_DEFAULT: usize = 6;
+pub(crate) const READERS_MAX: usize = 16;
+
+/// `WW_PREFIX_RESTORE_ASYNC`: unset, empty or `0` = off; `1` = on.
+pub(crate) fn parse_async(value: Option<&str>) -> Result<bool> {
+    match value.map(str::trim) {
+        None | Some("") | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => bail!("WW_PREFIX_RESTORE_ASYNC must be 0 or 1, got {other:?}"),
+    }
+}
+
+/// `WW_PREFIX_RESTORE_READERS`: unset or empty = 6; else 1..=16.
+pub(crate) fn parse_readers(value: Option<&str>) -> Result<usize> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(READERS_DEFAULT),
+        Some(v) => match v.parse::<usize>() {
+            Ok(n) if (1..=READERS_MAX).contains(&n) && !v.starts_with('0') && v.bytes().all(|b| b.is_ascii_digit()) => Ok(n),
+            _ => bail!("WW_PREFIX_RESTORE_READERS must be an integer in 1..={READERS_MAX}, got {v:?}"),
+        },
+    }
+}
+
+/// Runtime-flag validators and encoders (`src/runtime_flags.rs` FLAGS).
+pub(crate) fn valid_readers(v: &str) -> bool {
+    parse_readers(Some(v)).is_ok() && v.trim() == v
+}
+pub(crate) fn encode_readers(v: Option<&str>) -> u64 {
+    parse_readers(v).unwrap_or(READERS_DEFAULT) as u64
+}
+
+fn boot() -> (bool, usize) {
+    static BOOT: OnceLock<(bool, usize)> = OnceLock::new();
+    *BOOT.get_or_init(|| {
+        let var = |name| crate::env::var(name).ok();
+        (
+            parse_async(var("WW_PREFIX_RESTORE_ASYNC").as_deref()).unwrap_or(false),
+            parse_readers(var("WW_PREFIX_RESTORE_READERS").as_deref()).unwrap_or(READERS_DEFAULT),
+        )
+    })
+}
+
+/// A bad value fails the boot (`PrefixCache::new`).
+pub(crate) fn validate_env() -> Result<()> {
+    let var = |name| crate::env::var(name).ok();
+    parse_async(var("WW_PREFIX_RESTORE_ASYNC").as_deref())?;
+    parse_readers(var("WW_PREFIX_RESTORE_READERS").as_deref())?;
+    Ok(())
+}
+
+/// `WW_PREFIX_RESTORE_ASYNC` in effect now (a runtime override wins). Read
+/// when a job is queued.
+pub(crate) fn async_now() -> bool {
+    crate::runtime_flags::PREFIX_RESTORE_ASYNC.flag().unwrap_or_else(|| boot().0)
+}
+
+/// `WW_PREFIX_RESTORE_READERS` in effect now. Read at each reader start.
+pub(crate) fn readers_now() -> usize {
+    crate::runtime_flags::PREFIX_RESTORE_READERS.get().map_or_else(|| boot().1, |v| v as usize)
+}
+
+/// What a read produced: the verified payload and the reader's wall time, or
+/// the error text.
+pub(crate) type Landed = std::result::Result<(Bytes, Duration), String>;
+
+/// The answer to a prefetch.
+pub(crate) enum Prefetch {
+    /// Nothing to read: no candidate, the deepest present one is in RAM, or
+    /// the disk tier is off.
+    NotNeeded,
+    /// A read of the deepest present candidate is in flight or has landed.
+    Started(Ticket),
+    /// Every reader slot is busy: retry when one frees (`Pool::has_room`).
+    Full,
+}
+
+struct Slot {
+    /// Tickets naming this key.
+    refs: usize,
+    landed: bool,
+    result: Option<Landed>,
+    landed_at: Option<Instant>,
+}
+
+#[derive(Default)]
+struct State {
+    slots: HashMap<Key, Slot>,
+    /// Reader threads running (a dropped slot's thread still counts).
+    reading: usize,
+    /// Landed results held in slots (not yet taken or dropped), and their bytes.
+    staged: usize,
+    staged_bytes: usize,
+}
+
+/// The reader slots of one prefix tier. Cloning shares them.
+#[derive(Clone, Default)]
+pub(crate) struct Pool {
+    state: Arc<Mutex<State>>,
+}
+
+/// One queued job's claim on a read. While it lives the slot (and its landed
+/// bytes) stays; dropping the last ticket of a key frees both.
+pub(crate) struct Ticket {
+    key: Key,
+    state: Arc<Mutex<State>>,
+    created: Instant,
+}
+
+impl Ticket {
+    /// The read has landed (bytes or an error): the job may be admitted.
+    pub(crate) fn ready(&self) -> bool {
+        self.state.lock().unwrap().slots.get(&self.key).is_some_and(|s| s.landed)
+    }
+    /// From this ticket's creation to the read's landing (so far, while in
+    /// flight): the admission wait the read caused.
+    pub(crate) fn waited(&self) -> Duration {
+        let st = self.state.lock().unwrap();
+        let end = st.slots.get(&self.key).and_then(|s| s.landed_at).unwrap_or_else(Instant::now);
+        end.saturating_duration_since(self.created)
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        let mut st = self.state.lock().unwrap();
+        let Some(slot) = st.slots.get_mut(&self.key) else { return };
+        slot.refs -= 1;
+        if slot.refs > 0 {
+            return;
+        }
+        let slot = st.slots.remove(&self.key).unwrap();
+        if let Some(result) = slot.result {
+            st.staged -= 1;
+            if let Ok((bytes, _)) = &result {
+                st.staged_bytes -= bytes.len();
+            }
+            stats::UNUSED.fetch_add(1, Relaxed);
+        } else if !slot.landed {
+            // The reader still runs; it finds no slot and drops its bytes.
+            stats::UNUSED.fetch_add(1, Relaxed);
+        }
+        stats::publish(&st);
+    }
+}
+
+impl Pool {
+    /// A free reader slot under `limit` (reads in flight + landed bytes held).
+    pub(crate) fn has_room(&self, limit: usize) -> bool {
+        let st = self.state.lock().unwrap();
+        st.reading + st.staged < limit
+    }
+
+    /// A new ticket on the read of `key` already started (in flight or
+    /// landed, bytes not yet taken), if any.
+    pub(crate) fn join(&self, key: &Key) -> Option<Ticket> {
+        let mut st = self.state.lock().unwrap();
+        let slot = st.slots.get_mut(key)?;
+        // A landed slot whose bytes were taken holds nothing to join: the
+        // bytes are in the RAM tier now (or failed and were read again).
+        if slot.landed && slot.result.is_none() {
+            return None;
+        }
+        slot.refs += 1;
+        stats::JOINED.fetch_add(1, Relaxed);
+        Some(Ticket { key: *key, state: self.state.clone(), created: Instant::now() })
+    }
+
+    /// Start reading `key` with `read` on its own thread, if fewer than
+    /// `limit` slots are taken. The caller has checked `join` first.
+    pub(crate) fn start(
+        &self,
+        key: Key,
+        limit: usize,
+        read: impl FnOnce() -> Result<Vec<u8>> + Send + 'static,
+    ) -> Prefetch {
+        let mut st = self.state.lock().unwrap();
+        if st.slots.contains_key(&key) {
+            drop(st);
+            return self.join(&key).map_or(Prefetch::NotNeeded, Prefetch::Started);
+        }
+        if st.reading + st.staged >= limit {
+            stats::FULL.fetch_add(1, Relaxed);
+            return Prefetch::Full;
+        }
+        let now = Instant::now();
+        st.slots.insert(key, Slot { refs: 1, landed: false, result: None, landed_at: None });
+        st.reading += 1;
+        stats::STARTED.fetch_add(1, Relaxed);
+        stats::publish(&st);
+        drop(st);
+        let state = self.state.clone();
+        let spawned = std::thread::Builder::new().name("ww-prefix-read".into()).spawn(move || {
+            let begun = Instant::now();
+            let result = read().map(|data| (Bytes::from(data), begun.elapsed())).map_err(|e| format!("{e:#}"));
+            let mut guard = state.lock().unwrap();
+            let st = &mut *guard;
+            st.reading -= 1;
+            if let Some(slot) = st.slots.get_mut(&key) {
+                match &result {
+                    Ok((bytes, took)) => {
+                        st.staged_bytes += bytes.len();
+                        stats::LANDED.fetch_add(1, Relaxed);
+                        stats::READ_US.fetch_add(took.as_micros() as u64, Relaxed);
+                    }
+                    Err(_) => {
+                        stats::FAILED.fetch_add(1, Relaxed);
+                    }
+                }
+                slot.landed = true;
+                slot.landed_at = Some(Instant::now());
+                slot.result = Some(result);
+                st.staged += 1;
+            } else if result.is_err() {
+                // Every ticket was dropped meanwhile (counted as unused there).
+                stats::FAILED.fetch_add(1, Relaxed);
+            }
+            stats::publish(st);
+        });
+        if let Err(error) = spawned {
+            // No thread: the slot lands at once with the error, so the job is
+            // admitted and reads synchronously.
+            let mut guard = self.state.lock().unwrap();
+            let st = &mut *guard;
+            st.reading -= 1;
+            stats::FAILED.fetch_add(1, Relaxed);
+            if let Some(slot) = st.slots.get_mut(&key) {
+                st.staged += 1;
+                slot.landed = true;
+                slot.landed_at = Some(Instant::now());
+                slot.result = Some(Err(format!("prefix reader thread: {error}")));
+            }
+        }
+        Prefetch::Started(Ticket { key, state: self.state.clone(), created: now })
+    }
+
+    /// The landed result of `key`, taken out of its slot (the slot stays,
+    /// empty, until its tickets drop). `None` when no read of `key` landed or
+    /// its result was taken already.
+    pub(crate) fn take(&self, key: &Key) -> Option<Landed> {
+        let mut st = self.state.lock().unwrap();
+        let result = st.slots.get_mut(key)?.result.take()?;
+        st.staged -= 1;
+        if let Ok((bytes, _)) = &result {
+            st.staged_bytes -= bytes.len();
+        }
+        stats::publish(&st);
+        Some(result)
+    }
+
+    /// Tests: (readers running, landed results held, their bytes, slots).
+    #[cfg(test)]
+    fn counts(&self) -> (usize, usize, usize, usize) {
+        let st = self.state.lock().unwrap();
+        (st.reading, st.staged, st.staged_bytes, st.slots.len())
+    }
+}
+
+/// `/metrics` `prefix_restore_async` and its counters (process-wide: one tier).
+pub(crate) mod stats {
+    use super::*;
+
+    pub(super) static STARTED: AtomicU64 = AtomicU64::new(0);
+    pub(super) static JOINED: AtomicU64 = AtomicU64::new(0);
+    pub(super) static LANDED: AtomicU64 = AtomicU64::new(0);
+    pub(super) static FAILED: AtomicU64 = AtomicU64::new(0);
+    pub(super) static UNUSED: AtomicU64 = AtomicU64::new(0);
+    pub(super) static FULL: AtomicU64 = AtomicU64::new(0);
+    pub(super) static READ_US: AtomicU64 = AtomicU64::new(0);
+    static CONSUMED: AtomicU64 = AtomicU64::new(0);
+    static SYNC_READS: AtomicU64 = AtomicU64::new(0);
+    static SYNC_READ_US: AtomicU64 = AtomicU64::new(0);
+    static WAIT_US: AtomicU64 = AtomicU64::new(0);
+    static WAITS: AtomicU64 = AtomicU64::new(0);
+    static IN_FLIGHT: AtomicU64 = AtomicU64::new(0);
+    static PEAK_IN_FLIGHT: AtomicU64 = AtomicU64::new(0);
+    static STAGING: AtomicU64 = AtomicU64::new(0);
+    static PEAK_STAGING: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn publish(st: &State) {
+        IN_FLIGHT.store(st.reading as u64, Relaxed);
+        PEAK_IN_FLIGHT.fetch_max(st.reading as u64, Relaxed);
+        STAGING.store(st.staged_bytes as u64, Relaxed);
+        PEAK_STAGING.fetch_max(st.staged_bytes as u64, Relaxed);
+    }
+    /// An admission restored from staged bytes.
+    pub(crate) fn consumed() {
+        CONSUMED.fetch_add(1, Relaxed);
+    }
+    /// A disk restore read on the scheduler thread while the flag was on.
+    pub(crate) fn sync_read(took: Duration) {
+        if super::async_now() {
+            SYNC_READS.fetch_add(1, Relaxed);
+            SYNC_READ_US.fetch_add(took.as_micros() as u64, Relaxed);
+        }
+    }
+    /// A job admitted after waiting for its read (`Ticket::waited`).
+    pub(crate) fn waited(wait: Duration) {
+        WAITS.fetch_add(1, Relaxed);
+        WAIT_US.fetch_add(wait.as_micros() as u64, Relaxed);
+    }
+
+    #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+    pub(crate) struct Stats {
+        pub enabled: bool,
+        pub readers: usize,
+        /// Reads started, and tickets that joined a read already started.
+        pub started: u64,
+        pub joined: u64,
+        /// Reads that landed verified bytes / failed (size, identity, SHA-256, I/O).
+        pub landed: u64,
+        pub failed: u64,
+        /// Admissions that restored from staged bytes.
+        pub consumed: u64,
+        /// Reads whose bytes no admission used (dropped: restored deeper from
+        /// RAM, cancelled, or other candidates).
+        pub unused: u64,
+        /// Prefetches refused because every reader slot was busy (retried).
+        pub full: u64,
+        /// Disk restores read on the scheduler thread while the flag was on, and their ms.
+        pub sync_reads: u64,
+        pub sync_read_ms: f64,
+        /// Reader wall time of the landed reads (read + SHA-256), ms in total.
+        pub read_ms: f64,
+        /// Admissions that waited for a read, and their total wait (queue to landing), ms.
+        pub waits: u64,
+        pub wait_ms: f64,
+        pub in_flight: u64,
+        pub peak_in_flight: u64,
+        pub staging_bytes: u64,
+        pub peak_staging_bytes: u64,
+    }
+
+    /// Present when `WW_PREFIX_RESTORE_ASYNC` is set (environment or runtime)
+    /// or a read was started.
+    pub(crate) fn stats() -> Option<Stats> {
+        let set = crate::runtime_flags::PREFIX_RESTORE_ASYNC.get().is_some()
+            || crate::env::var_os("WW_PREFIX_RESTORE_ASYNC").is_some();
+        if !set && STARTED.load(Relaxed) == 0 {
+            return None;
+        }
+        let ms = |a: &AtomicU64| a.load(Relaxed) as f64 / 1e3;
+        Some(Stats {
+            enabled: super::async_now(),
+            readers: super::readers_now(),
+            started: STARTED.load(Relaxed),
+            joined: JOINED.load(Relaxed),
+            landed: LANDED.load(Relaxed),
+            failed: FAILED.load(Relaxed),
+            consumed: CONSUMED.load(Relaxed),
+            unused: UNUSED.load(Relaxed),
+            full: FULL.load(Relaxed),
+            sync_reads: SYNC_READS.load(Relaxed),
+            sync_read_ms: ms(&SYNC_READ_US),
+            read_ms: ms(&READ_US),
+            waits: WAITS.load(Relaxed),
+            wait_ms: ms(&WAIT_US),
+            in_flight: IN_FLIGHT.load(Relaxed),
+            peak_in_flight: PEAK_IN_FLIGHT.load(Relaxed),
+            staging_bytes: STAGING.load(Relaxed),
+            peak_staging_bytes: PEAK_STAGING.load(Relaxed),
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "prefix_restore_tests.rs"]
+mod tests;

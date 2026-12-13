@@ -174,6 +174,10 @@ pub(super) struct Row {
     pub restore_kind: &'static str,
     pub restore_label: &'static str,
     pub restore_rows: u64,
+    /// `WW_PREFIX_RESTORE_ASYNC`: the admission restore's disk read (read + SHA-256, ms) and
+    /// the wait for an asynchronous read before admission (ms); None without one.
+    pub restore_disk_ms: Option<f64>,
+    pub restore_wait_ms: Option<f64>,
     /// The thinking temperature in effect (`thinking_temperature`), None when off.
     pub thinking_temperature: Option<f32>,
     /// The reasoning style in effect (`think_style`), set at arrival; None when the request does not think.
@@ -205,6 +209,8 @@ impl Row {
             restore_kind: "none",
             restore_label: "none",
             restore_rows: 0,
+            restore_disk_ms: None,
+            restore_wait_ms: None,
             thinking_temperature: None,
             think_style: None,
             finished_at_ms: None,
@@ -234,6 +240,8 @@ impl Row {
             restore_kind: self.restore_kind,
             restore_label: self.restore_label,
             restore_rows: self.restore_rows,
+            restore_disk_ms: self.restore_disk_ms,
+            restore_wait_ms: self.restore_wait_ms,
             client_tag: self.client_tag.as_deref().map(str::to_owned),
             thinking_temperature: self.thinking_temperature,
             think_style: self.think_style,
@@ -280,6 +288,14 @@ pub(super) struct RequestView {
     /// Rows saved by the request's restores (sum of their log lines' `rows_saved`; the
     /// `prefix_grid` / `own_output` / `prefix_share` row counters). 0 for `exact` and `none`.
     pub restore_rows: u64,
+    /// The admission restore's disk read, read + SHA-256 (ms; on the scheduler thread, or in a
+    /// `WW_PREFIX_RESTORE_ASYNC` reader); absent when the restore read no file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restore_disk_ms: Option<f64>,
+    /// `WW_PREFIX_RESTORE_ASYNC`: queue entry to the landing of the request's disk read, the
+    /// admission wait it caused (ms); absent without an asynchronous read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restore_wait_ms: Option<f64>,
     pub client_tag: Option<String>,
     /// The thinking-segment temperature in effect for this request
     /// (request field, else `WW_THINKING_TEMPERATURE`); null when off or
@@ -628,6 +644,9 @@ pub(super) struct Track {
     /// `WW_IDLE_OWN_OUTPUT`: how long the request waited for an own-output
     /// replay step in flight before its admission (`own_output::replay_wait`).
     pub own_output_wait: Option<std::time::Duration>,
+    /// `WW_PREFIX_RESTORE_ASYNC`: queue entry to the landing of the request's
+    /// disk read (`requests[].restore_wait_ms`).
+    pub restore_wait: Option<std::time::Duration>,
     /// `requests[].decode_ms`: resident time since the first token, closed spans (suspensions
     /// close one) plus the open span's start (set at the first token and at each resume).
     pub decode: std::time::Duration,
@@ -663,6 +682,7 @@ impl Default for Track {
             steps: 0,
             reported: Reported::default(),
             own_output_wait: None,
+            restore_wait: None,
             decode: std::time::Duration::ZERO,
             decode_since: None,
         }

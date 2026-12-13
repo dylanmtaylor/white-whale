@@ -43,6 +43,10 @@ struct Sample {
     position: usize,
     target_image_bytes: usize,
     target_lookup_read_ms: f64,
+    /// `WW_PREFIX_RESTORE_ASYNC`: the reader's read + SHA-256 wall time when
+    /// the bytes came from the asynchronous pool (absent otherwise).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_async_read_ms: Option<f64>,
     target_deserialize_ms: f64,
     draft_included: bool,
     draft_tier: Option<Tier>,
@@ -91,6 +95,13 @@ impl Host {
     pub(crate) fn backing_read(&mut self, tier: Tier) {
         self.record.tier = Some(tier);
         self.record.target_lookup_read_ms = ms(self.started.elapsed());
+    }
+
+    /// `WW_PREFIX_RESTORE_ASYNC`: the disk read and SHA-256 ran in a reader
+    /// before the admission; `target_lookup_read_ms` then covers only the
+    /// lookup and the hand-over.
+    pub(crate) fn async_read(&mut self, duration: Duration) {
+        self.record.target_async_read_ms = Some(ms(duration));
     }
 
     pub(crate) fn decoded(&mut self, target_bytes: usize, duration: Duration) {

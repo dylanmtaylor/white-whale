@@ -34,6 +34,11 @@ rayon = "1"
 rand = "0.8"
 clap = { version = "4.6.10", features = ["derive"] }
 sha2 = "0.10.9"
+# `WW_PREFIX_CHECKSUM=blake3` / `xxh3`: prefix snapshot payload checksums (src/prefix.rs `Checksum`;
+# micro-benchmark: benchmarks/micro/checksum).
+blake3 = "1.8"
+# `WW_PREFIX_CHECKSUM=xxh3` (XXH3-128; picks AVX2 at run time, unlike xxhash-rust, which decides at compile time).
+twox-hash = { version = "2", default-features = false, features = ["std", "xxhash3_128"] }
 tempfile = "3.27.0"
 # `white-whale top`: the CUDA-free dashboard as a library (HTTP + nvidia-smi; docs/dashboard.md).
 ww-top = { path = "ww-top" }

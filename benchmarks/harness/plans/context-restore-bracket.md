@@ -88,6 +88,49 @@
 Across boots the essay hashes are not comparable: 400k cold prefill is not bit-stable across boots, per
 BENCHMARKS.md. Compare within a boot only.
 
+## Round 2: the built levers (`feature/restore-offthread`, 2026-12-13)
+
+Built after this plan was written ([note, "Built"](../../../docs/notes/context-restore-400k-2026-12-13.md#8-built-2026-12-13)).
+Run it on an image of that branch (`deploy/build-image.sh host`, then `WW_IMAGE=white-whale:<sha>`). It replaces the
+C/M arms above only if the bracket above has not run yet; then the control arms below supply the C read-outs.
+
+**Flags** (all runtime-switchable, all default off / unchanged; set here at boot because pass 2 depends on what
+pass 1 left in the tier, and no endpoint flushes it):
+
+| Flag | Values | What it does |
+|---|---|---|
+| `WW_PREFIX_RESTORE_ASYNC` | 0 / 1 | E1: disk restores read and verified by reader threads from queue time; a request is not admitted before its read lands |
+| `WW_PREFIX_RESTORE_READERS` | 1..=16 (6) | Reader slots; staging <= that many images (6 x 0.72 GB = 4.3 GB) |
+| `WW_AGENT_TEXT_CACHE_MIB` | 1..=1024 (32) | E2: text cache budget |
+| `WW_PREFIX_CHECKSUM` | xxh3 (default since 2026-12-13) / sha256 / blake3 | The checksum new snapshot files carry (files name it; reads accept every kind). Set at boot of the arm, so that pass 1 writes the files pass 2 reads |
+
+**Arms** (every arm a cold boot with `PRIME=none` and `WW_TIMING_RESTORES=1`; two samples each, interleaved
+C1 A1 T1 C2 A2 T2, ~12 min per boot, ~75 min plus the optional X arm):
+
+| Arm | `BOOT_ENV` on top of production.env | Prediction (note §4, "Built") |
+|---|---|---|
+| C (control: today's restore path) | `WW_TIMING_RESTORES=1 WW_PREFIX_CHECKSUM=sha256` | pass-2 last TTFT 2.5–3.5 s; disk restores serial, 0.42–0.51 s each |
+| A (async, xxh3 files) | `WW_TIMING_RESTORES=1 WW_PREFIX_RESTORE_ASYNC=1` | ~1.3–1.6 s modelled for E1 with SHA-256 reads, lower with XXH3 (each read ~0.15 s instead of ~0.47 s); `restore_wait_ms` <= ~0.6 s for every client; `sync_reads` 0 |
+| T (async + text cache) | `... WW_PREFIX_RESTORE_ASYNC=1 WW_AGENT_TEXT_CACHE_MIB=128` | ~0.85–1.1 s (E1 + E2); pass-2 `prepare_ms` <= 0.15 s |
+| X (optional, one sample) | `WW_TIMING_RESTORES=1` (xxh3 files, synchronous restores) | C minus the hash share of each serial read: separates the checksum from E1 |
+
+Per arm, steps 1–5 and 8–9 of "Per arm" above (P3a/P3b are optional here). Read-outs added to the table above:
+
+| Metric | Source | Gate / use |
+|---|---|---|
+| Pass-2 last TTFT and every client's TTFT | `<arm>-400k2.jsonl` | A and T against the bracketing C |
+| Per client: restore tier, `restore_disk_ms`, `restore_wait_ms`, `prepare_ms` | `prefix tier=` lines (`async read_ms=` on staged hits), `/metrics` `requests[]` | E1 works when every disk restore is `async` and the last client's wait is about one read, not the sum |
+| `prefix_restore_async` block | `/metrics` after pass 2 | `failed` 0, `sync_reads` 0, `peak_staging_bytes` <= readers x 0.73 GB, `unused` explained |
+| RAM / disk per pass-2 restore | `prefix tier=` lines | the same split as C within the noise (the flag does not change which tier holds what) |
+| **Hashes:** pass-2 wave and prime outputs vs pass 1, per client | `content_sha256` / `reasoning_sha256` | equal within a boot; any difference stops the session |
+| **C6 decode guard** | `long_decode.py` (step 8) | A and T within ±3 % of the bracketing C (the readers hash beside decode) |
+| Essays decode waves | `*.jsonl` `aggregate_tok_s` | within ±3 % of C |
+| Host RAM | `free -g` after pass 1 and pass 2 | `MemAvailable` >= 34 GiB (staging adds <= 4.3 GB transiently) |
+
+Decision: promote `WW_PREFIX_RESTORE_ASYNC=1` (and `WW_AGENT_TEXT_CACHE_MIB=128` if T beats A by more than the noise)
+into `deploy/profiles/tp2-prefill.yml` when the hashes hold and the guards are within ±3 %. `WW_PREFIX_CHECKSUM` is
+already `xxh3` by default on this image (user decision 2026-12-13; CHANGELOG "Next image" lists the rollback effect).
+
 ## Report
 
 `benchmarks/reports/context-restore-<date>.md` (the session's own report):

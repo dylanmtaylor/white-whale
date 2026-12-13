@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: CPU design study of the last restore gap to vLLM (six cached ~401k contexts: 2.6 s against 1.5 s). The time is not the copy: the six snapshots are 4.34 GB (722.8 MB each), which at 50 GB/s per GPU is a ~0.05 s copy floor, and today's synchronous pageable install (11-26 GB/s) sits inside the first prompt step. Measured on five runs (12-09 N1-N3, session V N1-N2): last first token = request preparation 0.49-0.52 s (tokenizing ~1.4 MB of text; the 32 MiB text cache misses) + disk restores 0.42-0.51 s each, serial on the scheduler thread with the GPUs idle (read + SHA-256 of 722.8 MB; 3/4/3/5/5 of the six were on disk, evicted from the 6 GiB RAM tier by the waves' own last_prefix stores) + about 0.1 s per client for the one-session tail steps, run one after another (5 x 0.094-0.102 s). Recommended: (E1) disk restores off the scheduler thread, in parallel, at admission, plus (E2) a 128 MiB text cache: modelled 0.85-1.1 s (vLLM 1.45 s). (E3) letting the prefix tier borrow the idle 48 GiB live-tier budget keeps all six in RAM: modelled ~1.2 s alone, ~0.75 s with E2. Keeping KV resident in VRAM (b) saves only the install (~0.2 s over six) for 2.6 GB of expert cache on GPU 0; compression (d) is not needed. Hazard: WW_PREFIX_EVICT=chain (unmerged, feature/burst-evict-r2) marks the prime's last_prefix as superseded by the waves' deeper stores, so all six would come from disk (~3.9 s modelled). GPU plan: benchmarks/harness/plans/context-restore-bracket.md.
+conclusion: Built 2026-12-13 (section 8, feature/restore-offthread, CPU only): E1 WW_PREFIX_RESTORE_ASYNC (off; disk reads start at queue time on WW_PREFIX_RESTORE_READERS=6 threads, a request is admitted only after its read lands, staging <= 6 images, failures fall back to the synchronous read); E2 WW_AGENT_TEXT_CACHE_MIB (default 32, arm 128); WW_PREFIX_CHECKSUM default xxh3 (file magic names the algorithm, SHA-256 files still verify; 722.8 MB in memory: SHA-256 320.8 ms, XXH3 15.5 ms; cold file end to end: SHA-256 sequential 526 ms, XXH3 pipelined 222 ms = the read alone; a native build adds nothing on this path); the live swap tier uses the same checksum; E3 design only. GPU arms: plan Round 2. Original conclusion: CPU design study of the last restore gap to vLLM (six cached ~401k contexts: 2.6 s against 1.5 s). The time is not the copy: the six snapshots are 4.34 GB (722.8 MB each), which at 50 GB/s per GPU is a ~0.05 s copy floor, and today's synchronous pageable install (11-26 GB/s) sits inside the first prompt step. Measured on five runs (12-09 N1-N3, session V N1-N2): last first token = request preparation 0.49-0.52 s (tokenizing ~1.4 MB of text; the 32 MiB text cache misses) + disk restores 0.42-0.51 s each, serial on the scheduler thread with the GPUs idle (read + SHA-256 of 722.8 MB; 3/4/3/5/5 of the six were on disk, evicted from the 6 GiB RAM tier by the waves' own last_prefix stores) + about 0.1 s per client for the one-session tail steps, run one after another (5 x 0.094-0.102 s). Recommended: (E1) disk restores off the scheduler thread, in parallel, at admission, plus (E2) a 128 MiB text cache: modelled 0.85-1.1 s (vLLM 1.45 s). (E3) letting the prefix tier borrow the idle 48 GiB live-tier budget keeps all six in RAM: modelled ~1.2 s alone, ~0.75 s with E2. Keeping KV resident in VRAM (b) saves only the install (~0.2 s over six) for 2.6 GB of expert cache on GPU 0; compression (d) is not needed. Hazard: WW_PREFIX_EVICT=chain (unmerged, feature/burst-evict-r2) marks the prime's last_prefix as superseded by the waves' deeper stores, so all six would come from disk (~3.9 s modelled). GPU plan: benchmarks/harness/plans/context-restore-bracket.md.
 link: ../../benchmarks/harness/plans/context-restore-bracket.md
 -->
 # Restoring six cached ~401k contexts: where the 2.6 s goes (2026-12-13)
@@ -420,3 +420,216 @@ The `chain` hazard arm runs only if `feature/burst-evict-r2` is merged first.
 2. **Install share of a tail.** `target_gpu_install_ms` per context. Decides rank 4.
 3. **Is preparation tokenization?** P3b's `prepare_ms` with the text cache warm. Decides E2.
 4. **Does 16 GiB keep all six in RAM, and what is the all-RAM time?** M arm. Decides E3.
+
+## 8. Built (2026-12-13)
+
+Branch `feature/restore-offthread` (from `main` `c7d35c81` plus this note). CPU only: cargo tests and a CPU
+micro-benchmark, no GPU, no container. Every lever is a runtime flag, default off or unchanged; GPU arms:
+[plan, "Round 2"](../../benchmarks/harness/plans/context-restore-bracket.md#round-2-the-built-levers-featurerestore-offthread-2026-12-13).
+
+### 8.1 E1: asynchronous disk restores (`WW_PREFIX_RESTORE_ASYNC`, `WW_PREFIX_RESTORE_READERS`)
+
+Code: `src/prefix_restore.rs` (pool, design comment), `PrefixCache::prefetch` / `restore_at` (`src/prefix.rs`),
+`Model::prefetch_restore` (`src/model.rs`), `RestoreHold` / `enqueue` / `retry_restores` (`src/api/scheduler.rs`).
+
+- **Start at queue time.** When a job enters the scheduler's waiting list, `Model::prefetch_restore` computes the
+  admission's restore candidates with the function `start_request` now uses (`restore_candidates`; legacy points,
+  grid and turn candidates). `PrefixCache::prefetch` walks them deepest first, as `restore_at` does:
+  - a key in RAM, or an asynchronous store in flight (it lands in RAM before the lookup): nothing to read;
+  - a key whose read already started: join it (one read per snapshot);
+  - the first key with a disk file: a reader thread runs `PrefixCache::read_file`, the function the synchronous
+    path calls (size and identity checks, the whole payload, its checksum).
+- **Ordering guarantee.** A job holding a read is not runnable (`Waiting::runnable`) until the read has landed, bytes
+  or error. It is passed over, never admitted to prefill early; jobs behind it and resident sessions keep running.
+  It also triggers no live-tier rotation while it waits (rotation needs a runnable waiter). Admission order among
+  runnable jobs is unchanged (FIFO).
+- **Use at admission.** `restore_at` is unchanged in its walk. At each position: RAM first, then the staged bytes of
+  that key, then the disk file. Staged bytes go through the same decode and the same `remember` (into RAM) as a
+  synchronous disk hit. So the same verified bytes are restored, and the tiers end in the same state.
+  - If the candidates changed between queue time and admission (a deeper snapshot landed in RAM meanwhile), the
+    staged bytes are not used and are freed (`unused`).
+- **Failure.** A failed read (size, identity, checksum, I/O) or staged bytes that do not decode fall through to the
+  synchronous read of that key. It reads the file again; if the file is still bad it is discarded and the walk goes
+  on to the next shallower candidate, down to a cold prefill: exactly the path without the flag.
+- **Bound.** A slot is held from a read's start until its bytes are taken or every job naming it is gone (admitted
+  elsewhere, cancelled). A read whose jobs were cancelled keeps its slot until its thread ends. At most
+  `WW_PREFIX_RESTORE_READERS` slots (default 6): staging is at most 6 x 0.72 GB = 4.3 GB at ~401k tokens. That is the
+  same peak as today: a synchronous disk hit inserts its image into the RAM tier anyway.
+  - A job that finds every slot busy is retried in queue order when one frees (`full`).
+  - If it is admitted before that, it reads synchronously, as today (`sync_reads`).
+- **Threads.** One thread per read, hashing on one core. Up to six readers beside decode take six of the 24 cores;
+  the C6 decode guard in the bracket covers it.
+- **Observability.**
+  - `/metrics` `prefix_restore_async`: reads started / joined / landed / failed / consumed / unused / full,
+    `sync_reads`, reader time, waits, in-flight readers and staging bytes (now, peak).
+  - `requests[]`: `restore_disk_ms` (read + checksum of the admission's disk restore, either path) and
+    `restore_wait_ms` (queue entry to landing).
+  - Log: `prefix tier=disk tokens=N async read_ms=M`; with `WW_TIMING_RESTORES=1` the `kv_restore` event adds
+    `target_async_read_ms`.
+- **Modelled** (note §4 rank 1): six clients 1.31 s at n_disk 3, 1.50 s at n_disk 5 (control 2.6 / 3.4 s).
+
+### 8.2 E2: text cache budget (`WW_AGENT_TEXT_CACHE_MIB`)
+
+- `TextCache::BUDGET` (32 MiB) became `WW_AGENT_TEXT_CACHE_MIB` (1..=1024, default 32, read at each lookup and
+  insert, so runtime-switchable). The 64-entry cap is unchanged.
+- **The tokenization path, checked:**
+  - `Prompt::encode` merges adjacent ordinary text and calls the tokenizer once per merged span. The essay prime is
+    one span of ~1.4 MB (one user message).
+  - The cache is keyed by the span's full text. A lookup compares lengths first, so a miss is cheap, and a hit
+    returns the ids of the identical text.
+  - Requests are prepared in parallel (`spawn_blocking`, one per request), so six concurrent preparations already
+    use six cores. The cost is per request.
+  - **Measured** (CPU, `tokenizers` 0.22.2 Python binding, same Rust core, the pack's `tokenizer.json`): 1.02 MB of
+    English-like text encodes in 0.34 / 0.41 s (two runs), one thread. That scales to ~0.5 s at 1.4 MB, the measured
+    `prepare_ms` (0.52–0.54 s).
+  - The cost is the pre-tokenizer regex and the BPE merges, not SIMD-friendly hashing. There is no cheap
+    identity-safe speedup inside one encode: `encode_fast` (no offsets, same ids) is only 2–5 % faster (§8.5).
+    Splitting a span at proven pre-tokenizer boundaries and encoding the pieces in parallel would be the next lever;
+    it needs a proof that the split never changes a pre-token. Not built.
+  - So the cache is the lever: pass 1 inserts 18 spans of ~3 MB (6 primes + 12 wave texts), 32 MiB holds about ten,
+    and the primes are evicted before pass 2. 128 MiB holds all 18 (test
+    `a_128_mib_budget_keeps_the_six_primes_through_two_waves`).
+- **Modelled:** −0.45 s on every arm (preparation 0.52 → ~0.05 s). Cost: up to +96 MiB host RAM.
+
+### 8.3 Snapshot checksum (`WW_PREFIX_CHECKSUM`)
+
+- **Format.** The file magic names the payload checksum:
+  - `DS4KV004`: SHA-256 (every file written before this branch);
+  - `DS4KV4B3`: BLAKE3;
+  - `DS4KV4X3`: XXH3-128, as its canonical 16 bytes plus 16 zero bytes.
+
+  Every kind has the same 72-byte header (magic, key, 32-byte digest), the same key and namespace (the namespace
+  still hashes `DS4KV004`), and the same payload.
+- **Reads** verify every file with the algorithm its magic names, under any setting. Verification is never skipped.
+  Test `every_checksum_verifies_plain_and_pipelined_and_refuses_a_flipped_byte` covers each kind:
+  - plain and pipelined reads both pass;
+  - a flipped payload byte, a truncated file, or another algorithm's digest under the magic is refused.
+- **Writes** use `WW_PREFIX_CHECKSUM`, read at each disk store.
+  - **Default `xxh3`** (user decision 2026-12-13, on the in-memory table below). The cold-file runs confirm it end to
+    end after session X; if XXH3 is not the best there, that is reported before the default changes again.
+  - Runtime-switchable rather than boot-only: no state depends on it but the files written while it is in effect,
+    and reads accept every kind, so there is no boot-only reason (CONTRIBUTING.md).
+- **Live-KV swap images** (`src/swap.rs`): a spilled live image is hashed with the same `Checksum`
+  (`checksum_now()` at the write). The algorithm and the digest stay in memory with the image: the anonymous file
+  never outlives the process, so it carries no tag. A damaged image still fails closed (test
+  `every_checksum_kind_guards_a_disk_image`).
+- **Pipelined read** (the `WW_PREFIX_RESTORE_ASYNC` readers only; the synchronous path is unchanged): the payload is
+  read in 64 MiB pieces on a scoped thread while the reader hashes the pieces already read (`read_hashed`). Same
+  bytes, same digest.
+- **Rollback.** An image older than this branch does not know `DS4KV4X3` or `DS4KV4B3`. It reads such a file as a
+  wrong identity and discards it, so each costs one cold prefill instead of a restore (CHANGELOG, "Next image").
+- **GPU hashing: parked.** Once a CPU hash hides behind the disk read, the read dominates, and moving the hash to the
+  GPU would only add a copy.
+- **Threat model.** The threat is corruption of our own files (truncation, partial write, bit rot), not an
+  adversary. So a non-cryptographic 128-bit hash is an adequate guard, and the choice is about speed.
+- **Algorithms:**
+  - `xxh3` is XXH3-128 from `twox-hash`, which picks AVX2 or SSE2 at run time.
+  - `xxhash-rust` chooses its path at compile time. The portable image is built without a target CPU, so it would
+    run SSE2 there.
+  - The digest field holds the canonical big-endian 16 bytes, then 16 zero bytes.
+- **Micro-benchmark:** `benchmarks/micro/checksum` is a standalone crate with no engine code.
+  - Payload: 722.8 MB, best of 3 runs.
+  - Pinned to the cores outside the CPU-expert pools: 5, 11, 17, 23 and their SMT siblings.
+  - Built twice: portable (the default image) and native (`-C target-cpu=znver5`, which adds gxhash).
+
+**In memory** (2026-12-13, measured; ms for 722.8 MB, GB/s in brackets):
+
+| Hash | Dispatch | Portable build | Native build (znver5) |
+|---|---|---:|---:|
+| SHA-256 (`sha2`), 1 thread | SHA-NI, run time | 320.8 (2.25) | 317.9 (2.27) |
+| BLAKE3, 1 thread | AVX-512, run time | 76.3 (9.5) | 76.1 (9.5) |
+| BLAKE3, rayon x4 / x8 | AVX-512, run time | 19.5 / 13.4 | 19.8 / 14.6 |
+| XXH3-128 `twox-hash` (`xxh3`), 1 thread | AVX2, run time | **15.5 (46.7)** | 36.6 (19.7) |
+| XXH3-128 `xxhash-rust`, 1 thread | compile time: SSE2 portable, AVX-512 native | 20.2 (35.7) | 17.5 (41.1) |
+| CRC32C (32-bit, speed reference only) | SSE4.2, run time | 28.3 (25.5) | 29.1 (24.9) |
+| gxhash-128, 1 thread | compile time (AES/AVX2 required) | does not build | 14.6 (49.6) |
+| SHA-256, 12 chunks in parallel, x4 / x8 | SHA-NI | 80.1 / 69.0 | 80.3 / 67.1 |
+
+- **SHA-256 is the cost.** At 320 ms it is ~0.32 s of today's 0.42–0.51 s disk restore (the rest is the read).
+- **XXH3-128 on its portable run-time AVX2 path** (15.5 ms) is within 1 ms of the fastest native-only hash (gxhash,
+  14.6 ms). For this path the native build adds nothing (15.5 vs 14.6 ms), so the portable image stays.
+- **Open question (not blocking):** why does the native znver5 build make `twox-hash` XXH3 slower (36.6 ms against
+  15.5 ms portable)? `xxhash-rust` gets slightly faster there.
+- Cold-file end-to-end runs (sequential and pipelined read + hash): see the table below.
+
+**Cold file, end to end** (2026-12-13, measured after session X).
+
+- Setup:
+  - one 722.8 MB file on the `/home` drive, where the prefix tier lives;
+  - before each run the file is dropped from the page cache (`posix_fadvise(DONTNEED)` on that file only);
+  - best of 2 runs, ms;
+  - a warm page-cache read alone (zero-filled buffer + `read_exact`) takes 155–161 ms.
+- The two read paths:
+  - sequential: read the file, then hash it (today's synchronous path);
+  - pipelined: hash each 64 MiB piece while the next is read (the asynchronous readers).
+
+| Hash | Portable sequential | Portable pipelined | Native sequential | Native pipelined |
+|---|---:|---:|---:|---:|
+| none (read only) | 202.5 | 217.3 | 198.3 | 206.1 |
+| SHA-256 | 525.6 | 339.6 | 522.5 | 367.6 |
+| BLAKE3 (1 thread) | 260.0 | 220.3 | 272.4 | 218.6 |
+| XXH3-128 `twox-hash` (`xxh3`) | 227.6 | **222.0** | 249.2 | 223.5 |
+| XXH3-128 `xxhash-rust` | 233.0 | 218.7 | 217.3 | 215.7 |
+| CRC32C (32-bit) | 238.7 | 220.6 | 234.4 | 229.6 |
+| gxhash-128 | — | — | 225.7 | 218.2 |
+
+**What the cold runs show:**
+
+- **SHA-256 stays visible.** Sequential is 526 ms, today's disk restore (matching the measured 0.42–0.51 s). Even
+  pipelined it is 340 ms, because the hash (2.25 GB/s) is slower than the read.
+- **Every fast hash hides behind the read.** Pipelined, BLAKE3, both XXH3 builds, CRC32C and gxhash all land at
+  216–230 ms, within the noise of the read alone (206–217 ms). Even sequential, XXH3 adds only ~25 ms.
+- **The end-to-end confirmation holds.** `xxh3` (portable, run-time AVX2) is at the read floor: 222 ms pipelined
+  against 526 ms for today's sequential SHA-256, −0.30 s per disk restore. No other algorithm is measurably better
+  end to end, so the default stays `xxh3`.
+- **The native build does not move the end-to-end number** (223.5 vs 222.0 ms), so the native build is not
+  recommended for this path.
+- **What remains is the read itself.** It is page faults and copying into a fresh 723 MB buffer (the warm read alone
+  is 155–161 ms), not the drive.
+
+### 8.4 E3: borrowing the idle live-tier budget (design only, not built)
+
+- **Flag:** `WW_PREFIX_RAM_BORROW_MIB` (default 0 = off; a cap on the borrowed bytes). Not built: no flag is
+  registered until the code exists.
+- **Rule.**
+  - Live free = `WW_SWAP_RAM_MIB` − live RAM in use (`SwapStore` `ram_bytes`).
+  - Watermark = one live image at the maximum context (target snapshot + DSpark sidecar at `max_ctx`, ~1.8 GB at 1M
+    tokens), so a suspend never has to wait for more than the borrowed bytes it frees.
+  - Borrow = min(`WW_PREFIX_RAM_BORROW_MIB`, live free − watermark), never below 0.
+  - Prefix RAM limit = `WW_PREFIX_RAM_MIB` + borrow, recomputed at every `remember`.
+- **Only durable entries are borrowed.** An entry with a disk copy may sit in borrowed space; RAM-only entries
+  (share points, own-output and tool-replay images) must fit in the base `WW_PREFIX_RAM_MIB`. Dropping a borrowed
+  entry therefore never loses a snapshot.
+- **Giving it back.** `Model::suspend` runs on the scheduler thread, as every prefix operation does. Before
+  `SwapStore::put` it asks the prefix tier to return what the put needs: evict borrowed entries (LRU among the bytes
+  above the base limit) until prefix RAM ≤ base + the new borrow. Freeing `Bytes` costs milliseconds; no locking
+  across threads is needed. The borrowed total is published to the swap tier's accounting, so its own free-space
+  test sees the borrowed bytes as used.
+- **Worst case unchanged.** Prefix + live ≤ `WW_PREFIX_RAM_MIB` + `WW_SWAP_RAM_MIB` (6 + 48 GiB) at every moment.
+  With six sessions and both tiers full the host keeps its ~1.3 GiB headroom; borrowing takes only budget the live
+  tier is not using.
+- **Cost.** In practice the borrowed GiB come out of the page cache while the live tier is idle (Engram rows live
+  there): the plan's M arm (`WW_PREFIX_RAM_MIB=16384`) measures that pressure and the all-RAM ceiling before this is
+  built. `/metrics` would add `prefix_tier.borrowed_bytes`.
+
+### 8.5 Tests
+
+- New CPU tests:
+  - pool (`src/prefix_restore_tests.rs`): a ticket is not ready and its bytes can not be taken before the read lands;
+    the slot bound (reads in flight + staged images, cancelled reads hold their slot, joins take none); a failed
+    read lands as an error and unblocks its job; strict parsing;
+  - tier: an asynchronous restore installs the synchronous restore's bytes; an injected failed read and an
+    undecodable image fall back to the synchronous read (same bytes); a damaged file is discarded and the lookup
+    misses, as without the flag; a RAM hit needs no read; both checksums verify and refuse a flipped byte;
+  - scheduler (`src/api.rs`): with a fake slow reader, the job behind a reading job is admitted first, and the
+    reading job only after its read landed, with its bytes (or its error) staged;
+  - text cache sizing (`src/chat.rs`) and the four flags' runtime switch and reset (`src/runtime_flags/tests.rs`).
+- Totals:
+  - `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 742 passed, 0 failed, 122
+    ignored (unit), plus 6 and 14 passed (integration);
+  - Python (`python3 -m unittest discover -s tests`): all pass once this section exists. The one failure before it
+    was the link from the plan to this section.
+- **Tokenizer** (the engine test `tokenize_speed`, CPU, the pack's tokenizer, 1.21 MB of text, 350,000 ids):
+  - `encode` 285–295 ms, `encode_fast` 279–280 ms, with the same ids. Dropping offsets saves ~2–5 %: not worth a
+    change.
+  - The cost is the pre-tokenizer and BPE, and the text cache is the lever (§8.2).

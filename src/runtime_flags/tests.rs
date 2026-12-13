@@ -302,6 +302,9 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_PROMPT_ORDER", &["rr", "arrival", "arrival:4", "arrival:short=32768", "arrival:2:short=32768:burst=3"]),
         ("WW_PREFIX_EVICT", &["oldest", "burst", "chain"]),
         ("WW_PREFIX_EVICT_BURST_S", &["10", "300", "3600"]),
+        ("WW_PREFIX_RESTORE_READERS", &["1", "6", "16"]),
+        ("WW_PREFIX_CHECKSUM", &["sha256", "blake3", "xxh3"]),
+        ("WW_AGENT_TEXT_CACHE_MIB", &["1", "32", "128", "1024"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -368,6 +371,16 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_PREFIX_PROTECT_LAST", Some("1")), 1);
     assert_eq!(code("WW_PREFIX_EVICT_BURST_S", None), 300);
     assert_eq!(code("WW_PREFIX_EVICT_BURST_S", Some("60")), 60);
+    assert_eq!(code("WW_PREFIX_RESTORE_ASYNC", None), 0);
+    assert_eq!(code("WW_PREFIX_RESTORE_ASYNC", Some("1")), 1);
+    assert_eq!(code("WW_PREFIX_RESTORE_READERS", None), 6);
+    assert_eq!(code("WW_PREFIX_RESTORE_READERS", Some("4")), 4);
+    assert_eq!(code("WW_PREFIX_CHECKSUM", None), 2);
+    assert_eq!(code("WW_PREFIX_CHECKSUM", Some("sha256")), 0);
+    assert_eq!(code("WW_PREFIX_CHECKSUM", Some("blake3")), 1);
+    assert_eq!(code("WW_PREFIX_CHECKSUM", Some("xxh3")), 2);
+    assert_eq!(code("WW_AGENT_TEXT_CACHE_MIB", None), 32);
+    assert_eq!(code("WW_AGENT_TEXT_CACHE_MIB", Some("128")), 128);
     assert_eq!(code("WW_PROMPT_ORDER", None), TEXT_UNSET);
     let order = code("WW_PROMPT_ORDER", Some("arrival:short=32768"));
     assert_eq!(text(order).as_deref(), Some("arrival:short=32768"));
@@ -513,6 +526,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK, &PDL,
         &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING, &DECODE_GRAPH,
         &PREFIX_SHARE_EXTENT, &PROMPT_ORDER, &PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_PROTECT_LAST,
+        &PREFIX_RESTORE_ASYNC, &PREFIX_RESTORE_READERS, &PREFIX_CHECKSUM, &AGENT_TEXT_CACHE_MIB,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -1340,6 +1354,50 @@ fn eviction_and_share_extent_flags_switch_at_runtime_and_reset() {
     assert_eq!((mode_now(), burst_limit_now(), extent_step()), boot);
     assert_eq!(crate::prefix::evict::protect_now(), boot_protect);
     for cell in [&PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_SHARE_EXTENT, &PREFIX_PROTECT_LAST] {
+        assert_eq!(cell.get(), None);
+    }
+}
+
+/// `WW_PREFIX_RESTORE_ASYNC` / `_READERS`, `WW_PREFIX_CHECKSUM` and
+/// `WW_AGENT_TEXT_CACHE_MIB` (docs/notes/context-restore-400k-2026-12-13.md,
+/// "Built"): adopted on a busy engine, read at the next queued job, disk store
+/// or text-cache insert as the boot parses the same text; a reset returns to
+/// the boot values.
+#[test]
+fn restore_checksum_and_text_cache_flags_switch_at_runtime_and_reset() {
+    use crate::prefix::restore_pool::{async_now, parse_async, parse_readers, readers_now};
+    use crate::prefix::{checksum_now, parse_checksum, Checksum};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let var = |name| crate::env::var(name).ok();
+    let boot = (async_now(), readers_now(), checksum_now());
+    assert_eq!(boot.0, parse_async(var("WW_PREFIX_RESTORE_ASYNC").as_deref()).unwrap());
+    assert_eq!(boot.1, parse_readers(var("WW_PREFIX_RESTORE_READERS").as_deref()).unwrap());
+    assert_eq!(boot.2, parse_checksum(var("WW_PREFIX_CHECKSUM").as_deref()).unwrap());
+    let out = adopt_global(
+        &[("WW_PREFIX_RESTORE_ASYNC", "1"), ("WW_PREFIX_RESTORE_READERS", "4"), ("WW_PREFIX_CHECKSUM", "blake3"),
+          ("WW_AGENT_TEXT_CACHE_MIB", "128")],
+        true,
+    );
+    assert!(matches!(out, Outcome::Applied { .. }), "{out:?}");
+    assert_eq!((async_now(), readers_now(), checksum_now()), (true, 4, Checksum::Blake3));
+    assert_eq!(AGENT_TEXT_CACHE_MIB.get(), Some(128));
+    // Unset at runtime = the defaults (off, 6 readers, xxh3, 32 MiB), as an unset boot value.
+    adopt_global(
+        &[("WW_PREFIX_RESTORE_ASYNC", ""), ("WW_PREFIX_RESTORE_READERS", ""), ("WW_PREFIX_CHECKSUM", ""),
+          ("WW_AGENT_TEXT_CACHE_MIB", "")],
+        true,
+    );
+    assert_eq!((async_now(), readers_now(), checksum_now()), (false, 6, Checksum::Xxh3));
+    assert_eq!(AGENT_TEXT_CACHE_MIB.get(), Some(32));
+    for (name, bad) in [("WW_PREFIX_RESTORE_ASYNC", "2"), ("WW_PREFIX_RESTORE_READERS", "0"),
+        ("WW_PREFIX_RESTORE_READERS", "17"), ("WW_PREFIX_CHECKSUM", "md5"), ("WW_AGENT_TEXT_CACHE_MIB", "0")]
+    {
+        let e = global().parse(&set(&[(name, bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("{name}={bad:?} is invalid")), "{e}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((async_now(), readers_now(), checksum_now()), boot);
+    for cell in [&PREFIX_RESTORE_ASYNC, &PREFIX_RESTORE_READERS, &PREFIX_CHECKSUM, &AGENT_TEXT_CACHE_MIB] {
         assert_eq!(cell.get(), None);
     }
 }
