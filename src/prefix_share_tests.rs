@@ -3,7 +3,8 @@
 //! `grid_candidates` / `share_valid` rules with a step-split-sensitive state,
 //! so a restore is identical to cold prefill only where the engine's would be.
 use super::super::{
-    checkpoints, grid_candidates, prefill_rows, share_step_ends, share_valid, share_valid_at, skip_replay_chunk,
+    checkpoints, grid_candidates, next_stop, prefill_rows, share_step_ends, share_valid, share_valid_at,
+    skip_replay_chunk,
 };
 use super::*;
 use sha2::{Digest, Sha256};
@@ -79,7 +80,15 @@ struct Sim {
     first: Option<(u64, usize)>,
     rows: usize,
     restored_at_admission: usize,
+    /// Turn clips (`Session::clips`, `WW_PREFIX_TURN_STEPS`): extra step
+    /// ends, never store points of their own.
+    clips: Vec<usize>,
+    /// Every step's plan fields (start, rows, horizon, skip replay, observe).
+    plans: Vec<StepPlan>,
 }
+
+/// The `plan_step` fields the simulated state depends on.
+type StepPlan = (usize, usize, usize, bool, bool);
 
 struct Engine {
     chunk: usize,
@@ -139,6 +148,11 @@ impl Engine {
 
     /// `start_request`: restore the furthest grid candidate present.
     fn admit(&mut self, arrival: u64, ids: Vec<u32>) -> Sim {
+        self.admit_with(arrival, ids, Vec::new())
+    }
+
+    /// `admit` for a prompt with turn clips.
+    fn admit_with(&mut self, arrival: u64, ids: Vec<u32>, clips: Vec<usize>) -> Sim {
         let len = ids.len();
         let points = checkpoints(len, self.chunk);
         let candidates = grid_candidates(len, self.chunk, |_| true);
@@ -150,7 +164,7 @@ impl Engine {
         let keys = if self.share.is_some() && pos < len { chunk_keys(&ids, self.chunk) } else { Vec::new() };
         // `Model::start_request_seeded`: step-end keys with `step` extents.
         let ends = if self.step_ends && !keys.is_empty() {
-            share_step_ends(len, self.chunk, &[]).into_iter().map(|at| (at, key(&ids, at))).collect()
+            share_step_ends(len, self.chunk, &clips).into_iter().map(|at| (at, key(&ids, at))).collect()
         } else {
             Vec::new()
         };
@@ -166,6 +180,8 @@ impl Engine {
             rows: 0,
             restored_at_admission: pos,
             ids,
+            clips,
+            plans: Vec::new(),
         }
     }
 
@@ -187,11 +203,13 @@ impl Engine {
             self.store(s);
             s.next_point += 1;
         }
-        let point = s.points.get(s.next_point).copied();
-        let horizon = point.unwrap_or(len);
-        let (pos, n) = (s.pos, prefill_rows(s.pos, len, self.chunk, point));
+        // `Session::next_stop`: the next store point or turn clip.
+        let stop = next_stop(s.points.get(s.next_point).copied(), &s.clips, s.pos);
+        let horizon = stop.unwrap_or(len);
+        let (pos, n) = (s.pos, prefill_rows(s.pos, len, self.chunk, stop));
         let skip = skip_replay_chunk(pos, n, horizon);
         let observe = !skip && pos + n > horizon.saturating_sub(128);
+        s.plans.push((pos, n, horizon, skip, observe));
         let rows: Vec<u64> = s.ids[pos..pos + n].iter().map(|&t| t as u64).collect();
         let mut enc = mix(s.state.enc, &[pos as u64, n as u64, mix(0, &rows)]);
         if n <= 128 {
@@ -224,6 +242,7 @@ impl Engine {
         if let Some(config) = self.share {
             let mut follows: Vec<Follow> = sims.iter().map(|s| s.member.follow).collect();
             let lens: Vec<usize> = sims.iter().map(|s| s.ids.len()).collect();
+            let clips: Vec<&[usize]> = sims.iter().map(|s| s.clips.as_slice()).collect();
             let plan = {
                 let views: Vec<Option<View<'_>>> = sims
                     .iter()
@@ -240,7 +259,7 @@ impl Engine {
                 let tier = &self.tier;
                 let chunk = self.chunk;
                 plan(&config, chunk, &views, &mut follows, self.now(), |k| tier.target.contains_key(k), |i, at| {
-                    share_valid_at(lens[i], chunk, at, &[], |_| true)
+                    share_valid_at(lens[i], chunk, at, clips[i], |_| true)
                 })
             };
             for (s, f) in sims.iter_mut().zip(follows) {
@@ -315,15 +334,22 @@ impl Engine {
 /// Final state, drafter window and first token of `ids` prefilled alone on
 /// an empty tier.
 fn cold(chunk: usize, ids: &[u32]) -> (State, Option<(u64, usize)>, u64) {
+    let (state, draft, first, _) = cold_with(chunk, ids, &[]);
+    (state, draft, first)
+}
+
+/// `cold` for a prompt with turn clips, with every step's plan fields.
+fn cold_with(chunk: usize, ids: &[u32], clips: &[usize]) -> (State, Option<(u64, usize)>, u64, Vec<StepPlan>) {
     let mut engine = Engine::new(chunk, None);
-    let mut sims = vec![engine.admit(0, ids.to_vec())];
+    let mut sims = vec![engine.admit_with(0, ids.to_vec(), clips.to_vec())];
     engine.run(&mut sims);
-    (sims[0].state, sims[0].draft, sims[0].first.unwrap().0)
+    let s = sims.pop().unwrap();
+    (s.state, s.draft, s.first.unwrap().0, s.plans)
 }
 
 fn assert_cold(chunk: usize, sims: &[Sim]) {
     for s in sims {
-        let (state, draft, first) = cold(chunk, &s.ids);
+        let (state, draft, first, _) = cold_with(chunk, &s.ids, &s.clips);
         assert_eq!(s.state, state, "target state of arrival {}", s.arrival);
         assert_eq!(s.draft, draft, "drafter window of arrival {}", s.arrival);
         assert_eq!(s.first.unwrap().0, first, "first token of arrival {}", s.arrival);
@@ -965,4 +991,93 @@ fn a_masked_leader_does_not_age_the_window_and_its_followers_keep_the_dedup() {
     engine.step(&mut sims);
     engine.step(&mut sims);
     assert_eq!(counts(&engine).3, 2, "an unmasked stall still falls back");
+}
+
+// ---- review 2026-12-13 A2: step extents with turn clips ------------------------
+
+/// Two 25,625-token prompts equal up to `first_diff`, with turn clips.
+fn clipped_pair(first_diff: usize) -> (Vec<u32>, Vec<u32>) {
+    let common = tokens(11, first_diff);
+    let tail = |seed| {
+        let mut ids = common.clone();
+        ids.extend(tokens(seed, 25_625 - first_diff));
+        ids
+    };
+    (tail(401), tail(402))
+}
+
+/// The steps a session ran after its last restore equal its cold run's
+/// steps from that position on (start, rows, horizon, skip, observe).
+fn assert_cold_plans(chunk: usize, s: &Sim, from: usize) {
+    let (_, _, _, cold) = cold_with(chunk, &s.ids, &s.clips);
+    let cold: Vec<StepPlan> = cold.into_iter().filter(|p| p.0 >= from).collect();
+    let ran: Vec<StepPlan> = s.plans.iter().copied().filter(|p| p.0 >= from).collect();
+    assert_eq!(ran, cold, "plan fields of arrival {} from {from}", s.arrival);
+    assert_eq!(cold.first().map(|p| p.0), Some(from), "{from} is a cold step start of arrival {}", s.arrival);
+}
+
+/// A leader/follower pair with a common turn clip in the shared region
+/// (24,832, above the last full chunk 24,576) and a clip of each in its own
+/// tail (after the first difference at 25,000): the step extent is the
+/// common clip, the leader stores there (a share point at its own clip, a
+/// new kind of tier entry), the follower restores there, and its state,
+/// drafter window, first token and every plan field after the restore are
+/// its cold run's.
+#[test]
+fn step_extents_restore_at_a_common_turn_clip_and_match_the_cold_plan() {
+    let (lead, follow) = clipped_pair(25_000);
+    let (lead_clips, follow_clips) = (vec![24_832, 25_216], vec![24_832, 25_408]);
+    assert_eq!(share_step_ends(25_625, CHUNK, &lead_clips), [24_832, 25_216, 25_600]);
+    assert_eq!(key(&lead, 24_832), key(&follow, 24_832));
+    assert_ne!(key(&lead, 25_216), key(&follow, 25_216));
+    let mut engine = Engine::new(CHUNK, Some(config(2000, CHUNK)));
+    engine.step_ends = true;
+    let mut sims = vec![engine.admit_with(0, lead, lead_clips), engine.admit_with(1, follow, follow_clips)];
+    engine.run(&mut sims);
+    assert_cold(CHUNK, &sims);
+    assert_eq!(restores(&engine), [24_832]);
+    assert_eq!(counts(&engine), (1, 1, 1, 0));
+    assert!(engine.inserted.contains(&(0, 24_832)), "the leader stores at its own clip: {:?}", engine.inserted);
+    assert_eq!(sims[1].rows, 25_625 - 24_832);
+    assert_cold_plans(CHUNK, &sims[0], 0);
+    assert_cold_plans(CHUNK, &sims[1], 24_832);
+    // The ablation: a leader that does not store at the clip publishes
+    // nothing above 24,576 and the follower restores there instead.
+    let (lead, follow) = clipped_pair(25_000);
+    let mut engine = Engine::new(CHUNK, Some(config(2000, CHUNK)));
+    engine.step_ends = true;
+    engine.no_insert = true;
+    let mut sims =
+        vec![engine.admit_with(0, lead, vec![24_832, 25_216]), engine.admit_with(1, follow, vec![24_832, 25_408])];
+    engine.run(&mut sims);
+    assert_cold(CHUNK, &sims);
+    assert_eq!(restores(&engine), [24_576]);
+    assert_cold_plans(CHUNK, &sims[1], 24_576);
+}
+
+/// A clip only the leader has in the shared region: the two cold schedules
+/// differ above the last full chunk (the follower has no step end there), so
+/// the extent is the last full chunk, and the follower's plan after the
+/// restore is its cold one (no step end at the leader's clip).
+#[test]
+fn step_extents_ignore_a_clip_only_the_leader_has() {
+    let (lead, follow) = clipped_pair(25_000);
+    let mut engine = Engine::new(CHUNK, Some(config(2000, CHUNK)));
+    engine.step_ends = true;
+    let mut sims = vec![engine.admit_with(0, lead, vec![24_832]), engine.admit_with(1, follow, Vec::new())];
+    engine.run(&mut sims);
+    assert_cold(CHUNK, &sims);
+    assert_eq!(restores(&engine), [24_576]);
+    assert!(sims[1].plans.iter().all(|p| p.0 != 24_832), "{:?}", sims[1].plans);
+    assert_cold_plans(CHUNK, &sims[1], 24_576);
+    // The same pair where both have the clip and also the same 25,600 key
+    // (first difference at 25,603): the extent is 25,600, above the clip.
+    let (lead, follow) = clipped_pair(25_603);
+    let mut engine = Engine::new(CHUNK, Some(config(2000, CHUNK)));
+    engine.step_ends = true;
+    let mut sims = vec![engine.admit_with(0, lead, vec![24_832]), engine.admit_with(1, follow, vec![24_832])];
+    engine.run(&mut sims);
+    assert_cold(CHUNK, &sims);
+    assert_eq!(restores(&engine), [25_600]);
+    assert_cold_plans(CHUNK, &sims[1], 25_600);
 }
