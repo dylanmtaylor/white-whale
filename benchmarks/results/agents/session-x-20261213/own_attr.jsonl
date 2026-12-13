@@ -1,0 +1,9 @@
+{"arm": "C1", "summary": {"hit/ram": 5, "no-replay": 7, "fallback/disk": 8, "fallback/ram": 2}}
+{"arm": "R1", "summary": {"hit/ram": 5, "no-replay": 7, "fallback/ram": 8, "fallback/disk": 2}}
+{"arm": "C2", "summary": {"hit/ram": 5, "no-replay": 7, "fallback/disk": 8, "fallback/ram": 2}}
+{"arm": "R2", "summary": {"hit/ram": 5, "no-replay": 7, "fallback/ram": 8, "fallback/disk": 2}}
+{"arm": "P1", "summary": {"hit/ram": 4, "no-replay": 7, "fallback/disk": 11}}
+{"arm": "P2", "summary": {"hit/ram": 4, "no-replay": 7, "fallback/disk": 11}}
+{"arm": "Y1", "summary": {"no-replay": 12, "fallback/ram": 8, "hit/ram": 2}}
+{"arm": "R3", "summary": {"hit/ram": 5, "no-replay": 7, "fallback/ram": 8, "fallback/disk": 2}}
+{"arm": "Y2", "summary": {"no-replay": 9, "fallback/ram": 8, "fallback/disk": 3, "hit/ram": 2}}

@@ -34,9 +34,9 @@ Notes on the comparison:
 
 Where vLLM still leads:
 
-- mean and first-client TTFT of a burst;
+- mean and first-client TTFT of a burst (49 s first client against 180 s; arrival order reaches 31 s with identical outputs and, since `WW_PREFIX_EVICT=chain`, a first warm wave within 2 % of round robin, but is off because agent user turns got slower, [session X](benchmarks/reports/session-x-20261213.md));
 - six concurrent cold prompts sharing a prefix (2.7 s against 12.4 s in the comparison; 3.4 s since `WW_PREFIX_SHARE=1`, [session G](benchmarks/reports/session-g-20261211.md); 2.6 s since `WW_PREFIX_SHARE_EXTENT=step`, [session W](benchmarks/reports/session-w-20261213.md), below vLLM's 2.66–3.17 s but not measured back to back);
-- restoring six cached 400k contexts (1.5 s against 2.6 s);
+- restoring six cached 400k contexts (1.5 s against 2.6 s; 2.5–3.7 s depending on how many of the six snapshots are still in RAM, [session X](benchmarks/reports/session-x-20261213.md));
 - its intermittent best single-prompt prefill samples;
 - the slowest client's first token in the first decode wave of the 400k essays (4.0–4.5 s against 5.4–6.0 s);
 - a slightly shorter C1 step (18.32 against 18.68 ms) and more tokens per C6 step (4.79 against 4.62);

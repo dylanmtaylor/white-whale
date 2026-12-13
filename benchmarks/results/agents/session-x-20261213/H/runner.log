@@ -1,0 +1,20 @@
+2026-12-12T22:14:18-08:00 session start: 4 warm arms, phases c1,plan1, prime cold
+2026-12-12T22:14:18-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-12T22:17:24-08:00 prime prime: 186.1 s, hashes ok, prefix_reused_tokens=0
+2026-12-12T22:20:52-08:00 prime prime-coding: 208.2 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-12T22:23:11-08:00 prime prime-plan1: 138.8 s, hashes ok, prefix_reused_tokens=74752
+2026-12-12T22:23:12-08:00 arm C1: generation 1, set {}
+2026-12-12T22:23:24-08:00   c1: 12.3 s, hashes 3/3, step_ms=19.53, tokens_per_step=6.1, fills=4037
+2026-12-12T22:25:33-08:00   plan1: 129.0 s, hashes 1/1, tok_s=190.84, tokens_per_step=3.154, fills=52506
+2026-12-12T22:25:34-08:00 arm R: generation 3, set {"WW_PREFIX_EVICT": "chain"}
+2026-12-12T22:25:47-08:00   c1: 12.1 s, hashes 3/3, step_ms=19.64, tokens_per_step=6.1, fills=4466
+2026-12-12T22:27:56-08:00   plan1: 128.9 s, hashes 1/1, tok_s=191.05, tokens_per_step=3.154, fills=50873
+2026-12-12T22:27:57-08:00 arm P: generation 5, set {"WW_PREFIX_EVICT": "chain", "WW_PREFIX_PROTECT_LAST": "1"}
+2026-12-12T22:28:09-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.79, tokens_per_step=6.1, fills=4654
+2026-12-12T22:30:18-08:00   plan1: 128.7 s, hashes 1/1, tok_s=191.42, tokens_per_step=3.154, fills=49726
+2026-12-12T22:30:19-08:00 arm C2: generation 6, set {}
+2026-12-12T22:30:31-08:00   c1: 12.1 s, hashes 3/3, step_ms=19.8, tokens_per_step=6.1, fills=4708
+2026-12-12T22:32:40-08:00   plan1: 128.7 s, hashes 1/1, tok_s=191.32, tokens_per_step=3.154, fills=49176
+2026-12-12T22:32:40-08:00 holding the engine (touch /home/theo/llm/white-whale/benchmarks/results/agents/session-x-20261213/H/RELEASE to finish)
+2026-12-12T22:41:41-08:00 hold ended after 540 s (released)
+2026-12-12T22:41:49-08:00 end of run: production down; restore rule in restore.log

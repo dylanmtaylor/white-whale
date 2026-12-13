@@ -165,9 +165,14 @@ services:
       # (followers restore last_prefix 25,600, prefill 25 rows instead of 1,049); every hash equals a cold
       # WW_PREFIX_SHARE=0 reference; fallbacks 0; 404k shared fan-out flat. benchmarks/reports/session-w-20261213.md
       WW_PREFIX_SHARE_EXTENT: "${WW_PREFIX_SHARE_EXTENT:-step}"
-      # Pass-throughs, burst-order bracket (engine defaults: oldest, 300 s, protect off; runtime-switchable;
-      # benchmarks/harness/plans/burst-order-bracket.md).
-      WW_PREFIX_EVICT:
+      # Session X (2026-12-13): chain eviction of the RAM prefix tier (engine default oldest; runtime-switchable):
+      # superseded chunk-multiple checkpoints go first, then the other entries oldest first. Six cold 404k prompts +
+      # C6: first warm wave 512.1 / 510.6 -> 542.1 / 551.8 / 534.8 tok/s, wave-1 restores 5/1 -> 6/0 from RAM; r82
+      # digests unchanged; 400k essays' pass 2 no worse (3/3 RAM/disk vs oldest 1/5 and 3/3); own-output agent turns
+      # at six ~370k sessions: user turns -1.4 s (paired). benchmarks/reports/session-x-20261213.md
+      WW_PREFIX_EVICT: "${WW_PREFIX_EVICT:-chain}"
+      # Pass-throughs (engine defaults: 300 s, protect off; runtime-switchable). WW_PREFIX_PROTECT_LAST=1 measured in
+      # session X, not promoted (idle replay images and the essays' snapshots go to disk first).
       WW_PREFIX_EVICT_BURST_S:
       WW_PREFIX_PROTECT_LAST:
       # Session L (2026-12-11): resident-first cold experts. A wide prompt step runs a cold-plan expert from its VRAM

@@ -1,0 +1,27 @@
+== 2026-12-13T02:16:55-08:00
+white-whale white-whale:latest Up About a minute (healthy)
+image sha256:aac7db8144943dc89c570f8b529c0dd3321b08f13567746a0c71e87b5e2b2968
+ds4-flash-rs:ww-env-latest aac7db814494
+white-whale:c7d35c8 aac7db814494
+white-whale:latest aac7db814494
+WW_COLD_RESIDENT_FIRST=1
+WW_HEAD_PARALLEL_MIXED=1
+WW_IDLE_OWN_OUTPUT=1
+WW_PDL=1
+WW_PREFIX_EVICT=chain
+WW_PREFIX_GRID=1
+WW_PREFIX_SHARE=1
+WW_PREFIX_SHARE_EXTENT=step
+WW_PREFIX_TURN_STEPS=1
+WW_SPEC_SAMPLING=1
+WW_SPEC_VERIFY_SPLIT=64
+WW_THINK_STYLE=none
+/home/theo/llm/white-whale/plans -> /plans
+/home/theo/.cache/white-whale/prefix -> /prefix
+/mnt/models/dsv41-flash-exl3 -> /mnt/models/dsv41-flash-exl3
+/usr/local/cuda -> /usr/local/cuda
+
+health 200
+prefix_evict {'mode': 'chain', 'protect_last': False} share_extent step
+litellm end_turn ['ok']
+Xid 519; /home  184G
