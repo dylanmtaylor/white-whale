@@ -437,10 +437,10 @@ Raw data: [results/agents/planning-cold-plan-20261213/](../../benchmarks/results
 | Seed | Misses per step | Fetch layers per step | Distinct experts per layer pass | Free VRAM per GPU (`/metrics gpu`) |
 |---|---:|---:|---:|---|
 | 1000 (halves A / B) | 6.3–6.6 / 5.7–6.4 | 5.0–5.2 / 4.7–5.2 | 16.0 / 15.7 | 1.0–1.4 GiB |
-| 20261210 (halves A / B) | 7.2–7.3 / 5.8–6.0 | 5.7 / 4.9–5.0 | 16.3 / 16.0 | 1.0–1.3 GiB |
+| 20261210 (halves A / B) | 7.2–7.3 / 5.8–6.0 | 5.6–5.7 / 4.9–5.0 | 16.3 / 16.0 | 1.0–1.3 GiB (one sample 2.4 / 1.9) |
 
 Source: `metrics-t1-*-before/after.json` in
-[session U's runs](../../benchmarks/results/agents/session-u-20261213/U/runs/) (the repeated arms replay the same text,
+[session U's runs](../../benchmarks/results/agents/session-u-20261213/U/runs/), C and P arms without the discarded W pass (PDL changes no residency; the repeated arms replay the same text,
 and the misses do not fall on repeat: the LFU region is too small for planning's cold working set, not cold).
 
 ### g1: the plan tool and the planning-weighted plan
