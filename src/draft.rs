@@ -617,9 +617,19 @@ const VOCAB: usize = 129280;
 /// read-backs per request, so the GPU idles while the host issues the next
 /// request. Same kernels, same inputs and the same per-request host checks:
 /// proposals and confidence curves are identical.
-fn batch_select() -> bool {
+///
+/// Runtime-switchable (`/admin/flags`, `runtime_flags::DRAFT_BATCH_SELECT`):
+/// read once per draft call, where the select starts (the one call site in
+/// `learned_proposals`), so a round runs one path whole; both paths give the
+/// same bits, so a flip between rounds changes no output.
+pub(crate) fn batch_select() -> bool {
+    crate::runtime_flags::DRAFT_BATCH_SELECT.flag().unwrap_or_else(batch_select_boot)
+}
+
+/// The boot reader: `WW_DRAFT_BATCH_SELECT`, only "1" enables.
+pub(crate) fn batch_select_boot() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::env::var("WW_DRAFT_BATCH_SELECT").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::runtime_flags::one(crate::env::var("WW_DRAFT_BATCH_SELECT").ok().as_deref()))
 }
 
 /// Row offset of each request in the grouped draft block, and the total.

@@ -93,6 +93,11 @@ SCENARIOS (host changes; combinations are named by concatenation, e.g. ABTP = A+
                          mx_sum -> hop_signal (the pushes stay separate launches)
                  entryb  mx_sum -> route_topk_kernel | mix_update | normalize_rows_v2 (not qkv_prep)
                Combine with P as PG (PDL on the surviving launches).
+  W            untraced + a drafter what-if on the GPU side (docs/notes/planning-gap-round2-2026-12-13.md
+               section 11): every kernel launched inside the drafter window on device DW_DEV whose
+               "name gridXxgridYxgridZ" matches the regex DW_RE takes DW_SCALE x its (scaled) GPU time
+               plus DW_ADD_US (e.g. a projection split over both cards: DW_SCALE=0.5 and the measured
+               split overhead in DW_ADD_US). Host calls unchanged. Read against `untraced`.
 
 PARAMETERS (us unless noted): LAUNCH_LAT, B2B, EVENT_LAT, WAKE, POLL_MIN, DELTA_LAUNCH, DELTA_OTHER,
   GRAPH_US, B2B_PDL, PDL_SET (regex), DELTA_E, FUSE, GPU_SCALE (factor), FUSE_LAYERS (1: scenario G joins only
@@ -138,6 +143,10 @@ FUSE_SUM_US = 0.0     # scenario G: extra GPU us per joined mx_project -> mx_sum
 FUSE_LAYERS = 0.0     # scenario G: 1 = join only pairs launched inside the 40 target layers (WW_DECODE_FUSE's
                       # armed window without the head; no drafter, sampling or step-tail launch)
 X_CK = (1, 10)        # scenario X: copy kinds made free (X_CK=1: H2D only, X_CK=10: P2P only)
+DW_RE = None          # scenario W: regex on "name gridXxgridYxgridZ" of drafter-window kernels
+DW_DEV = 1.0          # scenario W: the device whose matching kernels change
+DW_SCALE = 1.0        # scenario W: GPU time factor of a matching kernel
+DW_ADD_US = 0.0       # scenario W: GPU us added to a matching kernel
 for a in argv:
     if "=" in a and a.split("=")[0].isupper():
         k, v = a.split("=", 1)
@@ -147,6 +156,8 @@ for a in argv:
             FUSE_GROUPS = v
         elif k == "X_CK":
             X_CK = tuple(int(x) for x in v.split(","))
+        elif k == "DW_RE":
+            DW_RE = re.compile(v)
         else:
             globals()[k] = float(v)
 
@@ -162,17 +173,18 @@ call_s = [x[0] for x in calls]
 NC = len(calls)
 
 class Op:
-    __slots__ = ("corr", "dev", "ps", "ls", "s", "e", "kind", "name", "bytes", "ck", "ns", "ne", "prod", "hop")
+    __slots__ = ("corr", "dev", "ps", "ls", "s", "e", "kind", "name", "bytes", "ck", "ns", "ne", "prod", "hop", "grid")
 ops = {}
-for s, e, d, st, n, c in db.execute("select start,end,deviceId,streamId,shortName,correlationId from CUPTI_ACTIVITY_KIND_KERNEL"):
+for s, e, d, st, n, c, gx, gy, gz in db.execute(
+        "select start,end,deviceId,streamId,shortName,correlationId,gridX,gridY,gridZ from CUPTI_ACTIVITY_KIND_KERNEL"):
     o = Op(); o.corr, o.dev, o.ps, o.ls, o.s, o.e, o.kind, o.name, o.bytes, o.ck = c, d, st, st, s, e, "k", names[n], 0, 0
-    o.prod = None; o.hop = 0; ops[c] = o
+    o.prod = None; o.hop = 0; o.grid = f"{gx}x{gy}x{gz}"; ops[c] = o
 for s, e, d, st, c, k, b in db.execute("select start,end,deviceId,streamId,correlationId,copyKind,bytes from CUPTI_ACTIVITY_KIND_MEMCPY"):
     o = Op(); o.corr, o.dev, o.ps, o.ls, o.s, o.e, o.kind, o.name, o.bytes, o.ck = c, d, st, st, s, e, "c", "copy", b, k
-    o.prod = None; o.hop = 0; ops[c] = o
+    o.prod = None; o.hop = 0; o.grid = ""; ops[c] = o
 for s, e, d, st, c in db.execute("select start,end,deviceId,streamId,correlationId from CUPTI_ACTIVITY_KIND_MEMSET"):
     o = Op(); o.corr, o.dev, o.ps, o.ls, o.s, o.e, o.kind, o.name, o.bytes, o.ck = c, d, st, st, s, e, "m", "memset", 0, 0
-    o.prod = None; o.hop = 0; ops[c] = o
+    o.prod = None; o.hop = 0; o.grid = ""; ops[c] = o
 null_stream = dict(db.execute("select deviceId,nullStreamId from TARGET_INFO_CUDA_CONTEXT_INFO"))
 NULLS = set(null_stream.values())
 flag = dict(db.execute("select streamId,flag from TARGET_INFO_CUDA_STREAM"))
@@ -411,13 +423,15 @@ for st, v in _by_stream.items():
 SCENARIOS = {
     "G": {"untr", "G"}, "PG": {"untr", "P", "G"}, "SPG": {"untr", "S", "P", "G"}, "PGR": {"untr", "P", "G", "R"},
     "PX": {"untr", "P", "X"}, "PGRX": {"untr", "P", "G", "R", "X"}, "freePX": {"untr", "free", "P", "X"},
-    "PR": {"untr", "P", "R"}, "PT": {"untr", "P", "T"}, "PD": {"untr", "P", "D"}, "PE": {"untr", "P", "E"},
+    "W": {"untr", "W"}, "PR": {"untr", "P", "R"}, "PT": {"untr", "P", "T"}, "PD": {"untr", "P", "D"}, "PE": {"untr", "P", "E"},
     "base": set(), "untraced": {"untr"}, "free": {"untr", "free"}, "freeP": {"untr", "free", "P"},
     "A": {"untr", "A"}, "A_all": {"untr", "Aall"}, "B": {"untr", "B"}, "AB": {"untr", "A", "B"},
     "T": {"untr", "T"}, "D": {"untr", "D"}, "L0": {"untr", "L0"}, "ABT": {"untr", "A", "B", "T"},
     "A_allBT": {"untr", "Aall", "B", "T"}, "P": {"untr", "P"}, "AP": {"untr", "A", "P"},
     "ABTP": {"untr", "A", "B", "T", "P"}, "E": {"untr", "E"}, "C": {"untr", "C"}, "S": {"untr", "S"}, "SA": {"untr", "S", "A"}, "SABT": {"untr", "S", "A", "B", "T"}, "SABTP": {"untr", "S", "A", "B", "T", "P"}, "SP": {"untr", "S", "P"}, "R": {"untr", "R"}, "SR": {"untr", "S", "R"}, "SRABTP": {"untr", "S", "R", "A", "B", "T", "P"}, "freeSRP": {"untr", "free", "S", "R", "P"}, "freeS": {"untr", "free", "S"}, "freeSR": {"untr", "free", "S", "R"}, "SPfull": {"untr", "S", "P"},
 }
+
+dw_hits = collections.Counter()  # scenario W: matching kernels replayed
 
 def simulate(scn):
     F = SCENARIOS[scn]
@@ -510,6 +524,10 @@ def simulate(scn):
                 dur_g = 0  # scenario X: expert fetches (H2D / P2P >= 8 MiB) free
             if joined and c in fused_sum:
                 dur_g += FUSE_SUM_US * 1000
+            if ("W" in F and o.kind == "k" and DW_RE is not None and idx in drafter_window and o.dev == int(DW_DEV)
+                    and DW_RE.search(f"{o.name} {o.grid}")):
+                dur_g = dur_g * DW_SCALE + DW_ADD_US * 1000
+                dw_hits[scn] += 1
             end = start + dur_g
             if o.prod is not None and o.prod.corr in newend:
                 end = max(start + POLL_MIN * 1000, newend[o.prod.corr] + o.hop)
@@ -570,4 +588,6 @@ for scn in SCEN:
     if base_ms is None and scn == "base":
         base_ms = m
     extra = f", graph replays/step {gl / max(1, len(steps)):.0f}" if gl else ""
+    if dw_hits[scn]:
+        extra += f", W kernels changed/step {dw_hits[scn] / max(1, len(steps)):.1f}"
     print(f"  {scn:9} step {m:7.3f} ms{extra}")

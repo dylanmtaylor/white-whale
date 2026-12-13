@@ -488,6 +488,8 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_GATE_MIN_CHAIN", Some("2")), 2);
     assert_eq!(code("WW_DRAFT_SKIP", None), 0);
     assert_eq!(code("WW_DRAFT_SKIP", Some("1")), 1);
+    assert_eq!(code("WW_DRAFT_BATCH_SELECT", None), 0);
+    assert_eq!(code("WW_DRAFT_BATCH_SELECT", Some("1")), 1);
     assert_eq!(code("WW_DRAFT_SKIP_AFTER", None), 4);
     assert_eq!(code("WW_DRAFT_SKIP_AFTER", Some("12")), 12);
     assert_eq!(code("WW_DRAFT_SKIP_PROBE_EVERY", None), 8);
@@ -534,7 +536,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &TREE_LOWCONF,
         &TREE_LOWCONF_WIDTH, &TREE_LOWCONF_DEPTH, &TREE_LOWCONF_MAX_CONF,
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &GATE_MIN_CHAIN,
-        &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY, &SPEC_SAMPLING, &SPEC_SAMPLING_DRAFT_TEMP,
+        &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY, &DRAFT_BATCH_SELECT, &SPEC_SAMPLING, &SPEC_SAMPLING_DRAFT_TEMP,
         &SPEC_SAMPLING_DEVICE, &SPEC_VERIFY_SPLIT, &SPEC_VERIFY_HOIST_Q, &SPEC_VERIFY_PREFETCH,
         &SPEC_ACCEPT, &SPEC_ACCEPT_EPS, &SPEC_ACCEPT_DELTA,
         &THINKING_TEMPERATURE, &THINK_STYLE, &TOKENIZER, &CONFIDENCE_POLICY, &CONFIDENCE_POLICY_SOLO, &CONFIDENCE_TRACE,
@@ -1258,6 +1260,32 @@ fn spec_sampling_device_switches_at_runtime_and_resets() {
     assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!(enabled(), boot);
     assert_eq!(SPEC_SAMPLING_DEVICE.get(), None);
+}
+
+/// `WW_DRAFT_BATCH_SELECT` (src/draft.rs `batch_select`): adopted on a busy
+/// engine, read at the next draft call, back to the boot value (unset: off)
+/// on a reset; the runtime parse is the boot reader's ("1" only); anything
+/// but 0 / 1 is refused.
+#[test]
+fn draft_batch_select_switches_at_runtime_and_resets() {
+    use crate::draft::{batch_select, batch_select_boot};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let s = global();
+    let boot = batch_select();
+    assert_eq!(boot, batch_select_boot());
+    assert_eq!(boot, one(crate::env::var("WW_DRAFT_BATCH_SELECT").ok().as_deref()));
+    assert!(matches!(adopt_global(&[("WW_DRAFT_BATCH_SELECT", "1")], true), Outcome::Applied { .. }));
+    assert!(batch_select());
+    assert!(matches!(adopt_global(&[("WW_DRAFT_BATCH_SELECT", "0")], true), Outcome::Applied { .. }));
+    assert!(!batch_select());
+    assert!(matches!(adopt_global(&[("WW_DRAFT_BATCH_SELECT", "")], true), Outcome::Applied { .. }));
+    assert!(!batch_select(), "empty = unset = off, as at boot");
+    for bad in ["2", "on", "true", " 1"] {
+        assert!(s.parse(&set(&[("WW_DRAFT_BATCH_SELECT", bad)])).unwrap_err().contains("invalid"), "{bad}");
+    }
+    assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(batch_select(), boot);
+    assert_eq!(DRAFT_BATCH_SELECT.get(), None);
 }
 
 /// `WW_SPEC_VERIFY_SPLIT` (src/spec_verify_split.rs): adopted on a busy

@@ -634,6 +634,9 @@ pub(crate) static GATE_MIN_CHAIN: Override = Override::new();
 pub(crate) static DRAFT_SKIP: Override = Override::new();
 pub(crate) static DRAFT_SKIP_AFTER: Override = Override::new();
 pub(crate) static DRAFT_SKIP_PROBE_EVERY: Override = Override::new();
+/// `WW_DRAFT_BATCH_SELECT` (src/draft.rs `batch_select`): the drafter select's
+/// ids and confidence logits in one read-back; read once per draft call.
+pub(crate) static DRAFT_BATCH_SELECT: Override = Override::new();
 /// `WW_SPEC_SAMPLING` / `WW_SPEC_SAMPLING_DRAFT_TEMP` (src/spec_sampling.rs).
 pub(crate) static SPEC_SAMPLING: Override = Override::new();
 pub(crate) static SPEC_SAMPLING_DRAFT_TEMP: Override = Override::new();
@@ -896,7 +899,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 96] = [
+pub(crate) static FLAGS: [Flag; 97] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -993,6 +996,12 @@ pub(crate) static FLAGS: [Flag; 96] = [
            target: Target::Cell(&GATE_MIN_CHAIN), idle_only: false },
     Flag { name: "WW_DRAFT_SKIP", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&DRAFT_SKIP), idle_only: false },
+    // The drafter select's single read-back (src/draft.rs `batch_select`):
+    // read once per draft call where the select starts; the same kernels on
+    // the same inputs in the same stream order either way (bit-identical),
+    // and no state crosses a draft call.
+    Flag { name: "WW_DRAFT_BATCH_SELECT", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&DRAFT_BATCH_SELECT), idle_only: false },
     Flag { name: "WW_DRAFT_SKIP_AFTER", accepts: "1..=64", valid: crate::model::gate_levers::valid_count,
            encode: |v| u64::from(crate::model::gate_levers::parse_count("WW_DRAFT_SKIP_AFTER", v,
                crate::model::gate_levers::DEFAULT_SKIP_AFTER).unwrap_or(crate::model::gate_levers::DEFAULT_SKIP_AFTER)),
