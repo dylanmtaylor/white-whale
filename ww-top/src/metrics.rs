@@ -129,6 +129,18 @@ pub fn requests(v: &Value) -> Option<&Vec<Value>> {
     v.get("requests")?.as_array()
 }
 
+/// Requests generating in one sample: the `decoding` gauge, else the `requests[]` rows in the decode phase.
+pub fn generating(v: &Value) -> usize {
+    if let Some(n) = num(v, "decoding") {
+        return n as usize;
+    }
+    requests(v).map_or(0, |r| {
+        r.iter()
+            .filter(|r| r.get("phase").and_then(Value::as_str) == Some("decode"))
+            .count()
+    })
+}
+
 /// The two speculative proposal sources of `/metrics` `spec` (v3): the learned drafter and the n-gram lookup.
 pub const SPEC_SOURCES: [&str; 2] = ["learned", "lookup"];
 

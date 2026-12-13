@@ -67,17 +67,7 @@ fn recent(app: &App) -> Vec<Value> {
 
 /// Requests generating right now: the `decoding` gauge, else the decode rows.
 pub fn generating(app: &App) -> usize {
-    let m = app.metrics();
-    if let Some(n) = m.and_then(|m| metrics::num(m, "decoding")) {
-        return n as usize;
-    }
-    m.and_then(metrics::requests)
-        .map(|r| {
-            r.iter()
-                .filter(|r| r.get("phase").and_then(Value::as_str) == Some("decode"))
-                .count()
-        })
-        .unwrap_or(0)
+    app.metrics().map_or(0, metrics::generating)
 }
 
 fn percentile(mut v: Vec<f64>, q: f64) -> Option<f64> {
@@ -1032,8 +1022,29 @@ fn labelled_gauge(
     v
 }
 
-/// Generation panel: the hero number, per-request rate, session max, trend vs the 1-minute average, and the
-/// share of the session max.
+/// The per-concurrency session maxima in one fixed-width line (56 cells, the generation panel's narrowest inner
+/// width): the highest generation rate with exactly one request generating, and the highest with several (the
+/// count it occurred at, `2+` before any, and the rate per request).
+/// `1 request max   168.5   4 requests max   764.0, 191.0 each`.
+pub fn concurrency_max_spans(app: &App) -> Vec<Span<'static>> {
+    let th = app.theme;
+    let multi = app.decode_max_multi();
+    let n = multi.map_or_else(|| "2+".to_string(), |(n, _)| format!("{n:>2}"));
+    vec![
+        Span::styled("1 request max ", th.dim()),
+        Span::raw(f_rate(app.decode_max_at(1))),
+        Span::raw("  "),
+        Span::raw(n),
+        Span::styled(" requests max ", th.dim()),
+        Span::raw(f_rate(multi.map(|m| m.1))),
+        Span::styled(",", th.dim()),
+        Span::raw(f_rate(multi.map(|(n, v)| v / n as f64))),
+        Span::styled(" each", th.dim()),
+    ]
+}
+
+/// Generation panel: the hero number, per-request rate, session max, trend vs the 1-minute average, the
+/// per-concurrency maxima and the share of the session max.
 fn hero_lines(app: &App) -> Vec<Line<'static>> {
     let th = app.theme;
     let d = &app.derived;
@@ -1074,6 +1085,7 @@ fn hero_lines(app: &App) -> Vec<Line<'static>> {
             Line::from(s)
         })
         .collect();
+    out.push(Line::from(concurrency_max_spans(app)));
     let share = d.decode_tok_s.zip(max).map(|(c, m)| c / m);
     let style = match share {
         Some(r) if r >= 0.9 => th.ok(),

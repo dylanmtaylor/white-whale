@@ -16,7 +16,7 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
 /// Terms of the engine page, for the `?` overlay (shown when the overlay opens on page 2).
-pub const GLOSSARY: [(&str, &str); 13] = [
+pub const GLOSSARY: [(&str, &str); 14] = [
     ("step", "one batched model pass (batch_steps)"),
     (
         "rows / step",
@@ -25,6 +25,10 @@ pub const GLOSSARY: [(&str, &str); 13] = [
     (
         "tokens / step",
         "generated tokens per step per decoding request",
+    ),
+    (
+        "C1 / Cn max",
+        "highest decode tok/s with exactly 1 / n requests generating (since ww-top started or r)",
     ),
     (
         "round",
@@ -715,6 +719,27 @@ pub fn sections(app: &App) -> Vec<Section> {
         ));
     }
     secs.push(kv_section("errors", er, th));
+
+    // Generation rate by concurrency: session maxima (since ww-top started or `r`) per number of generating
+    // requests, C1 to C6 always, higher counts once seen. Last, so the other sections keep their places (at
+    // 120x40 it sits below the fold, `j`/`k`).
+    // (The rate now is in the status bar.)
+    let mut by_n = vec![kv(
+        "session max",
+        (app.decode_max > 0.0)
+            .then(|| format!("{:.1}", app.decode_max))
+            .unwrap_or_else(na),
+        th.series("decode"),
+    )];
+    for n in 1..=app.decode_max_by_n.len().max(6) {
+        let val = match app.decode_max_at(n) {
+            Some(v) if n == 1 => format!("{v:.1}"),
+            Some(v) => format!("{v:.1} ({:.1} each)", v / n as f64),
+            None => na(),
+        };
+        by_n.push(kv(&format!("C{n} max"), val, Style::new()));
+    }
+    secs.push(kv_section("decode by concurrency", by_n, th));
     secs
 }
 

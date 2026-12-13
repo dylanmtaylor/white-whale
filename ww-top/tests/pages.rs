@@ -913,20 +913,24 @@ fn small_and_large() -> (App, App) {
             r["tok_s_recent"] = 1234.5.into();
         }
     }
-    (
-        app_delta(small, 1.0, true),
-        app_delta(large, 12_345.6, true),
-    )
+    let mut large = app_delta(large, 12_345.6, true);
+    // Five-digit maxima and a two-digit request count: the per-concurrency line keeps its width.
+    large.decode_max_by_n = vec![1.0; 12];
+    large.decode_max_by_n[0] = 12_345.6;
+    large.decode_max_by_n[11] = 99_999.0;
+    (app_delta(small, 1.0, true), large)
 }
 
 /// Labels of page 1 that must not move when the numbers change.
-const FIXED_LABELS: [&str; 46] = [
+const FIXED_LABELS: [&str; 48] = [
     "DeepSeek V4.1 Flash",
     "━━",
     "Generation (decode) · tok/s",
     "generating, each",
     "session max",
     "1-min avg",
+    "1 request max",
+    "requests max",
     "of session max",
     "First token & prompt processing",
     "first token [",
@@ -993,6 +997,23 @@ fn user_overview_labels_never_move() {
         assert!(pa.is_some(), "{l:?} missing\n{a}");
         assert_eq!(pa, pb, "{l:?} moved\n{a}\n{b}");
     }
+    // The per-concurrency line ends at the same column with `n/a` and with five-digit maxima at 12 requests.
+    let cn_line = |t: &str| -> String {
+        t.lines()
+            .find(|l| l.contains("requests max"))
+            .unwrap()
+            .to_string()
+    };
+    let (ca, cb) = (cn_line(&a), cn_line(&b));
+    assert!(
+        ca.contains("1 request max    n/a  2+ requests max    n/a,   n/a each"),
+        "{ca}"
+    );
+    assert!(
+        cb.contains("1 request max  12346  12 requests max  99999,  8333 each"),
+        "{cb}"
+    );
+    assert_eq!(ca.find(" each"), cb.find(" each"), "{ca}\n{cb}");
     // A third snapshot reading a prompt at 13,034 tok/s: prompt processing becomes the big number; the idle
     // text lines of that panel give way, everything else stays put.
     let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
@@ -2171,4 +2192,79 @@ fn flags_boot_column_from_runtime_flags_boot() {
     app.page = Page::Engine;
     let t = render_checked(&app, 170, 45);
     assert!(t.contains("changed since first seen"), "{t}");
+}
+
+/// Per-concurrency session maxima: a sample counts for n only when both ends of its interval had n requests
+/// generating (1 -> 3 -> 1 here); page 1 shows C1 and the best Cn, page 2 the C1..C6 table; `r` resets them.
+#[test]
+fn concurrency_session_maxima() {
+    let base: Value = serde_json::from_str(LIVE_V2).unwrap();
+    let mut app = App::new(
+        "http://127.0.0.1:8001".into(),
+        "key: test".into(),
+        1.0,
+        true,
+    );
+    let t0 = Instant::now();
+    // (generating, generated_tokens) one second apart: rates 150 (1->1), 450 (1->3, skipped), 600 and 500
+    // (3->3), 600 (3->1, skipped: it would inflate C1), 170 (1->1).
+    let seq = [
+        (1, 0.0),
+        (1, 150.0),
+        (3, 600.0),
+        (3, 1200.0),
+        (3, 1700.0),
+        (1, 2300.0),
+        (1, 2470.0),
+    ];
+    for (i, (n, tok)) in seq.iter().enumerate() {
+        let mut m = base.clone();
+        m["decoding"] = (*n).into();
+        m["generated_tokens"] = (1_000_000.0 + tok).into();
+        app.push(sample(
+            &m,
+            t0 + Duration::from_secs(i as u64),
+            1_797_026_625_000 + 1000 * i as u128,
+            true,
+        ));
+    }
+    assert_eq!(app.decode_max, 600.0);
+    assert_eq!(app.decode_max_at(1), Some(170.0));
+    assert_eq!(app.decode_max_at(2), None);
+    assert_eq!(app.decode_max_at(3), Some(600.0));
+    assert_eq!(app.decode_max_multi(), Some((3, 600.0)));
+    let t = render_checked(&app, 120, 40);
+    assert!(
+        t.contains("1 request max  170.0   3 requests max  600.0, 200.0 each"),
+        "{t}"
+    );
+    let t = render_checked(&app, 100, 40);
+    assert!(
+        t.contains("│ 1 request max  170.0   3 requests max  600.0, 200.0 each │"),
+        "{t}"
+    );
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    for want in ["decode by concurrency", "C1 max", "C6 max", "200.0 each"] {
+        assert!(t.contains(want), "{want:?}\n{t}");
+    }
+    assert!(
+        t.lines()
+            .any(|l| l.contains("C3 max") && l.contains("600.0 (200.0 each)")),
+        "{t}"
+    );
+    assert!(
+        t.lines().any(|l| l.contains("C2 max") && l.contains("n/a")),
+        "{t}"
+    );
+    // `r` clears them with the other session maxima.
+    app.reset_baseline();
+    assert_eq!(app.decode_max_at(1), None);
+    assert_eq!(app.decode_max_multi(), None);
+    app.page = Page::Overview;
+    let t = render_checked(&app, 120, 40);
+    assert!(
+        t.contains("1 request max    n/a  2+ requests max    n/a,   n/a each"),
+        "{t}"
+    );
 }

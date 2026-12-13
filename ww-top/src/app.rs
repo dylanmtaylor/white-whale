@@ -245,6 +245,10 @@ pub struct App {
     /// The highest prompt-processing (prefill) rate seen, on the same basis as `decode_max` (since ww-top
     /// started or `r`; `/metrics` publishes no since-boot maximum).
     pub prompt_max: f64,
+    /// Per-concurrency decode maxima on the same basis as `decode_max`: the highest aggregate decode tok/s per
+    /// number of generating requests (index n - 1). A sample counts for n only when both ends of its interval
+    /// had n requests generating, so a rate measured across a 3 -> 1 change is not taken as a C1 rate.
+    pub decode_max_by_n: Vec<f64>,
     /// The last non-zero `tok_s_recent` seen per request id: a finished request without timings keeps it.
     pub last_rate: HashMap<String, f64>,
     /// Per GPU index, its time series.
@@ -292,6 +296,7 @@ impl App {
             mode: Mode::User,
             decode_max: 0.0,
             prompt_max: 0.0,
+            decode_max_by_n: Vec::new(),
             last_rate: HashMap::new(),
             gpu_history: Vec::new(),
             flags_first: None,
@@ -399,6 +404,15 @@ impl App {
                     Derived::compute(p.metrics.as_ref().unwrap(), c.metrics.as_ref().unwrap(), dt);
                 if let Some(v) = self.derived.decode_tok_s {
                     self.decode_max = self.decode_max.max(v);
+                    let gen_n = |s: &Sample| s.metrics.as_ref().map_or(0, metrics::generating);
+                    let n = gen_n(c);
+                    if n > 0 && n == gen_n(p) && v > 0.0 {
+                        if self.decode_max_by_n.len() < n {
+                            self.decode_max_by_n.resize(n, 0.0);
+                        }
+                        let m = &mut self.decode_max_by_n[n - 1];
+                        *m = m.max(v);
+                    }
                 }
                 if let Some(v) = self.derived.prompt_tok_s {
                     self.prompt_max = self.prompt_max.max(v);
@@ -488,7 +502,27 @@ impl App {
         self.history.clear();
         self.decode_max = 0.0;
         self.prompt_max = 0.0;
+        self.decode_max_by_n.clear();
         self.derived = Derived::default();
+    }
+
+    /// The session decode max with exactly `n` requests generating (aggregate tok/s), if one was sampled.
+    pub fn decode_max_at(&self, n: usize) -> Option<f64> {
+        n.checked_sub(1)
+            .and_then(|i| self.decode_max_by_n.get(i))
+            .copied()
+            .filter(|v| *v > 0.0)
+    }
+
+    /// The highest session decode rate with more than one request generating, and that request count (the
+    /// smaller count on a tie).
+    pub fn decode_max_multi(&self) -> Option<(usize, f64)> {
+        (2..=self.decode_max_by_n.len())
+            .filter_map(|n| Some((n, self.decode_max_at(n)?)))
+            .fold(None, |best: Option<(usize, f64)>, (n, v)| match best {
+                Some((_, b)) if b >= v => best,
+                _ => Some((n, v)),
+            })
     }
 
     pub fn status(&self) -> Status {
