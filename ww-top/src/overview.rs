@@ -1179,7 +1179,9 @@ fn latency_lines(app: &App, inner: usize) -> Vec<Line<'static>> {
     ));
     g.push(Span::styled(" 0-2 s", th.dim()));
     let big = last_big_prompt(app);
-    let mut out = vec![
+    // Prompt processing first (rows 1-3, so its block digits sit level with the generation panel's), the
+    // first-token gauge and values last (rows 4-5); the same order idle and reading, so no label moves.
+    let first_token = [
         Line::from(g),
         Line::from(vec![
             Span::styled(
@@ -1199,6 +1201,7 @@ fn latency_lines(app: &App, inner: usize) -> Vec<Line<'static>> {
             Span::raw(f_int(Some(k as f64), 2)),
         ]),
     ];
+    let mut out = Vec::new();
     let reading = app.metrics().and_then(metrics::requests).map_or(0, |r| {
         r.iter()
             .filter(|r| r.get("phase").and_then(Value::as_str) == Some("prefill"))
@@ -1287,6 +1290,7 @@ fn latency_lines(app: &App, inner: usize) -> Vec<Line<'static>> {
             Span::styled(" tok/s", th.dim()),
         ]));
     }
+    out.extend(first_token);
     out
 }
 
@@ -1782,7 +1786,7 @@ fn draw_full(f: &mut Frame, area: Rect, app: &App, v: Variant) {
     f.render_widget(
         Paragraph::new(latency_lines(app, (b.width as usize).saturating_sub(4))).block(rpanel(
             th,
-            title_spans("First token & prompt processing", th),
+            title_spans("Prompt processing & first token", th),
             true,
         )),
         b,

@@ -267,7 +267,7 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
     (
         "first token",
         &[
-            "First token & prompt processing",
+            "Prompt processing & first token",
             "first token [#..........|..................] 0-2 s",
             "   98 ms last request     761 ms median of last 17",
             "prompt processing  100.0 tok/s now",
@@ -993,7 +993,7 @@ const FIXED_LABELS: [&str; 47] = [
     "1 request max",
     "requests max",
     "of max seen",
-    "First token & prompt processing",
+    "Prompt processing & first token",
     "first token [",
     "0-2 s",
     "last request",
