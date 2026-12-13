@@ -2703,3 +2703,38 @@ fn concurrency_session_maxima() {
     assert!(t.contains("1 request max        n/a tok/s"), "{t}");
     assert!(t.contains("2+ requests max    n/a tok/s,   n/a each"), "{t}");
 }
+
+/// A request reading a 404k prompt, 143k tokens in after 60 s: the requests table shows done/total and the
+/// read rate; the first-token panel shows the 5-second prompt rate and, with no big prompt finished yet, how
+/// far the read has got instead of `last n/a`.
+#[test]
+fn prompt_reading_progress() {
+    let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
+    let now_ms = 1_797_026_625_000_i64;
+    {
+        let r = &mut v["requests"].as_array_mut().unwrap()[0];
+        r["phase"] = "prefill".into();
+        r["prompt_tokens"] = 404_000.into();
+        r["prompt_tokens_done"] = 143_000.into();
+        r["restored_prefix_tokens"] = 0.into();
+        r["ttft_ms"] = Value::Null;
+        r["started_at"] = (now_ms - 60_000).into();
+        r["prepare_ms"] = 500.0.into();
+        r["generated_tokens"] = 0.into();
+    }
+    let app = app_delta(v.clone(), 13_034.0, true);
+    assert_eq!(overview::prompt_progress(&app), Some((143_000.0, 404_000.0)));
+    let t = render_checked(&app, term_w(120), 40);
+    assert!(t.contains("143k/404k"), "{t}");
+    // 143,000 new tokens over the 61 s since it started (two samples a second apart) minus 0.5 s preparation.
+    assert!(t.contains("2364 tok/s"), "{t}");
+    // Other rows finished big prompts, so the third row keeps the last big prompt.
+    assert!(t.contains("last big "), "{t}");
+    // Only the reading request: progress instead of `last n/a`.
+    let only = v["requests"].as_array().unwrap()[0].clone();
+    v["requests"] = Value::Array(vec![only]);
+    let app = app_delta(v, 13_034.0, true);
+    let t = render_checked(&app, term_w(120), 40);
+    assert!(t.contains("read so far  143.0k of  404.0k"), "{t}");
+    assert!(!t.contains("last big "), "{t}");
+}

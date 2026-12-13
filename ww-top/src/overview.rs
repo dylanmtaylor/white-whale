@@ -170,6 +170,20 @@ fn fmt_tok(v: f64) -> String {
     }
 }
 
+/// A token count in at most 4 cells (`999`, `9.9k`, `143k`, `2.4M`) for the `done/total` prompt cell.
+fn fmt_short(v: f64) -> String {
+    let a = v.abs();
+    if a >= 1e6 {
+        format!("{:.1}M", v / 1e6)
+    } else if a >= 1e4 {
+        format!("{:.0}k", v / 1e3)
+    } else if a >= 1e3 {
+        format!("{:.1}k", v / 1e3)
+    } else {
+        format!("{}", v.round())
+    }
+}
+
 /// Time to first token colour: green below 500 ms, yellow below 1500 ms, red above.
 pub fn ttft_style(ms: Option<f64>, th: Theme) -> Style {
     match ms {
@@ -218,6 +232,14 @@ pub fn prompt_progress(app: &App) -> Option<(f64, f64)> {
         any = true;
     }
     (any && total > 0.0).then_some((done, total))
+}
+
+/// The rate a request's prompt is being read at: new prompt tokens done (restored prefix excluded) over the
+/// time since it started, minus its preparation; `None` until something has been computed.
+fn prefill_rate(r: &Value, now: Option<f64>) -> Option<f64> {
+    let done = num(r, "prompt_tokens_done")? - num(r, "restored_prefix_tokens").unwrap_or(0.0);
+    let secs = now? - num(r, "started_at")? / 1000.0 - num(r, "prepare_ms").unwrap_or(0.0) / 1000.0;
+    (done > 0.0 && secs > 0.0).then(|| done / secs)
 }
 
 /// Seconds a request has been generating (after its first token).
@@ -642,15 +664,23 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
                 .unwrap_or("-")
                 .to_string(),
             1 => plain_phase(r.get("phase").and_then(Value::as_str).unwrap_or("-")).to_string(),
-            2 => n("prompt_tokens")
-                .map(|v| format!("{} tok", fmt_tok(v)))
-                .unwrap_or("-".into()),
+            // A request reading its prompt: tokens done of total (restored rows count as done at once), and
+            // the rate it is being read at; the first token is still pending.
+            2 => match (r.get("phase").and_then(Value::as_str), n("prompt_tokens"), n("prompt_tokens_done")) {
+                (Some("prefill"), Some(p), Some(d)) => format!("{}/{}", fmt_short(d.min(p)), fmt_short(p)),
+                (_, Some(v), _) => format!("{} tok", fmt_tok(v)),
+                _ => "-".into(),
+            },
             3 => n("generated_tokens")
                 .map(|v| format!("{} tok", fmt_tok(v)))
                 .unwrap_or("-".into()),
-            4 => row_speed(app, r, now)
-                .map(|v| format!("{} tok/s", f_rate(Some(v))))
-                .unwrap_or("-".into()),
+            4 => if r.get("phase").and_then(Value::as_str) == Some("prefill") {
+                prefill_rate(r, now)
+            } else {
+                row_speed(app, r, now)
+            }
+            .map(|v| format!("{} tok/s", f_rate(Some(v))))
+            .unwrap_or("-".into()),
             5 => n("ttft_ms").map(|v| f_ms(Some(v))).unwrap_or("-".into()),
             6 => match (
                 n("started_at"),
