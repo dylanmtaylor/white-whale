@@ -292,7 +292,9 @@ pub struct App {
     pub prompt_max: f64,
     /// Per-concurrency decode maxima on the same basis as `decode_max`: the highest aggregate decode tok/s per
     /// number of generating requests (index n - 1). A sample counts for n only when both ends of its interval
-    /// had n requests generating, so a rate measured across a 3 -> 1 change is not taken as a C1 rate.
+    /// had n requests generating and no request started or finished inside it (`requests_started` and
+    /// `requests_completed` unchanged), so a rate measured across a 3 -> 1 change, or inflated by short
+    /// requests that came and went between two samples, is not taken as a C1 rate.
     pub decode_max_by_n: Vec<f64>,
     /// The last non-zero `tok_s_recent` seen per request id: a finished request without timings keeps it.
     pub last_rate: HashMap<String, f64>,
@@ -455,8 +457,18 @@ impl App {
                     // max above every Cn max reads as a contradiction (seen 2026-12-13: 740 session max over a
                     // 699 six-request max during a burst).
                     let gen_n = |s: &Sample| s.metrics.as_ref().map_or(0, metrics::generating);
+                    // A steady interval also has no request starting or finishing inside it: the same count
+                    // at both ends is not enough, because short requests that begin and end between two
+                    // samples add their tokens to the interval (seen 2026-12-13: a "1 request max" of 998
+                    // tok/s from a burst of smoke requests beside one generating request).
+                    let total = |s: &Sample, k: &str| {
+                        s.metrics.as_ref().and_then(|m| m.get(k)).and_then(Value::as_f64)
+                    };
+                    let quiet = ["requests_started", "requests_completed"]
+                        .iter()
+                        .all(|k| total(c, k) == total(p, k));
                     let n = gen_n(c);
-                    if n > 0 && n == gen_n(p) && v > 0.0 {
+                    if n > 0 && n == gen_n(p) && quiet && v > 0.0 {
                         self.decode_max = self.decode_max.max(v);
                         if self.decode_max_by_n.len() < n {
                             self.decode_max_by_n.resize(n, 0.0);

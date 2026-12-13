@@ -2672,6 +2672,18 @@ fn concurrency_session_maxima() {
     // The session max is the best steady interval, never the 900 measured across the 3 -> 1 change.
     assert_eq!(app.decode_max, 600.0);
     assert_eq!(app.decode_max_at(1), Some(170.0));
+    // One request generating at both ends, but three short requests came and went inside the interval
+    // (requests_started / requests_completed moved): their 900 tokens are not a C1 rate.
+    {
+        let mut m = base.clone();
+        m["decoding"] = 1.into();
+        m["generated_tokens"] = (1_000_000.0 + 2470.0 + 1070.0).into();
+        m["requests_started"] = (base["requests_started"].as_f64().unwrap_or(0.0) + 3.0).into();
+        m["requests_completed"] = (base["requests_completed"].as_f64().unwrap_or(0.0) + 3.0).into();
+        app.push(sample(&m, t0 + Duration::from_secs(7), 1_797_026_625_000 + 7000, true));
+        assert_eq!(app.decode_max_at(1), Some(170.0), "burst interval skipped");
+        assert_eq!(app.decode_max, 600.0);
+    }
     assert_eq!(app.decode_max_at(2), None);
     assert_eq!(app.decode_max_at(3), Some(600.0));
     assert_eq!(app.decode_max_multi(), Some((3, 600.0)));
