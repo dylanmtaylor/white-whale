@@ -296,6 +296,8 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         // `check` only in `pdl-check` builds (src/pdl.rs `CHECK_BUILT`; refused otherwise, see the PDL test below).
         ("WW_PDL", if crate::pdl::CHECK_BUILT { &["0", "1", "check"][..] } else { &["0", "1"][..] }),
         ("WW_EXPERT_BALANCE_BIAS", &["-8", "-1", "0", "1", "2", "8"]),
+        ("WW_MOE_CACHE_MAX_GIB", &["1", "80", "96", "1024"]),
+        ("WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB", &["0", "1", "2048", "4097", "65536"]),
         ("WW_DECODE_GRAPH", &["0", "1", "2"]),
         ("WW_IDLE_OWN_OUTPUT", &["0", "1", "solo"]),
         ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", &["0", "1", "4096", "4097", "16384", "524288"]),
@@ -532,6 +534,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
         &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK, &PDL,
         &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING, &DECODE_GRAPH,
+        &MOE_CACHE_ADAPTIVE, &MOE_CACHE_MAX_GIB, &MOE_CACHE_ADAPTIVE_RESERVE_MIB,
         &PREFIX_SHARE_EXTENT, &PROMPT_ORDER, &PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_PROTECT_LAST,
         &PREFIX_RESTORE_ASYNC, &PREFIX_RESTORE_READERS, &PREFIX_CHECKSUM, &AGENT_TEXT_CACHE_MIB,
     ] {
@@ -1305,6 +1308,37 @@ fn expert_balance_flags_switch_at_runtime() {
     assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!(now(), boot);
     assert_eq!((EXPERT_BALANCE.get(), EXPERT_BALANCE_BIAS.get(), EXPERT_BALANCE_TIMING.get()), (None, None, None));
+}
+
+/// `WW_MOE_CACHE_ADAPTIVE`, `WW_MOE_CACHE_MAX_GIB` and
+/// `WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB` reach the capacity check's reader
+/// (src/moe/adaptive_cap.rs `settings`) as the boot parse would, with
+/// sessions resident (not idle-only); unset = the boot parse of no value; a
+/// reset returns to the boot values; invalid values are refused.
+#[test]
+fn adaptive_cache_cap_flags_switch_at_runtime() {
+    use crate::moe::adaptive_cap_now as now;
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = now();
+    assert!(matches!(
+        adopt_global(&[("WW_MOE_CACHE_ADAPTIVE", "1"), ("WW_MOE_CACHE_MAX_GIB", "96"),
+            ("WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB", "512")], true),
+        Outcome::Applied { .. }
+    ), "not idle-only");
+    assert_eq!(now(), (true, 96 << 30, 512 << 20));
+    assert!(matches!(
+        adopt_global(&[("WW_MOE_CACHE_MAX_GIB", ""), ("WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB", "")], false),
+        Outcome::Applied { .. }
+    ));
+    assert_eq!(now(), (true, usize::MAX, 2048 << 20), "unset = no bound, the 2048 MiB default");
+    for (name, bad) in [("WW_MOE_CACHE_ADAPTIVE", "2"), ("WW_MOE_CACHE_MAX_GIB", "0"), ("WW_MOE_CACHE_MAX_GIB", "96.5"),
+        ("WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB", "65537")]
+    {
+        assert!(global().parse(&set(&[(name, bad)])).unwrap_err().contains("invalid"), "{name}={bad:?}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(now(), boot);
+    assert_eq!((MOE_CACHE_ADAPTIVE.get(), MOE_CACHE_MAX_GIB.get(), MOE_CACHE_ADAPTIVE_RESERVE_MIB.get()), (None, None, None));
 }
 
 // ---- docs/notes/burst-ttft-and-share-extents-2026-12-13.md ----------------

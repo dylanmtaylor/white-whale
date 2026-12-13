@@ -636,7 +636,7 @@ default = "unset (no cold plan)"
 status = "active"
 source = "src/runtime.rs"
 doc = "JSON cold-expert plan; listed experts are copied once into pinned host memory at startup, then the hot set and CPU experts are initialised."
-note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-local.json."
+note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-local.json. Boot-only: the listed experts are copied into pinned host memory and every other expert is loaded and pinned in VRAM (WW_HOT_PIN=1) at startup, so a different plan is a different boot; select it with WW_COLD_PLAN=/plans/<file> (WW_PLANS_DIR is mounted at /plans). Build plans with tools/make_plan.py from one or more WW_EXPERT_STATS files with weights; plans/cold-planning.json weights the coding stats and the planning stats equally (lever g1, docs/notes/planning-gap-round2-2026-12-13.md; tools/expert_cache_sim.py predicts the misses per step of a plan)."
 
 [flags.WW_COLD_PROMPT]
 group = "prefill"
@@ -2245,7 +2245,34 @@ default = "78 GiB"
 status = "active"
 source = "src/moe.rs"
 doc = "Per-GPU expert slot cache budget in GiB, rounded down to whole expert slots (at least one)."
-note = "Parsed as f64 (non-negative, finite); any env read error falls back to 78. Production compose sets 88, tp2-prefill profile 80. Boot-only."
+note = "Parsed as f64 (non-negative, finite); any env read error falls back to 78. Production compose sets 88, tp2-prefill profile 80. Boot-only: the budget is read once per device cache at startup; the runtime lever above it is WW_MOE_CACHE_ADAPTIVE."
+
+[flags.WW_MOE_CACHE_ADAPTIVE]
+group = "decode"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/moe/adaptive_cap.rs"
+doc = "Lets full expert slots grow above the WW_MOE_CACHE_GIB budget, up to WW_MOE_CACHE_MAX_GIB, into VRAM that stays free beyond WW_MOE_HEADROOM_MIB plus WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB (measured before any pool reclaim). The slots above the budget are ordinary LFU slots: a capacity check that finds less free VRAM evicts them back first (before reclaiming pooled transients), allocations that reserve first (KV growth, scratch, dense uploads) evict LFU slots as at long context, and TP2 prompt rank-shard checks use the plain budget (only prompts of at least WW_FULL_TAIL_ROWS new tokens take that path; with the production 524288 every prompt runs on full slots, where the adaptive rule applies). Residency only, so outputs are unchanged."
+note = "0, 1 or unset (src/moe/adaptive_cap.rs@@pub(crate) fn parse_enabled(v: Option<&str>) -> bool {@@); read at each full-slot capacity check (src/moe.rs@@let adaptive = (slot_bytes == SLOT_BYTES).then(adaptive_cap::settings);@@). Growth never leaves less than headroom + reserve free (as the capacity check measures it), and with less free VRAM than that the capacity rule is today's; allocations that neither reserve first nor recover from an OOM see headroom + reserve instead of today's short-context free VRAM, which the GPU guards (six 404k prompts arriving while the cache is above its budget) must show is enough. Runtime-switchable via /admin/flags with sessions resident; turning it off evicts down to the budget at the next miss. /metrics expert_cache.above_budget (slots above the budget) and capacity_free_mib (the room). Lever g2: docs/notes/planning-gap-round2-2026-12-13.md (section g1 and g2 built); plan benchmarks/harness/plans/planning-cold-plan.md."
+
+[flags.WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB]
+group = "decode"
+kind = "int"
+default = "2048"
+status = "experimental"
+source = "src/moe/adaptive_cap.rs"
+doc = "With WW_MOE_CACHE_ADAPTIVE=1: VRAM (MiB, 0..=65536) kept free beyond WW_MOE_HEADROOM_MIB before the expert cache grows above its budget, for allocations that do not reserve first (CUDA libraries, native scratch, graph capture, lazily created buffers)."
+note = "Invalid values fall back to 2048 at boot; /admin/flags refuses them (400) (src/moe/adaptive_cap.rs@@pub(crate) fn valid_reserve_mib(v: &str) -> bool {@@). Runtime-switchable via /admin/flags."
+
+[flags.WW_MOE_CACHE_MAX_GIB]
+group = "decode"
+kind = "int"
+default = "unset (no bound but free VRAM)"
+status = "experimental"
+source = "src/moe/adaptive_cap.rs"
+doc = "With WW_MOE_CACHE_ADAPTIVE=1: upper limit in whole GiB (1..=1024) per GPU for routed expert slots above the WW_MOE_CACHE_GIB budget. A value at or below the budget adds nothing."
+note = "Invalid values count as unset at boot; /admin/flags refuses them (400) (src/moe/adaptive_cap.rs@@pub(crate) fn valid_max_gib(v: &str) -> bool {@@). Every routed expert of one GPU's parity half (7,680 x 12.7 MiB) is ~95 GiB, so a bound above the card adds nothing. Runtime-switchable via /admin/flags."
 
 [flags.WW_MOE_CUDA_GRAPH]
 group = "decode"
@@ -2809,8 +2836,8 @@ kind = "bool"
 default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/prefix_evict.rs"
-doc = "With WW_PREFIX_EVICT=chain: each prompt's last durable checkpoint store (target and DSpark sidecar) is protected from its store point until a restore reads it, a deeper store of the same prefix supersedes it, or 64 newer protected keys exist; protected entries are evicted only after every superseded and every other unprotected entry, oldest first, and a restored (unprotected) snapshot stays out of RAM rather than evict one. An idle own-output or tool-replay image (WW_IDLE_OWN_OUTPUT, RAM-only) supersedes the older entries of its conversation and takes over their protection, so the snapshot the next turn restores is not evicted before the protected last_prefix it replaces (review C1); share points are never protected. Bounds the first warm wave after a burst the tier cannot hold: in the CPU model of nine 404k prompts in a 6 GiB tier one snapshot is lost either way, and the wave restores 1 instead of 9 from disk. No effect under oldest or burst."
-note = "0, 1 or unset; other values fail boot (src/prefix_evict.rs@@pub(crate) fn parse_protect(value: Option<&str>) -> Result<bool> {@@). Read at every durable store and every eviction (src/prefix_evict.rs@@pub(crate) fn protect_now() -> bool {@@), so runtime-switchable at any time: protections begin at the stores made while it is on, and count as ordinary entries while it is off. Pins keep their entries. Design: docs/notes/burst-ttft-and-share-extents-2026-12-13.md section 9. Measured in session X, not promoted (benchmarks/reports/session-x-20261213.md): C6 first warm wave flat against chain alone (539.7 / 540.8 tok/s, 6/0), but at six ~370k own-output sessions every image fallback came from disk (11 of 15 next turns per sample; chain alone 10 with 8 from RAM), user turns +1.7 / +2.1 s, and the 400k essays' pass 2 restored 0 of 6 from RAM (3.93 / 3.92 s against 2.6 s). Why: supersession only looks at chunk-multiple positions, so an idle replay image (at a 64-token end block) never supersedes or inherits its conversation's protected last_prefix, and the replay's own restore of that key releases the protection first; the images rank below every protected checkpoint."
+doc = "With WW_PREFIX_EVICT=chain: each prompt's last durable checkpoint store (target and DSpark sidecar) is protected from its store point until a deeper store of the same prefix supersedes it (and takes the protection over), it leaves RAM, or 64 newer protected keys exist (a restore keeps it); protected entries are evicted only after every superseded and every other unprotected entry, oldest first, and a restored (unprotected) snapshot stays out of RAM rather than evict one. An idle own-output or tool-replay image (WW_IDLE_OWN_OUTPUT, RAM-only) supersedes the older entries of its conversation and takes over their protection, so the snapshot the next turn restores is not evicted before the protected last_prefix it replaces (review C1); share points are never protected. Bounds the first warm wave after a burst the tier cannot hold: in the CPU model of nine 404k prompts in a 6 GiB tier one snapshot is lost either way, and the wave restores 1 instead of 9 from disk. No effect under oldest or burst."
+note = "0, 1 or unset; other values fail boot (src/prefix_evict.rs@@pub(crate) fn parse_protect(value: Option<&str>) -> Result<bool> {@@). Read at every durable store and every eviction (src/prefix_evict.rs@@pub(crate) fn protect_now() -> bool {@@), so runtime-switchable at any time: protections begin at the stores made while it is on, and count as ordinary entries while it is off. Pins keep their entries. Design: docs/notes/burst-ttft-and-share-extents-2026-12-13.md section 9. Measured in session X, not promoted (benchmarks/reports/session-x-20261213.md): C6 first warm wave flat against chain alone (539.7 / 540.8 tok/s, 6/0), but at six ~370k own-output sessions every image fallback came from disk (11 of 15 next turns per sample; chain alone 10 with 8 from RAM), user turns +1.7 / +2.1 s, and the 400k essays' pass 2 restored 0 of 6 from RAM (3.93 / 3.92 s against 2.6 s). Why: the replay's own restore of the protected last_prefix released the protection before it stored the image, so the image inherited nothing and ranked below every protected checkpoint. Fixed on branch fix/chain-store-supersede (a restore keeps the protection; supersession covers every 64-token key block, as it already did on a boot, so the session X report's chunk-multiple explanation does not hold); GPU re-test pending (benchmarks/harness/plans/burst-order-bracket.md)."
 
 [flags.WW_PREFIX_RAM_MIB]
 group = "prefix"

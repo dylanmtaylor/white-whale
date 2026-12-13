@@ -1,0 +1,82 @@
+# make_plan: cold-local reproduction
+4900 cold experts -> /tmp/cold-local-rebuilt.json; per layer min/max 45/166; hot set per device 5219/5241
+benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json: decode routings on cold experts: 0.17% of 2.68867e+07; prompt routings: 0.54% of 6.2209e+07
+benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json: decode routings on cold experts: 20.53% of 1.9908e+07; prompt routings: 17.21% of 3.73702e+07
+identical to plans/cold-local.json
+
+# make_plan: planning-weighted, coding:1 + planning:1, 4900 cold
+4900 cold experts -> plans/cold-planning.json; per layer min/max 65/174; hot set per device 5223/5237
+benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json: decode routings on cold experts: 1.18% of 2.68867e+07; prompt routings: 3.23% of 6.2209e+07
+benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json: decode routings on cold experts: 2.89% of 1.9908e+07; prompt routings: 4.92% of 3.73702e+07
+
+# planning after a coding warm-up, rows 2.85, seed 1
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1232, 826], misses/step 8.25 (second half 7.57), miss layers/step 7.37, distinct/pass 15.85
+planning: LFU slots [1228, 830], misses/step 5.39 (second half 4.54), miss layers/step 5.02, distinct/pass 15.85, 40.0 % fewer misses than local
+
+# planning after a coding warm-up, rows 3.4, seed 1
+slots per device 6451, rows 3.4, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1232, 826], misses/step 9.71 (second half 8.91), miss layers/step 8.54, distinct/pass 18.65
+planning: LFU slots [1228, 830], misses/step 6.46 (second half 5.43), miss layers/step 5.95, distinct/pass 18.65, 39.1 % fewer misses than local
+
+# planning after a coding warm-up, rows 2.85, seed 2
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1232, 826], misses/step 8.23 (second half 7.62), miss layers/step 7.37, distinct/pass 15.90
+planning: LFU slots [1228, 830], misses/step 5.43 (second half 4.63), miss layers/step 5.07, distinct/pass 15.90, 39.2 % fewer misses than local
+
+# planning after a coding warm-up, rows 3.4, seed 2
+slots per device 6451, rows 3.4, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1232, 826], misses/step 9.71 (second half 8.98), miss layers/step 8.52, distinct/pass 18.55
+planning: LFU slots [1228, 830], misses/step 6.39 (second half 5.42), miss layers/step 5.87, distinct/pass 18.55, 39.7 % fewer misses than local
+
+# planning, drafter slots 288 (instead of 384), rows 2.85
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1232, 922], misses/step 7.04 (second half 6.34), miss layers/step 6.36, distinct/pass 15.85
+planning: LFU slots [1228, 926], misses/step 4.88 (second half 4.11), miss layers/step 4.58, distinct/pass 15.85, 35.2 % fewer misses than local
+
+# planning, drafter slots 192 (instead of 384), rows 2.85
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1232, 1018], misses/step 6.05 (second half 5.33), miss layers/step 5.52, distinct/pass 15.85
+planning: LFU slots [1228, 1022], misses/step 4.43 (second half 3.74), miss layers/step 4.17, distinct/pass 15.85, 29.8 % fewer misses than local
+
+# planning, drafter slots 0 (instead of 384), rows 2.85
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1232, 1210], misses/step 4.68 (second half 4.02), miss layers/step 4.32, distinct/pass 15.85
+planning: LFU slots [1228, 1214], misses/step 3.64 (second half 3.05), miss layers/step 3.46, distinct/pass 15.85, 24.1 % fewer misses than local
+
+# planning weight sweep, rows 2.85
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1232, 826], misses/step 8.25 (second half 7.57), miss layers/step 7.37, distinct/pass 15.85
+w0.5: LFU slots [1219, 839], misses/step 5.49 (second half 4.57), miss layers/step 5.10, distinct/pass 15.85, 39.6 % fewer misses than local
+w2: LFU slots [1225, 833], misses/step 5.27 (second half 4.49), miss layers/step 4.92, distinct/pass 15.85, 40.6 % fewer misses than local
+w4: LFU slots [1244, 814], misses/step 5.16 (second half 4.47), miss layers/step 4.83, distinct/pass 15.85, 40.9 % fewer misses than local
+
+# coding after planning (the cost of g1 on the coding fixture), rows 2.85
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:2000, benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:4000
+local: LFU slots [1232, 826], misses/step 0.54 (second half 0.54), miss layers/step 0.54, distinct/pass 15.64
+planning: LFU slots [1228, 830], misses/step 1.84 (second half 1.15), miss layers/step 1.78, distinct/pass 15.64, -113.7 % fewer misses than local
+
+# g2: +1 GiB per device, planning after coding, rows 2.85
+slots per device 6531, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1312, 906], misses/step 6.82 (second half 6.13), miss layers/step 6.18, distinct/pass 15.85
+planning: LFU slots [1308, 910], misses/step 4.70 (second half 3.93), miss layers/step 4.41, distinct/pass 15.85, 35.8 % fewer misses than local
+
+# g2: +2 GiB per device, planning after coding, rows 2.85
+slots per device 6612, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1393, 987], misses/step 5.59 (second half 4.88), miss layers/step 5.11, distinct/pass 15.85
+planning: LFU slots [1389, 991], misses/step 4.05 (second half 3.41), miss layers/step 3.83, distinct/pass 15.85, 30.2 % fewer misses than local
+
+# g2: +4 GiB per device, planning after coding, rows 2.85
+slots per device 6773, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1554, 1148], misses/step 3.78 (second half 3.10), miss layers/step 3.50, distinct/pass 15.85
+planning: LFU slots [1550, 1152], misses/step 2.98 (second half 2.46), miss layers/step 2.85, distinct/pass 15.85, 20.9 % fewer misses than local
+
+# g2: +8 GiB per device, planning after coding, rows 2.85
+slots per device 7096, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [1877, 1471], misses/step 1.83 (second half 1.22), miss layers/step 1.67, distinct/pass 15.85
+planning: LFU slots [1873, 1475], misses/step 1.50 (second half 1.08), miss layers/step 1.46, distinct/pass 15.85, 11.4 % fewer misses than local
+
+# g2: +16 GiB per device, planning after coding, rows 2.85
+slots per device 7741, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json:4000
+local: LFU slots [2522, 2116], misses/step 0.85 (second half 0.14), miss layers/step 0.71, distinct/pass 15.85
+planning: LFU slots [2518, 2120], misses/step 0.61 (second half 0.14), miss layers/step 0.59, distinct/pass 15.85, -1.8 % fewer misses than local

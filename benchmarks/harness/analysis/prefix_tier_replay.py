@@ -18,8 +18,19 @@ sidecar), and `(84 - the burst's stores) / 2` checkpoints (2 = the last prompt's
 `last_prefix`, 1 in X1's C6 wave) are landed after it; `--late N` fixes the count instead. The rules mirror `PrefixCache::remember` (src/prefix.rs): `oldest`,
 `burst` (session W) and `chain` (+ `--protect`).
 
-Usage: prefix_tier_replay.py RESULTS_DIR [ARM ...] [--rule measured|chain] [--protect] [--late N] [--json]
+Supersession covers every 64-token key block of a chain (`last_prefix`, clips, images), as the engine keys them.
+`--fixed` models branch fix/chain-store-supersede: a restore keeps its key's protection (`PrefixCache::read_chain`);
+without it a restore releases the protection, as the engine session X measured did.
+
+`--essays` (session X, report section 4): the C6 phase above, the probes' cold ~401k prompts, then the 400k essays
+(two passes of a cold six-context prime and two warm waves) from the log; it prints, per arm and phase, the
+replayed and measured RAM restores and how many restore tiers match. `--chunk-only` replays session X's §3
+hypothesis (only chunk-multiple entries superseded) for comparison.
+
+Usage: prefix_tier_replay.py RESULTS_DIR [ARM ...] [--rule measured|chain] [--protect] [--fixed] [--late N] [--json]
        [--no-size-check]
+       prefix_tier_replay.py --essays RESULTS_DIR [ARM ...] [--fixed] [--chunk-only]
+       prefix_tier_replay.py --scenarios [--fixed]
 """
 import argparse
 import gzip
@@ -38,6 +49,7 @@ FILE_SIZE = {12_288: 27_197_528, 24_576: 49_193_048, 49_152: 93_184_088, 98_304:
              404_160: 728_648_408}
 SIDECAR = 393_304
 ARMS = ['C1', 'C2', 'X1a', 'X1b', 'X2a', 'X2b']
+ESSAY_ARMS = ['C1', 'C2', 'R1', 'R2', 'R3', 'Y1', 'Y2', 'P1', 'P2']  # session X
 
 
 def file_size(pos):
@@ -55,11 +67,26 @@ def checkpoints(prompt):
     return sorted(set(points + [last_compute, last_prefix]))
 
 
-class Tier:
-    """The RAM tier: entries oldest first, tags (burst, pos), chain marks."""
+def owner(prompt, pos):
+    """The chain a prompt's key at `pos` belongs to: the prompt itself, or (`EssayRequest`) a prefix it shares."""
+    return prompt.owner(pos) if hasattr(prompt, 'owner') else prompt
 
-    def __init__(self, rule, protect=False, limit=RAM_LIMIT):
-        self.rule, self.protect, self.limit = rule, protect, limit
+
+def on_path(prompt, key_owner, pos):
+    """The key (`key_owner`, `pos`) is `prompt`'s own key at `pos` (a store deeper than `pos` supersedes it)."""
+    return prompt.on_path(key_owner, pos) if hasattr(prompt, 'on_path') else key_owner == prompt
+
+
+class Tier:
+    """The RAM tier: entries oldest first, tags (burst, pos), chain marks.
+
+    `keep_on_read`: a restore keeps a key's protection (the fix of branch fix/chain-store-supersede,
+    `PrefixCache::read_chain`); False is the engine session X measured (`forget_chain` on every restore)."""
+
+    def __init__(self, rule, protect=False, limit=RAM_LIMIT, keep_on_read=False):
+        self.rule, self.protect, self.limit, self.keep_on_read = rule, protect, limit, keep_on_read
+        # Session X report §3 hypothesis (refuted by `--essays`): only chunk-multiple entries are superseded.
+        self.chunk_only = False
         self.ram, self.bytes, self.tags = [], 0, {}
         self.burst, self.bursts = None, 0
         self.superseded, self.protected, self.known = set(), [], set()
@@ -138,12 +165,13 @@ class Tier:
 
     def issue(self, prompt, pos):
         """A store point: tag both keys; under chain mark the prompt's shallower keys superseded."""
-        keys = [(prompt, pos, 't'), (prompt, pos, 'd')]
+        o = owner(prompt, pos)
+        keys = [(o, pos, 't'), (o, pos, 'd')]
         for k in keys:
             self.tags[k] = (self.burst, pos)
         if self.rule == 'chain':
             for k in list(self.known):
-                if k[0] == prompt and k[1] < pos:
+                if k[1] < pos and on_path(prompt, k[0], k[1]) and not (self.chunk_only and k[1] % CHUNK):
                     self.superseded.add(k)
                     if k in self.protected:
                         self.protected.remove(k)
@@ -163,9 +191,12 @@ class Tier:
     def restore(self, prompt, pos):
         hit = None
         for kind in 'td':
-            k = (prompt, pos, kind)
+            k = (owner(prompt, pos), pos, kind)
             self.tags[k] = (self.burst, pos)
-            self.forget(k)
+            if self.keep_on_read:
+                self.superseded.discard(k)
+            else:
+                self.forget(k)
             i = next((i for i, (e, _) in enumerate(self.ram) if e == k), None)
             if i is not None:
                 self.ram.append(self.ram.pop(i))
@@ -181,7 +212,7 @@ def wave(tier, prompts, ahead, round_robin, late):
     """One cold wave; `prompts` in completion order (arrival) or any order (rr, by step)."""
     events = []
     for j, p in enumerate(prompts):
-        for n, pos in enumerate(checkpoints(p[0])):
+        for n, pos in enumerate(checkpoints(p.n if hasattr(p, 'n') else p[0])):
             step = (-(-pos // CHUNK) - (1 if p in ahead else 0)) if round_robin else j * 100 + n
             events.append((step, j, pos, p))
     events.sort()
@@ -202,6 +233,7 @@ def read_arm(path):
     flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
     order = flags.get('WW_PROMPT_ORDER') or 'rr'
     evict = flags.get('WW_PREFIX_EVICT') or 'oldest'
+    protect = flags.get('WW_PREFIX_PROTECT_LAST') == '1'
     log = gzip.open(os.path.join(path, 'runs', 'server.log.gz'), 'rt').read().splitlines()
     prime, c6, warm, tier = [], [], [], None
     for line in log:
@@ -221,7 +253,8 @@ def read_arm(path):
     metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
     sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
     missing = [s for s in list(FILE_SIZE.values()) + [SIDECAR] if s not in sizes]
-    return dict(order=order, evict=evict, prime=prime, c6=c6, warm=warm, metrics=metrics, missing_sizes=missing)
+    return dict(order=order, evict=evict, protect=protect, prime=prime, c6=c6, warm=warm, metrics=metrics,
+                missing_sizes=missing)
 
 
 def early(wave_rows):
@@ -236,11 +269,12 @@ def late_stores(arm):
     return [(84 - bursts[i]['stores']) // 2 if i in bursts else 2 for i in (2, 3)]
 
 
-def replay(arm, rule='measured', protect=False, late=None):
+def replay(arm, rule='measured', protect=False, late=None, keep_on_read=False, chunk_only=False):
     """`late`: checkpoints per wave landing after the burst; None = from the measured burst records."""
     late_prime, late_c6 = late_stores(arm) if late is None else (late, late)
     rr = arm['order'] == 'rr'
-    tier = Tier(arm['evict'] if rule == 'measured' else rule, protect)
+    tier = Tier(arm['evict'] if rule == 'measured' else rule, protect, keep_on_read=keep_on_read)
+    tier.chunk_only = chunk_only
     tier.open()
     tier.close()  # the warm-up request's burst
     prime = [(t, ('prime', j)) for t, j, _ in arm['prime']]
@@ -261,7 +295,114 @@ def replay(arm, rule='measured', protect=False, late=None):
         hits.append((t, 'ram' if tier.restore(by_tokens[t], lp[t]) else 'disk'))
     tier.close()
     return dict(prime_bytes=prime_bytes, c6_bytes=tier.bytes, lost=lost, warm=hits, counts=tier.counts,
-                resident=[(k[0][0], k[1]) for k, _ in tier.ram if k[2] == 't'])
+                resident=[(k[0][0], k[1]) for k, _ in tier.ram if k[2] == 't'], tier=tier, by_tokens=by_tokens,
+                lp=lp)
+
+
+# ---- Session X's 400k essays (`long_ctx.sh WORDS=127000 WAVES=2`, run twice; report section 4) ------------------
+#
+# Pass 1 primes six distinct ~401k contexts (`c + "Reply with OK."`, cold), then two waves re-send each context with
+# an essay question (`c + "Ignore the codes. ... on <topic>."`, topics rotating by wave); pass 2 repeats pass 1
+# verbatim, so its prime restores the pass-1 prime's `last_prefix` (the measured 1-6 of 6 from RAM).
+#
+# Key identity (the engine keys every 64-token block by its token prefix): a wave prompt shares its context's
+# tokens up to the prime's `last_prefix` (every wave of every arm that restored there did), and the waves of one
+# context share up to their topic word, about 7 tokens before the prompt's end (a wave-2 prompt restored a wave-1
+# `last_prefix` at N - 7 and never one at N - 2 or N - 3). Deeper blocks are the wave's own.
+ESSAY_TOPIC_TAIL = 7
+
+
+class EssayRequest:
+    """One essay request: its context (the prime's prompt length), the wave index (None: the prime) and length."""
+
+    def __init__(self, ctx, plp, wave_index, tokens):
+        self.ctx, self.plp, self.w, self.n = ctx, plp, wave_index, tokens
+
+    def owner(self, pos):
+        if pos <= self.plp or self.w is None:
+            return ('essay', self.ctx)
+        if pos <= self.n - ESSAY_TOPIC_TAIL:
+            return ('essay-waves', self.ctx)
+        return ('essay-wave', self.ctx, self.w)
+
+    def on_path(self, key_owner, pos):
+        return key_owner == self.owner(pos)
+
+
+def read_essays(path):
+    """Essay pass 1's prime (tokens, index, seconds), the probes' cold ~401k prompts before it, and every essay
+    request after it in log order: ('restore', tokens, position, tier) and ('prefill', tokens, reused)."""
+    log = gzip.open(os.path.join(path, 'runs', 'server.log.gz'), 'rt').read().splitlines()
+    # The prime's prompts are the cold ~401k prompts pass 2 re-sends; the probes' are never re-sent.
+    resent = {int(m.group(1)) for m in re.finditer(r'restore=\w+ tokens=\d+ prompt=(\d+)', '\n'.join(log))}
+    prime, probes, events, tier, started = [], [], [], None, False
+    for line in log:
+        m = re.search(r'prefill tokens=(\d+) reused=(\d+) seconds=([\d.]+)', line)
+        if m:
+            n, reused, secs = int(m.group(1)), int(m.group(2)), float(m.group(3))
+            if 400_000 < n < 402_000 and reused == 0:
+                if n in resent and len(prime) < 6:
+                    prime.append((n, len(prime), secs))
+                    started = len(prime) == 6
+                elif not prime:
+                    probes.append(n)
+            elif started and 400_000 < n < 402_000:
+                events.append(('prefill', n, reused))
+        m = re.search(r'prefix tier=(\w+) tokens=(\d+)', line)
+        if m:
+            tier = m.group(1)
+        m = re.search(r'prefix grid restore=\w+ tokens=(\d+) prompt=(\d+)', line)
+        if m and started and 400_000 < int(m.group(2)) < 402_000:
+            events.append(('restore', int(m.group(2)), int(m.group(1)), tier))
+    return dict(prime=prime, probes=probes, events=events)
+
+
+def essay_requests(essays):
+    """Name every essay event's request: (pass, role, EssayRequest); role 'prime' or 'wave'."""
+    plp = {n: (n - 1) // 64 * 64 for n, _, _ in essays['prime']}
+    seen, out, npass = {}, [], 1
+    for ev in essays['events']:
+        n = ev[1]
+        if n in plp:
+            if ev[0] == 'restore' and npass == 1:
+                npass, seen = 2, {}
+            out.append((npass, 'prime', EssayRequest(n, plp[n], None, n)))
+            continue
+        ctx = min((c for c in plp if 0 < n - c < 25), key=lambda c: n - c)
+        if ev[0] == 'restore':
+            seen[ctx] = seen.get(ctx, -1) + 1
+        out.append((npass, 'wave', EssayRequest(ctx, plp[ctx], seen[ctx], n)))
+    return out
+
+
+def replay_essays(path, rule='measured', protect=None, keep_on_read=False, chunk_only=False):
+    """The C6 phase (`replay`), its waves 1-2, the probes' two cold ~401k prompts (their short agent turns are not
+    modelled), then the essays from the log. Returns, per pass and role, the replayed and measured restore tiers."""
+    arm = read_arm(path)
+    protect = arm['protect'] if protect is None else protect
+    base = replay(arm, rule, protect, keep_on_read=keep_on_read, chunk_only=chunk_only)
+    tier = base['tier']
+    for t, _ in arm['warm']:  # C6 wave 2: the same re-sends (RAM hits on every measured boot)
+        tier.restore(base['by_tokens'][t], base['lp'][t])
+    for i, n in enumerate(read_essays(path)['probes']):
+        wave(tier, [(n, ('probe', i))], set(), False, 0)
+    essays = read_essays(path)
+    rr = arm['order'] == 'rr'
+    prime = {n: EssayRequest(n, (n - 1) // 64 * 64, None, n) for n, _, _ in essays['prime']}
+    ahead = {prime[t] for t, _ in early(essays['prime'])} if rr else set()
+    wave(tier, [prime[n] for n, _, _ in essays['prime']], ahead, rr, 2)
+    out = {}
+    tier.open()
+    for (npass, role, req), ev in zip(essay_requests(essays), essays['events']):
+        if ev[0] == 'restore':
+            hit = tier.restore(req, ev[2])
+            out.setdefault((npass, role), []).append((ev[1], 'ram' if hit else 'disk', ev[3]))
+        else:
+            for pos in checkpoints(ev[1]):
+                if pos > ev[2]:
+                    tier.land(tier.issue(req, pos))
+    tier.close()
+    return out, tier
 
 
 def measured_bursts(metrics):
@@ -292,10 +433,10 @@ def warm(tier, prompts):
     return disk
 
 
-def oversubscribed(rule, protect, n, order):
+def oversubscribed(rule, protect, n, order, keep_on_read=False):
     """`n` cold 404k prompts in arrival order (room for eight `last_prefix`), then the warm wave in `order`.
     Returns (lost at the end of the wave, wave-1 disk restores)."""
-    tier = Tier(rule, protect)
+    tier = Tier(rule, protect, keep_on_read=keep_on_read)
     prompts = [(404_101 + (i % 2) * 64, i) for i in range(n)]
     wave(tier, prompts, set(), False, 2)
     resident = {k for k, _ in tier.ram}
@@ -303,10 +444,10 @@ def oversubscribed(rule, protect, n, order):
     return lost, warm(tier, [prompts[i] for i in order])
 
 
-def stale(rule, protect=False):
+def stale(rule, protect=False, keep_on_read=False):
     """Six 404k sessions + their warm wave; six 100k sessions (burst B) + theirs; two new 404k prompts (burst C);
     then B's next turns (re-sends). Returns B's disk restores and the idle 404k `last_prefix` still in RAM."""
-    tier = Tier(rule, protect)
+    tier = Tier(rule, protect, keep_on_read=keep_on_read)
     old = [(404_156, i) for i in range(6)]
     b = [(100_101, 100 + i) for i in range(6)]
     for group in (old, b):
@@ -318,7 +459,7 @@ def stale(rule, protect=False):
     return disk, idle
 
 
-def scenarios():
+def scenarios(keep_on_read=False):
     import random
     rng = random.Random(1)
     rules = [('oldest', False), ('burst', False), ('depth', False), ('chain', False), ('chain', True)]
@@ -327,25 +468,46 @@ def scenarios():
         orders = [list(range(n)), list(reversed(range(n)))] + [rng.sample(range(n), n) for _ in range(20)]
         cells = []
         for rule, protect in rules:
-            runs = [oversubscribed(rule, protect, n, o) for o in orders]
+            runs = [oversubscribed(rule, protect, n, o, keep_on_read) for o in orders]
             disks = [d for _, d in runs]
             cells.append(f"{rule}{'+protect' if protect else ''} {runs[0][0]} / {sum(disks) / len(disks):.2f} / "
                          f"{max(disks)}")
         print(f'  n={n}: ' + ' | '.join(cells))
     print('stale deep snapshots (B disk restores after burst C, idle 404k last_prefix left):')
     for rule, protect in rules:
-        print(f"  {rule}{'+protect' if protect else ''}: {stale(rule, protect)}")
+        print(f"  {rule}{'+protect' if protect else ''}: {stale(rule, protect, keep_on_read)}")
+
+
+def essays_table(results, arms, keep_on_read=False, chunk_only=False):
+    """Per arm and phase: replayed RAM restores, measured RAM restores, restores whose tier matches."""
+    rows = []
+    for name in arms:
+        out, _ = replay_essays(os.path.join(results, name), keep_on_read=keep_on_read, chunk_only=chunk_only)
+        for (npass, role), got in sorted(out.items()):
+            rows.append(dict(arm=name, phase=f'pass {npass} {role}', n=len(got),
+                             ram=sum(r == 'ram' for _, r, _ in got), ram_measured=sum(m == 'ram' for _, _, m in got),
+                             match=sum(r == m for _, r, m in got)))
+    return rows
 
 
 def main():
     if '--scenarios' in sys.argv:
-        scenarios()
+        scenarios('--fixed' in sys.argv)
+        return 0
+    if '--essays' in sys.argv:
+        argv = [a for a in sys.argv[1:] if not a.startswith('--')]
+        arms = argv[1:] or ESSAY_ARMS
+        rows = essays_table(argv[0], arms, '--fixed' in sys.argv, '--chunk-only' in sys.argv)
+        for r in rows:
+            print(f"{r['arm']:3} {r['phase']:13} RAM {r['ram']}/{r['n']} (measured {r['ram_measured']}) "
+                  f"tier match {r['match']}/{r['n']}")
         return 0
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('results')
     ap.add_argument('arms', nargs='*', default=ARMS)
     ap.add_argument('--rule', default='measured', choices=['measured', 'oldest', 'burst', 'depth', 'chain'])
     ap.add_argument('--protect', action='store_true')
+    ap.add_argument('--fixed', action='store_true', help='a restore keeps its protection (fix/chain-store-supersede)')
     ap.add_argument("--late", type=int, default=None)
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--no-size-check', action='store_true',
@@ -355,7 +517,7 @@ def main():
     rows, ok = [], True
     for name in a.arms:
         arm = read_arm(os.path.join(a.results, name))
-        r = replay(arm, a.rule, a.protect, a.late)
+        r = replay(arm, a.rule, a.protect, a.late, keep_on_read=a.fixed)
         row = dict(arm=name, order=arm['order'], evict=arm['evict'] if a.rule == 'measured' else a.rule,
                    lost=r['lost'], warm_replay=r['warm'], resident=r['resident'],
                    prime_bytes=r['prime_bytes'], c6_bytes=r['c6_bytes'])

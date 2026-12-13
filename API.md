@@ -184,7 +184,9 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `hits`, `misses` | u64 | C | Full-slot lookups |
 | `evictions` | u64 | C | Slots evicted (`remove_victim`, any format) |
 | `resident_experts` | u64 | G | Resident bytes in full-slot equivalents (`resident_bytes / SLOT_BYTES`, rank shards by size), summed over devices |
-| `capacity` | u64 | G | The `WW_MOE_CACHE_GIB` budget in full slots, summed over devices; the budget keeps `resident_experts` <= `capacity` |
+| `capacity` | u64 | G | The `WW_MOE_CACHE_GIB` budget in full slots, summed over devices; the budget keeps `resident_experts` <= `capacity` unless `WW_MOE_CACHE_ADAPTIVE=1` grew the cache (`above_budget`) |
+| `above_budget` | u64 | G | Full slots resident above the `WW_MOE_CACHE_GIB` budget (`WW_MOE_CACHE_ADAPTIVE=1`), summed over devices; 0 with the flag off |
+| `capacity_free_mib` | u64 | G | Free VRAM in MiB that each device's last full-slot capacity check measured before any reclaim (the driver's free bytes; pooled slot slack is added only when the cache budget counts it, `WW_POOL_SLACK_FREE=1` or `WW_ASYNC_TRANSIENTS=1`, neither set in production; with `WW_MEMINFO_CACHE` it can be the step's estimate), summed over devices: the room the adaptive cap can grow into beyond headroom + reserve |
 | `cold_from_cache` | u64 | C | Cold-plan experts of wide (>= 128-row, host-descriptor) prompt groups run from a resident full slot (`WW_COLD_RESIDENT_FIRST=1`; a peek, counted neither as hit nor miss), summed over devices |
 | `cold_from_host` | u64 | C | Cold-plan experts of wide prompt groups read from their pinned host copy through the cold ring (13.3 MB each over PCIe) |
 | `cold_host_resident` | u64 | C | Of `cold_from_host`, those whose expert had a resident slot copy (counted only with `WW_COLD_RESIDENT_FIRST=probe`): the share `=1` would serve from VRAM |

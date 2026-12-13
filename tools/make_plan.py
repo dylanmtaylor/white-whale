@@ -1,40 +1,161 @@
 #!/usr/bin/env python3
-"""Build a cold-expert plan from WW_EXPERT_STATS counts.
+"""Build a cold-expert plan (WW_COLD_PLAN) from one or more WW_EXPERT_STATS files.
 
-usage: make_plan.py <expert-stats.json> <cold experts> [--decode-weight W] [--out plan.json]
+usage: make_plan.py <stats[:weight]> [<stats[:weight]> ...] <cold experts>
+                    [--decode-weight W] [--out plan.json] [--json]
 
-Ranks every (layer, expert) by weighted routing count (decode counts weighted W,
-prompt counts 1) and marks the lowest-ranked `cold experts` as cold. Output has the
-shape the engine loads: {"cold": {"<layer>": [expert ids]}}.
+Each (layer, expert) gets a score per stats file: W * decode count + prompt count (decode
+tokens are latency-critical and per token; prompt chunks touch nearly every expert). The
+lowest-scored `cold experts` are cold; every other expert is the hot set `WW_HOT_PIN=1` pins.
+
+- One file: the raw score, exactly as before (plans/cold-local.json is this tool on the
+  2026-11-29 coding stats with 4900 cold experts).
+- Several files: each file's scores are divided by that file's total score before the
+  weighted sum, so `coding.json:1 planning.json:1` gives the two workloads equal say however
+  long each recording ran. A missing weight is 1.
+
+Ties break by (layer, expert), so the same inputs always give the same plan. The output has
+the shape the engine loads, {"cold": {"<layer>": [expert ids]}}, plus "source", "inputs" and
+"summary" fields the engine ignores. Recipe: docs/notes/planning-gap-round2-2026-12-13.md
+(section "g1 and g2 built").
 """
-import argparse, json, sys
+import argparse
+import json
+import math
+import sys
 
-ap = argparse.ArgumentParser()
-ap.add_argument("stats")
-ap.add_argument("cold", type=int)
-ap.add_argument("--decode-weight", type=float, default=50.0,
-                help="one decode routing counts this many prompt routings (decode tokens are "
-                     "latency-critical and per-token; prompt chunks touch nearly every expert)")
-ap.add_argument("--out", default="plans/cold-local.json")
-a = ap.parse_args()
+LAYERS = 40
+EXPERTS = 384
 
-d = json.load(open(a.stats))
-L, E = d["layers"], d["experts"]
-score = []
-for l in range(L):
-    for e in range(E):
-        s = a.decode_weight * d["decode"][l][e] + d["prompt"][l][e]
-        score.append((s, l, e))
-score.sort()
-cold = {}
-for s, l, e in score[: a.cold]:
-    cold.setdefault(str(l), []).append(e)
-for v in cold.values():
-    v.sort()
-dec_total = sum(sum(r) for r in d["decode"]); pro_total = sum(sum(r) for r in d["prompt"])
-dec_cold = sum(d["decode"][int(l)][e] for l, v in cold.items() for e in v)
-pro_cold = sum(d["prompt"][int(l)][e] for l, v in cold.items() for e in v)
-json.dump({"source": f"{a.stats}: {a.cold} coldest of {L*E} by {a.decode_weight}*decode+prompt",
-           "cold": cold}, open(a.out, "w"))
-print(f"{a.cold} cold experts -> {a.out}; per layer min/max {min(len(v) for v in cold.values())}/{max(len(v) for v in cold.values())}")
-print(f"decode routings on cold experts: {100*dec_cold/max(dec_total,1):.2f}% of {dec_total}; prompt routings: {100*pro_cold/max(pro_total,1):.2f}% of {pro_total}")
+
+def device(layer, expert):
+    """The GPU that holds a hot expert: layers 0-19 are owned by device 0, 20-39 by device 1;
+    the owner keeps the even experts and the peer the odd ones (src/moe.rs `on_primary`)."""
+    owner = 0 if layer < 20 else 1
+    return owner if expert % 2 == 0 else 1 - owner
+
+
+def load_stats(path):
+    with open(path) as f:
+        d = json.load(f)
+    if d.get("layers") != LAYERS or d.get("experts") != EXPERTS:
+        raise ValueError(f"{path}: expected {LAYERS} layers x {EXPERTS} experts")
+    for kind in ("decode", "prompt"):
+        rows = d.get(kind)
+        if not isinstance(rows, list) or len(rows) != LAYERS or any(len(r) != EXPERTS for r in rows):
+            raise ValueError(f"{path}: {kind} must be {LAYERS} rows of {EXPERTS} counts")
+    return d
+
+
+def parse_input(text):
+    """'path' or 'path:weight' -> (path, weight)."""
+    path, sep, weight = text.rpartition(":")
+    if sep and path:
+        try:
+            w = float(weight)
+        except ValueError:
+            return text, 1.0
+        if not (w >= 0 and math.isfinite(w)):
+            raise ValueError(f"{text}: the weight must be finite and >= 0")
+        return path, w
+    return text, 1.0
+
+
+def scores(inputs, decode_weight):
+    """inputs: [(stats, weight)] -> {(layer, expert): score}."""
+    out = {(l, e): 0.0 for l in range(LAYERS) for e in range(EXPERTS)}
+    if inputs and not any(w > 0 for _, w in inputs):
+        raise ValueError("at least one stats file needs a weight > 0")
+    for stats, weight in inputs:
+        raw = {(l, e): decode_weight * stats["decode"][l][e] + stats["prompt"][l][e]
+               for l in range(LAYERS) for e in range(EXPERTS)}
+        total = sum(raw.values()) if len(inputs) > 1 else 1.0
+        if total <= 0:
+            continue
+        for k, v in raw.items():
+            out[k] += weight * v / total
+    return out
+
+
+def cold_set(score, cold):
+    if not 0 < cold < LAYERS * EXPERTS:
+        raise ValueError(f"cold experts must be in 1..{LAYERS * EXPERTS - 1}")
+    order = sorted(score, key=lambda k: (score[k], k[0], k[1]))
+    return set(order[:cold])
+
+
+def plan_json(cold):
+    out = {}
+    for l, e in sorted(cold):
+        out.setdefault(str(l), []).append(e)
+    return out
+
+
+def share(stats, cold, kind):
+    total = sum(sum(r) for r in stats[kind])
+    return sum(stats[kind][l][e] for l, e in cold) / total if total else 0.0
+
+
+def summary(cold, named_stats):
+    hot = [0, 0]
+    for l in range(LAYERS):
+        for e in range(EXPERTS):
+            if (l, e) not in cold:
+                hot[device(l, e)] += 1
+    per_layer = [sum(1 for l2, _ in cold if l2 == l) for l in range(LAYERS)]
+    s = {"cold": len(cold), "hot_dev0": hot[0], "hot_dev1": hot[1],
+         "cold_per_layer_min": min(per_layer), "cold_per_layer_max": max(per_layer), "inputs": {}}
+    for name, stats in named_stats:
+        s["inputs"][name] = {"decode_cold_share": round(share(stats, cold, "decode"), 5),
+                             "prompt_cold_share": round(share(stats, cold, "prompt"), 5)}
+    return s
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("args", nargs="+", metavar="stats[:weight] ... cold",
+                    help="one or more WW_EXPERT_STATS files (optionally :weight), then the cold count")
+    ap.add_argument("--decode-weight", type=float, default=50.0,
+                    help="one decode routing counts this many prompt routings (default 50)")
+    ap.add_argument("--out", default="plans/cold-local.json")
+    ap.add_argument("--json", action="store_true", help="print the summary as JSON")
+    ap.add_argument("--report", action="append", default=[], metavar="stats",
+                    help="extra stats file to report cold shares for (not used for the plan)")
+    a = ap.parse_args(argv)
+    if len(a.args) < 2:
+        ap.error("need at least one stats file and the cold count")
+    try:
+        cold_n = int(a.args[-1])
+    except ValueError:
+        ap.error(f"the last argument must be the cold expert count, got {a.args[-1]!r}")
+    parsed = [parse_input(t) for t in a.args[:-1]]
+    inputs = [(load_stats(p), w) for p, w in parsed]
+    cold = cold_set(scores(inputs, a.decode_weight), cold_n)
+    named = [(p, s) for (p, _), (s, _) in zip(parsed, inputs)] + [(p, load_stats(p)) for p in a.report]
+    summ = summary(cold, named)
+    weights = ", ".join(f"{p} x{w:g}" for p, w in parsed)
+    norm = "each file normalised to its total, " if len(parsed) > 1 else ""
+    doc = {"source": f"{weights}: {cold_n} coldest of {LAYERS * EXPERTS} by {norm}{a.decode_weight:g}*decode+prompt",
+           "cold": plan_json(cold)}
+    if len(parsed) > 1:
+        doc["inputs"] = [{"stats": p, "weight": w} for p, w in parsed]
+        doc["summary"] = summ
+    with open(a.out, "w") as f:
+        json.dump(doc, f)
+    if a.json:
+        print(json.dumps(summ, indent=1))
+        return 0
+    print(f"{cold_n} cold experts -> {a.out}; per layer min/max "
+          f"{summ['cold_per_layer_min']}/{summ['cold_per_layer_max']}; hot set per device "
+          f"{summ['hot_dev0']}/{summ['hot_dev1']}")
+    for name, st in named:
+        dec_total = sum(sum(r) for r in st["decode"])
+        pro_total = sum(sum(r) for r in st["prompt"])
+        i = summ["inputs"][name]
+        print(f"{name}: decode routings on cold experts: {100 * i['decode_cold_share']:.2f}% of {dec_total:g}; "
+              f"prompt routings: {100 * i['prompt_cold_share']:.2f}% of {pro_total:g}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

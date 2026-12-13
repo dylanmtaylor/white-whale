@@ -48,5 +48,38 @@ class SessionWReplayTests(unittest.TestCase):
                 self.assertTrue(all(src == "ram" for _, src in r["warm"]), (name, protect))
 
 
+X = ROOT / "benchmarks" / "results" / "agents" / "session-x-20261213"
+
+
+@unittest.skipUnless((X / "P1" / "runs" / "server.log.gz").exists(), "session X raw data not present")
+class SessionXEssayReplayTests(unittest.TestCase):
+    """The 400k essays of session X (report section 4): the replay with 64-token supersession and the engine's
+    release-on-restore reproduces the tier of every essay restore on all nine boots; the fix (a restore keeps the
+    protection) predicts protect's pass 2 back at chain's 3 of 6 from RAM."""
+
+    def test_engine_semantics_reproduce_every_essay_restore(self):
+        for row in ptr.essays_table(str(X), ptr.ESSAY_ARMS):
+            self.assertEqual(row["match"], row["n"], row)
+        p2 = {r["arm"]: r["ram_measured"] for r in ptr.essays_table(str(X), ptr.ESSAY_ARMS) if r["phase"] == "pass 2 prime"}
+        self.assertEqual(p2, {"C1": 1, "C2": 3, "R1": 3, "R2": 3, "R3": 3, "Y1": 3, "Y2": 3, "P1": 0, "P2": 0})
+
+    def test_chunk_multiple_hypothesis_misses_the_protect_arms(self):
+        rows = ptr.essays_table(str(X), ["P1", "P2"], chunk_only=True)
+        self.assertLess(sum(r["match"] for r in rows), sum(r["n"] for r in rows))
+
+    def test_fix_predicts_protect_pass_two_at_chains_level(self):
+        rows = {(r["arm"], r["phase"]): r for r in ptr.essays_table(str(X), ["P1", "P2", "R1"], keep_on_read=True)}
+        for arm in ("P1", "P2"):
+            self.assertEqual(rows[(arm, "pass 2 prime")]["ram"], 3)
+            self.assertEqual(rows[(arm, "pass 2 wave")]["ram"], 12)
+        self.assertEqual(rows[("R1", "pass 2 prime")]["ram"], 3, "protect off: the fix changes nothing")
+
+    def test_fix_keeps_the_c6_wave_one_in_ram(self):
+        for arm in ("P1", "P2"):
+            r = ptr.replay(ptr.read_arm(str(X / arm)), protect=True, keep_on_read=True)
+            self.assertEqual(r["lost"], [])
+            self.assertTrue(all(src == "ram" for _, src in r["warm"]))
+
+
 if __name__ == "__main__":
     unittest.main()

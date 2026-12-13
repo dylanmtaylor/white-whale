@@ -230,3 +230,14 @@ output.
 | 8.2 block 3: FCFS arms, if time remains | ~35 min (GPU) |
 | Production roll back and check | ~5 min |
 | Total, block 1 only | **~1.5 h** |
+
+### 8.5 Re-test: rr + `chain` + protect on the fixed image (plan, 2026-12-13)
+
+Session X's protect failure was the restore releasing the protection, not chunk-multiple supersession
+([note §11](../../../docs/notes/burst-ttft-and-share-extents-2026-12-13.md#11-correction-why-protect-failed-and-the-fix-2026-12-13-cpu)).
+Image: branch `fix/chain-store-supersede` (explicit tag). Block 2 of §8.2 again (R1 P1 R2 P2, the essays and the
+own-output check on each held boot), with these gates on both samples:
+
+| Arm | `BOOT_ENV` | Gate (replay prediction, note §11.4) |
+|---|---|---|
+| P (rr + `chain` + protect, fixed image) | R + `WW_PREFIX_PROTECT_LAST=1` | essays pass 2 prime ≥ R's RAM count (predicted 3 / 3; session X 0 / 6); own-output next turns: image hits ≥ R's and fallbacks from disk ≤ R's (session X P: 4 hits, 11 disk); first warm C6 wave within ±3 % of R, wave 1 6 / 0; hashes = the r82 digests |

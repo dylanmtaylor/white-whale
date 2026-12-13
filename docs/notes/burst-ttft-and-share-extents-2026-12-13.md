@@ -1,5 +1,5 @@
 <!-- status: promoted
-conclusion: Session X (2026-12-13, section 10): WW_PREFIX_EVICT=chain promoted (white-whale:c7d35c8: first warm C6 wave 511.4 -> 542.9 tok/s mean, wave-1 restores 5/1 -> 6/0 from RAM, r82 digests unchanged, the 400k essays' pass 2 no worse than oldest); WW_PREFIX_PROTECT_LAST=1 not promoted (own-output images at six ~370k sessions fall back to disk 11 of 15, user turns +1.7 / +2.1 s; essays 0/6 from RAM, 3.9 s): the engine supersedes only chunk-multiple entries and a restore releases protection, so the section 9.7 fix is inert on the GPU; FCFS + chain not promoted (first warm wave -1.9 % passes, closed-loop user-turn median +0.6 / +0.7 s fails the brief's fallback check). Review fix C1 (section 9.7): under chain + WW_PREFIX_PROTECT_LAST an idle own-output or tool-replay image (RAM-only) supersedes its conversation's older entries and takes over their protection, so it is no longer evicted before every protected last_prefix; protect off: unchanged. Round 2 (section 9, CPU): an entry-level replay of session W reproduces every arm's RAM bytes, burst counters and wave-1 restore sources; FCFS + burst lost prompts 1-2's last_prefix to the last prompt's last_compute / last_prefix, whose asynchronous images land after the burst closed (LRU), and rr lost the prompts that finished a step early. Built WW_PREFIX_EVICT=chain (superseded entries first, shallowest first; then LRU; protected last checkpoints after both, WW_PREFIX_PROTECT_LAST): all six kept under both orders at 6 GiB; a larger RAM tier is not proposed (~1.3 GiB host headroom). GPU plan section 8 of the bracket plan. Session W (2026-12-13, section 8): B1 promoted (WW_PREFIX_SHARE_EXTENT=step in production on white-whale:f82531f: six cold 25.6k edits 3.46 / 3.54 -> 2.63 / 2.63 s, every hash = a cold WW_PREFIX_SHARE=0 reference); A measured, not promoted (FCFS + WW_PREFIX_EVICT=burst: prime first / mean / last 30.9 / 107.0 / 183.0 s with identical hashes, but the first warm C6 wave -3.9 % against rr, gate +-3 %; plain FCFS -9.2 %). Original conclusion: CPU design study of the two prompt-side gaps to vLLM. (A) Burst TTFT: vLLM's 49 / 159 / 269 s is first-come-first-served on a slower prefill; the same order here (arrival:short=32768, scaled from r82 V3a/V3b to the 2026-12-09 production rates) predicts 30.5 / 106.9 / 183.8 s for the six-client 404k prime (rr: 180.3 / 181.0 / 181.2). The decode-wave loss that blocked r81/r82 is not GPU sharing but the 6 GiB RAM prefix tier's LRU: staggered prompts store their whole checkpoint sets one after another, so the earliest prompts' last_prefix snapshots go to disk (3 of 6 predicted and measured for V3a). A burst-aware eviction (WW_PREFIX_EVICT=burst: inside one burst evict the shallowest position first) keeps rr's retained set, predicted to bring the first warm wave back within +-3 % of rr. Hybrids, shortest-remaining-first and decode priority do not beat plain FCFS on mean or last TTFT (decode work is conserved); the 768-token cold burst completes +4.4 % later under FCFS from small-batch decode (still 75–79 s ahead of vLLM). A per-request priority hint is worth a two-class field after A1, not before. (B) The six-edit fan-out: the shared extent can be any cold step end both prompts have, not only a chunk multiple; for the fixture that is last_prefix 25,600 (first differing token 25,603, checked with the pack tokenizer), a legacy checkpoint every request already stores, so no schedule or numerics change: modelled 3.44 -> ~2.5 s on session G's image (~2.8 -> ~2.2 s on today's production, baseline unmeasured since session L). The share window never fires under rr (the clock restarts every step the leader advances; a prefilling leader has no stream to back up); under arrival order a masked leader ages it and the followers lose the dedup, so the clock must count only steps the leader was offered a chunk. GPU plan burst-order-bracket.md.
+conclusion: Correction (2026-12-13, section 11, CPU): WW_PREFIX_PROTECT_LAST failed in session X because a restore released the protection before the idle replay image was stored, not because supersession sees only chunk multiples (the engine supersedes per 64-token block; the essays replay reproduces all 270 essay restore tiers of the nine boots with that model). Fixed on fix/chain-store-supersede (a restore keeps the protection); predicted with protect: essays pass 2 3/3 from RAM (measured 0/6), C6 wave 1 6/0; GPU re-test pending (plan section 8.5). Session X (2026-12-13, section 10): WW_PREFIX_EVICT=chain promoted (white-whale:c7d35c8: first warm C6 wave 511.4 -> 542.9 tok/s mean, wave-1 restores 5/1 -> 6/0 from RAM, r82 digests unchanged, the 400k essays' pass 2 no worse than oldest); WW_PREFIX_PROTECT_LAST=1 not promoted (own-output images at six ~370k sessions fall back to disk 11 of 15, user turns +1.7 / +2.1 s; essays 0/6 from RAM, 3.9 s): the engine supersedes only chunk-multiple entries and a restore releases protection, so the section 9.7 fix is inert on the GPU; FCFS + chain not promoted (first warm wave -1.9 % passes, closed-loop user-turn median +0.6 / +0.7 s fails the brief's fallback check). Review fix C1 (section 9.7): under chain + WW_PREFIX_PROTECT_LAST an idle own-output or tool-replay image (RAM-only) supersedes its conversation's older entries and takes over their protection, so it is no longer evicted before every protected last_prefix; protect off: unchanged. Round 2 (section 9, CPU): an entry-level replay of session W reproduces every arm's RAM bytes, burst counters and wave-1 restore sources; FCFS + burst lost prompts 1-2's last_prefix to the last prompt's last_compute / last_prefix, whose asynchronous images land after the burst closed (LRU), and rr lost the prompts that finished a step early. Built WW_PREFIX_EVICT=chain (superseded entries first, shallowest first; then LRU; protected last checkpoints after both, WW_PREFIX_PROTECT_LAST): all six kept under both orders at 6 GiB; a larger RAM tier is not proposed (~1.3 GiB host headroom). GPU plan section 8 of the bracket plan. Session W (2026-12-13, section 8): B1 promoted (WW_PREFIX_SHARE_EXTENT=step in production on white-whale:f82531f: six cold 25.6k edits 3.46 / 3.54 -> 2.63 / 2.63 s, every hash = a cold WW_PREFIX_SHARE=0 reference); A measured, not promoted (FCFS + WW_PREFIX_EVICT=burst: prime first / mean / last 30.9 / 107.0 / 183.0 s with identical hashes, but the first warm C6 wave -3.9 % against rr, gate +-3 %; plain FCFS -9.2 %). Original conclusion: CPU design study of the two prompt-side gaps to vLLM. (A) Burst TTFT: vLLM's 49 / 159 / 269 s is first-come-first-served on a slower prefill; the same order here (arrival:short=32768, scaled from r82 V3a/V3b to the 2026-12-09 production rates) predicts 30.5 / 106.9 / 183.8 s for the six-client 404k prime (rr: 180.3 / 181.0 / 181.2). The decode-wave loss that blocked r81/r82 is not GPU sharing but the 6 GiB RAM prefix tier's LRU: staggered prompts store their whole checkpoint sets one after another, so the earliest prompts' last_prefix snapshots go to disk (3 of 6 predicted and measured for V3a). A burst-aware eviction (WW_PREFIX_EVICT=burst: inside one burst evict the shallowest position first) keeps rr's retained set, predicted to bring the first warm wave back within +-3 % of rr. Hybrids, shortest-remaining-first and decode priority do not beat plain FCFS on mean or last TTFT (decode work is conserved); the 768-token cold burst completes +4.4 % later under FCFS from small-batch decode (still 75–79 s ahead of vLLM). A per-request priority hint is worth a two-class field after A1, not before. (B) The six-edit fan-out: the shared extent can be any cold step end both prompts have, not only a chunk multiple; for the fixture that is last_prefix 25,600 (first differing token 25,603, checked with the pack tokenizer), a legacy checkpoint every request already stores, so no schedule or numerics change: modelled 3.44 -> ~2.5 s on session G's image (~2.8 -> ~2.2 s on today's production, baseline unmeasured since session L). The share window never fires under rr (the clock restarts every step the leader advances; a prefilling leader has no stream to back up); under arrival order a masked leader ages it and the followers lose the dedup, so the clock must count only steps the leader was offered a chunk. GPU plan burst-order-bracket.md.
 link: ../../benchmarks/harness/plans/burst-order-bracket.md
 -->
 # Burst TTFT ordering and sub-chunk share extents (2026-12-13)
@@ -628,3 +628,84 @@ What the measurement says about §9.5:
 Open (ledger): supersession at non-chunk positions with a protection hand-over that survives the replay's restore,
 modelled with RAM-only images in the replay tool before another GPU round; FCFS needs an answer for the worst short
 turn and the closed-loop user turns.
+
+## 11. Correction: why protect failed, and the fix (2026-12-13, CPU)
+
+Appended after session X; §1–10 are unchanged. CPU only, branch `fix/chain-store-supersede`. It corrects the cause
+given in §10 ("supersession works only at chunk multiples") and in the
+[session X report §3](../../benchmarks/reports/session-x-20261213.md#3-multi-turn-own-output-check-six-370k-sessions).
+
+### 11.1 Supersession already covered every 64-token block
+
+- **Code:** `chain_store` filters its candidates by `self.chunk`, the cache's key block. `PrefixCache::new` sets it
+  to `PREFIX_BLOCK_TOKENS` (64) on every boot. The prefill chunk (12,288) only enters the key namespace and the
+  store schedule. A `last_prefix`, a turn or end clip and an image are therefore candidates. A 12,288 key block could
+  not even key a `last_prefix` at 369,664 (`keys_at` rejects it).
+- **Replay:** [`prefix_tier_replay.py --essays`](../../benchmarks/harness/analysis/prefix_tier_replay.py) replays
+  session X's 400k essays (C6 phase, the probes' cold ~401k prompts, then both essay passes from the log). With 64-token
+  supersession and the engine's release on restore, it reproduces the tier of every essay restore on all nine boots.
+
+| Model | C1 C2 R1–R3 Y1 Y2 | P1 / P2 |
+|---|---|---|
+| 64-token supersession, restore releases protection (the engine) | 30 / 30 restore tiers each | 30 / 30 each |
+| Only chunk multiples superseded (§10's explanation) | 30 / 30 each | 26 / 30, 25 / 30 (pass 2 prime: 3 from RAM predicted, 0 measured) |
+
+- Every boot has 30 essay restores: pass 1 waves 12, pass 2 prime 6, pass 2 waves 12.
+- **Why `chain` alone kept 3 of 6 in pass 2:** in three contexts both waves' `last_prefix` falls in the prime's
+  64-token block (the same key: nothing deeper is stored, the prime's snapshot stays). In the other three the waves
+  store one block deeper, which supersedes the prime's `last_prefix`, and it is evicted first. It was superseded, not
+  "never superseded".
+- The §9.7 unit test passes at key block 1 and 64 alike (its positions are 64-token multiples). It missed the
+  defect because it stored the image without the replay's restore before it.
+
+### 11.2 The defect: a restore released the protection
+
+Every restore and DSpark read called `forget_chain`, which dropped the key's protection.
+
+- **Own-output:** the idle replay restores its conversation's protected `last_prefix`, then stores the image. The
+  restore had already released the protection, so the image inherited nothing and ranked below every other protected
+  checkpoint (11 of 15 next turns fell back to disk on P1 / P2).
+- **Essays:** the waves' restores released the prime's same-block `last_prefix`; the other three were superseded; the
+  waves' own stores were protected. All six prime snapshots went before any protected entry: 0 of 6 from RAM.
+
+### 11.3 The fix
+
+| Event | Before | After |
+|---|---|---|
+| Restore or DSpark read (RAM or disk) | clears superseded and protected | clears superseded only (`read_chain`); the protection stays |
+| Deeper durable store of the same prefix | supersedes, takes the protection | unchanged |
+| Idle replay image (RAM-only, protection on) | protected only if it superseded a protected key | unchanged; the key is now still protected when the image is stored |
+| Entry leaves RAM, 64-key cap | protection ends | unchanged |
+
+- Unchanged: `oldest`, `burst`, `chain` with protection off (protection is inert there), the kept-out rule, pins,
+  share points, own-output KV snapshots.
+- A conversation that is read but never continued keeps its protection, as one stored and never read did before.
+  The 64-key cap and the oldest-first order inside the protected class bound it. The replay's synthetic scenarios
+  (§9.4: over-subscription, stale deep snapshots) give the same numbers with and without the fix.
+- Tests (`src/prefix.rs`, key blocks 1 and 64, production positions):
+  `protect_last_survives_the_replay_restore_and_moves_to_the_image`,
+  `own_output_images_stay_resident_with_protect_last`, `chain_supersedes_at_every_key_block`; the review C1 tests
+  now run at both key blocks.
+- With the fix reverted (`read_chain` releasing the protection), the first fails at "a restore must not release the
+  protection"; the other two pass, as does the C1 test at both blocks.
+- `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 751 + 6 + 14 passed, 0 failed (122 + 1
+  ignored); `python3 -m unittest discover -s tests`: 355 OK (5 skipped).
+
+### 11.4 Prediction for the GPU re-test
+
+`prefix_tier_replay.py --essays benchmarks/results/agents/session-x-20261213 --fixed` and the C6 replay with
+`--protect --fixed` (estimates from the replay, not measured):
+
+| Phase | P measured (session X) | P predicted with the fix | R measured (`chain` alone) |
+|---|---|---|---|
+| C6 wave 1, RAM / disk | 6 / 0 | 6 / 0 | 6 / 0 |
+| Essays pass 1 waves, RAM of 12 | 5 | 7 | 7 |
+| Essays pass 2 prime, RAM / disk | 0 / 6 | **3 / 3** | 3 / 3 |
+| Essays pass 2 waves, RAM of 12 | 9 | 12 | 7 |
+
+- The essays' pass-2 TTFT should then be `chain`'s (2.58–2.62 s), not 3.9 s (estimate).
+- Not modelled: the probes' short agent turns before the essays, and the own-output run (turn clips, end clips and
+  the replay schedule are not in the replay tool). The unit test at six ~370k conversations gives 12 of 12 image hits
+  with protection and 8 with it off; the pre-fix engine also gave 12 there, so it does not reproduce session X's 4 of
+  15 and the own-output counts need the GPU. Re-test arm:
+  [burst-order-bracket.md §8.5](../../benchmarks/harness/plans/burst-order-bracket.md#85-re-test-rr--chain--protect-on-the-fixed-image-plan-2026-12-13).
