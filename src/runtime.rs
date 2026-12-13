@@ -568,12 +568,27 @@ impl HoistedNorm {
 impl Drop for HoistedNorm {
     fn drop(&mut self) {
         let slot = self.take_slot();
-        if slot >= 0 {
-            // A failed join leaves the slot retired (held) in the native
-            // table; it then already waited on the host, or the device is lost.
-            let _ = unsafe { ds4_spec_verify_norm_join(self.device, slot) };
+        if slot < 0 {
+            return;
         }
+        // During a decode-graph recording the current stream is the capture
+        // stream (it may not wait an outside event) and a host wait is a
+        // prohibited call under the thread-local capture mode: park the join
+        // with the buffers (`Dev::drop` parks them too) and run it in
+        // `release_capture_drops`, before they return to their pools.
+        if crate::decode_graph::capturing() {
+            CAPTURE_JOINS.with(|j| j.borrow_mut().push((self.device, slot)));
+            return;
+        }
+        // A failed join leaves the slot retired (held) in the native
+        // table; it then already waited on the host, or the device is lost.
+        let _ = unsafe { ds4_spec_verify_norm_join(self.device, slot) };
     }
+}
+thread_local! {
+    /// `HoistedNorm` joins (device, slot) deferred by a decode graph recording.
+    static CAPTURE_JOINS: std::cell::RefCell<Vec<(i32, i32)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// One session's share of a batched split selection.
@@ -1552,6 +1567,11 @@ fn buffer_fill() -> Option<c_int> {
 /// Return the buffers parked by `Dev::drop` during a decode graph recording
 /// to their pools or arenas (called after the recording ends).
 pub(crate) fn release_capture_drops() {
+    // Hoisted normaliser halves dropped during the recording: join them on
+    // the (eager again) current stream before their buffers are reused.
+    for (device, slot) in CAPTURE_JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
+        let _ = unsafe { ds4_spec_verify_norm_join(device, slot) };
+    }
     let parked = CAPTURE_DROPS.with(|d| std::mem::take(&mut *d.borrow_mut()));
     drop(parked);
 }
@@ -5057,6 +5077,30 @@ mod tests {
         let mut p = pool.lock().unwrap();
         assert_eq!((p.idle.len(), p.elements), (1, 64));
         // Leave nothing for `Allocation::drop` to free.
+        for a in p.idle.drain(..) {
+            std::mem::forget(a);
+        }
+    }
+
+    /// `WW_SPEC_VERIFY_HOIST_Q`: a hoisted half dropped during a decode
+    /// graph recording does not join there (no event wait on the capture
+    /// stream, no host wait); the join is parked and runs at the release,
+    /// with its buffer, after the recording.
+    #[test]
+    fn hoisted_norm_dropped_during_a_graph_recording_joins_after_it() {
+        let pool = Arc::new(Mutex::new(Pool { limit: 1 << 20, ..Pool::default() }));
+        let warps = Dev { allocation: Some(fake_allocation(64)), pool: pool.clone(), len: 64, arena: false, slice: None, borrowed: false };
+        // Slot 63 of device 15: never taken by a test, so the native join
+        // refuses it without a CUDA call.
+        crate::decode_graph::set_capturing_for_test(true);
+        drop(HoistedNorm { device: 15, slot: 63, rows_q: 1, tq: 1., warps });
+        crate::decode_graph::set_capturing_for_test(false);
+        assert_eq!(CAPTURE_JOINS.with(|j| j.borrow().clone()), vec![(15, 63)]);
+        assert!(pool.lock().unwrap().idle.is_empty());
+        release_capture_drops();
+        assert!(CAPTURE_JOINS.with(|j| j.borrow().is_empty()));
+        let mut p = pool.lock().unwrap();
+        assert_eq!(p.idle.len(), 1);
         for a in p.idle.drain(..) {
             std::mem::forget(a);
         }

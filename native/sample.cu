@@ -1120,8 +1120,9 @@ extern "C" int ds4_spec_verify_norm_hoist(int device, const float *q, int rows_q
     return 0;
 }
 // The current stream of `device` waits the hoisted half `slot` (a decode-
-// graph recording, which may not wait an outside event, waits on the host).
-// Restores the caller's device.
+// graph recording, which may not wait an outside event, waits on the host;
+// the Rust owner never joins inside one: `HoistedNorm::drop` parks the join
+// until `release_capture_drops`). Restores the caller's device.
 extern "C" int ds4_spec_verify_norm_join(int device, int slot) {
     if (device<0 || device>=SPEC_HOIST_DEVICES || slot<0 || slot>=SPEC_HOIST_SLOTS)
         return int(cudaErrorInvalidValue);
