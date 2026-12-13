@@ -323,6 +323,11 @@ services:
       WW_EXPERT_BALANCE:
       WW_EXPERT_BALANCE_BIAS:
       WW_EXPERT_BALANCE_TIMING:
+      # Pass-throughs, not production settings (engine defaults: off, no bound, 2048 MiB): the adaptive expert-cache
+      # cap above WW_MOE_CACHE_GIB (runtime flags). docs/notes/planning-gap-round2-2026-12-13.md (g1 and g2 built)
+      WW_MOE_CACHE_ADAPTIVE:
+      WW_MOE_CACHE_MAX_GIB:
+      WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB:
       WW_FULL_TAIL_ROWS: "${WW_FULL_TAIL_ROWS:-524288}"
       WW_WIDE_STAGE: "${WW_WIDE_STAGE:-1}"
       # Each GPU stages its expert misses and launches its groups on its own host thread for full-slot prompts (round 17: tails after decode 5-22% faster).

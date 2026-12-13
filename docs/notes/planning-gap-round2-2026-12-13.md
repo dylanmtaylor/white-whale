@@ -414,3 +414,115 @@ session H's N2 / N7 SQLite exports (not committed: they embed the target environ
 | `N2.roundtrips.txt` (`syncs.py`) | Blocking host calls per step by phase and layer (§2.5) |
 | `N2.layer-sequence.txt` (`seq.py`) | Kernel order of layers 5 and 25 (§2.6) |
 | `N2.vllm-step-selftest.txt` | `nsys_vllm_step.py` on N2 (`STEP_KERNEL=^gather_embed$`) |
+
+## g1 and g2 built (2026-12-13)
+
+Branch `feature/planning-cold-plan`: the plan tool, a cache simulator, a provisional planning-weighted plan and the
+adaptive cap (default off). CPU only, no GPU run. Plan: [planning-cold-plan](../../benchmarks/harness/plans/planning-cold-plan.md).
+Raw data: [results/agents/planning-cold-plan-20261213/](../../benchmarks/results/agents/planning-cold-plan-20261213/)
+(`run_sim.sh` re-runs everything below in ~1 min; output `sim.txt`).
+
+### What the recorded counts show
+
+- **Provenance of `plans/cold-local.json`:** `tools/make_plan.py` on
+  [`nov29-coding-expert-stats.json`](../../benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json)
+  (4,900 cold) reproduces it exactly, so that file is the production plan's source (the
+  [balance note](expert-balance-2026-12-12.md) took it for lost).
+- **Planning routing on the production plan:** session Q's stats boot
+  ([`S4stats/runs/expert-stats.json`](../../benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json),
+  planning T = 1, halves A + B, seed 1000 only) puts **20.5 %** of planning decode routings on cold-plan experts
+  (coding: 0.17 %).
+- **Measured misses (session U, `/metrics` deltas per planning half):**
+
+| Seed | Misses per step | Fetch layers per step | Distinct experts per layer pass | Free VRAM per GPU (`/metrics gpu`) |
+|---|---:|---:|---:|---|
+| 1000 (halves A / B) | 6.3–6.6 / 5.7–6.4 | 5.0–5.2 / 4.7–5.2 | 16.0 / 15.7 | 1.0–1.4 GiB |
+| 20261210 (halves A / B) | 7.2–7.3 / 5.8–6.0 | 5.6–5.7 / 4.9–5.0 | 16.3 / 16.0 | 1.0–1.3 GiB (one sample 2.4 / 1.9) |
+
+Source: `metrics-t1-*-before/after.json` in
+[session U's runs](../../benchmarks/results/agents/session-u-20261213/U/runs/), C and P arms without the discarded W pass (PDL changes no residency; the repeated arms replay the same text,
+and the misses do not fall on repeat: the LFU region is too small for planning's cold working set, not cold).
+
+### g1: the plan tool and the planning-weighted plan
+
+- **`tools/make_plan.py`** takes `stats[:weight] ... <cold count>`. With several files each file's scores are divided
+  by the file's total first, so the weights are shares; one file gives the old output.
+- **`plans/cold-planning.json` (provisional):** coding stats × 1 + planning stats (seed 1000) × 1, 4,900 cold, hot set
+  5,223 / 5,237 per GPU (production 5,219 / 5,241).
+
+| Cold share of decode routings | `cold-local` | `cold-planning` |
+|---|---:|---:|
+| Planning (session Q, seed 1000) | 20.53 % | 2.89 % |
+| Coding (Nov 29 stats) | 0.17 % | 1.18 % |
+
+### The cache simulation (`tools/expert_cache_sim.py`)
+
+- **Model:** the pinned hot set per GPU, the LFU region (80 GiB = 6,451 slots per GPU, minus the hot set, minus
+  `--draft-slots` drafter experts on GPU 1), lifetime counts, one touch per distinct expert per layer pass, no eviction of
+  a slot touched in the same pass. No per-step routing traces exist, so each step draws independent rows from the
+  per-layer decode frequencies (no locality between tokens: an upper bound on misses).
+- **Calibration:** 2.85 rows per pass gives 15.85 distinct experts per pass (measured 15.7–16.3). The drafter's share of
+  GPU 1's slots is not recorded; 288 slots puts the production plan at 6.34 misses per step (measured 6.3–6.6, seed 1000).
+- **Run:** 2,000 coding steps, then 4,000 planning steps; misses per step over the planning phase's second half.
+
+| Setting | `cold-local` | `cold-planning` | Fewer misses |
+|---|---:|---:|---:|
+| Drafter 384, 2.85 rows (seed 1 / seed 2) | 7.57 / 7.62 | 4.54 / 4.63 | 40.0 % / 39.2 % |
+| Drafter 384, 3.4 rows | 8.91 | 5.43 | 39.1 % |
+| **Drafter 288 (calibrated)** | **6.34** | **4.11** | **35.2 %** |
+| Drafter 192 / 0 | 5.33 / 4.02 | 3.74 / 3.05 | 29.8 % / 24.1 % |
+| Planning weight 0.5 / 2 / 4 (drafter 384) | 7.57 | 4.57 / 4.49 / 4.47 | 39.6 / 40.6 / 40.9 % |
+| Coding fixture after planning (drafter 384) | 0.54 | 1.15 | −113 % (more misses) |
+
+- **Verdict (predicted, in-sample):** 24–41 % fewer planning misses, 35 % at the calibrated point: **at or below the
+  kill line (40 %)**. The plan is built from the same seed it is scored on, so the hold-out (seed 20261210) can only be
+  lower. Coding misses roughly double (0.54 → 1.15 per step, ~+0.06 ms per coding step at ~0.1 ms per miss).
+- **Why it saturates:** with the hot set fixed at 10,460 experts the LFU region holds ~2,050 cold experts; planning's
+  cold mass beyond them is a broad tail (the best 2,400 cold experts of `cold-local` carry 20.0 of its 20.5 %). A better
+  hot set moves the tail, it does not shrink it. A per-GPU skew of the cold set (larger LFU on GPU 1) changed nothing
+  (35.3 %).
+- **What the GPU decides:** the simulation has no token locality, so it is a screen, not the verdict. The plan's
+  session collects the seed-20261210 stats first and runs g1 only if the hold-out simulation stays at 30 % or more.
+
+### g2: more slots matter more than a better plan
+
+| Extra GiB per GPU (drafter 384) | 0 | 1 | 2 | 4 | 8 | 16 |
+|---|---:|---:|---:|---:|---:|---:|
+| `cold-local` misses per step | 7.57 | 6.13 | 4.88 | 3.10 | 1.22 | 0.14 |
+| `cold-planning` misses per step | 4.54 | 3.93 | 3.41 | 2.46 | 1.08 | 0.14 |
+
+- +4 GiB per GPU alone removes 59 % of the modelled misses, more than g1; +8 GiB removes 84 %.
+- **The room is the open number.** In session U's planning arms the GPUs had 1.0–1.4 GiB physically free (after the
+  six-404k prime, sessions resident), about the 1 GiB headroom. The cache's own view adds pooled slot slack, which
+  `/metrics` did not report. The new `expert_cache.capacity_free_mib` reports it; the plan reads it in its control arms
+  before any g2 arm.
+
+**Built (runtime flags, default off; [CONFIGURATION.md](../../CONFIGURATION.md)):**
+
+| Piece | What |
+|---|---|
+| `WW_MOE_CACHE_ADAPTIVE=0\|1` | Full slots may grow above `WW_MOE_CACHE_GIB` into VRAM free beyond headroom + reserve |
+| `WW_MOE_CACHE_MAX_GIB` | Upper bound per GPU in whole GiB (unset = VRAM only) |
+| `WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB` (2048) | Kept free beyond `WW_MOE_HEADROOM_MIB` for allocations that do not reserve first |
+| `/metrics expert_cache.above_budget`, `.capacity_free_mib` | Slots above the budget; the free VRAM the last full-slot capacity check saw |
+| Code | `src/moe/adaptive_cap.rs` (rule + unit tests); one hook in `DeviceCache::capacity` |
+
+**Hook points and why retreat comes first:**
+
+- **Growth** happens only in `DeviceCache::capacity` for full slots: `capacity = max(today's capacity, slots_above_budget(resident, free before reclaim))`.
+  `slots_above_budget` never returns a count that leaves less than headroom + reserve free (unit test over a grid).
+- **Retreat** uses the existing paths, all of which run before the allocation they serve:
+  - `MoeCache::reserve` / `reserve_transient` (KV prepare in `attention.rs`, dense uploads, peer index, TP2 rank I/O)
+    evict LFU slots before allocating;
+  - the scratch preflight and `recover_scratch` evict before a large plain allocation;
+  - the next full-slot capacity check evicts down to what fits, and while slots above the budget are resident it does
+    so instead of reclaiming pooled transients (`reclaim_allowed`);
+  - TP2 prompt rank-shard checks use the plain budget, so a long prompt's first MoE layer returns the cache to 80 GiB.
+- **Why the six-404k floor is untouched:** with less than headroom + reserve free, `slots_above_budget` returns nothing
+  and the capacity rule is today's. Growth never pushes free VRAM below headroom + reserve, which is above today's
+  long-context floor (the headroom alone).
+- **Remaining risk:** the first prompt after a period above the budget evicts those slots synchronously (one-time fills
+  and frees, watched by the C6 guard and the 25k wave), and decode steps that share a scheduler step with a TP2 prompt
+  chunk regrow and lose slots per chunk (bounded by the misses they would have had anyway).
+- **Identity:** residency only; every expert's arithmetic is unchanged, so decode is bit-exact. The prompt path does
+  not change either (rank shards keep the budget; full-slot prompt groups read the same bytes from a slot).

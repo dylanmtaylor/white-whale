@@ -13,6 +13,7 @@ use crate::{
     weights::Weights,
 };
 
+mod adaptive_cap;
 mod balance;
 mod meminfo;
 mod peer_ring;
@@ -2360,6 +2361,14 @@ impl DeviceCache {
         crate::runtime::phase::add(crate::runtime::phase::CAP_FREE, t);
         let t = crate::runtime::phase::start();
         let before = free;
+        // `WW_MOE_CACHE_ADAPTIVE` (src/moe/adaptive_cap.rs): full slots may grow
+        // above the budget into VRAM free beyond headroom + reserve, measured
+        // before any reclaim; while such slots are resident they are evicted
+        // before pooled transients are reclaimed.
+        let adaptive = (slot_bytes == SLOT_BYTES).then(adaptive_cap::settings);
+        if slot_bytes == SLOT_BYTES {
+            expert_cache::free_seen(self.device, free);
+        }
         // Prompt rank shards do not reclaim pooled transient buffers: the cache
         // then grows into that memory, the pool re-allocates next layer, and
         // the following check frees it again (one device sync per layer).
@@ -2373,6 +2382,8 @@ impl DeviceCache {
         let reclaim = if slot_bytes == RANK_SLOT_BYTES { rank_reclaim() } else { full_reclaim() };
         #[cfg(not(feature = "recipe-prefill"))]
         let reclaim = true;
+        let reclaim = reclaim
+            && adaptive.is_none_or(|a| adaptive_cap::reclaim_allowed(a, self.resident_bytes, self.limit_bytes));
         if reclaim {
             free = reclaim_rank_headroom(self.device, self.idle_pool.as_ref(), free, slot_bytes)?;
         }
@@ -2384,12 +2395,17 @@ impl DeviceCache {
         let t = crate::runtime::phase::start();
         // Leave room for scratch, dense projections and the CUDA context. If
         // another allocation consumes the reserve, later groups shrink again.
-        let capacity = Self::available_slots(
+        let mut capacity = Self::available_slots(
             self.resident_bytes,
             free,
             self.budget_for(slot_bytes),
             slot_bytes,
         );
+        if let Some(above) = adaptive.and_then(|a| {
+            adaptive_cap::slots_above_budget(a, self.resident_bytes, before, expert_headroom(), self.limit_bytes, slot_bytes)
+        }) {
+            capacity = capacity.max(above);
+        }
         while self.resident_bytes > capacity * slot_bytes && self.has_evictable() {
             let Ok((slot, _)) = self.evict_slot(u64::MAX) else {
                 break;
@@ -4319,6 +4335,28 @@ pub(crate) fn balance_counters() -> (u64, u64, u64, bool) {
 #[cfg(test)]
 pub(crate) const BALANCE_BIAS_DEFAULT: i64 = balance::BIAS_DEFAULT;
 
+/// `WW_MOE_CACHE_ADAPTIVE*` parsers for the runtime-flag registry (src/moe/adaptive_cap.rs).
+pub(crate) fn adaptive_cap_parse_enabled(v: Option<&str>) -> bool {
+    adaptive_cap::parse_enabled(v)
+}
+pub(crate) fn adaptive_cap_valid_max_gib(v: &str) -> bool {
+    adaptive_cap::valid_max_gib(v)
+}
+pub(crate) fn adaptive_cap_encode_max_gib(v: Option<&str>) -> u64 {
+    adaptive_cap::encode_max_gib(v)
+}
+pub(crate) fn adaptive_cap_valid_reserve_mib(v: &str) -> bool {
+    adaptive_cap::valid_reserve_mib(v)
+}
+pub(crate) fn adaptive_cap_encode_reserve_mib(v: Option<&str>) -> u64 {
+    adaptive_cap::encode_reserve_mib(v)
+}
+/// The adaptive-cap settings in effect (runtime-flag tests).
+#[cfg(test)]
+pub(crate) fn adaptive_cap_now() -> (bool, usize, usize) {
+    let s = adaptive_cap::settings();
+    (s.enabled, s.max_bytes, s.reserve_bytes)
+}
 /// `WW_EXPERT_BALANCE_BIAS` (src/moe/balance.rs) for the runtime registry.
 pub(crate) fn valid_balance_bias(v: &str) -> bool {
     balance::valid_bias(v)
@@ -6905,7 +6943,8 @@ fn step_timing_on() -> bool {
 /// a TP2 prompt and cold-plan experts served from pinned host memory count as neither), slots
 /// evicted (`remove_victim`, any format), resident bytes as full-slot equivalents
 /// (`resident_bytes / SLOT_BYTES`, rank shards included by size) and the `WW_MOE_CACHE_GIB` budget
-/// in full slots, summed over devices; the budget keeps resident <= capacity. Hit/miss counters are
+/// in full slots, summed over devices; the budget keeps resident <= capacity unless
+/// `WW_MOE_CACHE_ADAPTIVE=1` grew it (`above_budget`). Hit/miss counters are
 /// per device on their own cache line (each TP2 rank thread writes its own), relaxed host atomics:
 /// no device sync.
 pub(crate) mod expert_cache {
@@ -6944,6 +6983,14 @@ pub(crate) mod expert_cache {
             CAPACITY[d].store(slots as u64, Relaxed);
         }
     }
+    /// Free VRAM (MiB) the last full-slot capacity check measured, before any
+    /// reclaim: the room `WW_MOE_CACHE_ADAPTIVE` can grow into.
+    static FREE_MIB: [AtomicU64; DEVICES] = [const { AtomicU64::new(0) }; DEVICES];
+    pub(super) fn free_seen(device: i32, bytes: usize) {
+        if let Some(d) = slot(device) {
+            FREE_MIB[d].store((bytes >> 20) as u64, Relaxed);
+        }
+    }
     /// Cold-plan experts of wide prompt groups (`WW_COLD_RESIDENT_FIRST`,
     /// `group_lists`): from a resident slot, from the pinned host copy, and
     /// host reads whose slot copy was resident (`probe`).
@@ -6969,6 +7016,8 @@ pub(crate) mod expert_cache {
         pub cold_from_cache: u64,
         pub cold_from_host: u64,
         pub cold_host_resident: u64,
+        pub above_budget: u64,
+        pub capacity_free_mib: u64,
     }
     pub(crate) fn stats() -> Stats {
         let sum = |a: &[AtomicU64; DEVICES]| a.iter().map(|v| v.load(Relaxed)).sum();
@@ -6982,6 +7031,10 @@ pub(crate) mod expert_cache {
             cold_from_cache: cold(0),
             cold_from_host: cold(1),
             cold_host_resident: cold(2),
+            above_budget: (0..DEVICES)
+                .map(|d| RESIDENT[d].load(Relaxed).saturating_sub(CAPACITY[d].load(Relaxed)))
+                .sum(),
+            capacity_free_mib: sum(&FREE_MIB),
         }
     }
 }
