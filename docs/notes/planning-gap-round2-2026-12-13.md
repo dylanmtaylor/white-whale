@@ -743,6 +743,15 @@ into the projection (the `WW_FUSED_GEMV` caveat of 2026-11-30, without its seria
 
 ms per planning step against `P`; raw: [`decode-fuse-r2/`](../../benchmarks/results/agents/decode-fuse-r2-20261213/).
 
+**Tests run (2026-12-13, no GPU):**
+
+| Suite | Result |
+|---|---|
+| Engine `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (host lock, commit `64bfa490`) | 774 passed, 124 ignored; integration 6 + 14 passed |
+| of which new | 9 in `decode_fuse::tests` (the GPU one ignored), `decode_fuse_switches_at_runtime_and_is_read_per_step`, the extended `pdl_wait_placement_static_check` and arena allow-list test |
+| `python3 -m unittest discover -s tests -p 'test_*.py'` | 371 OK (5 skipped) |
+| Docs checks (`check_links`, `check_names`, `gen_configuration --check`, `gen_notes_index --check`) | clean |
+
 **Remaining for the GPU session:** the four GPU tests of the plan (`cuda_decode_fuse_kernels`, the TP-wire and collect
 hop tests with the fused arms, `cuda_decode_fuse_identity`), then the held bracket (promotion per group at −0.1 ms or
 better at both seeds with identical text).
