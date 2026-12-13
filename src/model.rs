@@ -6378,7 +6378,8 @@ mod tests {
     /// reasoning requests (~2k and ~34k prompt tokens) on one model, arms
     /// flipped through the runtime cells between requests as the warm bracket
     /// does: off / on / on with forced misses / off with forced misses / on
-    /// with every `WW_DECODE_FUSE` group / off. A forced-miss arm evicts every
+    /// with forced misses and `WW_DECODE_FUSE=hop` (production) / on with every
+    /// `WW_DECODE_FUSE` group / off. A forced-miss arm evicts every
     /// unpinned backbone expert slot on both devices before the request and
     /// every 8 decode steps, so the dispatched layers read those experts from
     /// pinned host memory (and the waiting path uploads them). Every arm must
@@ -6476,8 +6477,17 @@ mod tests {
             Ok((out, target, steps, delta))
         };
         let all = PREP | HOP | ENTRY;
-        let arms: [Arm; 6] =
-            [(false, false, 0), (true, false, 0), (true, true, 0), (false, true, 0), (true, false, all), (false, false, 0)];
+        // Review: production runs `WW_DECODE_FUSE=hop`; its arm (with forced
+        // misses) comes before the all-groups arm.
+        let arms: [Arm; 7] = [
+            (false, false, 0),
+            (true, false, 0),
+            (true, true, 0),
+            (false, true, 0),
+            (true, true, HOP),
+            (true, false, all),
+            (false, false, 0),
+        ];
         let result = (|| -> Result<()> {
             for ids in [&short, &long] {
                 // One discarded control pass first (see cuda_pdl_decode_identity).
@@ -6486,6 +6496,12 @@ mod tests {
                 for &arm in &arms {
                     let (on, misses, fuse) = arm;
                     let (out, target, steps, delta) = run(&mut model, ids, arm)?;
+                    // Review: arms flip the flag with promotions still in
+                    // flight; the waiting path must land them, not upload a
+                    // second slot for the same key.
+                    for device in [0, 1] {
+                        crate::moe::residency_consistent_for_test(&mut model.rt, device)?;
+                    }
                     let name = format!(
                         "{} tokens, arm on {on} misses {misses} fuse {}",
                         ids.len(),

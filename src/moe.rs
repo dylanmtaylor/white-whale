@@ -2867,6 +2867,16 @@ impl DeviceCache {
             !(key.2 == SlotFormat::Full && stage_prompt_weights && cold_prompt() && cold_experts().contains_key(&key)),
             "cold-plan expert acquired by a wide prompt group"
         );
+        // A promotion of this key still in flight (`WW_RESIDENT_DISPATCH`
+        // starts them from its deferred bookkeeping; any path may acquire the
+        // key before a dispatched layer lands it, e.g. after the flag went off):
+        // land it first. Uploading a second slot instead would leave two
+        // slots for one key; the later landing then overwrites the map entry,
+        // leaks the first slot and leaves a stale eviction-order entry whose
+        // eviction fails ("missing LRU slot") for good.
+        if key.2 == SlotFormat::Full && !self.promoting.is_empty() && self.land_wait(key)? {
+            crate::runtime::lanes::publish(self.device)?;
+        }
         self.clock += 1;
         let stamp = self.clock;
         self.decoding = key.2 == SlotFormat::Full;
@@ -4412,6 +4422,28 @@ pub(crate) fn evict_unpinned_for_test(rt: &mut Runtime, device: i32, max: usize)
     cuda(unsafe { cudaSetDevice(current) })?;
     result
 }
+/// GPU identity test (review): the host residency map of `device` is
+/// consistent: every unpinned resident key has exactly one eviction-order
+/// entry at its stamp, no entry names a key without a slot, no key is both
+/// resident and in flight. A promotion landed over an existing slot breaks it.
+#[cfg(test)]
+pub(crate) fn residency_consistent_for_test(rt: &mut Runtime, device: i32) -> Result<()> {
+    let cache = rt.moe_cache.device(device)?;
+    for &(_, age, key) in &cache.eviction_order {
+        let slot = cache.slots.get(&key).with_context(|| format!("device {device}: order entry {key:?} has no slot"))?;
+        ensure!(slot.1 == age, "device {device}: order entry {key:?} at {age}, slot stamped {}", slot.1);
+    }
+    let unpinned = cache.slots.keys().filter(|k| !cache.pinned.contains(k)).count();
+    ensure!(
+        unpinned == cache.eviction_order.len(),
+        "device {device}: {unpinned} unpinned slots, {} order entries",
+        cache.eviction_order.len()
+    );
+    for (key, _, _) in &cache.promoting {
+        ensure!(!cache.slots.contains_key(key), "device {device}: {key:?} resident and in flight");
+    }
+    Ok(())
+}
 /// Boot: the dispatch path's tables, report rings and kernels (always with a
 /// cold plan; the flag is runtime-switchable).
 pub(crate) fn resident_dispatch_init(rt: &mut Runtime) -> Result<()> {
@@ -5187,7 +5219,9 @@ fn forward_resident<const E: usize, const K: usize>(
     // mark instead of behind this layer's entry work (`ds_fetch_copy_h2d_early`),
     // and both devices acquire before either builds (below). Read once per
     // layer; the flag only changes between scheduler steps.
-    let early_marked = fetch_split() && !prefetch() && fetch_early() && fetch_early_allowed();
+    // A dispatched layer acquires nothing, so it marks nothing (the mark would
+    // only cost an event record and count the layer in `fetch_early_layers`).
+    let early_marked = !dispatched && fetch_split() && !prefetch() && fetch_early() && fetch_early_allowed();
     if early_marked {
         cuda(unsafe { ds_fetch_mark(primary_id) })?;
         if parallel {

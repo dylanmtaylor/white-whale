@@ -48,6 +48,11 @@ Production stopped (`tools/ww down`). Commands in [`tools/test_gpu.sh`](../../..
   replay's `R_EXPERT_US` × 2 (two projections per pass). Above 4 µs per pass: stop before step 2 and re-plan (the
   modelled gain falls below the bar; the device-side launcher of note §5.1 comes first).
 - **Any identity failure:** the lever is a defect; stop and debug against the kernel test.
+- **Then a 10-minute C6 stress (review gate, before step 2):** one boot with `WW_RESIDENT_DISPATCH=1`, six concurrent
+  long-context agents, the cache forced to evict (a smaller `WW_MOE_CACHE_GIB`, or the test's forced-miss eviction
+  every few steps), the flag flipped off and on at two idle points. Pass: `resident_dispatch_unserved_routes` 0,
+  `resident_dispatch_promotions` and `miss_routes` > 0, no "missing LRU slot" or Xid line, `expert_cache` resident
+  bytes flat after the waves ([review](../../../docs/notes/resident-dispatch-2026-12-13-review.md)).
 
 ## Step 2: held bracket (~2 h 20 min)
 

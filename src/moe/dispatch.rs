@@ -38,7 +38,8 @@
 //! two values: cells change only between engine calls). Declined, and
 //! counted, under a decode-graph recording, on paths the host must see the
 //! routes for (expert stats, `WW_MOE_STATS`, dispatch verify, prefetch,
-//! CPU experts, expert balance, prompt lanes), above
+//! CPU experts, expert balance, prompt lanes; and on boots with per-home
+//! issuing threads or the pipelined decode), above
 //! [`ROUTES`] routes, and on layers whose experts are not all pinned or in
 //! the cold plan (`WW_HOT_PIN=1` with `WW_COLD_PLAN` covers all).
 use super::*;
@@ -265,7 +266,8 @@ pub(super) struct Inputs {
     pub(super) graph_entry: bool,
     pub(super) ready: bool,
     /// Expert stats, `WW_MOE_STATS`, dispatch verify, prefetch, the lookahead
-    /// probe, CPU experts, expert balance or a prompt lane.
+    /// probe, CPU experts, expert balance, a prompt lane, or a boot with
+    /// per-home issuing threads or the pipelined decode.
     pub(super) vetoed: bool,
     pub(super) routes: usize,
 }
@@ -342,7 +344,12 @@ pub(super) fn decide(
         || lookahead_probe()
         || cpu_experts_max_t() > 0
         || (balance::enabled() && balance::plan().is_some())
-        || crate::runtime::lanes::current() >= 0;
+        || crate::runtime::lanes::current() >= 0
+        // One issuing thread per device (as `WW_FETCH_EARLY`): the report
+        // queue is processed in issue order and the stream-order argument
+        // assumes one issuer; per-home threads and the pipelined decode are
+        // not audited.
+        || !fetch_early_allowed();
     let inputs = Inputs {
         backbone: matches!(layer, Layer::Backbone(_)),
         capturing: crate::decode_graph::capturing(),
@@ -583,6 +590,13 @@ pub(super) fn drain(rt: &mut Runtime, wait_oldest: bool) -> Result<()> {
     }
 }
 
+/// Whether report `seq` would reuse the ring slot of the oldest unread report
+/// `oldest` (or come too close to it): their distance, wrapping, is at least
+/// `RING - 1` (2^32 is a multiple of `RING`, so the wrap keeps slot = seq % RING).
+pub(super) fn ring_full(oldest: Option<u32>, seq: u32) -> bool {
+    oldest.is_some_and(|o| seq.wrapping_sub(o) >= RING as u32 - 1)
+}
+
 fn enqueue(p: Pending) {
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back(p);
     QUEUED.fetch_add(1, Relaxed);
@@ -634,10 +648,14 @@ pub(super) fn layer<const E: usize, const K: usize>(
             landed?;
         }
     }
-    if QUEUED.load(Relaxed) >= RING - 1 {
+    // The ring is full when the oldest unread report is RING - 1 sequence
+    // numbers behind this one (not when RING - 1 reports are queued: a layer
+    // that failed after taking its number leaves a gap, and the new report
+    // would then overwrite an unread one in the same ring slot).
+    let seq = next_seq(&SEQ);
+    while ring_full(QUEUE.lock().unwrap_or_else(|e| e.into_inner()).front().map(|p| p.seq), seq) {
         drain(rt, true)?;
     }
-    let seq = next_seq(&SEQ);
     // 1. The builders: every route gets a slot or its pinned copy.
     let build = |rt: &mut Runtime,
                  device: i32,

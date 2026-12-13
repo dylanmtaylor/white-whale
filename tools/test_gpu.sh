@@ -121,7 +121,8 @@
 #   the upper-bound grid's cost per expert pass (padded against fitted grid, 1-9 tokens; prints us, plan step 1):
 #     env -u SHELLOPTS bash tools/test_gpu.sh cuda_resident_dispatch_padding_cost -- --nocapture
 #   end-to-end identity (checkpoint; ~2k and ~34k prompts, arms off / on / on with forced misses / off with forced
-#   misses / on with every WW_DECODE_FUSE group / off, >= 200 decode steps per arm, tokens + target attention snapshot;
+#   misses / on with forced misses and WW_DECODE_FUSE=hop / on with every WW_DECODE_FUSE group / off, >= 200 decode
+#   steps per arm, tokens + target attention snapshot, host residency map consistent after every arm;
 #   a forced-miss arm evicts every unpinned backbone slot before the request and every 8 decode steps). Needs the
 #   pinned hot set, the cold plan and the production decode path, as for the PDL test but keeping WW_COLD_PLAN:
 #     env $(grep -E '^WW_' benchmarks/harness/production.env | grep -vE '^WW_(COLD_PLAN|SWAP_DIR|PREFIX_DIR)=' | xargs) \

@@ -244,3 +244,17 @@ on with forced misses / off with forced misses / on with every fusion group / of
 [tools/test_gpu.sh](../../tools/test_gpu.sh), resident dispatch section.
 
 **What is left:** the GPU tests, then the [plan](../../benchmarks/harness/plans/resident-dispatch.md)'s held bracket.
+
+## 9. Review corrections (2026-12-13)
+
+From the [review](resident-dispatch-2026-12-13-review.md) (fixes on `review/resident-dispatch-fixes`). The sections
+above stay as built; these rows correct or extend them.
+
+| Where | Correction |
+|---|---|
+| §4.1, "Slot freed" | `ds_slot_free` fences every stream only with the pooled transients or inside a prompt-lane pair. Production (`WW_SLOT_ASYNC_ALLOC=1`) frees with `cudaFreeAsync` on the device's legacy stream; without it `cudaFree` syncs the device. Both follow every queued dispatched reader, which all run on that stream. Same for the frees of `capacity()`, allocation recovery and `reserve` |
+| §6, new failure mode | A promotion was landed only by a dispatched layer. A key acquired on another path while its copy ran got a second slot (review H1). `acquire_for_group` now lands it first (stream wait on the copy) |
+| §6, report ring | Full when the oldest unread report is 63 sequence numbers back, not when 63 are queued: a layer that failed after taking its number left a gap (review L1) |
+| §8, declines | Also declined: `WW_HOMES_THREADS=1` and `WW_DECODE_PIPELINE=1` (one issuing thread per device, as `WW_FETCH_EARLY`) |
+| §8, `WW_FETCH_EARLY` | A dispatched layer no longer records the layer-start mark or counts in `fetch_early_layers` |
+| §8, GPU identity test | Adds an arm on with forced misses and `WW_DECODE_FUSE=hop` (production). Checks the host residency map after every arm (`residency_consistent_for_test`) |

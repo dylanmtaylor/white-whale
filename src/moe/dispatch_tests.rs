@@ -359,6 +359,32 @@ fn sequence_numbers_skip_zero_and_reports_need_their_word() {
     assert_eq!((got.cold_routes, got.n, &got.experts[..2]), (3, 2, &[7u16, 9][..]));
 }
 
+/// Review fix: the ring is full by sequence distance, not by queue length. A
+/// gap (a layer that failed after taking its number) must not let a new
+/// report land in the slot of an unread one.
+#[test]
+fn ring_full_counts_the_distance_to_the_oldest_unread_report() {
+    let ring = RING as u32;
+    assert!(!ring_full(None, 5));
+    assert!(!ring_full(Some(1), ring - 1), "62 behind: room left");
+    assert!(ring_full(Some(1), ring), "63 behind: full");
+    // Two queued reports, 1 and 65 - 63 = 2 apart in slots: the queue length
+    // rule (2 < 63) would have let seq 65 overwrite report 1's slot.
+    assert_eq!(1 % ring, (1 + ring) % ring);
+    assert!(ring_full(Some(1), 1 + ring));
+    // Over the wrap (0 is skipped, slot = seq % RING still holds).
+    assert!(!ring_full(Some(u32::MAX - 3), 1));
+    assert!(ring_full(Some(u32::MAX - 3), ring - 4));
+    for oldest in [1u32, 17, u32::MAX - 70, u32::MAX] {
+        let mut seq = oldest;
+        let counter = AtomicU32::new(oldest);
+        while !ring_full(Some(oldest), seq) {
+            assert!(seq == oldest || seq % ring != oldest % ring, "slot of {oldest} reused by {seq}");
+            seq = next_seq(&counter);
+        }
+    }
+}
+
 #[test]
 fn side_experts_are_unique_and_ascending_per_side() {
     let experts = [40u16, 3, 40, 7, 2, 3, 383, 0];
