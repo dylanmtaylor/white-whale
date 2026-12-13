@@ -281,6 +281,17 @@ pub(crate) fn evicted(class: Victim, pos: Option<usize>) {
     });
 }
 
+/// `WW_PREFIX_SHARE` keys a follower waits for or restores this step (the
+/// leaders' extents, set by `Model::share_pass`): never kept out of RAM, since
+/// followers restore only what the RAM tier publishes (review M1).
+static AWAITED: Mutex<Vec<[u8; 32]>> = Mutex::new(Vec::new());
+pub(crate) fn set_awaited(keys: Vec<[u8; 32]>) {
+    *AWAITED.lock().unwrap_or_else(|e| e.into_inner()) = keys;
+}
+pub(crate) fn awaited(key: &[u8; 32]) -> bool {
+    AWAITED.lock().unwrap_or_else(|e| e.into_inner()).contains(key)
+}
+
 pub(crate) fn kept_out() {
     KEPT_OUT.fetch_add(1, Relaxed);
     bump(|r| r.kept_out += 1);

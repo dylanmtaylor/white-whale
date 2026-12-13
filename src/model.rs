@@ -3253,6 +3253,16 @@ impl Model {
         for (session, follow) in sessions.iter_mut().zip(follows) {
             session.share.follow = follow;
         }
+        // `WW_PREFIX_EVICT=burst`: the points followers wait for or restore
+        // now are never kept out of RAM (review M1).
+        let mut awaited = Vec::new();
+        for (index, outcome) in plan.outcomes.iter().enumerate() {
+            if let prefix_share::Action::Restore(at) = outcome.action {
+                awaited.extend(sessions[index].share.key_at(at, chunk));
+            }
+            awaited.extend(plan.publish[index].iter().filter_map(|&at| sessions[index].share.key_at(at, chunk)));
+        }
+        crate::prefix::evict::set_awaited(awaited);
         for (index, outcome) in plan.outcomes.iter().enumerate() {
             let mut saved = 0;
             match outcome.action {

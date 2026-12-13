@@ -953,7 +953,7 @@ impl PrefixCache {
                     self.publish_ram();
                     return;
                 };
-                if durable && class == evict::Victim::Current && self.shallower_than(&key, i) {
+                if durable && class == evict::Victim::Current && !evict::awaited(&key) && self.shallower_than(&key, i) {
                     evict::kept_out();
                     self.publish_ram();
                     return;
@@ -2664,6 +2664,25 @@ mod tests {
         c.store_for_tests(&p8, 192, PRIME_RAM / 4, false)?;
         assert!(c.in_ram_for_tests(&p8, 192)?, "earlier-burst entries make room");
         assert!(!c.ram.iter().any(|(k, _)| *k == oldest), "the oldest earlier entry went first");
+        c.check_invariants();
+        Ok(())
+    }
+
+    /// Review M1: a durable newcomer a share follower waits for (a leader's
+    /// own checkpoint at the extent) is inserted even when it is shallower
+    /// than every evictable entry of the burst: followers restore from RAM.
+    #[test]
+    fn burst_eviction_never_keeps_out_an_awaited_share_extent() -> Result<()> {
+        let mut c = tier(evict::Mode::Burst);
+        c.burst_tick_at(true, std::time::Instant::now());
+        prime_burst(&mut c, false)?;
+        let p9 = prime_prompt(9);
+        let k = c.chunk_keys(&p9, &[100], 128)?[0];
+        evict::set_awaited(vec![k]);
+        let stored = c.store_for_tests(&p9, 100, PRIME_RAM / 2, false);
+        evict::set_awaited(Vec::new());
+        stored?;
+        assert!(c.in_ram_for_tests(&p9, 100)?, "the awaited extent is in RAM");
         c.check_invariants();
         Ok(())
     }
