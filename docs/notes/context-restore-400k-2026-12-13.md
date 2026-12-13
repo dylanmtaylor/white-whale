@@ -820,6 +820,9 @@ Code: `QueuePins` / `QueuePin` (`src/prefix_restore.rs`), `PrefixCache::prefetch
   - `queue_pins_keep_queued_ram_hits_through_other_admissions` (above).
   - `queue_pins_are_released_shared_and_capped`: release on drop, shared keys, the 3/4 cap, a new store evicts the
     one unpinned entry, the flag off pins nothing.
+  - scheduler (`src/api.rs`) `a_queue_pin_is_held_until_admission_and_released_with_the_job`: a pinned job is
+    runnable at once, still holds its pin when `start` restores, and no pin is left after the run (admitted or
+    dropped with its client).
   - `direct_restore_and_queue_pin_flags_switch_at_runtime_and_reset` (`src/runtime_flags/tests.rs`) and the flags'
     values in the store's parse and encode tests.
 - Totals: see the ledger entry (engine `cargo test` under the host lock).
