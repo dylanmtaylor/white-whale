@@ -558,6 +558,8 @@ pub(crate) enum PinKind {
 pub struct PrefixCache {
     identity: Sha256,
     draft_identity: Key,
+    /// The key block (tokens): `PREFIX_BLOCK_TOKENS` on every boot (the
+    /// prefill chunk only enters `identity`); 1 in most unit tests.
     chunk: usize,
     capacity: usize,
     ram_limit: usize,
@@ -613,8 +615,8 @@ pub struct PrefixCache {
     superseded: HashSet<Key>,
     /// `WW_PREFIX_PROTECT_LAST`: each prompt's last durable checkpoint store
     /// (target and sidecar keys), oldest first, at most
-    /// `evict::PROTECT_MAX_KEYS`; a key leaves when a restore reads it or a
-    /// deeper store supersedes it.
+    /// `evict::PROTECT_MAX_KEYS`; a key leaves when a deeper store supersedes
+    /// it, it leaves RAM or the cap drops it (a restore keeps it: `read_chain`).
     protected: VecDeque<Key>,
     /// Tests: this tier's eviction mode, instead of the process flag.
     evict_mode: Option<evict::Mode>,
@@ -956,7 +958,7 @@ impl PrefixCache {
             self.ram.push_back(entry);
             self.unpin_consumed(&key);
             self.tag(key, pos);
-            self.forget_chain(&key);
+            self.read_chain(&key);
             return Ok(Some((Tier::Ram, data)));
         }
         if let Some(path) = self.file(&key).filter(|p| p.exists()) {
@@ -966,7 +968,7 @@ impl PrefixCache {
             }) {
                 Ok(data) => {
                     self.tag(key, pos);
-                    self.forget_chain(&key);
+                    self.read_chain(&key);
                     self.remember(key, data.clone().into(), true);
                     return Ok(Some((Tier::Disk, data)));
                 }
@@ -1207,10 +1209,19 @@ impl PrefixCache {
         self.protect_on() && self.protected.contains(key)
     }
 
-    /// `key` left RAM or was read: it is no longer superseded or protected.
+    /// `key` left RAM: it is no longer superseded or protected.
     fn forget_chain(&mut self, key: &Key) {
         self.superseded.remove(key);
         self.protected.retain(|k| k != key);
+    }
+
+    /// `key` was read (a restore or a DSpark read, from RAM or disk): it is
+    /// in use again, so no longer superseded, but it keeps its protection
+    /// until a deeper store of its prefix supersedes it and takes it over
+    /// (session X: the idle replay restores the protected `last_prefix`
+    /// before it stores the image that inherits the protection).
+    fn read_chain(&mut self, key: &Key) {
+        self.superseded.remove(key);
     }
 
     /// `WW_PREFIX_EVICT=chain`, at a durable checkpoint store of `key` at
@@ -1221,10 +1232,14 @@ impl PrefixCache {
     /// shared with the store's own key (`keys_at`). `ram_only` (an idle
     /// replay image, protection on): the new keys are protected only when
     /// they superseded a protected key, i.e. the protection moves to the
-    /// newest snapshot of the conversation (review C1).
+    /// newest snapshot of the conversation (review C1). The replay restored
+    /// that key first; the restore kept its protection (`read_chain`).
     fn chain_store(&mut self, tokens: &[u32], pos: usize, span: usize, ram_only: bool) -> Result<Key> {
         // Candidates: the positions of the tagged entries (RAM, in flight, or
-        // keyed at a store point and not yet published) below `pos`.
+        // keyed at a store point and not yet published) below `pos`: every
+        // 64-token key block (`self.chunk` is `PREFIX_BLOCK_TOKENS` on a
+        // boot), so a `last_prefix`, a turn or end clip and an image are
+        // candidates, not only the prefill-chunk multiples.
         let live = self.live_keys();
         let mut positions: Vec<usize> = self
             .tags
@@ -1647,8 +1662,8 @@ impl PrefixCache {
                 let state = state?;
                 self.ram.push_back(entry);
                 self.tag(key, pos);
-                // `WW_PREFIX_EVICT=chain`: read, so no longer protected (or superseded).
-                self.forget_chain(&key);
+                // `WW_PREFIX_EVICT=chain`: read, so no longer superseded (it keeps its protection).
+                self.read_chain(&key);
                 evict::looked_up(evict::Lookup::Ram);
                 tier_stats::RESTORED_RAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 tier_stats::RESTORE_TOKENS.fetch_add(pos as u64, std::sync::atomic::Ordering::Relaxed);
@@ -1713,7 +1728,7 @@ impl PrefixCache {
     /// insert into RAM, counters, the read time.
     fn disk_hit(&mut self, key: Key, pos: usize, data: Bytes, read: std::time::Duration) {
         self.tag(key, pos);
-        self.forget_chain(&key);
+        self.read_chain(&key);
         self.remember(key, data, true);
         evict::looked_up(evict::Lookup::Disk);
         tier_stats::RESTORED_DISK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2178,6 +2193,14 @@ impl PrefixCache {
         Ok(true)
     }
 
+    /// Key block `block` tokens instead of the tests' 1: `PREFIX_BLOCK_TOKENS`
+    /// (64) is what `PrefixCache::new` uses on every boot, whatever the
+    /// prefill chunk (12,288 in production only selects the store points).
+    pub(crate) fn with_key_block_for_tests(mut self, block: usize) -> Self {
+        self.chunk = block;
+        self
+    }
+
     /// `WW_PREFIX_PROTECT_LAST` for this tier, whatever the process flag says.
     pub(crate) fn with_protect_for_tests(mut self, on: bool) -> Self {
         self.protect_mode = Some(on);
@@ -2202,7 +2225,7 @@ impl PrefixCache {
     pub(crate) fn restore_for_tests(&mut self, tokens: &[u32], pos: usize, bytes: usize) -> Result<bool> {
         let key = self.keys_at(tokens, &[pos], tokens.len().min(128))?[0].1;
         self.tag(key, pos);
-        self.forget_chain(&key);
+        self.read_chain(&key);
         if let Some(i) = self.ram.iter().position(|(k, _)| k == &key) {
             let entry = self.ram.remove(i).unwrap();
             self.unpin_consumed(&key);
@@ -3379,10 +3402,12 @@ mod tests {
     /// at 4096), two other conversations' protected checkpoints, then A's idle
     /// own-output image at 6336 (RAM-only) and a durable store under memory
     /// pressure. Returns the tier and the keys of A's `last_prefix` and image;
-    /// `replay` marks the image as an idle replay store.
-    fn c1_scenario(protect: bool, replay: bool) -> Result<(PrefixCache, Key, Key)> {
+    /// `replay` marks the image as an idle replay store. Every position is a
+    /// 64-token block, so it runs at key block 1 and at the engine's 64.
+    fn c1_scenario(block: usize, protect: bool, replay: bool) -> Result<(PrefixCache, Key, Key)> {
         const B: usize = 1_000;
         let mut c = PrefixCache::ram_only_for_tests(4 * B)
+            .with_key_block_for_tests(block)
             .with_evict_mode_for_tests(evict::Mode::Chain)
             .with_protect_for_tests(protect);
         let a = w_prompt(0);
@@ -3409,27 +3434,29 @@ mod tests {
     /// image stays; without the replay marking the image was the first victim.
     #[test]
     fn protect_last_moves_to_the_idle_replay_image() -> Result<()> {
-        let (c, last, image) = c1_scenario(true, true)?;
-        assert!(c.is_protected(&image) && !c.is_protected(&last), "protection moved to the image");
-        assert!(c.ram.iter().any(|(k, _)| *k == image), "the image survives");
-        assert!(!c.ram.iter().any(|(k, _)| *k == last), "the superseded last_prefix went first");
-        assert_eq!(c.ram.len(), 4, "one victim");
-        for p in 1..4 {
-            assert!(c.in_ram_for_tests(&w_prompt(p), 6_272)?, "prompt {p} kept");
+        for block in KEY_BLOCKS {
+            let (c, last, image) = c1_scenario(block, true, true)?;
+            assert!(c.is_protected(&image) && !c.is_protected(&last), "protection moved to the image");
+            assert!(c.ram.iter().any(|(k, _)| *k == image), "the image survives");
+            assert!(!c.ram.iter().any(|(k, _)| *k == last), "the superseded last_prefix went first");
+            assert_eq!(c.ram.len(), 4, "one victim");
+            for p in 1..4 {
+                assert!(c.in_ram_for_tests(&w_prompt(p), 6_272)?, "prompt {p} kept");
+            }
+            // Before the fix (RAM-only stores outside the chain): the image went.
+            let (old, last, image) = c1_scenario(block, true, false)?;
+            assert!(!old.ram.iter().any(|(k, _)| *k == image) && old.ram.iter().any(|(k, _)| *k == last));
+            // A deeper replay image of the same conversation takes it over again.
+            let (mut c, _, image) = c1_scenario(block, true, true)?;
+            c.set_replay_store(true);
+            c.store_for_tests(&w_prompt(0), 6_400, 1_000, true)?;
+            c.set_replay_store(false);
+            let deeper = c.chunk_keys(&w_prompt(0), &[6_400], 128)?[0];
+            assert!(c.is_protected(&deeper) && !c.is_protected(&image));
+            assert!(!c.ram.iter().any(|(k, _)| *k == image), "the superseded image is the next victim");
+            assert!(c.protected.len() <= evict::PROTECT_MAX_KEYS);
+            c.check_invariants();
         }
-        // Before the fix (RAM-only stores outside the chain): the image went.
-        let (old, last, image) = c1_scenario(true, false)?;
-        assert!(!old.ram.iter().any(|(k, _)| *k == image) && old.ram.iter().any(|(k, _)| *k == last));
-        // A deeper replay image of the same conversation takes it over again.
-        let (mut c, _, image) = c1_scenario(true, true)?;
-        c.set_replay_store(true);
-        c.store_for_tests(&w_prompt(0), 6_400, 1_000, true)?;
-        c.set_replay_store(false);
-        let deeper = c.chunk_keys(&w_prompt(0), &[6_400], 128)?[0];
-        assert!(c.is_protected(&deeper) && !c.is_protected(&image));
-        assert!(!c.ram.iter().any(|(k, _)| *k == image), "the superseded image is the next victim");
-        assert!(c.protected.len() <= evict::PROTECT_MAX_KEYS);
-        c.check_invariants();
         Ok(())
     }
 
@@ -3437,12 +3464,199 @@ mod tests {
     /// supersession, no protection, the same victims as a share-point store).
     #[test]
     fn replay_store_is_inert_without_protect_last() -> Result<()> {
-        let (marked, _, image) = c1_scenario(false, true)?;
-        let (plain, _, _) = c1_scenario(false, false)?;
-        assert_eq!(resident(&marked), resident(&plain));
-        assert_eq!(marked.superseded, plain.superseded);
-        assert_eq!(marked.protected, plain.protected);
-        assert!(marked.protected.is_empty() && !marked.superseded.contains(&image));
+        for block in KEY_BLOCKS {
+            let (marked, _, image) = c1_scenario(block, false, true)?;
+            let (plain, _, _) = c1_scenario(block, false, false)?;
+            assert_eq!(resident(&marked), resident(&plain));
+            assert_eq!(marked.superseded, plain.superseded);
+            assert_eq!(marked.protected, plain.protected);
+            assert!(marked.protected.is_empty() && !marked.superseded.contains(&image));
+        }
+        Ok(())
+    }
+
+    // ---- Session X (2026-12-13): protection across the replay's restore ---
+
+    /// Session X's own-output sessions at their production positions: the
+    /// turn's `last_compute` (a 12,288 multiple) and `last_prefix`, the idle
+    /// replay image's end, and the next turn's end clip and `last_prefix`
+    /// (none of the last four a 12,288 multiple).
+    struct XTurn {
+        tokens: Vec<u32>,
+        last_compute: usize,
+        last_prefix: usize,
+        image: usize,
+        next_clip: usize,
+        next_last: usize,
+    }
+
+    fn x_turn(conversation: u32, len: usize) -> XTurn {
+        let last_prefix = (len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+        let image = last_prefix + 832;
+        XTurn {
+            // Room for three turns.
+            tokens: (0..image as u32 + 8_192).map(|t| conversation * 1_000_000 + t).collect(),
+            last_compute: (len - 1) / 12_288 * 12_288,
+            last_prefix,
+            image,
+            next_clip: image + 576,
+            next_last: image + 1_472,
+        }
+    }
+
+    /// The key blocks the chain tests run at: the tests' 1 and the engine's
+    /// `PREFIX_BLOCK_TOKENS` (64, `PrefixCache::new`).
+    const KEY_BLOCKS: [usize; 2] = [1, PREFIX_BLOCK_TOKENS];
+
+    /// Session X: under `chain` + `WW_PREFIX_PROTECT_LAST` the idle replay
+    /// first restores its conversation's protected `last_prefix`, then stores
+    /// the image (RAM-only) above it. The restore must not release the
+    /// protection, or the image inherits nothing, ranks below every other
+    /// protected checkpoint and is the first victim (11 of 15 next turns fell
+    /// back to disk on P1 / P2). Four RAM slots, production positions, both
+    /// key blocks:
+    ///
+    /// 1. A's `last_compute` 368,640 and `last_prefix` 369,664, then B's and
+    ///    C's `last_prefix`: A's `last_compute` is superseded.
+    /// 2. A's replay restores its `last_prefix` (still protected), stores the
+    ///    image at 370,496: it supersedes the `last_prefix` (a 64-token
+    ///    block, not a chunk multiple) and takes the protection.
+    /// 3. D's and E's durable checkpoints need two slots: the superseded
+    ///    `last_prefix`, then the oldest protected checkpoint (B) go; the
+    ///    image stays.
+    /// 4. A's next turn restores the image from RAM and stores its end clip
+    ///    at 371,072: the protection moves on, the image is superseded.
+    #[test]
+    fn protect_last_survives_the_replay_restore_and_moves_to_the_image() -> Result<()> {
+        const B: usize = 1_000;
+        for block in KEY_BLOCKS {
+            let mut c = PrefixCache::ram_only_for_tests(4 * B)
+                .with_key_block_for_tests(block)
+                .with_evict_mode_for_tests(evict::Mode::Chain)
+                .with_protect_for_tests(true);
+            let x: Vec<XTurn> =
+                [369_713, 372_556, 371_697, 370_177, 370_501].iter().zip(0..).map(|(&n, i)| x_turn(i, n)).collect();
+            let key = |c: &PrefixCache, t: &XTurn, pos: usize| c.chunk_keys(&t.tokens, &[pos], 128).map(|k| k[0]);
+            let a = &x[0];
+            assert_eq!((a.last_compute, a.last_prefix, a.image, a.next_clip), (368_640, 369_664, 370_496, 371_072));
+            c.store_for_tests(&a.tokens, a.last_compute, B, false)?;
+            c.store_for_tests(&a.tokens, a.last_prefix, B, false)?;
+            for t in &x[1..3] {
+                c.store_for_tests(&t.tokens, t.last_prefix, B, false)?;
+            }
+            let (a_last, a_image) = (key(&c, a, a.last_prefix)?, key(&c, a, a.image)?);
+            assert!(c.superseded.contains(&key(&c, a, a.last_compute)?), "block {block}");
+            assert!(c.restore_for_tests(&a.tokens, a.last_prefix, B)?, "block {block}: RAM hit");
+            assert!(c.is_protected(&a_last), "block {block}: a restore must not release the protection");
+            c.set_replay_store(true);
+            c.store_for_tests(&a.tokens, a.image, B, true)?;
+            c.set_replay_store(false);
+            assert!(c.is_protected(&a_image), "block {block}: the image takes over the protection");
+            assert!(!c.is_protected(&a_last) && c.superseded.contains(&a_last), "block {block}");
+            for t in &x[3..5] {
+                c.store_for_tests(&t.tokens, t.last_prefix, B, false)?;
+                c.check_invariants();
+            }
+            assert!(c.ram.iter().any(|(k, _)| *k == a_image), "block {block}: the image stays");
+            assert!(!c.ram.iter().any(|(k, _)| *k == a_last), "block {block}: the superseded last_prefix went first");
+            assert!(!c.in_ram_for_tests(&x[1].tokens, x[1].last_prefix)?, "block {block}: then the oldest protected");
+            assert!(c.in_ram_for_tests(&x[2].tokens, x[2].last_prefix)?, "block {block}");
+            assert!(c.restore_for_tests(&a.tokens, a.image, B)?, "block {block}: the next turn finds its image");
+            c.store_for_tests(&a.tokens, a.next_clip, B, false)?;
+            let clip = key(&c, a, a.next_clip)?;
+            assert!(c.is_protected(&clip) && !c.is_protected(&a_image), "block {block}");
+            assert!(!c.ram.iter().any(|(k, _)| *k == a_image), "block {block}: the consumed image went first");
+            for t in &x[2..5] {
+                assert!(c.in_ram_for_tests(&t.tokens, t.last_prefix)?, "block {block}");
+            }
+            assert!(c.protected.len() <= evict::PROTECT_MAX_KEYS);
+            c.check_invariants();
+        }
+        Ok(())
+    }
+
+    /// Session X's own-output run at its scale: six ~370k conversations in a
+    /// 6 GiB tier (one byte per 64 tokens; 1.83 KB per token in the engine),
+    /// three turns each. Turn 1 stores the cold checkpoint set (the 12,288
+    /// power-of-two points, `last_compute`, `last_prefix`, round robin);
+    /// after each turn the idle replay restores the turn's last checkpoint
+    /// and stores the image; the next turn restores the image and stores its
+    /// end clip and `last_prefix`. With protection every next turn restores
+    /// its image from RAM, and never fewer than with protection off.
+    #[test]
+    fn own_output_images_stay_resident_with_protect_last() -> Result<()> {
+        let size = |pos: usize| pos / 64;
+        let lens = [369_713, 372_556, 371_697, 370_177, 370_501, 370_737];
+        for block in KEY_BLOCKS {
+            let mut by_protect = Vec::new();
+            for protect in [false, true] {
+                let mut c = PrefixCache::ram_only_for_tests(55_800)
+                    .with_key_block_for_tests(block)
+                    .with_evict_mode_for_tests(evict::Mode::Chain)
+                    .with_protect_for_tests(protect);
+                let mut turns: Vec<XTurn> = lens.iter().zip(0..).map(|(&n, i)| x_turn(i, n)).collect();
+                let grid = [12_288, 24_576, 49_152, 98_304, 196_608];
+                for step in 0..grid.len() + 2 {
+                    for t in &turns {
+                        let pos = grid.get(step).copied().unwrap_or(if step == grid.len() { t.last_compute } else { t.last_prefix });
+                        c.store_for_tests(&t.tokens, pos, size(pos), false)?;
+                    }
+                }
+                let mut hits = Vec::new();
+                for _ in 0..2 {
+                    for t in &turns {
+                        // The idle replay: restore the turn's last checkpoint, store the image.
+                        c.restore_for_tests(&t.tokens, t.last_prefix, size(t.last_prefix))?;
+                        c.set_replay_store(true);
+                        c.store_for_tests(&t.tokens, t.image, size(t.image), true)?;
+                        c.set_replay_store(false);
+                        c.check_invariants();
+                    }
+                    for t in &mut turns {
+                        // The next turn: restore the image, store the end clip and `last_prefix`.
+                        hits.push(c.restore_for_tests(&t.tokens, t.image, size(t.image))?);
+                        c.store_for_tests(&t.tokens, t.next_clip, size(t.next_clip), false)?;
+                        c.store_for_tests(&t.tokens, t.next_last, size(t.next_last), false)?;
+                        c.check_invariants();
+                        (t.last_prefix, t.image) = (t.next_last, t.next_last + 832);
+                        (t.next_clip, t.next_last) = (t.image + 576, t.image + 1_472);
+                    }
+                }
+                by_protect.push(hits.iter().filter(|h| **h).count());
+            }
+            eprintln!("own-output image hits of 12, block {block}: protect off {}, on {}", by_protect[0], by_protect[1]);
+            assert_eq!(by_protect[1], 12, "block {block}: image hits of 12 with protection (off: {})", by_protect[0]);
+            assert!(by_protect[1] >= by_protect[0], "block {block}: {by_protect:?}");
+        }
+        Ok(())
+    }
+
+    /// A deeper store supersedes its conversation's entries at every key
+    /// block, not only at prefill-chunk multiples: a `last_prefix`, an image
+    /// position, a turn or end clip at a 64-token block is superseded by the
+    /// next deeper store as a 12,288 grid point is (session X §3 named the
+    /// chunk multiples as the only candidates; `PrefixCache::new` keys at 64).
+    #[test]
+    fn chain_supersedes_at_every_key_block() -> Result<()> {
+        for block in KEY_BLOCKS {
+            for protect in [false, true] {
+                let mut c = PrefixCache::ram_only_for_tests(1 << 20)
+                    .with_key_block_for_tests(block)
+                    .with_evict_mode_for_tests(evict::Mode::Chain)
+                    .with_protect_for_tests(protect);
+                let t = x_turn(7, 369_713);
+                let points = [t.last_compute, t.last_prefix, t.image, t.next_clip, t.next_last];
+                for (i, &pos) in points.iter().enumerate() {
+                    c.store_for_tests(&t.tokens, pos, 100, false)?;
+                    let keys = c.chunk_keys(&t.tokens, &points[..=i], 128)?;
+                    for (j, k) in keys.iter().enumerate() {
+                        let last = j == i;
+                        assert_eq!(c.superseded.contains(k), !last, "block {block}, store {pos}, entry {}", points[j]);
+                        assert_eq!(c.is_protected(k), protect && last, "block {block}, store {pos}");
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
