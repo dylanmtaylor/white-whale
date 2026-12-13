@@ -1,0 +1,2 @@
+container  white-whale: running, image white-whale:latest, health healthy
+/health    http://127.0.0.1:8001/health: 200

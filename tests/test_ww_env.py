@@ -100,7 +100,8 @@ class Rename(unittest.TestCase):
     # src/env_registry/tests.rs ADDED_AFTER_RENAME)
     ADDED_AFTER_RENAME = ("WW_THINK_STYLE", "WW_PREFIX_SHARE", "WW_COLD_RESIDENT_FIRST", "WW_PREFIX_TURN_STEPS",
                           "WW_SPEC_VERIFY_SPLIT", "WW_IDLE_OWN_OUTPUT", "WW_PDL",
-                          "WW_PREFIX_SHARE_EXTENT", "WW_PREFIX_EVICT", "WW_PREFIX_RESTORE_ASYNC", "WW_TOKENIZER")
+                          "WW_PREFIX_SHARE_EXTENT", "WW_PREFIX_EVICT", "WW_PREFIX_RESTORE_ASYNC", "WW_TOKENIZER",
+                          "WW_SPEC_VERIFY_PREFETCH")
 
     def test_production_env_round_trip(self):
         old, full = OLD_PROD.read_text(), NEW_PROD.read_text()

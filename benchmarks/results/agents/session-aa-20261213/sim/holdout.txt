@@ -1,0 +1,3 @@
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json:2000, benchmarks/results/agents/session-aa-20261213/ST/runs/expert-stats.json:4000
+local: LFU slots [1232, 922], misses/step 7.59 (second half 6.92), miss layers/step 6.83, distinct/pass 15.92
+p: LFU slots [1228, 926], misses/step 5.29 (second half 4.49), miss layers/step 4.94, distinct/pass 15.92, 35.1 % fewer misses than local

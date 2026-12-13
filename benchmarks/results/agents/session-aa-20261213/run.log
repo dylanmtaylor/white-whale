@@ -1,0 +1,41 @@
+2026-12-13T04:59:10-08:00 start stages [T]; Xid 519; /home free  174G; image white-whale:3e03ef8
+2026-12-13T04:59:10-08:00 T: stopping production (tools/ww down)
+ Container white-whale Stopping 
+ Container white-whale Stopped 
+ Container white-whale Removing 
+ Container white-whale Removed 
+2026-12-13T04:59:25-08:00 T kernel rc=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 885 filtered out; finished in 0.52s test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s 
+2026-12-13T05:03:09-08:00 T e2e rc=0 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s 
+2026-12-13T05:03:09-08:00 stages done
+2026-12-13T05:03:09-08:00 KEEP_DOWN=1: production left down
+2026-12-13T05:04:12-08:00 start stages [V R1 P1 R2 P2 ST]; Xid 519; /home free  174G; image white-whale:3e03ef8
+2026-12-13T05:04:12-08:00 boot V prime=cold BOOT_ENV=[WW_PREFIX_TURN_STEPS=1] arms=[C B:WW_SPEC_VERIFY_HOIST_Q=1,WW_SPEC_VERIFY_PREFETCH=16 C]; /home free  174G
+2026-12-13T07:19:03-08:00 V: hold rc=0, harness rc=0; Xid 519
+32G	/home/theo/llm/white-whale/benchmarks/results/agents/session-aa-20261213/V/prefix-scratch
+2026-12-13T07:19:04-08:00 V: /home free  174G
+2026-12-13T07:19:09-08:00 boot R1 prime=none BOOT_ENV=[WW_PREFIX_PENDING_PIN=0 WW_TIMING_RESTORES=1 WW_PREFIX_EVICT=chain] arms=[]; /home free  174G
+2026-12-13T07:36:14-08:00 R1: hold rc=0, harness rc=0; Xid 519
+64G	/home/theo/llm/white-whale/benchmarks/results/agents/session-aa-20261213/R1/prefix-scratch
+2026-12-13T07:36:15-08:00 R1: /home free  174G
+2026-12-13T07:36:30-08:00 boot P1 prime=none BOOT_ENV=[WW_PREFIX_PENDING_PIN=0 WW_TIMING_RESTORES=1 WW_PREFIX_EVICT=chain WW_PREFIX_PROTECT_LAST=1] arms=[]; /home free  174G
+2026-12-13T07:53:38-08:00 P1: hold rc=0, harness rc=0; Xid 519
+64G	/home/theo/llm/white-whale/benchmarks/results/agents/session-aa-20261213/P1/prefix-scratch
+2026-12-13T07:53:39-08:00 P1: /home free  174G
+2026-12-13T07:53:54-08:00 boot R2 prime=none BOOT_ENV=[WW_PREFIX_PENDING_PIN=0 WW_TIMING_RESTORES=1 WW_PREFIX_EVICT=chain] arms=[]; /home free  173G
+2026-12-13T07:58:42-08:00 R2/P2 dropped: P1 fails the own-output gate (11 disk fallbacks vs R1 2); driver stopped, R2 released before its prime
+2026-12-13T07:59:19-08:00 start stages [ST]; Xid 519; /home free  172G; image white-whale:3e03ef8
+2026-12-13T07:59:19-08:00 boot ST prime=none BOOT_ENV=[WW_EXPERT_STATS=/prefix/expert-stats.json] arms=[]; /home free  172G
+2026-12-13T08:17:52-08:00 correction to the 07:58:42 line: R2 was released after its prime (07:55:24-07:58:27) during its C6 phase; its partial data are not used
+2026-12-13T08:20:49-08:00 ST: hold rc=0, harness rc=0; Xid 519
+4.3G	/home/theo/llm/white-whale/benchmarks/results/agents/session-aa-20261213/ST/prefix-scratch
+2026-12-13T08:20:49-08:00 ST: /home free  171G
+2026-12-13T08:20:49-08:00 stages done
+2026-12-13T08:20:49-08:00 production not up at exit: tools/ww up
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-13T08:22:16-08:00 end: Xid 519; /home free  170G; production: white-whale white-whale:latest Up About a minute (healthy)

@@ -1,0 +1,5 @@
+4900 cold experts -> plans/cold-planning.json; per layer min/max 67/171; hot set per device 5236/5224
+benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json: decode routings on cold experts: 1.17% of 2.68867e+07; prompt routings: 3.17% of 6.2209e+07
+benchmarks/results/agents/session-q-20261212/S4stats/runs/expert-stats.json: decode routings on cold experts: 2.93% of 1.9908e+07; prompt routings: 5.28% of 3.73702e+07
+benchmarks/results/agents/session-aa-20261213/ST/runs/expert-stats.json: decode routings on cold experts: 3.18% of 3.09239e+07; prompt routings: 5.71% of 3.02719e+07
+benchmarks/results/agents/e0-e2-20261205/nov29-coding-expert-stats.json: decode routings on cold experts: 1.17% of 2.68867e+07; prompt routings: 3.17% of 6.2209e+07

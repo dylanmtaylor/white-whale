@@ -1,0 +1,33 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  },
+  {
+   "name": "B",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_SPEC_VERIFY_HOIST_Q": "1",
+    "WW_SPEC_VERIFY_PREFETCH": "16"
+   },
+   "phases": null
+  },
+  {
+   "name": "C2",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  }
+ ],
+ "phases": [
+  "c1",
+  "plan1"
+ ],
+ "warnings": []
+}

@@ -1,0 +1,24 @@
+prefix share: on (followers wait up to 2000 ms per leader chunk; at least 12288 shared tokens; chunk 12288)
+scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=542094336 physical_free=2511536128 evicted_slots=0 recovery=retry
+scratch recovery: kernel-scratch device=0 needed 517 MiB, evicted 0 slots
+MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=795265792 physical_free=4128440320 evicted_slots=0 recovery=retry
+scratch recovery: kernel-scratch device=0 needed 759 MiB, evicted 0 slots
+MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=725654272 physical_free=2807234560 evicted_slots=0 recovery=retry
+scratch recovery: kernel-scratch device=1 needed 693 MiB, evicted 0 slots
+MoE allocation OOM resource=peer-staging device=1 requested_bytes=1254871040 physical_free=2587033600 evicted_slots=0 recovery=retry
+scratch recovery: peer-staging device=1 needed 1197 MiB, evicted 0 slots
+MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=776690432 physical_free=2891120640 evicted_slots=0 recovery=retry
+scratch recovery: kernel-scratch device=0 needed 741 MiB, evicted 0 slots
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404160
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404160
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404160
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404160

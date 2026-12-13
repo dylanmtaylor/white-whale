@@ -1,6 +1,6 @@
 # Split-verify normaliser levers e1 + e2: identity tests and held bracket (plan, 2026-12-13)
 
-**Status: built, not run** (branch `feature/verify-normaliser`, [note §6](../../../docs/notes/planning-gap-round2-2026-12-13.md#6-built-the-split-verify-normaliser-levers-e1--e2-2026-12-13)).
+**Status: run in session AA (2026-12-13, [report](../../reports/session-aa-20261213.md)): GPU identity tests pass; `WW_SPEC_VERIFY_PREFETCH=8` promoted (−0.20 / −0.15 ms per step), the hoist not promoted. Earlier: built, not run** (branch `feature/verify-normaliser`, [note §6](../../../docs/notes/planning-gap-round2-2026-12-13.md#6-built-the-split-verify-normaliser-levers-e1--e2-2026-12-13)).
 GPU plan for rank 2 of the [round-2 plan](planning-gap-round2.md): prove the two runtime flags bit-exact on the GPU,
 then measure them on one held engine with runtime flips. Nothing here has used a GPU.
 

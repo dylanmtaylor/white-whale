@@ -1,0 +1,24 @@
+  C1         control      {}
+  B          arm          {"WW_SPEC_VERIFY_HOIST_Q": "1", "WW_SPEC_VERIFY_PREFETCH": "16"}
+  C2         control      {}
+2026-12-13T05:05:32-08:00 session start: 3 warm arms, phases c1,plan1, prime cold
+2026-12-13T05:05:32-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-13T05:08:35-08:00 prime prime: 182.6 s, hashes ok, prefix_reused_tokens=0
+2026-12-13T05:12:02-08:00 prime prime-coding: 207.1 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-13T05:14:22-08:00 prime prime-plan1: 139.8 s, hashes ok, prefix_reused_tokens=74752
+2026-12-13T05:14:23-08:00 arm C1: generation 1, set {}
+2026-12-13T05:14:35-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.49, tokens_per_step=6.1, fills=4019
+2026-12-13T05:16:44-08:00   plan1: 129.5 s, hashes 1/1, tok_s=190.25, tokens_per_step=3.154, fills=52450
+2026-12-13T05:16:45-08:00 arm B: generation 3, set {"WW_SPEC_VERIFY_HOIST_Q": "1", "WW_SPEC_VERIFY_PREFETCH": "16"}
+2026-12-13T05:16:58-08:00   c1: 12.2 s, hashes 3/3, step_ms=19.8, tokens_per_step=6.1, fills=4457
+2026-12-13T05:19:07-08:00   plan1: 129.2 s, hashes 1/1, tok_s=190.54, tokens_per_step=3.154, fills=50812
+2026-12-13T05:19:08-08:00 arm C2: generation 4, set {}
+2026-12-13T05:19:20-08:00   c1: 12.1 s, hashes 3/3, step_ms=19.82, tokens_per_step=6.1, fills=4652
+2026-12-13T05:21:29-08:00   plan1: 129.0 s, hashes 1/1, tok_s=190.93, tokens_per_step=3.154, fills=49728
+warm bracket V: image white-whale:3e03ef8 prime cold (529.5 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.49        -        -        -     6.10        -        -      ok    0     190.2  control
+B             3    19.80        -        -        -     6.10        -        -      ok    0     190.5  not better than both  [c1_step_ms:+0.7% plan1_tok_s:-0.0%]
+C2            4    19.82        -        -        -     6.10        -        -      ok    0     190.9  control
+control spread: c1_step_ms 1.68%, plan1_tok_s 0.36%
+production: DOWN

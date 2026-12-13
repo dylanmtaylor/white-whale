@@ -1,0 +1,292 @@
+warning: method `encode` is never used
+   --> src/chat.rs:157:12
+    |
+130 | impl Prompt {
+    | ----------- method in this implementation
+...
+157 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 4 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.05s
+     Running unittests src/main.rs (target/release/build/white-whale/2630db17a6b9fb2a/out/white_whale-2630db17a6b9fb2a)
+
+running 1 test
+test model::tests::cuda_spec_sampling_verify_split_matches ... speculation width: WW_SPEC_K_SOLO=9 when one session verifies in a step, WW_SPEC_K=7 when two or more do (drafter width up to 9)
+confidence policy: fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 (solo steps: fixed:0.4+survival:0.2; multi-session steps: fixed:0.5+survival:0.2 (replaces WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA)); traced as policy=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2
+spec sampling: on for temperature > 0 (exact rule on learned drafts, draft temperature x1)
+spec sampling verification: split, 64 residual blocks per row (bit-identical)
+prefix grid: on (restore at chunk multiples; idle tool prefill on the grid)
+meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait
+split argmax: on (greedy and sampled rows select from per-half candidates)
+pdl: on (programmatic dependent launch on the decode step's same-stream chains)
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)
+cold plan: 4900 experts (60.8 GiB) pinned in 27 s from /home/theo/llm/white-whale/plans/cold-local.json
+hot set: 10460 experts loaded and pinned in 42 s; device 0: 5219 pinned (64.7 GiB), device 1: 5241 pinned (65.0 GiB)
+cuBLAS workspace: engine-owned, tracked, legacy 32 MiB / side 32 MiB per context; cuBLAS default pool CUBLAS_WORKSPACE_CONFIG=:64:1 (WW_CUBLAS_WORKSPACE_MIB)
+dense context: device=0 role=legacy cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=legacy cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+fused residual boundaries: hyper-connection projection and mix update on a side stream (WW_HC_SIDE_STREAM=1)
+dense context: device=0 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+hop fusion: staging,tp,collect (mode flag, rows <= 48, landing 11.1 MiB per GPU incl. collect 5.6 MiB, collect push, spin bound 10000 ms)
+upload stream: attn,route (ring 96 x 32 KiB pinned + device per GPU, non-blocking copy stream)
+embedding table pinned: 1.23 GiB in 0.3 s
+prefix tier: disk off, ram 1024 MiB
+prefix share: on (followers wait up to 2000 ms per leader chunk; at least 2048 shared tokens; chunk 2048)
+prefix turn steps: on (cold prefill also ends a step at assistant starts in the last chunk, min gap 1024 rows; snapshots in the turn-step namespace)
+own-output replay: end clips on (cold prefill also ends a step at assistant ends; prompts store there; finished responses are prefilled at idle up to their end block; snapshots in the end-clip namespace)
+own-output reuse: idle replay 1 (max rows 24576); decode-KV snapshots off
+prompt rebalance: WW_PREFIX_STORE_ASYNC=1
+prompt buffer release: on, buffers above 128 MiB are freed after 1 step(s) with no prompt in progress
+prompt rebalance: WW_PROMPT_PEER_WORK=1
+prompt rebalance: WW_ENGRAM_RETURN_SLICED=1
+prefill tokens=71 reused=0 seconds=0.870
+meminfo cache: device=1 new max underestimate 121634816 bytes (estimate below the driver at a resync)
+decode MoE entry: route/x staging before the shared expert, on the link's stage stream (WW_EARLY_STAGING=1)
+prompt index v2: score mode 8, 48 MiB per tile
+spec sampling split=None device=false hoist=false prefetch=0 seeds [1000]: steps per session [349], Counts { steps: 322, proposed: 936, accepted: 551, residual_resamples: 206, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 322, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 0, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=347 proposed=936 accepted=551 solo_width=9 solo_rounds=347 solo_proposed=936 solo_accepted=551 spec_sampling steps=322 proposed=936 accepted=551 residual_resamples=206 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.025
+meminfo cache: device=0 new max cross-step underestimate 96468992 bytes (estimate below the driver at a resync)
+spec sampling split=None device=false hoist=false prefetch=0 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 348, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 0, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+meminfo cache: device=1 new max cross-step underestimate 79691776 bytes (estimate below the driver at a resync)
+spec sampling split=Some(32) device=false hoist=false prefetch=0 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 348, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 348, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+meminfo cache: device=1 new max cross-step underestimate 90177536 bytes (estimate below the driver at a resync)
+spec sampling split=Some(7) device=false hoist=false prefetch=0 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 348, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 348, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+spec sampling split=None device=true hoist=false prefetch=0 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 0, device_feed_steps: 348, device_feed_stalls: 1, device_feed_eager: 0, verify_split_rounds: 0, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+spec sampling split=Some(32) device=true hoist=false prefetch=0 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 0, device_feed_steps: 348, device_feed_stalls: 1, device_feed_eager: 0, verify_split_rounds: 348, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+spec sampling split=Some(64) device=false hoist=true prefetch=0 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 348, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 348, verify_hoisted_rounds: 348, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+spec sampling split=Some(64) device=false hoist=false prefetch=16 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 348, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 348, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 348 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+spec sampling split=Some(64) device=false hoist=true prefetch=8 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 348, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 348, verify_hoisted_rounds: 348, verify_hoist_declined: 0, verify_prefetch_rounds: 348 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+spec sampling split=Some(64) device=true hoist=true prefetch=16 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 0, device_feed_steps: 348, device_feed_stalls: 1, device_feed_eager: 0, verify_split_rounds: 348, verify_hoisted_rounds: 348, verify_hoist_declined: 0, verify_prefetch_rounds: 348 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+spec sampling split=None device=false hoist=true prefetch=8 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 348, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 0, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.021
+spec sampling split=None device=false hoist=false prefetch=0 seeds [1000]: steps per session [363], Counts { steps: 348, proposed: 943, accepted: 537, residual_resamples: 212, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 348, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 0, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=362 proposed=943 accepted=537 solo_width=9 solo_rounds=362 solo_proposed=943 solo_accepted=537 spec_sampling steps=348 proposed=943 accepted=537 residual_resamples=212 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.044
+meminfo cache: device=0 new max cross-step underestimate 132120576 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max cross-step underestimate 121634816 bytes (estimate below the driver at a resync)
+spec sampling split=None device=false hoist=false prefetch=0 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 359, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 0, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.044
+meminfo cache: device=0 new max cross-step underestimate 144703488 bytes (estimate below the driver at a resync)
+spec sampling split=None device=false hoist=false prefetch=0 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 359, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 0, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.044
+spec sampling split=Some(32) device=false hoist=false prefetch=0 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 359, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 629, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.044
+spec sampling split=Some(7) device=false hoist=false prefetch=0 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 359, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 629, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.043
+spec sampling split=None device=true hoist=false prefetch=0 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 0, device_feed_steps: 359, device_feed_stalls: 4, device_feed_eager: 0, verify_split_rounds: 0, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.044
+spec sampling split=Some(32) device=true hoist=false prefetch=0 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 0, device_feed_steps: 359, device_feed_stalls: 3, device_feed_eager: 0, verify_split_rounds: 629, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.044
+spec sampling split=Some(64) device=false hoist=true prefetch=0 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 359, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 629, verify_hoisted_rounds: 629, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.044
+spec sampling split=Some(64) device=false hoist=false prefetch=16 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 359, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 629, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 629 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.044
+spec sampling split=Some(64) device=false hoist=true prefetch=8 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 359, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 629, verify_hoisted_rounds: 629, verify_hoist_declined: 0, verify_prefetch_rounds: 629 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.043
+spec sampling split=Some(64) device=true hoist=true prefetch=16 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 0, device_feed_steps: 359, device_feed_stalls: 2, device_feed_eager: 0, verify_split_rounds: 629, verify_hoisted_rounds: 629, verify_hoist_declined: 0, verify_prefetch_rounds: 629 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.044
+spec sampling split=None device=false hoist=true prefetch=8 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 359, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 0, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefix tier=ram tokens=64
+prefix grid restore=last_prefix tokens=64 prompt=71 rows_saved=0
+prefix DSpark tokens=64
+prefill tokens=71 reused=64 seconds=0.022
+prefill tokens=71 reused=64 seconds=0.043
+spec sampling split=None device=false hoist=false prefetch=0 seeds [1000, 20261210]: steps per session [368, 361], Counts { steps: 629, proposed: 1611, accepted: 1071, residual_resamples: 294, fallback_resamples: 0, adaptive_argmax_positions: 0, adaptive_sampled_positions: 0, host_roundtrips: 359, device_feed_steps: 0, device_feed_stalls: 0, device_feed_eager: 0, verify_split_rounds: 0, verify_hoisted_rounds: 0, verify_hoist_declined: 0, verify_prefetch_rounds: 0 }
+speculative source=learned rounds=367 proposed=798 accepted=532 solo_width=9 solo_rounds=7 solo_proposed=37 solo_accepted=25 spec_sampling steps=303 proposed=798 accepted=532 residual_resamples=137 fallback_resamples=0
+speculative source=learned rounds=360 proposed=813 accepted=539 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0 spec_sampling steps=326 proposed=813 accepted=539 residual_resamples=157 fallback_resamples=0
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 885 filtered out; finished in 219.64s
+
+     Running tests/engine_top.rs (target/release/build/white-whale/28f4d2578c9a04a3/out/engine_top-28f4d2578c9a04a3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/hop_fusion_stage0.rs (target/release/build/white-whale/a94507da1b7b6c99/out/hop_fusion_stage0-a94507da1b7b6c99)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
