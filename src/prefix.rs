@@ -2668,12 +2668,13 @@ mod tests {
         let mut cache = PrefixCache::disk_for_tests(d.path(), 0);
         assert_eq!(cache.open_disk(), 2);
         assert!(tier_stats::TMP_REMOVED.load(std::sync::atomic::Ordering::Relaxed) >= before + 2);
-        let mut names: Vec<String> =
-            fs::read_dir(d.path())?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        names.sort();
-        assert_eq!(names.len(), 4, "{names:?}");
-        assert_eq!(&names[..3], [".cache.lock", ".tmpdir", "notes.txt"]);
-        assert!(names[3].ends_with(".kv"));
+        let (kv, mut rest): (Vec<String>, Vec<String>) = fs::read_dir(d.path())?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .partition(|n| n.ends_with(".kv"));
+        rest.sort();
+        assert_eq!(kv.len(), 1, "{kv:?}");
+        assert_eq!(rest, [".cache.lock", ".tmpdir", "notes.txt"]);
         assert!(cache.boot_line().contains("(1 snapshots,"), "{}", cache.boot_line());
         assert_eq!(cache.admit_for_tests(&tokens, 2)?, "sync");
         // A temp file that appears later (another process killed mid-write) goes at the next trim,
