@@ -45,6 +45,19 @@
 //! - **Runtime switch.** Both flags are read when a job is queued (and the
 //!   readers limit again at each retry). Turning the flag off leaves started
 //!   reads to finish; their bytes are still used by their admission.
+//!
+//! `WW_PREFIX_QUEUE_PIN` ([`QueuePins`], docs/notes/context-restore-400k-2026-12-13.md
+//! §10): when the same walk finds the deepest present candidate in RAM (or an
+//! asynchronous store in flight to it), the job pins that key and its DSpark
+//! sidecar key until its hold drops (after `start` at admission, or with the
+//! job when it is cancelled). `PrefixCache::remember` never picks a pinned
+//! key as a victim, so another admission's disk image can no longer evict a
+//! queued job's RAM hit and turn it into a synchronous disk read (session Y,
+//! A1: two such reads). One pin per queued job; the queue pins hold at most
+//! 3/4 of the RAM tier. Works with or without `WW_PREFIX_RESTORE_ASYNC`.
+//!
+//! `WW_PREFIX_RESTORE_DIRECT` (src/prefix_direct.rs): the readers' (and the
+//! synchronous path's) snapshot reads use `O_DIRECT`; same checks, same bytes.
 use super::Key;
 use anyhow::{bail, Result};
 use bytes::Bytes;
@@ -101,6 +114,7 @@ pub(crate) fn validate_env() -> Result<()> {
     let var = |name| crate::env::var(name).ok();
     parse_async(var("WW_PREFIX_RESTORE_ASYNC").as_deref())?;
     parse_readers(var("WW_PREFIX_RESTORE_READERS").as_deref())?;
+    parse_queue_pin(var("WW_PREFIX_QUEUE_PIN").as_deref())?;
     Ok(())
 }
 
@@ -119,11 +133,98 @@ pub(crate) fn readers_now() -> usize {
 /// the error text.
 pub(crate) type Landed = std::result::Result<(Bytes, Duration), String>;
 
+/// `WW_PREFIX_QUEUE_PIN`: unset, empty or `0` = off; `1` = on.
+pub(crate) fn parse_queue_pin(value: Option<&str>) -> Result<bool> {
+    match value.map(str::trim) {
+        None | Some("") | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => bail!("WW_PREFIX_QUEUE_PIN must be 0 or 1, got {other:?}"),
+    }
+}
+
+/// `WW_PREFIX_QUEUE_PIN` in effect now (a runtime override wins). Read when
+/// a job is queued.
+pub(crate) fn queue_pin_now() -> bool {
+    static BOOT: OnceLock<bool> = OnceLock::new();
+    crate::runtime_flags::PREFIX_QUEUE_PIN.flag().unwrap_or_else(|| {
+        *BOOT.get_or_init(|| parse_queue_pin(crate::env::var("WW_PREFIX_QUEUE_PIN").ok().as_deref()).unwrap_or(false))
+    })
+}
+
+/// `WW_PREFIX_QUEUE_PIN`: the RAM entries queued jobs will restore at their
+/// admission, with the number of queued jobs naming each. `PrefixCache`
+/// never evicts a key in this set (`PrefixCache::pinned`); a [`QueuePin`]
+/// adds its keys and removes them when it drops (the job was admitted,
+/// cancelled or failed). Cloning shares the set.
+#[derive(Clone, Default)]
+pub(crate) struct QueuePins {
+    keys: Arc<Mutex<HashMap<Key, usize>>>,
+}
+
+/// One queued job's hold on its admission's RAM entries (the target
+/// snapshot and its DSpark sidecar). Dropping it releases them.
+pub(crate) struct QueuePin {
+    keys: Vec<Key>,
+    pins: QueuePins,
+}
+
+impl QueuePins {
+    pub(crate) fn contains(&self, key: &Key) -> bool {
+        self.keys.lock().unwrap().contains_key(key)
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.keys.lock().unwrap().is_empty()
+    }
+    /// The pinned keys now (each once).
+    pub(crate) fn keys(&self) -> Vec<Key> {
+        self.keys.lock().unwrap().keys().copied().collect()
+    }
+    /// Pin `keys` for one queued job.
+    pub(crate) fn pin(&self, keys: Vec<Key>) -> QueuePin {
+        let mut map = self.keys.lock().unwrap();
+        for k in &keys {
+            *map.entry(*k).or_insert(0) += 1;
+        }
+        stats::QPIN_TAKEN.fetch_add(1, Relaxed);
+        stats::QPIN_HELD.fetch_add(1, Relaxed);
+        stats::QPIN_PEAK.fetch_max(stats::QPIN_HELD.load(Relaxed), Relaxed);
+        drop(map);
+        QueuePin { keys, pins: self.clone() }
+    }
+}
+
+impl QueuePin {
+    #[cfg(test)]
+    pub(crate) fn keys(&self) -> &[Key] {
+        &self.keys
+    }
+}
+
+impl Drop for QueuePin {
+    fn drop(&mut self) {
+        let mut map = self.pins.keys.lock().unwrap();
+        for k in &self.keys {
+            if let Some(n) = map.get_mut(k) {
+                *n -= 1;
+                if *n == 0 {
+                    map.remove(k);
+                }
+            }
+        }
+        stats::QPIN_RELEASED.fetch_add(1, Relaxed);
+        stats::QPIN_HELD.fetch_sub(1, Relaxed);
+    }
+}
+
 /// The answer to a prefetch.
 pub(crate) enum Prefetch {
     /// Nothing to read: no candidate, the deepest present one is in RAM, or
     /// the disk tier is off.
     NotNeeded,
+    /// `WW_PREFIX_QUEUE_PIN`: the deepest present candidate is in RAM (or an
+    /// asynchronous store in flight) and stays there until the job's
+    /// admission: nothing to read, nothing to wait for.
+    Pinned(QueuePin),
     /// A read of the deepest present candidate is in flight or has landed.
     Started(Ticket),
     /// Every reader slot is busy: retry when one frees (`Pool::has_room`).
@@ -223,11 +324,11 @@ impl Pool {
 
     /// Start reading `key` with `read` on its own thread, if fewer than
     /// `limit` slots are taken. The caller has checked `join` first.
-    pub(crate) fn start(
+    pub(crate) fn start<D: Into<Bytes> + 'static>(
         &self,
         key: Key,
         limit: usize,
-        read: impl FnOnce() -> Result<Vec<u8>> + Send + 'static,
+        read: impl FnOnce() -> Result<D> + Send + 'static,
     ) -> Prefetch {
         let mut st = self.state.lock().unwrap();
         if st.slots.contains_key(&key) {
@@ -247,7 +348,7 @@ impl Pool {
         let state = self.state.clone();
         let spawned = std::thread::Builder::new().name("ww-prefix-read".into()).spawn(move || {
             let begun = Instant::now();
-            let result = read().map(|data| (Bytes::from(data), begun.elapsed())).map_err(|e| format!("{e:#}"));
+            let result = read().map(|data| (data.into(), begun.elapsed())).map_err(|e| format!("{e:#}"));
             let mut guard = state.lock().unwrap();
             let st = &mut *guard;
             st.reading -= 1;
@@ -331,6 +432,56 @@ pub(crate) mod stats {
     static PEAK_IN_FLIGHT: AtomicU64 = AtomicU64::new(0);
     static STAGING: AtomicU64 = AtomicU64::new(0);
     static PEAK_STAGING: AtomicU64 = AtomicU64::new(0);
+    pub(super) static QPIN_TAKEN: AtomicU64 = AtomicU64::new(0);
+    pub(super) static QPIN_RELEASED: AtomicU64 = AtomicU64::new(0);
+    pub(super) static QPIN_HELD: AtomicU64 = AtomicU64::new(0);
+    pub(super) static QPIN_PEAK: AtomicU64 = AtomicU64::new(0);
+    static QPIN_CAPPED: AtomicU64 = AtomicU64::new(0);
+    static QPIN_KEPT_OUT: AtomicU64 = AtomicU64::new(0);
+
+    /// `WW_PREFIX_QUEUE_PIN`: a pin refused because the queue pins would
+    /// hold more than their share of the RAM tier.
+    pub(crate) fn queue_pin_capped() {
+        QPIN_CAPPED.fetch_add(1, Relaxed);
+    }
+    /// `WW_PREFIX_QUEUE_PIN`: an eviction scan passed over a queue-pinned entry.
+    pub(crate) fn queue_pin_kept() {
+        QPIN_KEPT_OUT.fetch_add(1, Relaxed);
+    }
+
+    /// `/metrics` `prefix_queue_pin`.
+    #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+    pub(crate) struct QueuePinStats {
+        pub enabled: bool,
+        /// Queued jobs that pinned their admission's RAM entries, and pins released (admitted, cancelled).
+        pub taken: u64,
+        pub released: u64,
+        /// Pins refused at the cap (3/4 of the RAM tier held by queue pins).
+        pub capped: u64,
+        /// Eviction scans that passed over a queue-pinned entry.
+        pub evictions_refused: u64,
+        /// Jobs holding a pin now, and the most at once.
+        pub held: u64,
+        pub peak_held: u64,
+    }
+
+    /// Present when `WW_PREFIX_QUEUE_PIN` is set (environment or runtime) or a pin was taken.
+    pub(crate) fn queue_pin_stats() -> Option<QueuePinStats> {
+        let set = crate::runtime_flags::PREFIX_QUEUE_PIN.get().is_some()
+            || crate::env::var_os("WW_PREFIX_QUEUE_PIN").is_some();
+        if !set && QPIN_TAKEN.load(Relaxed) == 0 {
+            return None;
+        }
+        Some(QueuePinStats {
+            enabled: super::queue_pin_now(),
+            taken: QPIN_TAKEN.load(Relaxed),
+            released: QPIN_RELEASED.load(Relaxed),
+            capped: QPIN_CAPPED.load(Relaxed),
+            evictions_refused: QPIN_KEPT_OUT.load(Relaxed),
+            held: QPIN_HELD.load(Relaxed),
+            peak_held: QPIN_PEAK.load(Relaxed),
+        })
+    }
 
     pub(super) fn publish(st: &State) {
         IN_FLIGHT.store(st.reading as u64, Relaxed);

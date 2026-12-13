@@ -308,6 +308,8 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_PREFIX_EVICT", &["oldest", "burst", "chain"]),
         ("WW_PREFIX_EVICT_BURST_S", &["10", "300", "3600"]),
         ("WW_PREFIX_RESTORE_READERS", &["1", "6", "16"]),
+        ("WW_PREFIX_RESTORE_CHUNK_MIB", &["1", "64", "1024"]),
+        ("WW_PREFIX_RESTORE_HASH_THREADS", &["1", "4", "16"]),
         ("WW_PREFIX_CHECKSUM", &["sha256", "blake3", "xxh3"]),
         ("WW_AGENT_TEXT_CACHE_MIB", &["1", "32", "128", "1024"]),
     ];
@@ -380,6 +382,14 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_PREFIX_RESTORE_ASYNC", Some("1")), 1);
     assert_eq!(code("WW_PREFIX_RESTORE_READERS", None), 6);
     assert_eq!(code("WW_PREFIX_RESTORE_READERS", Some("4")), 4);
+    assert_eq!(code("WW_PREFIX_RESTORE_DIRECT", None), 0);
+    assert_eq!(code("WW_PREFIX_RESTORE_DIRECT", Some("1")), 1);
+    assert_eq!(code("WW_PREFIX_RESTORE_CHUNK_MIB", None), 64);
+    assert_eq!(code("WW_PREFIX_RESTORE_CHUNK_MIB", Some("16")), 16);
+    assert_eq!(code("WW_PREFIX_RESTORE_HASH_THREADS", None), 4);
+    assert_eq!(code("WW_PREFIX_RESTORE_HASH_THREADS", Some("2")), 2);
+    assert_eq!(code("WW_PREFIX_QUEUE_PIN", None), 0);
+    assert_eq!(code("WW_PREFIX_QUEUE_PIN", Some("1")), 1);
     assert_eq!(code("WW_PREFIX_CHECKSUM", None), 2);
     assert_eq!(code("WW_PREFIX_CHECKSUM", Some("sha256")), 0);
     assert_eq!(code("WW_PREFIX_CHECKSUM", Some("blake3")), 1);
@@ -537,6 +547,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &MOE_CACHE_ADAPTIVE, &MOE_CACHE_MAX_GIB, &MOE_CACHE_ADAPTIVE_RESERVE_MIB,
         &PREFIX_SHARE_EXTENT, &PROMPT_ORDER, &PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_PROTECT_LAST,
         &PREFIX_RESTORE_ASYNC, &PREFIX_RESTORE_READERS, &PREFIX_CHECKSUM, &AGENT_TEXT_CACHE_MIB,
+        &PREFIX_RESTORE_DIRECT, &PREFIX_RESTORE_CHUNK_MIB, &PREFIX_RESTORE_HASH_THREADS, &PREFIX_QUEUE_PIN,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -1479,6 +1490,54 @@ fn restore_checksum_and_text_cache_flags_switch_at_runtime_and_reset() {
     assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!((async_now(), readers_now(), checksum_now()), boot);
     for cell in [&PREFIX_RESTORE_ASYNC, &PREFIX_RESTORE_READERS, &PREFIX_CHECKSUM, &AGENT_TEXT_CACHE_MIB] {
+        assert_eq!(cell.get(), None);
+    }
+}
+
+/// `WW_PREFIX_RESTORE_DIRECT` / `_CHUNK_MIB` / `_HASH_THREADS` and
+/// `WW_PREFIX_QUEUE_PIN` (docs/notes/context-restore-400k-2026-12-13.md §10):
+/// adopted on a busy engine, read at the next snapshot read or queued job as
+/// the boot parses the same text; empty = the defaults; a reset returns to
+/// the boot values; invalid values get the store's 400 text.
+#[test]
+fn direct_restore_and_queue_pin_flags_switch_at_runtime_and_reset() {
+    use crate::prefix::direct::{now, parse_chunk_mib, parse_direct, parse_threads, Settings};
+    use crate::prefix::restore_pool::{parse_queue_pin, queue_pin_now};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let var = |name| crate::env::var(name).ok();
+    let boot = (now(), queue_pin_now());
+    assert_eq!(
+        boot.0,
+        Settings {
+            on: parse_direct(var("WW_PREFIX_RESTORE_DIRECT").as_deref()).unwrap(),
+            chunk_mib: parse_chunk_mib(var("WW_PREFIX_RESTORE_CHUNK_MIB").as_deref()).unwrap(),
+            threads: parse_threads(var("WW_PREFIX_RESTORE_HASH_THREADS").as_deref()).unwrap(),
+        }
+    );
+    assert_eq!(boot.1, parse_queue_pin(var("WW_PREFIX_QUEUE_PIN").as_deref()).unwrap());
+    let out = adopt_global(
+        &[("WW_PREFIX_RESTORE_DIRECT", "1"), ("WW_PREFIX_RESTORE_CHUNK_MIB", "16"),
+          ("WW_PREFIX_RESTORE_HASH_THREADS", "8"), ("WW_PREFIX_QUEUE_PIN", "1")],
+        true,
+    );
+    assert!(matches!(out, Outcome::Applied { .. }), "{out:?}");
+    assert_eq!((now(), queue_pin_now()), (Settings { on: true, chunk_mib: 16, threads: 8 }, true));
+    adopt_global(
+        &[("WW_PREFIX_RESTORE_DIRECT", ""), ("WW_PREFIX_RESTORE_CHUNK_MIB", ""),
+          ("WW_PREFIX_RESTORE_HASH_THREADS", ""), ("WW_PREFIX_QUEUE_PIN", "")],
+        true,
+    );
+    assert_eq!((now(), queue_pin_now()), (Settings { on: false, chunk_mib: 64, threads: 4 }, false));
+    for (name, bad) in [("WW_PREFIX_RESTORE_DIRECT", "2"), ("WW_PREFIX_RESTORE_CHUNK_MIB", "0"),
+        ("WW_PREFIX_RESTORE_CHUNK_MIB", "1025"), ("WW_PREFIX_RESTORE_HASH_THREADS", "0"),
+        ("WW_PREFIX_RESTORE_HASH_THREADS", "17"), ("WW_PREFIX_QUEUE_PIN", "yes")]
+    {
+        let e = global().parse(&set(&[(name, bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("{name}={bad:?} is invalid")), "{e}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((now(), queue_pin_now()), boot);
+    for cell in [&PREFIX_RESTORE_DIRECT, &PREFIX_RESTORE_CHUNK_MIB, &PREFIX_RESTORE_HASH_THREADS, &PREFIX_QUEUE_PIN] {
         assert_eq!(cell.get(), None);
     }
 }

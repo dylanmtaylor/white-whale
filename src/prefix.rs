@@ -247,6 +247,10 @@ fn namespace_with(root: &Path, chunk: usize, grid: bool) -> Result<Sha256> {
 pub(crate) mod evict;
 #[path = "prefix_restore.rs"]
 pub(crate) mod restore_pool;
+#[path = "prefix_direct.rs"]
+pub(crate) mod direct;
+#[path = "prefix_direct_io.rs"]
+mod direct_io;
 
 /// RAM-tier counters for `/metrics` (reported in the `prompt_order` block).
 pub(crate) mod tier_stats {
@@ -630,6 +634,9 @@ pub struct PrefixCache {
     /// `WW_PREFIX_RESTORE_ASYNC` (src/prefix_restore.rs): disk restores read
     /// and verified off the scheduler thread, staged until their admission.
     readers: restore_pool::Pool,
+    /// `WW_PREFIX_QUEUE_PIN` (src/prefix_restore.rs): RAM entries queued jobs
+    /// will restore at admission; never evicted while named.
+    queue_pins: restore_pool::QueuePins,
     /// The last `restore_at`'s disk read (read + SHA-256 wall time, on the
     /// scheduler thread or in a reader): `requests[].restore_disk_ms`.
     last_disk: Option<std::time::Duration>,
@@ -670,6 +677,8 @@ impl PrefixCache {
         evict::validate_env()?;
         // `WW_PREFIX_RESTORE_ASYNC` / `_READERS`: a bad value fails the boot.
         restore_pool::validate_env()?;
+        // `WW_PREFIX_RESTORE_DIRECT` / `_CHUNK_MIB` / `_HASH_THREADS`.
+        direct::validate_env()?;
         parse_checksum(crate::env::var("WW_PREFIX_CHECKSUM").ok().as_deref())?;
         let ram_limit = mib_env("WW_PREFIX_RAM_MIB", 2048)?;
         let disk_limit = mib_env("WW_PREFIX_DISK_MIB", 65536)?;
@@ -728,6 +737,7 @@ impl PrefixCache {
             protect_mode: None,
             replay_store: false,
             readers: restore_pool::Pool::default(),
+            queue_pins: restore_pool::QueuePins::default(),
             last_disk: None,
             chunk: PREFIX_BLOCK_TOKENS,
             capacity,
@@ -1092,7 +1102,7 @@ impl PrefixCache {
             return;
         }
         let mode = self.evict_mode.unwrap_or_else(evict::mode_now);
-        if mode == evict::Mode::Oldest && self.pins.is_empty() && self.share_pins.is_empty() {
+        if mode == evict::Mode::Oldest && self.pins.is_empty() && self.share_pins.is_empty() && self.queue_pins.is_empty() {
             while self.ram_bytes + data.len() > self.ram_limit {
                 if let Some((old_key, old)) = self.ram.pop_front() {
                     self.ram_bytes -= old.len();
@@ -1347,7 +1357,18 @@ impl PrefixCache {
     }
 
     fn pinned(&self, key: &Key) -> bool {
-        self.pins.iter().any(|(k, _, _)| k == key) || self.share_pins.iter().any(|(k, _)| k == key)
+        self.pins.iter().any(|(k, _, _)| k == key)
+            || self.share_pins.iter().any(|(k, _)| k == key)
+            || self.queue_pinned(key)
+    }
+
+    /// `WW_PREFIX_QUEUE_PIN`: a queued job restores `key` at its admission.
+    fn queue_pinned(&self, key: &Key) -> bool {
+        let held = self.queue_pins.contains(key);
+        if held {
+            restore_pool::stats::queue_pin_kept();
+        }
+        held
     }
 
     fn publish_pins(&self) {
@@ -1523,6 +1544,85 @@ impl PrefixCache {
     fn read_blob(&self, path: &Path, key: &Key, max_payload: usize) -> Result<Vec<u8>> {
         Self::read_file(path, key, max_payload, self.disk_limit)
     }
+    /// A target snapshot read on this thread (the synchronous restore, the
+    /// own-output parent fetch): `read_target` without a pipeline.
+    fn read_snapshot(&self, path: &Path, key: &Key, max_payload: usize) -> Result<Bytes> {
+        Self::read_target(path, key, max_payload, self.disk_limit, None)
+    }
+    /// A target snapshot's verified payload. With `WW_PREFIX_RESTORE_DIRECT=1`
+    /// (read now) it is read with `O_DIRECT` (`read_direct`); where the file
+    /// system refuses `O_DIRECT`, and with the flag off, `read_file_with`
+    /// reads it buffered (`pipeline` as there). The same checks and the same
+    /// bytes either way.
+    fn read_target(
+        path: &Path,
+        key: &Key,
+        max_payload: usize,
+        disk_limit: usize,
+        pipeline: Option<usize>,
+    ) -> Result<Bytes> {
+        let settings = direct::now();
+        if settings.on {
+            match Self::read_direct(path, key, max_payload, disk_limit, settings) {
+                Ok(Some(data)) => return Ok(data),
+                Ok(None) => (),
+                Err(e) => {
+                    direct::stats::failed();
+                    return Err(e);
+                }
+            }
+        }
+        Self::read_file_with(path, key, max_payload, disk_limit, pipeline).map(Bytes::from)
+    }
+    /// `read_file_with` with `O_DIRECT` (src/prefix_direct.rs): the same size,
+    /// identity and checksum checks, the payload read in
+    /// `WW_PREFIX_RESTORE_CHUNK_MIB` pieces by `WW_PREFIX_RESTORE_HASH_THREADS`
+    /// workers and hashed in file order on this thread. `None`: `O_DIRECT`
+    /// unsupported here (counted, logged once): read buffered.
+    fn read_direct(
+        path: &Path,
+        key: &Key,
+        max_payload: usize,
+        disk_limit: usize,
+        settings: direct::Settings,
+    ) -> Result<Option<Bytes>> {
+        let begun = std::time::Instant::now();
+        let total: usize = fs::metadata(path)?.len().try_into()?;
+        ensure!(
+            total >= HEADER && total <= disk_limit && total <= HEADER + max_payload,
+            "invalid KV file size"
+        );
+        let mut expected = [0u8; 32];
+        let outcome = direct_io::read(
+            path,
+            total,
+            HEADER,
+            settings.chunk_mib * MIB,
+            settings.threads,
+            |header| {
+                let checksum = Checksum::of_magic(&header[..8]);
+                ensure!(checksum.is_some() && &header[8..40] == key, "wrong KV file identity");
+                expected.copy_from_slice(&header[40..]);
+                // The algorithm the file names (`WW_PREFIX_CHECKSUM` at its store).
+                Ok(checksum.unwrap().streaming())
+            },
+            |hasher, piece| hasher.update(piece),
+        )?;
+        match outcome {
+            direct_io::Outcome::Read { data, state, file } => {
+                ensure!(state.finish() == expected, "damaged KV payload");
+                // Preserve recently restored prefixes when trimming the disk store.
+                let _ = file.set_modified(SystemTime::now());
+                let payload = data.slice(HEADER..);
+                direct::stats::read(payload.len(), begun.elapsed());
+                Ok(Some(payload))
+            }
+            direct_io::Outcome::Unsupported(error) => {
+                direct::stats::fallback(&error);
+                Ok(None)
+            }
+        }
+    }
     /// `read_blob` without the tier: the synchronous restore and the
     /// asynchronous readers (`restore_pool`) run this same function.
     fn read_file(path: &Path, key: &Key, max_payload: usize, disk_limit: usize) -> Result<Vec<u8>> {
@@ -1696,10 +1796,9 @@ impl PrefixCache {
                 }
                 let begun = std::time::Instant::now();
                 let read = self
-                    .read_blob(&path, &key, 6 * MIB + 2048 * pos)
+                    .read_snapshot(&path, &key, 6 * MIB + 2048 * pos)
                     .and_then(|data| {
                         let took = begun.elapsed();
-                        let data = Bytes::from(data);
                         let state = Self::decode_target(&data, pos, Tier::Disk, &mut timing)?;
                         Ok((state, data, took))
                     });
@@ -1754,24 +1853,57 @@ impl PrefixCache {
         span: usize,
         readers: usize,
     ) -> Result<restore_pool::Prefetch> {
+        self.prefetch_with(tokens, positions, span, Some(readers), false)
+    }
+    /// `prefetch` with its two halves chosen: `readers` = `Some(limit)` reads
+    /// a disk candidate (`WW_PREFIX_RESTORE_ASYNC`), `None` reads nothing;
+    /// `pin` (`WW_PREFIX_QUEUE_PIN`): when the deepest present candidate is
+    /// in RAM (or in flight to it), pin it and its DSpark sidecar until the
+    /// returned [`restore_pool::QueuePin`] drops at the job's admission or
+    /// cancellation, so that no store or disk restore evicts it meanwhile.
+    /// The queue pins hold at most 3/4 of the RAM tier (`pin_cap`); a pin
+    /// beyond that is refused (`capped`) and the job proceeds unpinned.
+    pub(crate) fn prefetch_with(
+        &self,
+        tokens: &[u32],
+        positions: &[usize],
+        span: usize,
+        readers: Option<usize>,
+        pin: bool,
+    ) -> Result<restore_pool::Prefetch> {
         use restore_pool::Prefetch;
-        if self.dir.is_none() || positions.is_empty() {
+        if positions.is_empty() || (self.dir.is_none() && !(pin && self.ram_limit > 0)) {
             return Ok(Prefetch::NotNeeded);
         }
         for (pos, key) in self.keys_at(tokens, positions, span)?.into_iter().rev() {
             if self.ram.iter().any(|(k, _)| k == &key) || self.inflight.iter().any(|s| s.key == key) {
-                return Ok(Prefetch::NotNeeded);
+                return Ok(if pin { self.queue_pin(key) } else { Prefetch::NotNeeded });
             }
             if let Some(ticket) = self.readers.join(&key) {
                 return Ok(Prefetch::Started(ticket));
             }
             let Some(path) = self.file(&key).filter(|p| p.exists()) else { continue };
+            let Some(readers) = readers else { return Ok(Prefetch::NotNeeded) };
             let (max_payload, disk_limit) = (6 * MIB + 2048 * pos, self.disk_limit);
             return Ok(self.readers.start(key, readers, move || {
-                Self::read_file_with(&path, &key, max_payload, disk_limit, Some(PIPELINE_CHUNK))
+                Self::read_target(&path, &key, max_payload, disk_limit, Some(PIPELINE_CHUNK))
             }));
         }
         Ok(Prefetch::NotNeeded)
+    }
+    /// `WW_PREFIX_QUEUE_PIN`: pin `key` (in RAM or in flight) and its DSpark
+    /// sidecar for a queued job, within the cap.
+    fn queue_pin(&self, key: Key) -> restore_pool::Prefetch {
+        let draft = self.draft_key_of(&key);
+        let size = |k: &Key| self.ram.iter().find(|(r, _)| r == k).map_or(0, |(_, d)| d.len());
+        let held = self.queue_pins.keys();
+        let held_bytes: usize = held.iter().map(size).sum();
+        let new_bytes: usize = [key, draft].iter().filter(|k| !held.contains(k)).map(size).sum();
+        if held_bytes + new_bytes > self.pin_cap() {
+            restore_pool::stats::queue_pin_capped();
+            return restore_pool::Prefetch::NotNeeded;
+        }
+        restore_pool::Prefetch::Pinned(self.queue_pins.pin(vec![key, draft]))
     }
     /// A reader slot is free under `readers`: a job refused with
     /// `Prefetch::Full` may try again.
@@ -1975,9 +2107,8 @@ impl PrefixCache {
         let Some(path) = self.file(key).filter(|p| p.exists()) else {
             return Ok(None);
         };
-        match self.read_blob(&path, key, 6 * MIB + 2048 * pos) {
+        match self.read_snapshot(&path, key, 6 * MIB + 2048 * pos) {
             Ok(data) => {
-                let data = Bytes::from(data);
                 if pos > 0 {
                     self.tag(*key, pos);
                 }
@@ -2144,6 +2275,7 @@ impl PrefixCache {
             protect_mode: None,
             replay_store: false,
             readers: restore_pool::Pool::default(),
+            queue_pins: restore_pool::QueuePins::default(),
             last_disk: None,
         }
     }
@@ -2234,6 +2366,38 @@ impl PrefixCache {
         }
         self.remember(key, Bytes::from(vec![0; bytes]), true);
         Ok(false)
+    }
+
+    /// `restore_at`'s walk at one position without decoding (the opaque
+    /// test entries do not decode): RAM, then the staged bytes of an
+    /// asynchronous read, then the disk file read on this thread; each with
+    /// `restore_at`'s bookkeeping (`disk_hit` inserts the image into RAM).
+    pub(crate) fn admit_for_tests(&mut self, tokens: &[u32], pos: usize) -> Result<&'static str> {
+        self.land(true);
+        let key = self.keys_at(tokens, &[pos], tokens.len().min(128))?[0].1;
+        if let Some(i) = self.ram.iter().position(|(k, _)| k == &key) {
+            let entry = self.ram.remove(i).unwrap();
+            self.unpin_consumed(&key);
+            self.ram.push_back(entry);
+            self.tag(key, pos);
+            self.read_chain(&key);
+            return Ok("ram");
+        }
+        if let Some(Ok((data, read))) = self.readers.take(&key) {
+            self.disk_hit(key, pos, data, read);
+            return Ok("staged");
+        }
+        if let Some(path) = self.file(&key).filter(|p| p.exists()) {
+            let data = self.read_snapshot(&path, &key, 6 * MIB + 2048 * pos)?;
+            self.disk_hit(key, pos, data, std::time::Duration::ZERO);
+            return Ok("sync");
+        }
+        Ok("miss")
+    }
+
+    /// Tests: the tier's queue pins (`WW_PREFIX_QUEUE_PIN`).
+    pub(crate) fn queue_pins_for_tests(&self) -> &restore_pool::QueuePins {
+        &self.queue_pins
     }
 
     pub(crate) fn in_ram_for_tests(&self, tokens: &[u32], pos: usize) -> Result<bool> {
@@ -2505,6 +2669,7 @@ mod tests {
             protect_mode: None,
             replay_store: false,
             readers: restore_pool::Pool::default(),
+            queue_pins: restore_pool::QueuePins::default(),
             last_disk: None,
         };
         let line = make(grid::FILE_PREFIX).boot_line();
@@ -2571,6 +2736,7 @@ mod tests {
             protect_mode: None,
             replay_store: false,
             readers: restore_pool::Pool::default(),
+            queue_pins: restore_pool::QueuePins::default(),
             last_disk: None,
         };
         let mut data = vec![0u8; 16 + 40 * 512 * 2 + 3 * (2 * 512 * 4) + 584 + 132];
@@ -2676,6 +2842,7 @@ mod tests {
             protect_mode: None,
             replay_store: false,
             readers: restore_pool::Pool::default(),
+            queue_pins: restore_pool::QueuePins::default(),
             last_disk: None,
         };
         let mut cache = make();
@@ -2775,6 +2942,7 @@ mod tests {
             protect_mode: None,
             replay_store: false,
             readers: restore_pool::Pool::default(),
+            queue_pins: restore_pool::QueuePins::default(),
             last_disk: None,
         };
         let tokens: Vec<_> = (0..1024).map(|n| n as u32).collect();
@@ -2823,6 +2991,7 @@ mod tests {
             protect_mode: None,
             replay_store: false,
             readers: restore_pool::Pool::default(),
+            queue_pins: restore_pool::QueuePins::default(),
             last_disk: None,
         };
         let mut cache = make();

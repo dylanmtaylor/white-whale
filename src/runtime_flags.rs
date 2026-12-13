@@ -707,6 +707,13 @@ pub(crate) static PREFIX_PROTECT_LAST: Override = Override::new();
 /// slot count (src/prefix_restore.rs; read when a job is queued).
 pub(crate) static PREFIX_RESTORE_ASYNC: Override = Override::new();
 pub(crate) static PREFIX_RESTORE_READERS: Override = Override::new();
+/// `WW_PREFIX_RESTORE_DIRECT`: 0 off, 1 on; `_CHUNK_MIB`, `_HASH_THREADS`:
+/// the values (src/prefix_direct.rs; read at each snapshot read).
+pub(crate) static PREFIX_RESTORE_DIRECT: Override = Override::new();
+pub(crate) static PREFIX_RESTORE_CHUNK_MIB: Override = Override::new();
+pub(crate) static PREFIX_RESTORE_HASH_THREADS: Override = Override::new();
+/// `WW_PREFIX_QUEUE_PIN`: 0 off, 1 on (src/prefix_restore.rs; read when a job is queued).
+pub(crate) static PREFIX_QUEUE_PIN: Override = Override::new();
 /// `WW_PREFIX_CHECKSUM`: 0 sha256, 1 blake3, 2 xxh3 (src/prefix.rs; read at each disk store).
 pub(crate) static PREFIX_CHECKSUM: Override = Override::new();
 /// `WW_AGENT_TEXT_CACHE_MIB`: the text cache budget in MiB (src/chat.rs; read at each insert).
@@ -887,7 +894,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 91] = [
+pub(crate) static FLAGS: [Flag; 95] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1176,6 +1183,20 @@ pub(crate) static FLAGS: [Flag; 91] = [
     Flag { name: "WW_PREFIX_RESTORE_READERS", accepts: "1..=16", valid: crate::prefix::restore_pool::valid_readers,
            encode: crate::prefix::restore_pool::encode_readers,
            target: Target::Cell(&PREFIX_RESTORE_READERS), idle_only: false },
+    // O_DIRECT snapshot reads (src/prefix_direct.rs): read at each snapshot
+    // read; the same checks and bytes as the buffered read.
+    Flag { name: "WW_PREFIX_RESTORE_DIRECT", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&PREFIX_RESTORE_DIRECT), idle_only: false },
+    Flag { name: "WW_PREFIX_RESTORE_CHUNK_MIB", accepts: "1..=1024", valid: crate::prefix::direct::valid_chunk_mib,
+           encode: crate::prefix::direct::encode_chunk_mib,
+           target: Target::Cell(&PREFIX_RESTORE_CHUNK_MIB), idle_only: false },
+    Flag { name: "WW_PREFIX_RESTORE_HASH_THREADS", accepts: "1..=16", valid: crate::prefix::direct::valid_threads,
+           encode: crate::prefix::direct::encode_threads,
+           target: Target::Cell(&PREFIX_RESTORE_HASH_THREADS), idle_only: false },
+    // Queue-time pins of RAM restores (src/prefix_restore.rs): read when a job
+    // is queued; pins already taken stay until their job's admission.
+    Flag { name: "WW_PREFIX_QUEUE_PIN", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&PREFIX_QUEUE_PIN), idle_only: false },
     // Snapshot file checksum (src/prefix.rs `Checksum`): read at each disk
     // store; every file names its algorithm, and reads accept both.
     Flag { name: "WW_PREFIX_CHECKSUM", accepts: "sha256, blake3 or xxh3", valid: crate::prefix::valid_checksum,

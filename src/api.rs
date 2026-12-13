@@ -1022,6 +1022,14 @@ struct Metrics {
     /// when the variable is set (environment or runtime) or a read started.
     #[serde(skip_serializing_if = "Option::is_none")]
     prefix_restore_async: Option<crate::prefix::restore_pool::stats::Stats>,
+    /// `WW_PREFIX_RESTORE_DIRECT` counters (direct reads, failures, buffered
+    /// fallbacks); present when the variable is set or a direct read ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prefix_restore_direct: Option<crate::prefix::direct::stats::Stats>,
+    /// `WW_PREFIX_QUEUE_PIN` counters (pins taken, released, capped, held);
+    /// present when the variable is set or a pin was taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prefix_queue_pin: Option<crate::prefix::restore_pool::stats::QueuePinStats>,
     /// `WW_IDLE_OWN_OUTPUT` / `WW_PREFIX_OWN_OUTPUT_KV` counters; present
     /// when either is set (environment or runtime) or a counter moved.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1225,6 +1233,8 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.prefix_share = crate::model::prefix_share::stats();
     sample.prefix_evict = crate::prefix::evict::stats();
     sample.prefix_restore_async = crate::prefix::restore_pool::stats::stats();
+    sample.prefix_restore_direct = crate::prefix::direct::stats::stats();
+    sample.prefix_queue_pin = crate::prefix::restore_pool::stats::queue_pin_stats();
     sample.own_output = crate::model::own_output::stats();
     sample.index_select_batch = crate::attention::index_batch::stats();
     sample.swap = s.swap.stats();

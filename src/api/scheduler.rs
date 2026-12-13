@@ -378,6 +378,10 @@ pub(super) enum RestoreHold {
     /// (`retry_restores`). Runnable meanwhile; if admitted first it reads
     /// synchronously at admission, as without the flag.
     Retry,
+    /// `WW_PREFIX_QUEUE_PIN`: the admission's snapshot is in RAM and pinned
+    /// there until this hold drops (after `start`, or with the job).
+    /// Runnable at once.
+    Pinned(#[allow(dead_code)] crate::prefix::restore_pool::QueuePin),
 }
 impl RestoreHold {
     fn blocks(&self) -> bool {
@@ -389,6 +393,7 @@ impl RestoreHold {
             Prefetch::NotNeeded => Self::None,
             Prefetch::Started(ticket) => Self::Reading(ticket),
             Prefetch::Full => Self::Retry,
+            Prefetch::Pinned(pin) => Self::Pinned(pin),
         }
     }
 }

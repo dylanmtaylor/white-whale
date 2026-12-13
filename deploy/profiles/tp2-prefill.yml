@@ -188,6 +188,13 @@ services:
       WW_PREFIX_RESTORE_READERS:
       WW_PREFIX_CHECKSUM:
       WW_AGENT_TEXT_CACHE_MIB:
+      # Pass-throughs (engine defaults: off, 64 MiB, 4 workers, off; runtime-switchable): O_DIRECT snapshot reads and
+      # queue-time pins of RAM restores, built 2026-12-13 (CPU bench only; docs/notes/context-restore-400k-2026-12-13.md
+      # section 10), GPU arms in benchmarks/harness/plans/context-restore-bracket.md round 3.
+      WW_PREFIX_RESTORE_DIRECT:
+      WW_PREFIX_RESTORE_CHUNK_MIB:
+      WW_PREFIX_RESTORE_HASH_THREADS:
+      WW_PREFIX_QUEUE_PIN:
       # Session L (2026-12-11): resident-first cold experts. A wide prompt step runs a cold-plan expert from its VRAM
       # slot when the expert cache holds one, instead of copying it over PCIe; bit-exact (GPU test + every session L
       # hash). 128-1,024-row prompt steps 266 -> 123 ms median (with turn steps). benchmarks/reports/session-l-20261211.md
