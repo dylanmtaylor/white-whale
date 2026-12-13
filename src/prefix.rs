@@ -3402,10 +3402,12 @@ mod tests {
     /// at 4096), two other conversations' protected checkpoints, then A's idle
     /// own-output image at 6336 (RAM-only) and a durable store under memory
     /// pressure. Returns the tier and the keys of A's `last_prefix` and image;
-    /// `replay` marks the image as an idle replay store.
-    fn c1_scenario(protect: bool, replay: bool) -> Result<(PrefixCache, Key, Key)> {
+    /// `replay` marks the image as an idle replay store. Every position is a
+    /// 64-token block, so it runs at key block 1 and at the engine's 64.
+    fn c1_scenario(block: usize, protect: bool, replay: bool) -> Result<(PrefixCache, Key, Key)> {
         const B: usize = 1_000;
         let mut c = PrefixCache::ram_only_for_tests(4 * B)
+            .with_key_block_for_tests(block)
             .with_evict_mode_for_tests(evict::Mode::Chain)
             .with_protect_for_tests(protect);
         let a = w_prompt(0);
@@ -3432,27 +3434,29 @@ mod tests {
     /// image stays; without the replay marking the image was the first victim.
     #[test]
     fn protect_last_moves_to_the_idle_replay_image() -> Result<()> {
-        let (c, last, image) = c1_scenario(true, true)?;
-        assert!(c.is_protected(&image) && !c.is_protected(&last), "protection moved to the image");
-        assert!(c.ram.iter().any(|(k, _)| *k == image), "the image survives");
-        assert!(!c.ram.iter().any(|(k, _)| *k == last), "the superseded last_prefix went first");
-        assert_eq!(c.ram.len(), 4, "one victim");
-        for p in 1..4 {
-            assert!(c.in_ram_for_tests(&w_prompt(p), 6_272)?, "prompt {p} kept");
+        for block in KEY_BLOCKS {
+            let (c, last, image) = c1_scenario(block, true, true)?;
+            assert!(c.is_protected(&image) && !c.is_protected(&last), "protection moved to the image");
+            assert!(c.ram.iter().any(|(k, _)| *k == image), "the image survives");
+            assert!(!c.ram.iter().any(|(k, _)| *k == last), "the superseded last_prefix went first");
+            assert_eq!(c.ram.len(), 4, "one victim");
+            for p in 1..4 {
+                assert!(c.in_ram_for_tests(&w_prompt(p), 6_272)?, "prompt {p} kept");
+            }
+            // Before the fix (RAM-only stores outside the chain): the image went.
+            let (old, last, image) = c1_scenario(block, true, false)?;
+            assert!(!old.ram.iter().any(|(k, _)| *k == image) && old.ram.iter().any(|(k, _)| *k == last));
+            // A deeper replay image of the same conversation takes it over again.
+            let (mut c, _, image) = c1_scenario(block, true, true)?;
+            c.set_replay_store(true);
+            c.store_for_tests(&w_prompt(0), 6_400, 1_000, true)?;
+            c.set_replay_store(false);
+            let deeper = c.chunk_keys(&w_prompt(0), &[6_400], 128)?[0];
+            assert!(c.is_protected(&deeper) && !c.is_protected(&image));
+            assert!(!c.ram.iter().any(|(k, _)| *k == image), "the superseded image is the next victim");
+            assert!(c.protected.len() <= evict::PROTECT_MAX_KEYS);
+            c.check_invariants();
         }
-        // Before the fix (RAM-only stores outside the chain): the image went.
-        let (old, last, image) = c1_scenario(true, false)?;
-        assert!(!old.ram.iter().any(|(k, _)| *k == image) && old.ram.iter().any(|(k, _)| *k == last));
-        // A deeper replay image of the same conversation takes it over again.
-        let (mut c, _, image) = c1_scenario(true, true)?;
-        c.set_replay_store(true);
-        c.store_for_tests(&w_prompt(0), 6_400, 1_000, true)?;
-        c.set_replay_store(false);
-        let deeper = c.chunk_keys(&w_prompt(0), &[6_400], 128)?[0];
-        assert!(c.is_protected(&deeper) && !c.is_protected(&image));
-        assert!(!c.ram.iter().any(|(k, _)| *k == image), "the superseded image is the next victim");
-        assert!(c.protected.len() <= evict::PROTECT_MAX_KEYS);
-        c.check_invariants();
         Ok(())
     }
 
@@ -3460,12 +3464,14 @@ mod tests {
     /// supersession, no protection, the same victims as a share-point store).
     #[test]
     fn replay_store_is_inert_without_protect_last() -> Result<()> {
-        let (marked, _, image) = c1_scenario(false, true)?;
-        let (plain, _, _) = c1_scenario(false, false)?;
-        assert_eq!(resident(&marked), resident(&plain));
-        assert_eq!(marked.superseded, plain.superseded);
-        assert_eq!(marked.protected, plain.protected);
-        assert!(marked.protected.is_empty() && !marked.superseded.contains(&image));
+        for block in KEY_BLOCKS {
+            let (marked, _, image) = c1_scenario(block, false, true)?;
+            let (plain, _, _) = c1_scenario(block, false, false)?;
+            assert_eq!(resident(&marked), resident(&plain));
+            assert_eq!(marked.superseded, plain.superseded);
+            assert_eq!(marked.protected, plain.protected);
+            assert!(marked.protected.is_empty() && !marked.superseded.contains(&image));
+        }
         Ok(())
     }
 
