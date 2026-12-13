@@ -684,7 +684,12 @@ Every restore and DSpark read called `forget_chain`, which dropped the key's pro
   (§9.4: over-subscription, stale deep snapshots) give the same numbers with and without the fix.
 - Tests (`src/prefix.rs`, key blocks 1 and 64, production positions):
   `protect_last_survives_the_replay_restore_and_moves_to_the_image`,
-  `own_output_images_stay_resident_with_protect_last`, `chain_supersedes_at_every_key_block`.
+  `own_output_images_stay_resident_with_protect_last`, `chain_supersedes_at_every_key_block`; the review C1 tests
+  now run at both key blocks.
+- With the fix reverted (`read_chain` releasing the protection), the first fails at "a restore must not release the
+  protection"; the other two pass, as does the C1 test at both blocks.
+- `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 751 + 6 + 14 passed, 0 failed (122 + 1
+  ignored); `python3 -m unittest discover -s tests`: 355 OK (5 skipped).
 
 ### 11.4 Prediction for the GPU re-test
 
@@ -700,6 +705,7 @@ Every restore and DSpark read called `forget_chain`, which dropped the key's pro
 
 - The essays' pass-2 TTFT should then be `chain`'s (2.58–2.62 s), not 3.9 s (estimate).
 - Not modelled: the probes' short agent turns before the essays, and the own-output run (turn clips, end clips and
-  the replay schedule are not in the replay tool). The own-output prediction is the unit test's: with the fix every
-  next turn restores its image from RAM, with protection as without. Re-test arm:
+  the replay schedule are not in the replay tool). The unit test at six ~370k conversations gives 12 of 12 image hits
+  with protection and 8 with it off; the pre-fix engine also gave 12 there, so it does not reproduce session X's 4 of
+  15 and the own-output counts need the GPU. Re-test arm:
   [burst-order-bracket.md §8.5](../../benchmarks/harness/plans/burst-order-bracket.md#85-re-test-rr--chain--protect-on-the-fixed-image-plan-2026-12-13).
