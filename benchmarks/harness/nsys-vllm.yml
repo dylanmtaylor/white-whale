@@ -1,0 +1,15 @@
+# Compose override for vllm_reference.sh (VLLM_EXTRA_COMPOSE): run the vLLM recipe's entrypoint (the LMCache
+# start.sh, which starts the LMCache server and execs vLLM) under `nsys launch`, so a capture can be started and
+# stopped from outside with `docker exec dsv41-flash-exl3 /opt/nsys/target-linux-x64/nsys start|stop --session=vllm`
+# (vllm_nsys_arm.sh). CUDA API + kernels + NVTX; CUDA graphs traced per node, because vLLM decodes as one
+# FULL_DECODE_ONLY graph replay per step and a graph-level trace would show one opaque range per step.
+# Plan: plans/planning-gap-round2.md step 1. The recipe's own command (vllm serve ...) arrives as the entrypoint's
+# arguments, as with the plain start.sh entrypoint.
+services:
+  dsv41-flash-exl3:
+    entrypoint: ["/opt/nsys/target-linux-x64/nsys", "launch", "--session-new=vllm", "--trace=cuda,nvtx",
+                 "--cuda-graph-trace=node", "/opt/dsv41-lmcache/start.sh"]
+    volumes:
+      - ${NSYS_DIR:-/opt/nvidia/nsight-systems/2026.5.2}:/opt/nsys:ro
+      - ${WW_BENCH_OUT}:/out
+    cap_add: [SYS_ADMIN]

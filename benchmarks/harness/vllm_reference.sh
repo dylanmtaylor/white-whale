@@ -19,7 +19,7 @@
 # Environment: VLLM_COMPOSE (required: the vLLM recipe's compose file, service and container dsv41-flash-exl3, port
 # $WW_PORT, LMCache disk tier under ~/.cache/dsv41-flash-exl3), VLLM_PROJECT_DIR (default: VLLM_COMPOSE's directory,
 # whose .env compose reads for its key), VLLM_PROJECT (default: that directory's name, compose's own default), ARMS,
-# CTK, RESTORE=0 to leave vLLM up.
+# CTK, RESTORE=0 to leave vLLM up, VLLM_EXTRA_COMPOSE (space-separated extra compose files, e.g. nsys-vllm.yml).
 set -u
 O=$(mkdir -p "$1" && cd "$1" && pwd)
 export WW_BENCH_OUT=$O
@@ -35,6 +35,10 @@ VPD=${VLLM_PROJECT_DIR:-$(cd "$(dirname "$VC")" && pwd)}
 VP=${VLLM_PROJECT:-$(basename "$VPD")}
 LMC=lmcache-vref-$(date +%Y%m%d%H%M%S)
 VO=$O/vllm-lmcache.yml
+# VLLM_EXTRA_COMPOSE: more compose files for the vLLM service, e.g. "$H/nsys-vllm.yml" (the planning-gap round 2 trace,
+# plans/planning-gap-round2.md step 1): passed as extra -f arguments after the LMCache override
+VX=""
+for f in ${VLLM_EXTRA_COMPOSE:-}; do VX="$VX -f $f"; done
 CTK=${CTK:-'{"thinking": true, "reasoning_effort": "high"}'}
 ARMS=${ARMS:-"plan-t0|--tasks planning
 plan-t1-s1000|--tasks planning --temperature 1 --seed-base 1000
@@ -54,7 +58,7 @@ finish() {
     [ -n "${vs:-}" ] && kill "$vs" 2>/dev/null
     docker logs -t $VS > "$O/server.log" 2>&1
     docker cp $VS:/root/.cache/lmcache-server.log "$O/lmcache-server.log" >/dev/null 2>&1
-    docker compose -p "$VP" --project-directory "$VPD" -f "$VC" -f "$VO" down --timeout 240 >> "$O/meta" 2>&1
+    docker compose -p "$VP" --project-directory "$VPD" -f "$VC" -f "$VO" $VX down --timeout 240 >> "$O/meta" 2>&1
     du -sh "$HOME/.cache/dsv41-flash-exl3/$LMC" >> "$O/meta" 2>&1
     docker run --rm -v "$HOME/.cache/dsv41-flash-exl3:/c" alpine:3 rm -rf "/c/$LMC"
     echo "lmcache_dir_removed=$([ -e "$HOME/.cache/dsv41-flash-exl3/$LMC" ] && echo no || echo yes)" >> "$O/meta"
@@ -86,7 +90,7 @@ done
 [ -z "$apps" ] || { echo "inference GPUs ${WW_GPUS:-1,2} still in use: $apps (stop that server first; production NOT restored)" | tee -a "$O/meta" >&2; RESTORE=0; exit 1; }
 printf 'services:\n  %s:\n    environment:\n      DSV41_LMCACHE_DIR: /root/.cache/%s\n' "$VS" "$LMC" > "$VO"
 stamp boot_start
-docker compose -p "$VP" --project-directory "$VPD" -f "$VC" -f "$VO" up -d >> "$O/meta" 2>&1 || exit 1
+docker compose -p "$VP" --project-directory "$VPD" -f "$VC" -f "$VO" $VX up -d >> "$O/meta" 2>&1 || exit 1
 vram_sampler "$O/vram" & vs=$!
 up=0
 for _ in $(seq 1 360); do

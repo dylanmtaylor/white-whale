@@ -1,0 +1,26 @@
+cudaMemcpy             outside      tail    ck2/36B          2.00/step    484.6 us/step
+cudaEventSynchronize   res_wait     Lother                  33.00/step    328.4 us/step
+cudaEventSynchronize   router_wait  L39                      3.00/step    322.0 us/step
+cudaMemcpy             outside      tail    ck2/12B          1.00/step    261.3 us/step
+cudaMemcpy             outside      L19     ck2/245760B      1.00/step    118.0 us/step
+cudaMemcpy             outside      L0      ck1/10368B       1.00/step     87.6 us/step
+cudaMemcpy             outside      L13     ck1/10368B       1.00/step     75.5 us/step
+cudaMemcpy             ep_groups    L39     ck1/13271040B    0.08/step     44.1 us/step
+cudaEventSynchronize   outside      tail                     5.00/step     10.1 us/step
+cudaMemcpy             outside      L19     ck2/288B         1.00/step      8.9 us/step
+cudaEventSynchronize   res_wait     L39                      1.00/step      5.7 us/step
+cudaEventSynchronize   outside      L19                      2.00/step      4.8 us/step
+cudaEventSynchronize   attention    Lother                   3.00/step      4.4 us/step
+cudaEventSynchronize   res_wait     L13                      1.00/step      3.3 us/step
+cudaEventSynchronize   attention    L20                      2.00/step      2.5 us/step
+cudaEventSynchronize   attention    L0                       1.00/step      2.0 us/step
+cudaEventSynchronize   attention    L14                      1.00/step      1.7 us/step
+cudaEventSynchronize   res_wait     L0                       1.00/step      1.7 us/step
+cudaEventSynchronize   res_wait     L19                      1.00/step      1.7 us/step
+cudaEventSynchronize   outside      L-1                      1.00/step      1.3 us/step
+cudaEventSynchronize   res_wait     L1                       1.00/step      1.3 us/step
+cudaEventSynchronize   res_wait     L14                      1.00/step      1.2 us/step
+cudaEventSynchronize   res_wait     L20                      1.00/step      1.1 us/step
+cudaMemcpy             ep_groups    L39     ck1/44544B       0.08/step      0.7 us/step
+cudaMemcpy             outside      tail    ck8/61440B       0.10/step      0.6 us/step
+cudaMemcpy             outside      tail    ck8/122880B      0.07/step      0.4 us/step

@@ -68,6 +68,26 @@ SCENARIOS (host changes; combinations are named by concatenation, e.g. ABTP = A+
                res_wait; GPU work unchanged: the value of a sync-free resident MoE at zero GPU cost)
   C            untraced + FUSE-to-1 kernel fusion everywhere: launch cost and same-stream
                kernel->kernel gaps / FUSE (GPU work unchanged: an upper bound for fusion)
+  X            untraced + every expert fetch copy (H2D or P2P, >= 8 MiB) takes zero time (the value of a
+               miss-free decode step: a perfect hot set or misses computed elsewhere)
+  G            untraced + targeted fusion groups (docs/notes/planning-gap-round2-2026-12-13.md):
+               maximal runs of same-stream kernels whose adjacent pairs are in FUSE_GROUPS (comma list
+               of group names below) become one launch. Every member but the first loses its launch
+               call and the host-code gap before it; its GPU work stays and starts back to back
+               (gap 0) after its predecessor. A pair is not joined across an event wait on that
+               stream. FUSE_SUM_US is added to the GPU time of every joined mx_project -> mx_sum
+               pair (the serial last-CTA split sum of a fused GEMV). Groups:
+                 dense   prepare -> mx_project -> mx_sum (WW_FUSED_GEMV)
+                 prep    prepare -> mx_project only (the B operand rounded on the fly; mx_sum kept)
+                 dot     stable_dot -> mx_sum (the dots' split sum)
+                 hop     hop_poll -> hop_interleave_split | prepare | scatter_peer, mx_sum |
+                         normalize_rows_v2 | rotate_output -> hop_push / hop_signal
+                 entry   mx_sum -> route_topk_kernel | mix_update | normalize_rows_v2 | qkv_prep
+                 markov  markov_parts / finish_parts chains (one launch per drafter chain)
+                 expert  rotate_input -> project -> prepare_down -> project -> rotate_output,
+                         scatter_peer -> finish (model only: a fused expert pass)
+                 attn    qkv_prep -> fast_* -> window_out_rot (model only: a fused attention core)
+               Combine with P as PG (PDL on the surviving launches).
 
 PARAMETERS (us unless noted): LAUNCH_LAT, B2B, EVENT_LAT, WAKE, POLL_MIN, DELTA_LAUNCH, DELTA_OTHER,
   GRAPH_US, B2B_PDL, PDL_SET (regex), DELTA_E, FUSE, GPU_SCALE (factor); see the constants below.
@@ -107,11 +127,18 @@ DELTA_E = 0.5
 FUSE = 3.0            # scenario C: launches and same-stream transitions per kernel fused away (3 -> 1)
 GPU_SCALE = 1.0      # kernel durations x this in every scenario but base (untraced calibration)
 PDL_RE = None       # PDL_SET=<regex>: scenario P applies only to kernels whose name matches
+FUSE_GROUPS = "dense,hop,entry,markov"  # scenario G: the groups joined (see SCENARIOS)
+FUSE_SUM_US = 0.0     # scenario G: extra GPU us per joined mx_project -> mx_sum pair
+X_CK = (1, 10)        # scenario X: copy kinds made free (X_CK=1: H2D only, X_CK=10: P2P only)
 for a in argv:
     if "=" in a and a.split("=")[0].isupper():
         k, v = a.split("=", 1)
         if k == "PDL_SET":
             PDL_RE = re.compile(v)
+        elif k == "FUSE_GROUPS":
+            FUSE_GROUPS = v
+        elif k == "X_CK":
+            X_CK = tuple(int(x) for x in v.split(","))
         else:
             globals()[k] = float(v)
 
@@ -312,7 +339,51 @@ for idx, (s_, e_, n_, c_) in enumerate(calls):
         eager_body.add(idx)
     if n_.startswith("cudaLaunchKernel"):
         _ord[aj_] += 1
+# scenario G: targeted fusion groups. A pair (a -> b) of consecutive kernels on one logical stream joins when
+# (a, b) matches an enabled group and no event wait on that stream is issued between their launches.
+FUSE_PAIRS = {
+    "dense": [(r"^prepare$", r"^mx_project$"), (r"^mx_project$", r"^mx_sum$")],
+    "prep": [(r"^prepare$", r"^mx_project$")],
+    "dot": [(r"^stable_dot$", r"^mx_sum$")],
+    "hop": [(r"^hop_poll_kernel$", r"^(hop_interleave_split|prepare|scatter_peer)$"),
+            (r"^(mx_sum|normalize_rows_v2|rotate_output|mx_project)$", r"^(hop_push_kernel|hop_signal_kernel)$")],
+    "entry": [(r"^mx_sum$", r"^(route_topk_kernel|mix_update|normalize_rows_v2|qkv_prep)$")],
+    "markov": [(r"^(markov_parts2?|finish_parts2?)$", r"^(markov_parts2?|finish_parts2?)$")],
+    "expert": [(r"^(rotate_input|project|prepare_down)$", r"^(project|prepare_down|rotate_output)$"),
+               (r"^scatter_peer$", r"^finish$")],
+    "attn": [(r"^(qkv_prep|fast_\w+)$", r"^(fast_\w+|window_out_rot)$")],
+}
+fuse_rules = [(re.compile(a), re.compile(b), g) for g in FUSE_GROUPS.split(",") if g for a, b in FUSE_PAIRS[g]]
+fused_away = set()      # correlation ids whose launch is joined into the previous member's launch
+fused_sum = set()       # joined mx_project -> mx_sum (FUSE_SUM_US)
+fused_group_count = collections.Counter()
+_wait_idx = collections.defaultdict(list)
+for idx, (s_, e_, n_, c_) in enumerate(calls):
+    if c_ in waits:
+        _wait_idx[waits[c_][0]].append(idx)
+_by_stream = collections.defaultdict(list)
+for o in ops.values():
+    if o.corr in corr_idx:
+        _by_stream[o.ls].append(o)
+for st, v in _by_stream.items():
+    v.sort(key=lambda o: o.s)
+    wl = _wait_idx.get(st, [])
+    for a, b in zip(v, v[1:]):
+        if a.kind != "k" or b.kind != "k":
+            continue
+        ia, ib = corr_idx[a.corr], corr_idx[b.corr]
+        if ib <= ia or bisect.bisect_right(wl, ib) - bisect.bisect_right(wl, ia) > 0:
+            continue
+        for ra, rb, g in fuse_rules:
+            if ra.search(a.name) and rb.search(b.name):
+                fused_away.add(b.corr); fused_group_count[g] += 1
+                if a.name == "mx_project" and b.name == "mx_sum":
+                    fused_sum.add(b.corr)
+                break
 SCENARIOS = {
+    "G": {"untr", "G"}, "PG": {"untr", "P", "G"}, "SPG": {"untr", "S", "P", "G"}, "PGR": {"untr", "P", "G", "R"},
+    "PX": {"untr", "P", "X"}, "PGRX": {"untr", "P", "G", "R", "X"}, "freePX": {"untr", "free", "P", "X"},
+    "PR": {"untr", "P", "R"}, "PT": {"untr", "P", "T"}, "PD": {"untr", "P", "D"}, "PE": {"untr", "P", "E"},
     "base": set(), "untraced": {"untr"}, "free": {"untr", "free"}, "freeP": {"untr", "free", "P"},
     "A": {"untr", "A"}, "A_all": {"untr", "Aall"}, "B": {"untr", "B"}, "AB": {"untr", "A", "B"},
     "T": {"untr", "T"}, "D": {"untr", "D"}, "L0": {"untr", "L0"}, "ABT": {"untr", "A", "B", "T"},
@@ -378,6 +449,9 @@ def simulate(scn):
             dur = max(300, dur - DELTA_E * 1000)
         if "C" in F and n.startswith("cudaLaunchKernel"):
             dur = dur / FUSE
+        joined = "G" in F and c in fused_away
+        if joined:
+            gap = 0; dur = 0
         ns = t + gap
         ne = ns + dur
         # GPU side of this call
@@ -388,8 +462,10 @@ def simulate(scn):
                 b2b = B2B_PDL * 1000
             else:
                 b2b = (B2B / FUSE if "C" in F else B2B) * 1000
+            if joined:
+                b2b = 0
             issue = ns + (min(dur, 3000) if blocking else dur)
-            start = max(issue + LAUNCH_LAT * 1000, last_op_end[st] + b2b, pend[st])
+            start = max(issue + (0 if joined else LAUNCH_LAT * 1000), last_op_end[st] + b2b, pend[st])
             # legacy implicit sync
             d = dev_of_stream.get(st, o.dev)
             fl = 3 if st in NULLS else flag.get(st, 1)
@@ -402,6 +478,10 @@ def simulate(scn):
                 if nl is not None:
                     start = max(start, last_op_end[nl] + b2b)
             dur_g = (o.e - o.s) * (GPU_SCALE if (untr and o.kind == "k") else 1.0)
+            if "X" in F and o.kind == "c" and o.bytes >= (8 << 20) and int(o.ck) in X_CK:
+                dur_g = 0  # scenario X: expert fetches (H2D / P2P >= 8 MiB) free
+            if joined and c in fused_sum:
+                dur_g += FUSE_SUM_US * 1000
             end = start + dur_g
             if o.prod is not None and o.prod.corr in newend:
                 end = max(start + POLL_MIN * 1000, newend[o.prod.corr] + o.hop)
@@ -448,6 +528,10 @@ def mean_mid(v):
     v = v[2:-2]
     return sum(v) / len(v)
 print(f"{PATH}: {len(orig)} target steps, traced step {mean_mid(orig_steps):.3f} ms; pollers {npoll}, matched to a producer {nmatched}")
+if any("G" in SCENARIOS[s] for s in SCEN):
+    nst = max(1, len(orig) - 1)
+    print(f"  G groups {FUSE_GROUPS}: launches joined per step {len(fused_away) / nst:.0f} "
+          f"({', '.join(f'{g} {n / nst:.0f}' for g, n in fused_group_count.most_common())}); FUSE_SUM_US {FUSE_SUM_US}")
 base_ms = None
 for scn in SCEN:
     for o in ops.values():
