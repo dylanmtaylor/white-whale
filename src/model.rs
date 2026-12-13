@@ -2001,10 +2001,15 @@ impl Model {
     /// (computed with the state of now; if they differ at admission the staged
     /// bytes are simply not used). Off, warming, a faulted engine or an
     /// invalid prompt: nothing.
+    ///
+    /// `WW_PREFIX_QUEUE_PIN`: when the admission's deepest present snapshot
+    /// is in RAM, pin it there until the job is admitted or dropped (with or
+    /// without `WW_PREFIX_RESTORE_ASYNC`).
     pub(crate) fn prefetch_restore(&mut self, ids: &[u32], limit: usize) -> crate::prefix::restore_pool::Prefetch {
         use crate::prefix::restore_pool::{self, Prefetch};
         let prompt_len = ids.len();
-        if !restore_pool::async_now()
+        let (read, pin) = (restore_pool::async_now(), restore_pool::queue_pin_now());
+        if !(read || pin)
             || self.warming
             || self.gpu_fault.is_some()
             || prompt_len == 0
@@ -2015,7 +2020,13 @@ impl Model {
         let limit = limit.min(self.max_ctx - prompt_len);
         let (_, _, candidates) = self.restore_candidates(ids, limit);
         cached(
-            self.prefix.prefetch(ids, &candidates, prompt_len.min(128), restore_pool::readers_now()),
+            self.prefix.prefetch_with(
+                ids,
+                &candidates,
+                prompt_len.min(128),
+                read.then(restore_pool::readers_now),
+                pin,
+            ),
             "async restore",
         )
         .unwrap_or(Prefetch::NotNeeded)

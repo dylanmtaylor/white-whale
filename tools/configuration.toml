@@ -2876,6 +2876,42 @@ source = "src/prefix_restore.rs"
 doc = "With WW_PREFIX_RESTORE_ASYNC=1: the number of reader slots. A slot is held from a read's start until an admission takes its bytes or every request naming it is gone, so host staging is at most this many snapshot images (0.72 GB each at ~401k tokens: 4.3 GB at 6). A request that finds every slot busy is retried when one frees; admitted before that, it reads synchronously. Each read hashes on its own thread (one core per slot)."
 note = "An integer in 1..=16, else boot fails (src/prefix_restore.rs@@pub(crate) fn parse_readers(value: Option<&str>) -> Result<usize> {@@). Read at each read start, so runtime-switchable at any time; a lower value takes effect as slots free."
 
+[flags.WW_PREFIX_RESTORE_DIRECT]
+group = "prefix"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/prefix_direct.rs"
+doc = "Target snapshot reads of the disk prefix tier (the synchronous restore, the WW_PREFIX_RESTORE_ASYNC readers and the own-output parent fetch) use O_DIRECT: the whole file lands in one page-aligned anonymous mapping, WW_PREFIX_RESTORE_HASH_THREADS workers read WW_PREFIX_RESTORE_CHUNK_MIB pieces concurrently, and the reading thread runs the file's checksum over the pieces in file order as they land. The size, identity and checksum checks and their failure paths are those of the buffered read, and the restored bytes are the same. No page-cache copy: a cold 721 MB XXH3 snapshot reads and verifies in ~53 ms instead of ~197 ms (CPU micro-benchmark, not measured on the GPU). SHA-256 files stay hash-bound (~285 ms). DSpark sidecars (<= 2 MiB) stay buffered."
+note = "0, 1 or unset; other values fail boot (src/prefix_direct.rs@@pub(crate) fn parse_direct(value: Option<&str>) -> Result<bool> {@@). Read at each snapshot read, so runtime-switchable at any time. A file system that refuses O_DIRECT (EINVAL) falls back to the buffered read with one log line per process ('prefix direct read: O_DIRECT unsupported here') and a counter. Setting it (any value) adds prefix_restore_direct to /metrics (enabled, chunk_mib, hash_threads, reads, bytes, read_ms, failed, fallbacks). Design and the micro-benchmark: docs/notes/context-restore-400k-2026-12-13.md section 10 (benchmarks/micro/restore-direct); GPU arms: benchmarks/harness/plans/context-restore-bracket.md, round 3."
+
+[flags.WW_PREFIX_RESTORE_CHUNK_MIB]
+group = "prefix"
+kind = "int"
+default = "64"
+status = "experimental"
+source = "src/prefix_direct.rs"
+doc = "With WW_PREFIX_RESTORE_DIRECT=1: the size of one O_DIRECT read request in MiB (the checksum runs per piece as pieces land)."
+note = "An integer in 1..=1024, else boot fails (src/prefix_direct.rs@@pub(crate) fn parse_chunk_mib(value: Option<&str>) -> Result<usize> {@@). Read at each snapshot read, so runtime-switchable at any time. Measured on the CPU bench: 16 and 64 MiB within 2 ms of each other at 4 workers."
+
+[flags.WW_PREFIX_RESTORE_HASH_THREADS]
+group = "prefix"
+kind = "int"
+default = "4"
+status = "experimental"
+source = "src/prefix_direct.rs"
+doc = "With WW_PREFIX_RESTORE_DIRECT=1: the worker threads of one snapshot read. They read pieces concurrently (queue depth = this value); the checksum itself runs on the reading thread in file order, because XXH3-128 and SHA-256 are sequential digests and the file format is unchanged. Up to WW_PREFIX_RESTORE_READERS reads run at once, each with this many workers."
+note = "An integer in 1..=16, else boot fails (src/prefix_direct.rs@@pub(crate) fn parse_threads(value: Option<&str>) -> Result<usize> {@@). Read at each snapshot read, so runtime-switchable at any time. Measured on the CPU bench (cold 721 MB XXH3 file, median): 1 worker 79 ms, 2 52.5 ms, 4 53.5 ms, 8 60.4 ms."
+
+[flags.WW_PREFIX_QUEUE_PIN]
+group = "prefix"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/prefix_restore.rs"
+doc = "When a request is queued and the deepest snapshot its admission would restore is in the RAM prefix tier (or an asynchronous store in flight to it), that entry and its DSpark sidecar are pinned until the request is admitted or dropped: no store and no other admission's disk restore evicts them meanwhile (under every WW_PREFIX_EVICT order; a pinned entry is simply not a victim). Without it, session Y's A1 arm lost two such RAM hits to the images of earlier admissions' disk restores and read them back synchronously. At most one pin per queued request; the queue pins hold at most 3/4 of the RAM tier (a pin beyond that is refused and counted; a snapshot whose store is still in flight counts at its bound, 6 MiB + 2 KiB per token). The cap is the queue pins' own: WW_PREFIX_PENDING_PIN's pins (3/4) and the WW_PREFIX_SHARE pins (1/2) have separate caps, so pins of different kinds together can cover the whole tier; while pins cover every entry a new durable entry stays out of RAM (its disk copy exists)."
+note = "0, 1 or unset; other values fail boot (src/prefix_restore.rs@@pub(crate) fn parse_queue_pin(value: Option<&str>) -> Result<bool> {@@). Read when a request is queued, so runtime-switchable at any time; pins already taken stay until their request is admitted or dropped. Works with or without WW_PREFIX_RESTORE_ASYNC. Setting it (any value) adds prefix_queue_pin to /metrics (enabled, taken, released, capped, evictions_refused, held, peak_held). Design and the unit test of the A1 case: docs/notes/context-restore-400k-2026-12-13.md section 10; GPU arms: benchmarks/harness/plans/context-restore-bracket.md, round 3."
+
 [flags.WW_PREFIX_SHARE]
 group = "prefix"
 kind = "bool"

@@ -1,6 +1,6 @@
 # Restoring six cached ~401k contexts: GPU bracket (plan, 2026-12-13)
 
-**Status: round 2 run in [session Y](../../reports/session-y-20261213.md) (2026-12-13): `WW_PREFIX_RESTORE_ASYNC=1` and `WW_TOKENIZER=fast` promoted (pass 2 0.82 s), `WW_AGENT_TEXT_CACHE_MIB=128` not promoted; the round-1 C/M arms (E3 ceiling, `WW_PREFIX_RAM_MIB=16384`) were not run.**
+**Status: round 3 written 2026-12-13 for `feature/restore-direct` ([Round 3](#round-3-o_direct-reads-and-queue-pins-featurerestore-direct-2026-12-13): `O_DIRECT` reads, queue pins), not run. Round 2 run in [session Y](../../reports/session-y-20261213.md) (2026-12-13): `WW_PREFIX_RESTORE_ASYNC=1` and `WW_TOKENIZER=fast` promoted (pass 2 0.82 s), `WW_AGENT_TEXT_CACHE_MIB=128` not promoted; the round-1 C/M arms (E3 ceiling, `WW_PREFIX_RAM_MIB=16384`) were not run.**
 
 - **Design and predictions:** [context-restore note](../../../docs/notes/context-restore-400k-2026-12-13.md).
 - **Purpose:** measure what the note models, on today's production image, with **no new code**:
@@ -141,6 +141,57 @@ Per arm, steps 1–5 and 8–9 of "Per arm" above (P3a/P3b are optional here). R
 Decision: promote `WW_PREFIX_RESTORE_ASYNC=1` (and `WW_AGENT_TEXT_CACHE_MIB=128` if T beats A by more than the noise)
 into `deploy/profiles/tp2-prefill.yml` when the hashes hold and the guards are within ±3 %. `WW_PREFIX_CHECKSUM` is
 already `xxh3` by default on this image (user decision 2026-12-13; CHANGELOG "Next image" lists the rollback effect).
+
+## Round 3: O_DIRECT reads and queue pins (`feature/restore-direct`, 2026-12-13)
+
+Built after session Y ([note §10](../../../docs/notes/context-restore-400k-2026-12-13.md#10-built-o_direct-reads-and-queue-time-pins-2026-12-13);
+CPU bench only, not measured on the GPU). Run it on an image of that branch (`deploy/build-image.sh host`, then
+`WW_IMAGE=white-whale:<sha>`). Production is session Y's: `WW_PREFIX_RESTORE_ASYNC=1`, `WW_TOKENIZER=fast`, XXH3 files.
+
+**Flags** (all runtime-switchable, default off; set at boot of the arm, because pass 2 reads what pass 1 wrote and no
+endpoint flushes the tier):
+
+| Flag | Values | What it does |
+|---|---|---|
+| `WW_PREFIX_RESTORE_DIRECT` | 0 / 1 | Target snapshot reads with `O_DIRECT` (synchronous and asynchronous); same checks, same bytes |
+| `WW_PREFIX_RESTORE_CHUNK_MIB` | 1..=1024 (64) | Size of one direct read request |
+| `WW_PREFIX_RESTORE_HASH_THREADS` | 1..=16 (4) | Read workers per snapshot; the digest runs in file order on the reading thread |
+| `WW_PREFIX_QUEUE_PIN` | 0 / 1 | A queued request's RAM hit is pinned until its admission |
+
+**Arms** (every arm a held cold boot with `PRIME=none`, `WW_TIMING_RESTORES=1`, an emptied private tier; session Y's
+`hold_arm.sh` with `TOKFAST` unset, since `fast` is production now; two samples each, interleaved C D Q C D Q,
+~9.5 min per boot, ~60 min):
+
+| Arm | `BOOT_ENV` on top of production.env | Prediction (note §10, estimate) |
+|---|---|---|
+| C (control = production) | `WW_TIMING_RESTORES=1` | pass-2 last TTFT ~0.82 s (session Y A2f); disk reads 149–167 ms each |
+| D (direct) | `WW_TIMING_RESTORES=1 WW_PREFIX_RESTORE_DIRECT=1` | disk reads ~55–90 ms each (`restore_disk_ms`); last TTFT ~0.72–0.78 s |
+| Q (direct + queue pin) | `WW_TIMING_RESTORES=1 WW_PREFIX_RESTORE_DIRECT=1 WW_PREFIX_QUEUE_PIN=1` | as D, and `sync_reads` 0 on every boot; the RAM / disk split no worse than D |
+
+Per arm: steps 1–9 of "Per arm" above, as in session Y. Read-outs and gates:
+
+| Metric | Source | Gate / use |
+|---|---|---|
+| **Essays pass-2 last TTFT** and every client's TTFT | `<arm>-400k2.jsonl` | D and Q against the bracketing C; promote on a gain outside the noise |
+| **RAM / disk counts** of the six pass-2 restores | `prefix tier=` lines (`async read_ms=` on staged hits) | Q: no RAM hit at queue time turned into a disk read (`prefix_restore_async.sync_reads` 0) |
+| Per client `restore_disk_ms`, `restore_wait_ms` | `/metrics` `requests[]` | D, Q: ~55–90 ms against C's ~150–170 ms |
+| **Hashes vs pass 1** (prime and both waves, per client) | `content_sha256` / `reasoning_sha256` | equal within a boot; any difference stops the session |
+| **C6 decode guard** | `long_decode.py` (step 8) | D and Q within ±3 % of the bracketing C (24 short-lived read workers beside the CPU-expert pools) |
+| Essays decode waves | `*.jsonl` `aggregate_tok_s` | within ±3 % of C |
+| **`/metrics` fallback counters** | `prefix_restore_direct` after pass 2 and at the end | `fallbacks` 0, `failed` 0; `reads` = the disk restores of the arm |
+| `prefix_queue_pin` (Q) | `/metrics` at the end | `held` 0 after the run, `capped` reported; `taken` ≥ the RAM hits at queue time |
+| Pin exercised (review 2026-12-13) | C's and D's `prefix_restore_async.sync_reads` | Q's "no synchronous fallback" means something only if C or D had one; with 0 in both, report Q as "not exercised", not as a gain |
+| `prefix_restore_async` | `/metrics` after pass 2 | `failed` 0, `unused` explained, as in round 2 |
+| Host RAM | `free -g` | `MemAvailable` ≥ 34 GiB |
+
+**Identity across arms:** `prompt_tokens` and wave-1 content hashes equal across all boots (as in session Y); C6
+digests equal the r82 digests. G-0 on the image with and without the two flags: cold prime, then
+`C`, `P:WW_PREFIX_RESTORE_DIRECT=1,WW_PREFIX_QUEUE_PIN=1`, `C` (phases c1, `plan1`).
+
+**Decision:** promote `WW_PREFIX_RESTORE_DIRECT=1` (and `WW_PREFIX_QUEUE_PIN=1` if Q removes a synchronous fallback or
+is flat) into `deploy/profiles/tp2-prefill.yml` when the hashes hold, the fallback counters are 0 and the guards are
+within ±3 %. Kill: D's disk reads not below 0.10 s (the bench's gain does not reach the engine), or C6 below −3 % on
+both samples (lower `WW_PREFIX_RESTORE_HASH_THREADS` to 2 and re-run D once).
 
 ## Report
 

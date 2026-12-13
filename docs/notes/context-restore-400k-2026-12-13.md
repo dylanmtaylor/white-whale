@@ -1,5 +1,5 @@
 <!-- status: promoted
-conclusion: Session Y (2026-12-13, section 9): WW_PREFIX_RESTORE_ASYNC=1 and WW_TOKENIZER=fast promoted on white-whale:7e6a429; the essays' second pass (six cached ~401k contexts) 2.46 / 2.95 s -> 0.82 s (vLLM 1.45 s; all-warm floor 0.69-0.71 s), disk reads 0.38-0.44 s serial (SHA-256) -> 0.13-0.18 s from queue time (XXH3), preparation 0.5 s -> 10-17 ms; every hash unchanged; WW_AGENT_TEXT_CACHE_MIB=128 not promoted (~10 ms over the fast tokenizer). Built 2026-12-13 (section 8, feature/restore-offthread, CPU only): E1 WW_PREFIX_RESTORE_ASYNC (off; disk reads start at queue time on WW_PREFIX_RESTORE_READERS=6 threads, a request is admitted only after its read lands, staging <= 6 images, failures fall back to the synchronous read); E2 WW_AGENT_TEXT_CACHE_MIB (default 32, arm 128); WW_PREFIX_CHECKSUM default xxh3 (file magic names the algorithm, SHA-256 files still verify; 722.8 MB in memory: SHA-256 320.8 ms, XXH3 15.5 ms; cold file end to end: SHA-256 sequential 526 ms, XXH3 pipelined 222 ms = the read alone; a native build adds nothing on this path); the live swap tier uses the same checksum; E3 design only. GPU arms: plan Round 2. Original conclusion: CPU design study of the last restore gap to vLLM (six cached ~401k contexts: 2.6 s against 1.5 s). The time is not the copy: the six snapshots are 4.34 GB (722.8 MB each), which at 50 GB/s per GPU is a ~0.05 s copy floor, and today's synchronous pageable install (11-26 GB/s) sits inside the first prompt step. Measured on five runs (12-09 N1-N3, session V N1-N2): last first token = request preparation 0.49-0.52 s (tokenizing ~1.4 MB of text; the 32 MiB text cache misses) + disk restores 0.42-0.51 s each, serial on the scheduler thread with the GPUs idle (read + SHA-256 of 722.8 MB; 3/4/3/5/5 of the six were on disk, evicted from the 6 GiB RAM tier by the waves' own last_prefix stores) + about 0.1 s per client for the one-session tail steps, run one after another (5 x 0.094-0.102 s). Recommended: (E1) disk restores off the scheduler thread, in parallel, at admission, plus (E2) a 128 MiB text cache: modelled 0.85-1.1 s (vLLM 1.45 s). (E3) letting the prefix tier borrow the idle 48 GiB live-tier budget keeps all six in RAM: modelled ~1.2 s alone, ~0.75 s with E2. Keeping KV resident in VRAM (b) saves only the install (~0.2 s over six) for 2.6 GB of expert cache on GPU 0; compression (d) is not needed. Hazard: WW_PREFIX_EVICT=chain (unmerged, feature/burst-evict-r2) marks the prime's last_prefix as superseded by the waves' deeper stores, so all six would come from disk (~3.9 s modelled). GPU plan: benchmarks/harness/plans/context-restore-bracket.md.
+conclusion: Built 2026-12-13 (section 10, feature/restore-direct, CPU bench only, not measured on the GPU): WW_PREFIX_RESTORE_DIRECT (O_DIRECT snapshot reads, 4 workers x 64 MiB, in-order digest; cold 721 MB XXH3 file 197 -> 53.5 ms, six at once 495 -> 335 ms, SHA-256 files 335 -> 293 ms, hash-bound) and WW_PREFIX_QUEUE_PIN (a queued request's RAM hit is pinned until admission; unit test reproduces A1's two synchronous fallbacks); WW_BOOT_DIRECT reasoned, not built; GPU arms: plan Round 3. Session Y (2026-12-13, section 9): WW_PREFIX_RESTORE_ASYNC=1 and WW_TOKENIZER=fast promoted on white-whale:7e6a429; the essays' second pass (six cached ~401k contexts) 2.46 / 2.95 s -> 0.82 s (vLLM 1.45 s; all-warm floor 0.69-0.71 s), disk reads 0.38-0.44 s serial (SHA-256) -> 0.13-0.18 s from queue time (XXH3), preparation 0.5 s -> 10-17 ms; every hash unchanged; WW_AGENT_TEXT_CACHE_MIB=128 not promoted (~10 ms over the fast tokenizer). Built 2026-12-13 (section 8, feature/restore-offthread, CPU only): E1 WW_PREFIX_RESTORE_ASYNC (off; disk reads start at queue time on WW_PREFIX_RESTORE_READERS=6 threads, a request is admitted only after its read lands, staging <= 6 images, failures fall back to the synchronous read); E2 WW_AGENT_TEXT_CACHE_MIB (default 32, arm 128); WW_PREFIX_CHECKSUM default xxh3 (file magic names the algorithm, SHA-256 files still verify; 722.8 MB in memory: SHA-256 320.8 ms, XXH3 15.5 ms; cold file end to end: SHA-256 sequential 526 ms, XXH3 pipelined 222 ms = the read alone; a native build adds nothing on this path); the live swap tier uses the same checksum; E3 design only. GPU arms: plan Round 2. Original conclusion: CPU design study of the last restore gap to vLLM (six cached ~401k contexts: 2.6 s against 1.5 s). The time is not the copy: the six snapshots are 4.34 GB (722.8 MB each), which at 50 GB/s per GPU is a ~0.05 s copy floor, and today's synchronous pageable install (11-26 GB/s) sits inside the first prompt step. Measured on five runs (12-09 N1-N3, session V N1-N2): last first token = request preparation 0.49-0.52 s (tokenizing ~1.4 MB of text; the 32 MiB text cache misses) + disk restores 0.42-0.51 s each, serial on the scheduler thread with the GPUs idle (read + SHA-256 of 722.8 MB; 3/4/3/5/5 of the six were on disk, evicted from the 6 GiB RAM tier by the waves' own last_prefix stores) + about 0.1 s per client for the one-session tail steps, run one after another (5 x 0.094-0.102 s). Recommended: (E1) disk restores off the scheduler thread, in parallel, at admission, plus (E2) a 128 MiB text cache: modelled 0.85-1.1 s (vLLM 1.45 s). (E3) letting the prefix tier borrow the idle 48 GiB live-tier budget keeps all six in RAM: modelled ~1.2 s alone, ~0.75 s with E2. Keeping KV resident in VRAM (b) saves only the install (~0.2 s over six) for 2.6 GB of expert cache on GPU 0; compression (d) is not needed. Hazard: WW_PREFIX_EVICT=chain (unmerged, feature/burst-evict-r2) marks the prime's last_prefix as superseded by the waves' deeper stores, so all six would come from disk (~3.9 s modelled). GPU plan: benchmarks/harness/plans/context-restore-bracket.md.
 link: ../../benchmarks/harness/plans/context-restore-bracket.md
 -->
 # Restoring six cached ~401k contexts: where the 2.6 s goes (2026-12-13)
@@ -671,3 +671,168 @@ branch + `review/tokenizer-fast-fixes`); six held cold boots, each with the essa
 - **E3 not built.** With 0.82 s against vLLM's 1.45 s it is no longer needed for this row. Measure the M arm first if
   it is reopened.
 
+
+## 10. Built: O_DIRECT reads and queue-time pins (2026-12-13)
+
+Branch `feature/restore-direct` (from `main` `3e03ef82`). **Built, measured on the CPU bench, not measured on the
+GPU.** CPU only: cargo tests and a standalone disk micro-benchmark, no GPU, no container. Both levers are runtime
+flags, default off. GPU arms:
+[plan, "Round 3"](../../benchmarks/harness/plans/context-restore-bracket.md#round-3-o_direct-reads-and-queue-pins-featurerestore-direct-2026-12-13).
+
+Inputs:
+
+- the [PCIe / NVMe audit §7](pcie-nvme-bandwidth-audit-2026-12-13.md#7-measured-the-micro-benchmarks-2026-12-13-session-z)
+  (session Z: buffered read 1.58 GB/s effective, `O_DIRECT` 14.3 GB/s, lever A ~50–90 ms per file; pinned install
+  ring killed);
+- [session Y](../../benchmarks/reports/session-y-20261213.md) open items: two RAM hits of A1 evicted before admission;
+  GPU install ~58 ms per context.
+
+### 10.1 `WW_PREFIX_RESTORE_DIRECT`, `WW_PREFIX_RESTORE_CHUNK_MIB`, `WW_PREFIX_RESTORE_HASH_THREADS`
+
+Code: `src/prefix_direct_io.rs` (the read), `src/prefix_direct.rs` (flags, `/metrics`), `PrefixCache::read_target` /
+`read_direct` (`src/prefix.rs`).
+
+- **Which reads.** Every target snapshot read: the synchronous restore, the `WW_PREFIX_RESTORE_ASYNC` readers and the
+  own-output parent fetch. DSpark sidecars (≤ 2 MiB) and the re-check before a discard stay buffered.
+- **How.**
+  - The whole file lands in one page-aligned anonymous mapping (zero pages until written, so no 0.7 GB memset;
+    transparent huge pages advised).
+  - `WW_PREFIX_RESTORE_HASH_THREADS` workers (default 4) `pread` pieces of `WW_PREFIX_RESTORE_CHUNK_MIB` (default 64)
+    concurrently with `O_DIRECT`.
+  - The reading thread checks the header once the first piece lands (magic, key), then runs the checksum the magic
+    names over each piece in file order as soon as it and every piece before it have landed.
+  - The restored `Bytes` are a slice of the mapping past the 72-byte header: the same length and content as the
+    buffered `Vec`. A RAM-tier entry holds at most 4 KiB more than its length (the mapping is page-rounded).
+- **Verification unchanged.** The same size check, header tag, key check and full digest compared with the header.
+  A failure takes the same fallback as a buffered failure: the asynchronous reader's admission re-reads
+  synchronously; the synchronous path discards a damaged file and goes on to the next shallower candidate.
+- **The hash threads are read workers.** XXH3-128 and SHA-256 are sequential digests: a piece can only be hashed after
+  the one before it. Session Z's 17.3 GB/s "chunked SHA-256 on 8 threads" hashes 16 MiB chunks independently, which is
+  a different digest (a new file format). Not built: the brief keeps the format and its verification. So the workers
+  raise the read queue depth, and the digest runs in order beside them.
+  - XXH3 (46 GB/s in memory, §8.3) stays below the read time: the read is the bound.
+  - SHA-256 (2.25 GB/s) is the bound: files written before 2026-12-13 restore in ~285 ms instead of ~456 ms.
+- **Fallback.** A file system that refuses `O_DIRECT` (`EINVAL` at the open or the first read) is read buffered,
+  with one log line per process (`prefix direct read: O_DIRECT unsupported here`) and `/metrics`
+  `prefix_restore_direct.fallbacks`. tmpfs accepts `O_DIRECT` since Linux 6.6; the fallback is unit-tested by
+  injection.
+- **Coherence.** A file still dirty in the page cache (a persist thread just wrote it) is correct under `O_DIRECT`:
+  the kernel writes the range back before a direct read.
+- **Threads.** Up to `WW_PREFIX_RESTORE_READERS` reads at once, each with its workers: 6 x 4 = 24 short-lived threads,
+  mostly blocked in I/O. The C6 decode guard in the bracket covers it.
+
+**Micro-benchmark** (`benchmarks/micro/restore-direct`, 2026-12-13, measured;
+[raw](../../benchmarks/results/agents/restore-direct-20261213/bench-run1.txt)):
+
+- It compiles the engine's `src/prefix_direct_io.rs` and mirrors the two buffered paths of `src/prefix.rs`.
+- Source: a real 721,087,448-byte snapshot of the production tier (SHA-256 file, ~401k tokens), copied as a
+  SHA-256 and an XXH3 file into a scratch directory on `/home` (the tier's drive), removed afterwards.
+- Cold: `posix_fadvise(DONTNEED)` on the file before every run (no root).
+- 3 runs per row; ms per file (min / median / max). Production (`white-whale`) was serving; no bench container ran.
+
+| Path | SHA-256 file | XXH3 file |
+|---|---|---|
+| Synchronous restore today (`read_exact` + digest) | 455.3 / 455.8 / 502.7 | 195.3 / 198.0 / 220.7 |
+| Async reader today (64 MiB pipelined) | 332.8 / 335.2 / 336.3 | 188.2 / 197.2 / 199.0 |
+| Direct, 64 MiB x 1 | 284.1 / 284.5 / 285.6 | 76.0 / 79.1 / 79.9 |
+| Direct, 64 MiB x 2 | 282.7 / 285.4 / 287.6 | 51.9 / 52.5 / 54.3 |
+| **Direct, 64 MiB x 4 (default)** | 291.2 / 292.9 / 294.2 | **53.4 / 53.5 / 54.2** |
+| Direct, 64 MiB x 8 | 305.3 / 307.8 / 350.5 | 58.9 / 60.4 / 62.2 |
+| Direct, 16 MiB x 4 | 325.7 / 326.1 / 326.6 | 51.7 / 51.9 / 52.4 |
+| Direct, 16 MiB x 8 | 325.3 / 326.4 / 328.8 | 51.5 / 51.8 / 51.9 |
+
+Six XXH3 files at once (six readers, wall time for all six, ms, min / median / max):
+
+| Path | ms |
+|---|---|
+| Async readers today (64 MiB pipelined) | 486.1 / 495.3 / 502.8 |
+| Direct, 64 MiB x 4 each | 332.6 / 334.5 / 335.1 |
+| Direct, 64 MiB x 2 each | 330.6 / 331.8 / 335.3 |
+
+**What it shows:**
+
+- **XXH3 file: 197 → 53.5 ms per file (−144 ms, ×3.7).** That is 13.5 GB/s, at the drive's measured `O_DIRECT` rate
+  (14.3 GB/s, session Z), inside lever A's predicted 50–90 ms.
+- **Six at once: 495 → 335 ms.** 4.3 GB in 0.33 s is 13 GB/s: the drive is the bound, not the threads.
+- **SHA-256 file: 335 → 285–293 ms.** The digest is the bound; more workers only add contention (x8 308 ms).
+- **Workers:** 2 and 4 are equal for XXH3 (52.5 / 53.5 ms); 1 is 79 ms; 8 is slower. The default stays 4 (one
+  sample; 2 is an equal choice).
+- **Chunk:** 16 MiB is 1.6 ms faster than 64 MiB on XXH3 and 33 ms slower on SHA-256 (more lock hand-offs per
+  hashed byte); 64 MiB stays the default.
+- **Today's two buffered paths are equal on XXH3** (~197 ms): the cost is page faults and the page-cache copy, as
+  §8.3 concluded ("What remains is the read itself").
+- One bench run (three runs per row); a second run was skipped because a bench container started.
+
+**Modelled for the essays' pass 2** (estimate, not measured): A2f's last three clients waited for about one read
+(149–168 ms) plus a ~0.1 s tail step each. With ~55–90 ms reads (four concurrent disk restores share the drive at
+~13 GB/s: ~0.22 s for all four, the first done sooner), the last TTFT should fall from 0.82 s towards the all-warm
+floor (0.69–0.71 s): **~0.72–0.78 s**.
+
+### 10.2 `WW_PREFIX_QUEUE_PIN`
+
+Code: `QueuePins` / `QueuePin` (`src/prefix_restore.rs`), `PrefixCache::prefetch_with` / `queue_pin` / `pinned`
+(`src/prefix.rs`), `RestoreHold::Pinned` (`src/api/scheduler.rs`), `Model::prefetch_restore` (`src/model.rs`).
+
+- **When.** At queue time `prefetch_with` walks the admission's candidates deepest first, as for an asynchronous read.
+  When the deepest present candidate is in RAM (or an asynchronous store in flight to it), the job pins that key and
+  its DSpark sidecar key.
+- **What a pin does.** `PrefixCache::pinned` covers the queue pins, so every eviction order (`oldest`, `burst`,
+  `chain`, with or without `WW_PREFIX_PROTECT_LAST`) passes over a pinned entry: it is simply not a victim. When only
+  pinned entries are left, a new durable entry stays out of RAM (its disk copy exists), as with the other pins.
+- **Release.** The pin lives in the job's `RestoreHold` and drops after `start` at admission (the restore has read
+  RAM by then), or with the job when it is cancelled or fails. Two jobs naming one key keep it until both are gone.
+- **Bound.** One pin per queued job (target + sidecar). The queue pins hold at most 3/4 of the RAM tier
+  (`pin_cap`); a pin beyond that is refused (`capped`) and the job proceeds unpinned, as without the flag.
+- **Independent of `WW_PREFIX_RESTORE_ASYNC`.** With the flag off, `prefetch_restore` runs the walk for the pin only
+  and starts no read.
+- **Why it fixes A1.** In A1 two prompts' `last_prefix` were in RAM at queue time; the images of two earlier
+  admissions' disk restores (inserted into RAM by `disk_hit`) evicted them before their admission, so each read the
+  disk synchronously (~140 ms). Pinned, the victims are other entries.
+- **Test at the production key block (64)**: `queue_pins_keep_queued_ram_hits_through_other_admissions`. Six prompts
+  of 657 tokens, checkpoints at 640, an 8-entry RAM tier holding P2–P5 and four other entries, P0–P1 on disk only.
+  The six are queued at once and admitted in FIFO order, under `chain` and `oldest`:
+  - without the pin: staged, staged, **sync, sync**, RAM, RAM (A1's two synchronous fallbacks);
+  - with the pin: staged, staged, RAM, RAM, RAM, RAM; every pin released after admission.
+- **Cost.** A mutex-guarded set lookup per entry an eviction scan visits (tens of entries).
+- **Observability:** `/metrics` `prefix_queue_pin` (`taken`, `released`, `capped`, `evictions_refused`, `held`,
+  `peak_held`).
+
+### 10.3 `WW_BOOT_DIRECT`: not built (reasoning only)
+
+- **The lever** (audit lever E): read the cold plan and the hot set at boot with large `O_DIRECT` requests instead of
+  faulting the checkpoint mapping (~204 GB at 2.8–3.1 GB/s, ~68 s).
+- **What session Z says:** on one `/mnt/models` shard, buffered 8 MiB reads reach 7.5 GB/s and `O_DIRECT` 9.0 GB/s
+  (one in flight; more in flight does not help).
+- **So most of the gain is the large reads, not `O_DIRECT`** (estimates): 204 GB / 7.5 GB/s ≈ 27 s buffered, 204 GB /
+  9.0 GB/s ≈ 23 s direct, against ~68 s today. `O_DIRECT` adds ~4 s and keeps the boot from pushing Engram rows out
+  of the page cache.
+- **Why not built here.** The boot loads live in `src/weights.rs` and the expert loaders (`src/moe*.rs`), outside this
+  branch's files, and the packing step after each read must stay byte-identical. It is a separate branch with its
+  own boot-time GPU check (load time, then the G-0 hashes).
+
+### 10.4 Tests
+
+- New CPU tests:
+  - `a_direct_read_equals_the_buffered_read_and_refuses_what_it_refuses` (`src/prefix_restore_tests.rs`): every
+    checksum kind, chunks of 1, 2 and 64 MiB on 1–16 workers, a payload that is not a multiple of 4 KiB; a flipped
+    byte, a truncated file, a file shorter than the header and a wrong key are refused; the injected `EINVAL` answers
+    "read buffered" and counts a fallback.
+  - `queue_pins_keep_queued_ram_hits_through_other_admissions` (above).
+  - `queue_pins_are_released_shared_and_capped`: release on drop, shared keys, the 3/4 cap, a new store evicts the
+    one unpinned entry, the flag off pins nothing.
+  - scheduler (`src/api.rs`) `a_queue_pin_is_held_until_admission_and_released_with_the_job`: a pinned job is
+    runnable at once, still holds its pin when `start` restores, and no pin is left after the run (admitted or
+    dropped with its client).
+  - `direct_restore_and_queue_pin_flags_switch_at_runtime_and_reset` (`src/runtime_flags/tests.rs`) and the flags'
+    values in the store's parse and encode tests.
+- Totals (2026-12-13, this branch):
+  - `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 769 passed, 0 failed, 122 ignored
+    (unit), plus 6 and 14 passed (integration);
+  - Python (`python3 -m unittest discover -s tests -p 'test_*.py'`): 371 tests OK, 5 skipped.
+
+### 10.5 Review (2026-12-13)
+
+MERGE-with-fixes: [review note](restore-direct-2026-12-13-review.md). Fixed on `review/restore-direct-fixes`: a queue
+pin on a store still in flight counted 0 bytes against the cap (now its bound, after publishing ready stores), and a
+direct-read worker panic could hang the read. Measured there: `O_DIRECT` also wins on page-cache-resident and
+just-written files.

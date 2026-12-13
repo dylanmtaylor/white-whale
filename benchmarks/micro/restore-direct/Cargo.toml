@@ -1,0 +1,24 @@
+# Disk snapshot restore micro-benchmark for WW_PREFIX_RESTORE_DIRECT (docs/notes/context-restore-400k-2026-12-13.md §10).
+# Its own workspace: not part of the engine build. It compiles the engine's src/prefix_direct_io.rs (the O_DIRECT read)
+# and mirrors src/prefix.rs's buffered paths. CPU + disk only, no GPU. Run with no bench container running:
+#   cargo run --release -- SNAPSHOT.kv SCRATCH_DIR
+# SNAPSHOT.kv: a real prefix snapshot (SHA-256 or XXH3 file); SCRATCH_DIR: a new directory on the prefix tier's drive
+# (it gets a SHA-256 and an XXH3 copy plus six XXH3 copies, ~5.8 GB; removed at the end). RUNS=N (default 3).
+[package]
+name = "restore-direct-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+bytes = "1.9"
+memmap2 = "0.9"
+libc = "0.2"
+sha2 = "0.10.9"
+twox-hash = { version = "2", default-features = false, features = ["std", "xxhash3_128"] }
+
+[profile.release]
+debug = 1

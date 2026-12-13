@@ -32,6 +32,24 @@ python3 -I benchmarks/micro/nvme-tier-io-20261213.py all | tee nvme-io.txt
 end to end from a cold file (sequential and pipelined read + hash). Usage in `checksum/Cargo.toml`; results in
 [the context-restore note, section 8.3](../../docs/notes/context-restore-400k-2026-12-13.md#83-snapshot-checksum-ww_prefix_checksum).
 
+## O_DIRECT snapshot restore (CPU + disk, 2026-12-13)
+
+`restore-direct/` is a standalone Rust crate for `WW_PREFIX_RESTORE_DIRECT`. It compiles the engine's
+`src/prefix_direct_io.rs` and mirrors the two buffered read paths of `src/prefix.rs`. No GPU; run it with no bench
+container running (it reads and writes ~6–7 GB on the prefix tier's drive).
+
+- Input: a real prefix snapshot and a new scratch directory on the same drive (removed at the end).
+- Default: cold reads (`posix_fadvise(DONTNEED)` before each run), one file and six at once.
+- `REGIMES=1` adds a page-cache-resident (`warm`) and a just-written, not yet synced (`dirty`) XXH3 file.
+
+```sh
+CARGO_TARGET_DIR=/tmp/ww-rd-target cargo build --release --manifest-path benchmarks/micro/restore-direct/Cargo.toml
+RUNS=3 REGIMES=1 /tmp/ww-rd-target/release/restore-direct-bench SNAPSHOT.kv NEW_SCRATCH_DIR
+```
+
+Results: [the context-restore note, section 10.1](../../docs/notes/context-restore-400k-2026-12-13.md#101-ww_prefix_restore_direct-ww_prefix_restore_chunk_mib-ww_prefix_restore_hash_threads)
+(cold) and [its review](../../docs/notes/restore-direct-2026-12-13-review.md) (warm and dirty).
+
 ## Tokenizer (2026-12-13)
 
 CPU-only Rust crate for the [exact fast tokenisation note](../../docs/notes/tokenizer-fast-2026-12-13.md): where HF

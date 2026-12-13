@@ -1022,6 +1022,14 @@ struct Metrics {
     /// when the variable is set (environment or runtime) or a read started.
     #[serde(skip_serializing_if = "Option::is_none")]
     prefix_restore_async: Option<crate::prefix::restore_pool::stats::Stats>,
+    /// `WW_PREFIX_RESTORE_DIRECT` counters (direct reads, failures, buffered
+    /// fallbacks); present when the variable is set or a direct read ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prefix_restore_direct: Option<crate::prefix::direct::stats::Stats>,
+    /// `WW_PREFIX_QUEUE_PIN` counters (pins taken, released, capped, held);
+    /// present when the variable is set or a pin was taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prefix_queue_pin: Option<crate::prefix::restore_pool::stats::QueuePinStats>,
     /// `WW_IDLE_OWN_OUTPUT` / `WW_PREFIX_OWN_OUTPUT_KV` counters; present
     /// when either is set (environment or runtime) or a counter moved.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1229,6 +1237,8 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.prefix_share = crate::model::prefix_share::stats();
     sample.prefix_evict = crate::prefix::evict::stats();
     sample.prefix_restore_async = crate::prefix::restore_pool::stats::stats();
+    sample.prefix_restore_direct = crate::prefix::direct::stats::stats();
+    sample.prefix_queue_pin = crate::prefix::restore_pool::stats::queue_pin_stats();
     sample.own_output = crate::model::own_output::stats();
     sample.index_select_batch = crate::attention::index_batch::stats();
     sample.swap = s.swap.stats();
@@ -2053,6 +2063,11 @@ mod tests {
         pub(super) reads: crate::prefix::restore_pool::Pool,
         pub(super) slow_reads: std::collections::HashMap<u32, (std::sync::mpsc::Receiver<()>, bool)>,
         pub(super) read_at_start: Vec<(u32, Option<bool>)>,
+        /// `WW_PREFIX_QUEUE_PIN`: jobs (by id) whose prefetch pins their key
+        /// `[id; 32]`, and per `start` whether that key was still pinned.
+        pub(super) queue_pins: crate::prefix::restore_pool::QueuePins,
+        pub(super) pin_ids: std::collections::HashSet<u32>,
+        pub(super) pinned_at_start: Vec<(u32, bool)>,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
@@ -2061,6 +2076,7 @@ mod tests {
             self.started_at.get_or_insert_with(Instant::now);
             let id = *ids.last().unwrap();
             self.read_at_start.push((id, self.reads.take(&[id as u8; 32]).map(|r| r.is_ok())));
+            self.pinned_at_start.push((id, self.queue_pins.contains(&[id as u8; 32])));
             Ok(TestSession {
                 id: *ids.last().unwrap(),
                 prefix: ids[0],
@@ -2081,6 +2097,9 @@ mod tests {
                     let _ = gate.recv();
                     if ok { Ok(vec![id as u8; 64]) } else { anyhow::bail!("damaged KV payload") }
                 }),
+                None if self.pin_ids.contains(&id) => {
+                    crate::prefix::restore_pool::Prefetch::Pinned(self.queue_pins.pin(vec![([id as u8; 32], 0)]))
+                }
                 None => crate::prefix::restore_pool::Prefetch::NotNeeded,
             }
         }
@@ -2326,6 +2345,31 @@ mod tests {
             assert_eq!(engine.read_at_start, vec![(11, None), (10, Some(ok))], "ok={ok}");
             assert!(engine.reads.has_room(1), "the admission released its slot");
         }
+    }
+
+    /// `WW_PREFIX_QUEUE_PIN` (src/prefix_restore.rs): a job whose RAM hit is
+    /// pinned at queue time is runnable at once, still holds its pin when
+    /// `start` restores, and releases it after admission; a job dropped before
+    /// admission (client gone) releases its pin too.
+    #[test]
+    fn a_queue_pin_is_held_until_admission_and_released_with_the_job() {
+        let (tok, token) = tokenizer();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut engine = TestEngine { output_token: token, ..Default::default() };
+        engine.pin_ids.extend([20, 21]);
+        let (tx, rx) = mpsc::channel(4);
+        let (a, reply_a) = job(20, 1);
+        let (b, reply_b) = job(21, 1);
+        drop(reply_b);
+        tx.try_send(a).unwrap_or_else(|_| panic!("queue full"));
+        tx.try_send(b).unwrap_or_else(|_| panic!("queue full"));
+        drop(tx);
+        let metrics = Mutex::new(Metrics::default());
+        let limits = Limits { resident: 2, live: 4, quantum: 8 };
+        schedule(&mut engine, &tok, rx, limits, &metrics, runtime.handle());
+        assert!(reply_a.blocking_recv().unwrap().is_ok());
+        assert_eq!(engine.pinned_at_start, vec![(20, true)], "pinned through its restore; 21 never started");
+        assert!(engine.queue_pins.is_empty(), "released at admission and with the dropped job");
     }
 
     #[test]

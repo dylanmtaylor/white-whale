@@ -225,6 +225,25 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `decode_fuse_prep_last_step`, `decode_fuse_hop_last_step`, `decode_fuse_entry_last_step` | u64 | G | The same in the last armed step |
 | `decode_fuse_declined_capture`, `decode_fuse_declined_grid`, `decode_fuse_declined_path` | u64 | C | Launches left unfused: inside a decode-graph recording; a spin consumer above the residency bound; a path without the fused kernel (or an entry tail not claimed) |
 
+**`prefix_restore_direct`** (present when `WW_PREFIX_RESTORE_DIRECT` is set, at boot or at runtime, or a direct read ran; [CONFIGURATION.md](CONFIGURATION.md)):
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `enabled`, `chunk_mib`, `hash_threads` | bool, u64, u64 | G | The flag, `WW_PREFIX_RESTORE_CHUNK_MIB` and `WW_PREFIX_RESTORE_HASH_THREADS` in effect |
+| `reads`, `bytes`, `read_ms` | u64, u64, f64 | C | `O_DIRECT` snapshot reads that landed verified bytes, their payload bytes and wall time (read + checksum) |
+| `failed` | u64 | C | `O_DIRECT` reads that failed (size, identity, checksum, I/O, a reader thread panic); the caller's fallback follows, as for a failed buffered read (an asynchronous read's admission reads again; a synchronous restore discards the file after a buffered re-check fails and tries the next shallower snapshot) |
+| `fallbacks` | u64 | C | Reads that found `O_DIRECT` unsupported (`EINVAL`) and read buffered; 0 on this workstation's ext4 |
+
+**`prefix_queue_pin`** (present when `WW_PREFIX_QUEUE_PIN` is set, at boot or at runtime, or a pin was taken):
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `enabled` | bool | G | The flag in effect |
+| `taken`, `released` | u64 | C | Queued requests that pinned their admission's RAM snapshot; pins released (admitted, cancelled) |
+| `capped` | u64 | C | Pins refused because the queue pins would hold more than 3/4 of the RAM tier (a snapshot whose store is still in flight counts at its bound, 6 MiB + 2 KiB per token) |
+| `evictions_refused` | u64 | C | Inserts into a full RAM tier that found queue-pinned entries there (not victims) |
+| `held`, `peak_held` | u64 | G | Requests holding a pin now / at most |
+
 **`queue`**: `depth` (u64, G: the waiting list as of the scheduler's last `record()` plus the intake channel read now; a job moving between the two in that gap is counted 0 or 2 times, a transient +-1), `wait_ms_p50`, `wait_ms_max` (f64 or null: arrival to admission over the last 256 admissions).
 
 **`errors`**: `http_4xx`, `http_5xx` (u64, C: responses by status, every route), `oom_retries` (= `scratch_recoveries`), `context_length_exceeded` (prompt or output budget over the window), `request_errors` (= `request_errors.total`).
