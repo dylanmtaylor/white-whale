@@ -18,7 +18,7 @@ Independent CPU-only review of `feature/verify-normaliser`, for whoever runs the
 | `feature/verify-normaliser` | `3ba5fc7e` | reviewed (includes a merge of `origin/main`) |
 | `review/verify-normaliser-fixes` | on top | F1 fix + test, F2 doc fix, this note |
 
-Engine tests: see §6.
+Engine tests on the fixes head: 764 + 6 + 14 passed (§6).
 
 ## 2. Findings, by severity
 
@@ -78,8 +78,13 @@ arithmetic is checked by the SASS comparison above and, on the GPU, by `spec_ver
 
 ## 6. Tests
 
-Engine `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` on the fixes head: result
-recorded in the commit that follows this note (the GPU session held the host gate during the review).
+| Suite | Head | Result |
+|---|---|---|
+| `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (host lock, no model container) | `bc7c52b4` (feature head + fixes) | 764 + 6 + 14 passed, 0 failed (122 + 1 ignored GPU tests); 763 of them are the author's, + the F1 test |
+| `python3 -m unittest discover -s tests` | same | 371 OK (5 skipped) |
+| Docs checks (`check_links`, `check_names`, `gen_configuration --check`, `gen_notes_index --check`) | same | clean |
+
+No GPU run.
 
 ## 7. GPU gates (unchanged, in order)
 
