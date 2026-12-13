@@ -35,6 +35,7 @@ How to install White Whale on a new host, for anyone setting it up outside the b
 
 - **Without a tag argument** it tags `white-whale:<short sha>` and moves `white-whale:latest` (the Compose default) plus the deprecated alias `ds4-flash-rs:ww-env-latest`.
 - **With `WW_TP2_IMAGE` set or a tag argument** it tags only that name (`LATEST=1` also moves the moving tags).
+- **`WW_TARGET_CPU` unset (default)** builds the portable x86-64 binary that every published image uses. **Set** (`znver5`, `native`, `x86-64-v4`) it adds `-C target-cpu=<value>`: a native build that runs only on CPUs with those instructions, labelled `io.whitewhale.target-cpu` on the image. Use it only when a side-by-side measurement shows a significant end-to-end gain; the engine's host path is mostly launch- and wait-bound, so the usual answer is none ([CPU audit](notes/pcie-nvme-bandwidth-audit-2026-12-13.md)).
 
 ```sh
 # Self-contained (deploy/Dockerfile.source): pinned nvidia/cuda:13.5.0-devel builder, CUDA runtime libraries bundled.

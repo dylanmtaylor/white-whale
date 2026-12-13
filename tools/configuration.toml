@@ -86,6 +86,12 @@ effect = "Image deploy/profiles/tp2-prefill.yml runs."
 notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha> and moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle); when WW_TP2_IMAGE is set it tags that name instead. A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
 example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
 
+[setup.WW_TARGET_CPU]
+default = "unset (portable x86-64 build)"
+effect = "deploy/build-image.sh and deploy/Dockerfile.source add -C target-cpu=<value> (znver5, native, x86-64-v4) to RUSTFLAGS; the image is labelled io.whitewhale.target-cpu."
+notes = "The default and every published image stay portable; a native binary does not run on CPUs without the target's instructions. Allowed since 2026-12-13 only for a side-by-side measured, significant end-to-end gain on this host (docs/setup.md, Build the image); the engine's host path is launch- and wait-bound, so the usual answer is none."
+example = "Opt-in native build: -C target-cpu value for deploy/build-image.sh (empty = portable)."
+
 [setup.WW_RUN_UID]
 default = "1000"
 effect = "Container user id (user: UID:GID)."
