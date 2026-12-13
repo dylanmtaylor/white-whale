@@ -185,7 +185,7 @@ while the first pass runs, then a late pass computes the rows.
 | A route with neither slot nor cold copy | impossible on a covered layer (every expert pinned on its device or in the cold plan); otherwise the device leaves it out, the report counts it, the host fails the step (`resident_dispatch_unserved_routes`) |
 | A stale table | impossible by §4.1; prompt lanes declined |
 | A miss discovered late | none: the device decides at build time and serves it in the same pass; the host only learns of it afterwards for the promotion |
-| A device that cannot read pinned host memory through its address | checked at boot for every cold copy (`cudaPointerGetAttributes`); the path is then not prepared and every layer declines |
+| A device that cannot read pinned host memory through its address | the CUDA runtime maps every `cudaHostAlloc` allocation into every unified-addressing device at its host address, whatever the flags (Runtime API, "Unified Addressing"; `ds_cold_alloc`'s "not mapped" comment predates this path). Checked at boot for every cold copy (`cudaPointerGetAttributes`); otherwise the path is not prepared and every layer declines |
 | Report ring full | the host waits for the oldest report; the GPU always gets there (no kernel waits for the host), with a 60 s error bound |
 | Flag switched off with unread reports | the next layer of either path reads them |
 | An error after the builders | the step fails as any CUDA error does; unread reports stay in the ring |
