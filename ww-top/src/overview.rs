@@ -737,6 +737,12 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
                     spans.push(Span::styled(word, th.badge(phase)));
                     spans.push(Span::raw(" ".repeat(rest)));
                 }
+                // A reading request's speed is a prompt rate: prompt colour, never judged against the
+                // generation maximum (a 2k tok/s read is not a fast decode).
+                4 if phase == "prefill" => spans.push(Span::styled(
+                    text,
+                    base.patch(th.color(Color::LightBlue)),
+                )),
                 4 => spans.push(Span::styled(
                     text,
                     base.patch(speed_style(row_speed(app, r, now), app.decode_max, th)),
