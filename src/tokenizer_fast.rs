@@ -323,6 +323,29 @@ impl Hasher for Fx {
 
 type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
 
+/// `Fx` started from a per-process random state, for maps keyed by request text (the word cache): the unseeded
+/// hash lets a crafted prompt put every cached piece in one probe chain (review 2026-12-13, finding L1).
+#[derive(Clone, Copy)]
+struct SeededFx(u64);
+
+impl Default for SeededFx {
+    fn default() -> Self {
+        static SEED: OnceLock<u64> = OnceLock::new();
+        SeededFx(*SEED.get_or_init(|| {
+            use std::hash::BuildHasher;
+            std::collections::hash_map::RandomState::new().hash_one(0x5757_u64) | 1
+        }))
+    }
+}
+
+impl std::hash::BuildHasher for SeededFx {
+    type Hasher = Fx;
+    #[inline(always)]
+    fn build_hasher(&self) -> Fx {
+        Fx(self.0)
+    }
+}
+
 /// GPT-2 byte-to-unicode table used by the ByteLevel pre-tokenizer.
 pub fn byte_chars() -> [char; 256] {
     let mut out = ['\0'; 256];
@@ -354,14 +377,18 @@ struct Sym {
 }
 
 /// Per-thread scratch: merge heap, symbols and the word cache (pieces of 2..=`CACHE_MAX_PIECE` bytes; cleared when
-/// it reaches `CACHE_MAX_WORDS` entries or another tokenizer instance uses the thread).
+/// it reaches `CACHE_MAX_WORDS` entries or another tokenizer instance uses the thread). `syms` and `heap` grow to
+/// the longest piece seen and are released after a text whose longest piece exceeded `SCRATCH_KEEP` symbols.
 #[derive(Default)]
 struct Scratch {
     owner: u64,
     syms: Vec<Sym>,
     heap: BinaryHeap<std::cmp::Reverse<(u32, u32, u32)>>,
-    words: FxMap<Box<[u8]>, Box<[u32]>>,
+    words: HashMap<Box<[u8]>, Box<[u32]>, SeededFx>,
 }
+
+/// Symbols (16 B each, plus 12 B per heap entry) a thread keeps between texts: 1 MiB of `syms`.
+const SCRATCH_KEEP: usize = 1 << 16;
 
 thread_local! {
     static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
@@ -565,7 +592,15 @@ impl FastTokenizer {
     /// Ids of `text` on the calling thread.
     pub fn encode(&self, text: &str) -> Vec<u32> {
         let mut out = Vec::with_capacity(text.len() / 3 + 8);
-        SCRATCH.with(|sc| self.encode_into(text, &mut sc.borrow_mut(), &mut out));
+        SCRATCH.with(|sc| {
+            let mut sc = sc.borrow_mut();
+            self.encode_into(text, &mut sc, &mut out);
+            // One huge piece (a long letter or whitespace run) must not pin tens of MiB per thread (finding L2).
+            if sc.syms.capacity() > SCRATCH_KEEP {
+                sc.syms = Vec::new();
+                sc.heap = BinaryHeap::new();
+            }
+        });
         out
     }
 
