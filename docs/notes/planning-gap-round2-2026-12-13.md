@@ -656,7 +656,8 @@ tail or prompt chunk); `src/decode_fuse.rs`, kernels and protocol in `native/dec
   window does not reach.
 - **Not joined:** the hop pushes (`normalize_rows_v2 -> hop_push`, `wo_a`'s `mx_sum -> hop_push`, the collect push:
   their producers would have to store remotely, a different data path), the staging poller (its consumer comes after
-  the route read-back, not adjacent), `mx_sum -> qkv_prep` (195 CTAs: a last-CTA consumer would serialise them).
+  the route read-back, not adjacent), `mx_sum -> qkv_prep` (195 CTAs: a last-CTA consumer would serialise them), the
+  signals of the opt-in direct modes other than the TP return (TP input, staging, collect; not production).
 
 **Mechanism:**
 
