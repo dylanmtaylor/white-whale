@@ -1,6 +1,6 @@
 # Restoring six cached ~401k contexts: GPU bracket (plan, 2026-12-13)
 
-**Status: not run.**
+**Status: round 2 run in [session Y](../../reports/session-y-20261213.md) (2026-12-13): `WW_PREFIX_RESTORE_ASYNC=1` and `WW_TOKENIZER=fast` promoted (pass 2 0.82 s), `WW_AGENT_TEXT_CACHE_MIB=128` not promoted; the round-1 C/M arms (E3 ceiling, `WW_PREFIX_RAM_MIB=16384`) were not run.**
 
 - **Design and predictions:** [context-restore note](../../../docs/notes/context-restore-400k-2026-12-13.md).
 - **Purpose:** measure what the note models, on today's production image, with **no new code**:

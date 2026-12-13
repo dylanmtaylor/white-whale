@@ -1,0 +1,5 @@
+start 2026-12-13T03:45:35-08:00 image=white-whale:7e6a429 image_id=sha256:53257ab75c908eada68fc77b440c89668659b880f5c18f7bdbfbcb85590229f6 prime=cold prefix_dir=/home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53/benchmarks/results/agents/session-y-20261213/G0/prefix-scratch (0 files, 0 bytes)
+phases=c1,plan1 session_env=WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none wt=/home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53 prod_up=1 xid_before=519
+boot_start 2026-12-13T03:45:45-08:00
+serving 2026-12-13T03:47:09-08:00 boot_s=84
+xid_after=519 cores=0 rc=0 end 2026-12-13T04:01:37-08:00

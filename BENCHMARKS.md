@@ -17,6 +17,7 @@ with the same client scripts, prompts and seeds.
 Rows that changed since:
 - the six-edit cold wave (12.4 → 3.4 s with `WW_PREFIX_SHARE=1`, [session G](benchmarks/reports/session-g-20261211.md); 3.5 → 2.6 s with `WW_PREFIX_SHARE_EXTENT=step`, [session W](benchmarks/reports/session-w-20261213.md));
 - the C6 decode rows' first warm wave after a cold prime (+6.2 %, 511 → 543 tok/s, means of two and three boots, all six snapshots restored from RAM since `WW_PREFIX_EVICT=chain`, [session X](benchmarks/reports/session-x-20261213.md); not measured back to back with vLLM);
+- the essays' second pass, six cached ~401k contexts restored (2.5–2.9 → 0.82 s with `WW_PREFIX_RESTORE_ASYNC=1` and `WW_TOKENIZER=fast`, [session Y](benchmarks/reports/session-y-20261213.md); not measured back to back with vLLM);
 - the planning-set section below (measured 2026-12-10);
 - its agent-turn TTFT ([session L](benchmarks/reports/session-l-20261211.md), 2026-12-11).
 
@@ -341,6 +342,10 @@ The medians use every sample, so the fast mode does not move them.
    (GPU prefix cache) against 2.6 s on White Whale (RAM prefix tier).
    - [Session X](benchmarks/reports/session-x-20261213.md) measured 2.5–2.6 s with three of the six snapshots in RAM
      and 3.7 s with one; each disk restore takes 0.39–0.57 s on the scheduler thread, a RAM restore ~1 ms.
+   - Since 2026-12-13 (`WW_PREFIX_RESTORE_ASYNC=1`, `WW_TOKENIZER=fast`, XXH3 snapshot checksums,
+     [session Y](benchmarks/reports/session-y-20261213.md)) the disk reads run in parallel from queue time (0.13–0.18 s
+     each) and preparation takes ~15 ms: **0.82 s**, below vLLM's 1.5 s in this comparison; the two were not measured
+     back to back.
 4. **Peak per-prompt prefill rate.**
    - vLLM's fast-mode samples (13.4–13.9k tok/s; 505k in 37.7 s) beat White Whale's best single prompts (12.9–13.4k
      tok/s; 505k in 39.3 s).

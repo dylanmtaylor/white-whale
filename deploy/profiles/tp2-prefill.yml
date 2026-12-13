@@ -175,9 +175,16 @@ services:
       # session X, not promoted (idle replay images and the essays' snapshots go to disk first).
       WW_PREFIX_EVICT_BURST_S:
       WW_PREFIX_PROTECT_LAST:
-      # Pass-throughs, context-restore bracket (engine defaults: async restores off, 6 readers, snapshot
-      # checksum xxh3, 32 MiB text cache; all runtime-switchable; benchmarks/harness/plans/context-restore-bracket.md).
-      WW_PREFIX_RESTORE_ASYNC:
+      # Session Y (2026-12-13): disk prefix restores read and checksummed by reader threads from queue time (engine
+      # default off; runtime-switchable), and the exact fast tokenizer (engine default hf; runtime-switchable). 400k
+      # essays' second pass (six cached ~401k contexts): 2.46 / 2.95 s -> 0.82 s (A2f; vLLM 1.45 s), preparation
+      # 0.49-0.59 s -> 10-17 ms per prompt; every prompt_tokens, essay, C6 (r82 digests), prime, C1 and plan1 hash
+      # unchanged. benchmarks/reports/session-y-20261213.md
+      WW_PREFIX_RESTORE_ASYNC: "${WW_PREFIX_RESTORE_ASYNC:-1}"
+      WW_TOKENIZER: "${WW_TOKENIZER:-fast}"
+      # Pass-throughs (engine defaults: 6 readers, snapshot checksum xxh3, 32 MiB text cache; runtime-switchable).
+      # WW_AGENT_TEXT_CACHE_MIB=128 measured in session Y, not promoted (with the fast tokenizer it saves ~10 ms of
+      # preparation per prompt, inside the noise).
       WW_PREFIX_RESTORE_READERS:
       WW_PREFIX_CHECKSUM:
       WW_AGENT_TEXT_CACHE_MIB:

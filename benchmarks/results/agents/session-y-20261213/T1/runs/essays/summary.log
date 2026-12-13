@@ -1,0 +1,4 @@
+T1-400k prime=182.8605379249202s decode=314.3 310.9  request_errors=0 xids=0
+T1-400k2 prime=0.7822977949399501s decode=340.3 340.4  request_errors=0 xids=0
+T1-p3a prime=0.7885564969619736s decode= request_errors=0 xids=0
+T1-p3b prime=0.6986443579662591s decode= request_errors=0 xids=0

@@ -1,0 +1,14 @@
+2026-12-13T03:29:18-08:00 holding T2; /home free  181G
+2026-12-13T03:29:18-08:00 warm-up rc=0 {"prompt_tokens": 36, "completion_tokens": 64, "total_tokens": 100, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 64}, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 36}
+2026-12-13T03:29:18-08:00 start 400k
+2026-12-13T03:32:56-08:00 end 400k rc=0
+2026-12-13T03:32:56-08:00 start 400k2
+2026-12-13T03:33:27-08:00 end 400k2 rc=0
+2026-12-13T03:33:27-08:00 start p3a
+2026-12-13T03:33:28-08:00 end p3a rc=0
+2026-12-13T03:33:28-08:00 start p3b
+2026-12-13T03:33:29-08:00 end p3b rc=0
+2026-12-13T03:33:29-08:00 start c6
+2026-12-13T03:37:05-08:00 end c6 rc=0
+2026-12-13T03:37:05-08:00 fatal-grep lines: 0; xid=519
+2026-12-13T03:37:05-08:00 release: all runs done

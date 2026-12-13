@@ -1,0 +1,15 @@
+2026-12-13T03:09:48-08:00 holding C2f; /home free  182G
+2026-12-13T03:09:49-08:00 warm-up rc=0 {"prompt_tokens": 36, "completion_tokens": 64, "total_tokens": 100, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 64}, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 36}
+2026-12-13T03:09:50-08:00 flip WW_TOKENIZER=fast ok
+2026-12-13T03:09:50-08:00 start 400k
+2026-12-13T03:13:29-08:00 end 400k rc=0
+2026-12-13T03:13:29-08:00 start 400k2
+2026-12-13T03:14:03-08:00 end 400k2 rc=0
+2026-12-13T03:14:04-08:00 start p3a
+2026-12-13T03:14:06-08:00 end p3a rc=0
+2026-12-13T03:14:06-08:00 start p3b
+2026-12-13T03:14:07-08:00 end p3b rc=0
+2026-12-13T03:14:07-08:00 start c6
+2026-12-13T03:17:42-08:00 end c6 rc=0
+2026-12-13T03:17:42-08:00 fatal-grep lines: 0; xid=519
+2026-12-13T03:17:42-08:00 release: all runs done

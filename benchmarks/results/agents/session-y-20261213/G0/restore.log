@@ -1,0 +1,12 @@
+2026-12-13T03:45:35-08:00 stop_production: stopping white-whale; session marker /home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53/benchmarks/results/agents/session-y-20261213/production-stopped
+2026-12-13T04:01:37-08:00 warm_bracket.sh 1599710: end of run: production DOWN, restoring: production host (/home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53/deploy/.env)
+2026-12-13T04:01:37-08:00 restore_production: /home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53/tools/ww up
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-13T04:02:58-08:00 warm_bracket.sh 1599710: restore outcome: production running
+2026-12-13T04:02:58-08:00 warm_bracket.sh 1599710: post-check production: up
