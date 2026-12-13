@@ -255,29 +255,29 @@ fn a_direct_read_equals_the_buffered_read_and_refuses_what_it_refuses() -> Resul
         file.extend_from_slice(&checksum.digest(&payload));
         file.extend_from_slice(&payload);
         std::fs::write(&path, &file)?;
-        let direct = |chunk_mib, threads, key: &[u8; 32]| {
+        let read = |chunk_mib: usize, threads: usize, key: &[u8; 32]| {
             PrefixCache::read_direct(&path, key, payload.len(), 1 << 30, Settings { on: true, chunk_mib, threads })
         };
         let buffered = PrefixCache::read_file_with(&path, &key, payload.len(), 1 << 30, None)?;
         for (chunk_mib, threads) in [(1, 1), (1, 3), (1, 16), (2, 2), (64, 4)] {
-            let got = direct(chunk_mib, threads, &key)?.expect("O_DIRECT on the test file system");
+            let got = read(chunk_mib, threads, &key)?.expect("O_DIRECT on the test file system");
             assert_eq!(&got[..], &buffered[..], "{checksum:?} chunk {chunk_mib} MiB x{threads}");
         }
-        let e = direct(1, 2, &[5u8; 32]).unwrap_err();
+        let e = read(1, 2, &[5u8; 32]).unwrap_err();
         assert!(format!("{e:#}").contains("wrong KV file identity"), "{e:#}");
         for at in [HEADER, HEADER + (2 << 20) + 7, file.len() - 1] {
             let mut damaged = file.clone();
             damaged[at] ^= 1;
             std::fs::write(&path, &damaged)?;
             for (chunk_mib, threads) in [(1, 1), (1, 4)] {
-                let e = direct(chunk_mib, threads, &key).unwrap_err();
+                let e = read(chunk_mib, threads, &key).unwrap_err();
                 assert!(format!("{e:#}").contains("damaged KV payload"), "{checksum:?} at {at}: {e:#}");
             }
         }
         std::fs::write(&path, &file[..file.len() - 1])?;
-        assert!(direct(1, 2, &key).is_err(), "{checksum:?}: truncated");
+        assert!(read(1, 2, &key).is_err(), "{checksum:?}: truncated");
         std::fs::write(&path, &file[..HEADER - 1])?;
-        assert!(direct(1, 2, &key).is_err(), "{checksum:?}: shorter than the header");
+        assert!(read(1, 2, &key).is_err(), "{checksum:?}: shorter than the header");
         std::fs::write(&path, &file)?;
     }
     // Unsupported here: `None`, counted, and `read_target` would read buffered.

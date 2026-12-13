@@ -98,7 +98,7 @@ pub(crate) fn read<S>(
     let shared = Shared { pieces: Mutex::new((vec![Piece::Pending; n], None)), landed: Condvar::new() };
     let next = AtomicUsize::new(0);
     let abort = AtomicBool::new(false);
-    let threads = threads.clamp(1, n);
+    let threads = threads.clamp(1, n.max(1));
     let result = std::thread::scope(|scope| -> Result<Option<S>> {
         for _ in 0..threads {
             scope.spawn(|| loop {

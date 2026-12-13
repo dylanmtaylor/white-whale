@@ -1898,7 +1898,7 @@ impl PrefixCache {
         let size = |k: &Key| self.ram.iter().find(|(r, _)| r == k).map_or(0, |(_, d)| d.len());
         let held = self.queue_pins.keys();
         let held_bytes: usize = held.iter().map(size).sum();
-        let new_bytes: usize = [key, draft].iter().filter(|k| !held.contains(k)).map(size).sum();
+        let new_bytes: usize = [key, draft].iter().filter(|k| !held.contains(*k)).map(size).sum();
         if held_bytes + new_bytes > self.pin_cap() {
             restore_pool::stats::queue_pin_capped();
             return restore_pool::Prefetch::NotNeeded;
