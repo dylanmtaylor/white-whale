@@ -47,8 +47,8 @@ pub struct Args {
     /// (also by name: steps/speculation, memory/expert)
     #[arg(long, value_name = "N[a-c]|NAME[/SUB]", value_parser = parse_page)]
     page: Option<(Page, usize)>,
-    /// Audience: sets only the start page, `user` page 1 (overview), `tuner` page 2 (engine summary). The tabs
-    /// are always listed and cycled in numeric order 1-9
+    /// Audience: sets only the start item, `user` page 1 (overview), `tuner` page 2 (engine summary). The
+    /// navigation tree and the keys are the same in both
     #[arg(long, value_enum, default_value_t = ModeArg::User)]
     mode: ModeArg,
     /// No colours (also when $NO_COLOR is set and not empty); bold and reverse video stay
@@ -355,6 +355,8 @@ fn run_tui(
     };
 
     let mut terminal = ratatui::init();
+    // The mouse wheel scrolls the content (Shift + drag still selects text in most terminals).
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture);
     let tick = Duration::from_millis(crate::whale::TICK_MS);
     let mut last_tick = Instant::now();
     let result = (|| -> std::io::Result<()> {
@@ -389,10 +391,12 @@ fn run_tui(
                     Action::Snapshot => app.message = Some((save_snapshot(&app), Instant::now())),
                     Action::None => {}
                 },
+                Event::Mouse(m) => app.handle_mouse(m.kind),
                 _ => {} // Resize and other events: the next draw uses the new size.
             }
         }
     })();
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
     ratatui::restore();
     stop.store(true, Ordering::Relaxed);
     let _ = collector.join();

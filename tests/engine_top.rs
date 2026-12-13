@@ -93,7 +93,8 @@ fn top_screen_frame() {
     ]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(out.lines().count(), 40, "{out}");
-    assert!(out.contains("White Whale") && out.contains("counters"), "{out}");
+    // The sidebar tree lists the pages (`7 Counters`).
+    assert!(out.contains("White Whale") && out.contains("7 Counters"), "{out}");
 }
 
 #[test]

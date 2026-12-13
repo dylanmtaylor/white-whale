@@ -720,17 +720,26 @@ pub fn sections(app: &App) -> Vec<Section> {
     }
     secs.push(kv_section("errors", er, th));
 
-    // Generation rate by concurrency: session maxima (since ww-top started or `r`) per number of generating
-    // requests, C1 to C6 always, higher counts once seen. Last, so the other sections keep their places (at
-    // 120x40 it sits below the fold, `j`/`k`).
-    // (The rate now is in the status bar.)
-    let mut by_n = vec![kv(
-        "session max",
-        (app.decode_max > 0.0)
-            .then(|| format!("{:.1}", app.decode_max))
-            .unwrap_or_else(na),
-        th.series("decode"),
-    )];
+    // Generation rate by concurrency: the aggregate rate now, the session maxima (since ww-top started or `r`)
+    // per number of generating requests, C1 to C6 always, higher counts once seen. Shown first (`ORDER`).
+    let gen_now = overview::generating(app);
+    let mut by_n = vec![
+        kv(
+            "now",
+            match app.derived.decode_tok_s {
+                Some(v) => format!("{v:.1} ({gen_now} generating)"),
+                None => na(),
+            },
+            crate::ui::decode_style(app),
+        ),
+        kv(
+            "session max",
+            (app.decode_max > 0.0)
+                .then(|| format!("{:.1}", app.decode_max))
+                .unwrap_or_else(na),
+            th.series("decode"),
+        ),
+    ];
     for n in 1..=app.decode_max_by_n.len().max(6) {
         let val = match app.decode_max_at(n) {
             Some(v) if n == 1 => format!("{v:.1}"),
@@ -740,8 +749,33 @@ pub fn sections(app: &App) -> Vec<Section> {
         by_n.push(kv(&format!("C{n} max"), val, Style::new()));
     }
     secs.push(kv_section("decode by concurrency", by_n, th));
+    // What people care about first (docs/dashboard.md, "What comes first"): decode, prefill, speculation, then
+    // caches, hardware, configuration and bookkeeping; errors last.
+    secs.sort_by_key(|s| {
+        ORDER
+            .iter()
+            .position(|t| *t == s.title)
+            .unwrap_or(ORDER.len())
+    });
     secs
 }
+
+/// Page 2's section order, by title: decode, prefill, speculation, caches, hardware, flags, bookkeeping, errors.
+/// `draw_sections` places the first section top-left, so the decode rates never need a scroll.
+pub const ORDER: [&str; 12] = [
+    "decode by concurrency",
+    "decode step",
+    "prefill",
+    "speculation",
+    "prefix restores / min",
+    "expert cache (per step)",
+    "GPUs",
+    "hop / peer waits",
+    "runtime flags",
+    "session totals",
+    "engine",
+    "errors",
+];
 
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     if app.metrics().is_none() {

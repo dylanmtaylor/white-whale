@@ -3,7 +3,7 @@
 use crate::client::{GpuState, Health, Sample, Status};
 use crate::metrics::{self, CounterRow, Derived};
 use crate::theme::Theme;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
@@ -13,8 +13,11 @@ use std::time::Instant;
 pub const HISTORY: usize = 600;
 /// Events kept for the errors page.
 pub const EVENTS: usize = 500;
+/// Rows one mouse-wheel notch scrolls.
+pub const WHEEL_ROWS: isize = 3;
 
-/// The dashboard pages, by number (`1`–`9`). Tabs, the footer and the `?` overlay always use this numeric order.
+/// The dashboard pages, by number (`1`–`9`). The sidebar tree, the narrow footer tabs and the `?` overlay always use
+/// this numeric order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Overview,
@@ -68,12 +71,34 @@ impl Page {
             Page::Errors => "errors",
         }
     }
-    /// Subpages (`4a`, `4b`, ...): their names; empty for a page without subpages. The footer's sub-menu opens
-    /// them (↑/↓ and Enter); pressing the page's number again, or `]` / `[`, cycles them.
+    /// Subpages (`4a`, `4b`, ...): their `--page` names; empty for a page without subpages. In the navigation tree
+    /// they are the page's children; the page itself opens its first child.
     pub fn subpages(self) -> &'static [&'static str] {
         match self {
             Page::Steps => &["speculation", "timing"],
             Page::Memory => &["tiers", "prefix & restores", "expert cache"],
+            _ => &[],
+        }
+    }
+    /// Sidebar and breadcrumb name of the page (`Steps`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Page::Overview => "Overview",
+            Page::Engine => "Engine",
+            Page::Requests => "Requests",
+            Page::Steps => "Steps",
+            Page::Gpus => "GPUs",
+            Page::Memory => "Memory",
+            Page::Counters => "Counters",
+            Page::Flags => "Flags",
+            Page::Errors => "Errors",
+        }
+    }
+    /// Sidebar and breadcrumb names of the subpages (`Timing`), in `subpages` order.
+    pub fn sub_labels(self) -> &'static [&'static str] {
+        match self {
+            Page::Steps => &["Speculation", "Timing"],
+            Page::Memory => &["Tiers", "Prefix & restores", "Expert cache"],
             _ => &[],
         }
     }
@@ -93,13 +118,25 @@ impl Page {
     }
 }
 
-/// Who the dashboard is for: sets the start page only. Tab order and footer are the same in both.
+/// Who the dashboard is for: sets the start item only. The tree, keys and footer are the same in both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// Starts on page 1 (overview).
     User,
     /// Starts on page 2 (engine summary).
     Tuner,
+}
+
+/// The navigation tree in walk order: every item ↑/↓ visit, as `(page, subpage)`. A page without subpages is one
+/// item; a page with subpages is its children only (its row in the tree is a heading; the page opens its first child).
+pub fn nav_items() -> Vec<(Page, usize)> {
+    Page::ALL
+        .iter()
+        .flat_map(|p| {
+            let n = p.subpages().len().max(1);
+            (0..n).map(move |i| (*p, i))
+        })
+        .collect()
 }
 
 impl Mode {
@@ -210,13 +247,9 @@ pub struct App {
     pub show_gpu: bool,
     pub theme: Theme,
     pub page: Page,
-    /// The current page's subpage (index into `Page::subpages`, 0 for pages without subpages).
+    /// The current page's subpage (index into `Page::subpages`, 0 for pages without subpages). `(page, sub)` is
+    /// the open navigation item.
     pub sub: usize,
-    /// The footer sub-menu has the focus (pages with subpages only): ↑/↓ move its cursor, Enter opens. Otherwise
-    /// the content has it and ↑/↓ scroll.
-    pub menu: bool,
-    /// The sub-menu cursor (index into `Page::subpages`); follows `sub` whenever the menu is not focused.
-    pub menu_sel: usize,
     pub help: bool,
     /// `/` filter being typed on the counters or flags page.
     pub input: bool,
@@ -278,8 +311,6 @@ impl App {
             theme: Theme { color: true },
             page: Page::Overview,
             sub: 0,
-            menu: false,
-            menu_sel: 0,
             help: false,
             input: false,
             counter_filter: String::new(),
@@ -679,7 +710,7 @@ impl App {
         }
     }
 
-    /// `requests[]` rows in the requests-page sort order.
+    /// `requests[]` rows in the requests-page sort order, live rows before done rows.
     pub fn request_rows(&self) -> Vec<Value> {
         let mut rows = self
             .metrics()
@@ -699,6 +730,8 @@ impl App {
             SortKey::Phase => rows.sort_by_key(|r| phase_rank(&s(r, "phase"))),
             SortKey::Id => rows.sort_by_key(|r| s(r, "id")),
         }
+        // Live rows (generating, prefilling, queued, ...) stay on top in every sort; done rows follow.
+        rows.sort_by_key(|r| s(r, "phase") == "done");
         rows
     }
 
@@ -772,73 +805,29 @@ impl App {
         let sideways = self.page == Page::Requests
             && k.modifiers
                 .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL);
-        let has_menu = !self.page.subpages().is_empty();
-        // The footer sub-menu, while focused: ↑/↓ move its cursor, Enter opens the selection and hands the focus
-        // to the content, Esc / Tab hand it back without opening. Every other key works as usual.
-        if self.menu && has_menu {
-            let n = self.page.subpages().len();
-            match k.code {
-                KeyCode::Down => {
-                    self.menu_sel = (self.menu_sel + 1) % n;
-                    return Action::None;
-                }
-                KeyCode::Up => {
-                    self.menu_sel = (self.menu_sel + n - 1) % n;
-                    return Action::None;
-                }
-                KeyCode::Enter => {
-                    if self.menu_sel != self.sub {
-                        self.sub = self.menu_sel.min(n - 1);
-                        self.page_scroll = 0;
-                    }
-                    self.menu = false;
-                    return Action::None;
-                }
-                KeyCode::Esc | KeyCode::Tab | KeyCode::BackTab => {
-                    self.focus_content();
-                    return Action::None;
-                }
-                _ => {}
-            }
-        }
+        // One modeless key map (docs/dashboard.md, "Keys"): ↑/↓ walk the navigation tree and open the item,
+        // ←/→ jump between top-level pages, the content scrolls with PgUp/PgDn, j/k, Home/End.
         match k.code {
             KeyCode::Char('q') => return Action::Quit,
-            KeyCode::Esc => {
-                let f = match self.page {
-                    Page::Counters => &mut self.counter_filter,
-                    Page::Flags => &mut self.flag_filter,
-                    _ => return Action::Quit,
-                };
-                if f.is_empty() {
-                    return Action::Quit;
-                }
-                f.clear();
-            }
+            KeyCode::Esc => match self.page {
+                Page::Counters => self.counter_filter.clear(),
+                Page::Flags => self.flag_filter.clear(),
+                _ => {}
+            },
             KeyCode::Char('?') => self.help = true,
-            // On a page with subsections, Tab / Shift-Tab and Enter move the focus to the footer sub-menu
-            // (the cursor starts on the open subsection).
-            KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter if has_menu => {
-                self.menu = true;
-                self.menu_sel = self.sub;
-            }
             KeyCode::Char(c @ '1'..='9') => {
                 let p = Page::from_number(c as usize - '0' as usize).unwrap();
-                if p == self.page {
-                    // The page's number again: the next subpage.
-                    self.step_sub(1);
-                } else {
-                    self.set_page(p);
-                }
+                self.open(p, 0);
             }
-            KeyCode::Char(']') => self.step_sub(1),
-            KeyCode::Char('[') => self.step_sub(-1),
             // Shift/Ctrl + arrows scroll the requests table sideways (before the plain arrows below).
             KeyCode::Right if sideways => {
                 self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
             }
             KeyCode::Left if sideways => self.req_hscroll = self.req_hscroll.saturating_sub(1),
-            KeyCode::Tab | KeyCode::Right => self.set_page(self.page.next()),
-            KeyCode::BackTab | KeyCode::Left => self.set_page(self.page.prev()),
+            KeyCode::Right => self.open(self.page.next(), 0),
+            KeyCode::Left => self.open(self.page.prev(), 0),
+            KeyCode::Down | KeyCode::Tab => self.step_nav(1),
+            KeyCode::Up | KeyCode::BackTab => self.step_nav(-1),
             KeyCode::Char('p') | KeyCode::Char(' ') => {
                 self.paused = !self.paused;
                 if !self.paused {
@@ -853,17 +842,16 @@ impl App {
                 self.reset_baseline();
                 self.message = Some(("rate baselines reset".into(), Instant::now()));
             }
-            KeyCode::Char('S') => return Action::Snapshot,
-            KeyCode::Char('s') if self.page == Page::Requests => {
+            KeyCode::Char('s') | KeyCode::Char('S') => return Action::Snapshot,
+            KeyCode::Char('o') if self.page == Page::Requests => {
                 self.req_sort = self.req_sort.next();
                 self.req_sel = 0;
             }
-            KeyCode::Char('s') => return Action::Snapshot,
             KeyCode::Char('/') if matches!(self.page, Page::Counters | Page::Flags) => {
                 self.input = true
             }
-            KeyCode::Char('j') | KeyCode::Down => self.scroll(1),
-            KeyCode::Char('k') | KeyCode::Up => self.scroll(-1),
+            KeyCode::Char('j') => self.scroll(1),
+            KeyCode::Char('k') => self.scroll(-1),
             KeyCode::PageDown => self.scroll(page_rows as isize),
             KeyCode::PageUp => self.scroll(-(page_rows as isize)),
             KeyCode::Char('g') | KeyCode::Home => self.scroll(isize::MIN),
@@ -879,41 +867,55 @@ impl App {
         Action::None
     }
 
-    fn set_page(&mut self, p: Page) {
-        if p != self.page {
-            self.open(p, 0);
+    /// Mouse events: the wheel scrolls the content (`WHEEL_ROWS` a notch), like `j` / `k`.
+    pub fn handle_mouse(&mut self, kind: MouseEventKind) {
+        if self.help || self.input {
+            return;
+        }
+        match kind {
+            MouseEventKind::ScrollDown => self.scroll(WHEEL_ROWS),
+            MouseEventKind::ScrollUp => self.scroll(-WHEEL_ROWS),
+            _ => {}
         }
     }
 
-    /// Show page `p` at subpage `sub` from the top. A page with subpages starts with its footer sub-menu
-    /// focused (so ↓ Enter opens the next one); any other page with the content focused.
+    /// Show page `p` at subpage `sub` (clamped); a different item starts at the top.
     pub fn open(&mut self, p: Page, sub: usize) {
-        self.page = p;
-        self.sub = sub.min(p.subpages().len().saturating_sub(1));
-        self.menu_sel = self.sub;
-        self.menu = !p.subpages().is_empty();
-        self.page_scroll = 0;
-    }
-
-    /// Hand the focus back to the content; the sub-menu cursor returns to the open subsection.
-    fn focus_content(&mut self) {
-        self.menu = false;
-        self.menu_sel = self.sub;
-    }
-
-    /// Move to the next (`d` = 1) or previous (-1) subpage of the current page, wrapping.
-    fn step_sub(&mut self, d: isize) {
-        let n = self.page.subpages().len();
-        if n > 1 {
-            self.sub = (self.sub as isize + d).rem_euclid(n as isize) as usize;
-            self.menu_sel = self.sub;
+        let sub = sub.min(p.subpages().len().saturating_sub(1));
+        if (p, sub) != (self.page, self.sub) {
             self.page_scroll = 0;
         }
+        self.page = p;
+        self.sub = sub;
+    }
+
+    /// The open item's position in [`nav_items`].
+    pub fn nav_index(&self) -> usize {
+        nav_items()
+            .iter()
+            .position(|i| *i == (self.page, self.sub))
+            .unwrap_or(0)
+    }
+
+    /// Open the next (`d` = 1) or previous (-1) item of the navigation tree, wrapping.
+    fn step_nav(&mut self, d: isize) {
+        let items = nav_items();
+        let i = (self.nav_index() as isize + d).rem_euclid(items.len() as isize) as usize;
+        let (p, s) = items[i];
+        self.open(p, s);
     }
 
     /// The open subpage's name (`timing`), or `None` on a page without subpages.
     pub fn sub_label(&self) -> Option<String> {
         self.page.subpages().get(self.sub).map(|s| s.to_string())
+    }
+
+    /// The open item as a breadcrumb: `Steps ▸ Timing`, or `Requests`.
+    pub fn breadcrumb(&self) -> String {
+        match self.page.sub_labels().get(self.sub) {
+            Some(s) => format!("{} ▸ {s}", self.page.label()),
+            None => self.page.label().to_string(),
+        }
     }
 
     /// Move the current page's scroll position or selection by `d` (clamped to its list).

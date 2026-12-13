@@ -177,10 +177,10 @@ pub fn requests(f: &mut Frame, area: Rect, app: &App) {
     let title = pick(
         &[
             format!(
-                " requests {n} · sort {} (s) · row {pos}/{n} (j/k){side} ",
+                " requests {n} · sort {} (o) · row {pos}/{n} (j/k){side} ",
                 app.req_sort.label()
             ),
-            format!(" requests {n} · sort {} (s){side} ", app.req_sort.label()),
+            format!(" requests {n} · sort {} (o){side} ", app.req_sort.label()),
             format!(" requests {n}{side} "),
             format!(" requests {n} "),
         ],
