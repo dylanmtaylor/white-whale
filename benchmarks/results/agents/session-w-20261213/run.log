@@ -1,0 +1,39 @@
+2026-12-12T19:28:31-08:00 start; Xid 519; /home free  160G; image white-whale:f82531f
+2026-12-12T19:28:31-08:00 boot H prime=cold BOOT_ENV=[WW_PREFIX_TURN_STEPS=1 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=oldest] arms=[C A:WW_PROMPT_ORDER=arrival:short=32768 E:WW_PREFIX_EVICT=burst,WW_PREFIX_SHARE_EXTENT=step C]; /home free  160G
+2026-12-12T20:00:06-08:00 H: hold rc=0, harness rc=0; Xid 519
+38G	/home/theo/llm/white-whale/benchmarks/results/agents/session-w-20261213/H/prefix-scratch
+2026-12-12T20:00:06-08:00 H: /home free  160G
+2026-12-12T20:00:06-08:00 boot C1 prime=none BOOT_ENV=[WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=oldest] arms=[]; /home free  160G
+2026-12-12T20:12:48-08:00 C1: hold rc=0, harness rc=0; Xid 519
+32G	/home/theo/llm/white-whale/benchmarks/results/agents/session-w-20261213/C1/prefix-scratch
+2026-12-12T20:12:48-08:00 C1: /home free  160G
+2026-12-12T20:12:58-08:00 boot X1a prime=none BOOT_ENV=[WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=oldest] arms=[]; /home free  160G
+2026-12-12T20:21:36-08:00 X1a: hold rc=0, harness rc=0; Xid 519
+25G	/home/theo/llm/white-whale/benchmarks/results/agents/session-w-20261213/X1a/prefix-scratch
+2026-12-12T20:21:37-08:00 X1a: /home free  160G
+2026-12-12T20:21:52-08:00 boot X2a prime=none BOOT_ENV=[WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=burst] arms=[]; /home free  160G
+2026-12-12T20:33:17-08:00 X2a: hold rc=0, harness rc=0; Xid 519
+32G	/home/theo/llm/white-whale/benchmarks/results/agents/session-w-20261213/X2a/prefix-scratch
+2026-12-12T20:33:17-08:00 X2a: /home free  160G
+2026-12-12T20:33:17-08:00 boot C2 prime=none BOOT_ENV=[WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=oldest] arms=[]; /home free  160G
+2026-12-12T20:44:13-08:00 C2: hold rc=0, harness rc=0; Xid 519
+32G	/home/theo/llm/white-whale/benchmarks/results/agents/session-w-20261213/C2/prefix-scratch
+2026-12-12T20:44:13-08:00 C2: /home free  160G
+2026-12-12T20:44:13-08:00 boot X2b prime=none BOOT_ENV=[WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=burst] arms=[]; /home free  160G
+2026-12-12T20:56:20-08:00 X2b: hold rc=0, harness rc=0; Xid 519
+34G	/home/theo/llm/white-whale/benchmarks/results/agents/session-w-20261213/X2b/prefix-scratch
+2026-12-12T20:56:21-08:00 X2b: /home free  160G
+2026-12-12T20:56:36-08:00 boot X1b prime=none BOOT_ENV=[WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=oldest] arms=[]; /home free  160G
+2026-12-12T21:05:14-08:00 X1b: hold rc=0, harness rc=0; Xid 519
+25G	/home/theo/llm/white-whale/benchmarks/results/agents/session-w-20261213/X1b/prefix-scratch
+2026-12-12T21:05:15-08:00 X1b: /home free  160G
+2026-12-12T21:05:15-08:00 all stages done
+2026-12-12T21:05:15-08:00 production not up at exit: tools/ww up
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-12T21:06:32-08:00 end: Xid 519; /home free  160G; production: white-whale white-whale:latest Up About a minute (healthy)

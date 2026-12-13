@@ -1,6 +1,6 @@
 # Burst order, burst-aware eviction and share extents: GPU bracket (plan, 2026-12-13)
 
-**Status: not run.** The four changes of the
+**Status: run in session W (2026-12-13, [report](../../reports/session-w-20261213.md)): B1 promoted, A1 not promoted (first warm wave −3.9 %), B2 passed; §7 is the executed variant. Earlier status: not run.** The four changes of the
 [design note](../../../docs/notes/burst-ttft-and-share-extents-2026-12-13.md) §6 are built on branch
 `feature/burst-order` (note §7 "Built"; flag names as built, which differ from the note's proposals):
 runtime `WW_PROMPT_ORDER`, `WW_PREFIX_EVICT=oldest|burst` (+ `WW_PREFIX_EVICT_BURST_S`, default 300),
@@ -136,3 +136,24 @@ window rule (built unconditionally), since production runs `WW_PREFIX_SHARE=1`. 
 its own gate. Each promotion:
 template, `production.env`, profile default, CHANGELOG, ledger, the note's status line, BENCHMARKS.md "Where vLLM still
 wins" §1–2.
+
+## 7. Session W execution (2026-12-13, image `white-whale:f82531f`)
+
+Written before the GPU time; drivers in `benchmarks/results/agents/session-w-20261213/` (`run.sh`, `hold_h.sh`,
+`hold_burst.sh`, `common.sh`, `edit_salted.py`, `salt_check.py`). Changes against §1–4:
+
+- **B1 on one held boot, not four.** A fresh preamble per arm replaces the six-edit fixture's first line
+  ("Here is a Python module:" → e.g. "Here is a Python file:"; `salt_check.py` with the pack tokenizer: every
+  candidate used keeps 25,625 tokens and the first difference at 25,603), so each arm's fan-out is cold on a held engine.
+  Arms L1 S1 S2 L2 by runtime flip (`WW_PREFIX_SHARE_EXTENT`), one preamble each, `--clients 6 --waves 1`.
+- **Cold reference N (review §e.1)** on the C1 burst boot after its measurements: `WW_PREFIX_SHARE=0` by flip, the four
+  B1 preambles again (fresh on that boot): every follower hash of L and S must equal N's.
+- **Boot H** = G-0 + §1: production flags + `WW_PREFIX_TURN_STEPS=1 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=oldest`
+  (both equal to the rr defaults), `PRIME=cold`, harness arms `C A:WW_PROMPT_ORDER=arrival:short=32768
+  E:WW_PREFIX_EVICT=burst,WW_PREFIX_SHARE_EXTENT=step C` (phases `c1,plan1`), then the planning greedy digest
+  (`c72046787758`), B1, and the 404k shared fan-out on S (seed 20261211) and L (seed 20261214).
+- **A1 arms**: C1 X1a X2a C2 X2b X1b (two samples of rr, FCFS + `oldest`, FCFS + `burst`), cold held boots with
+  emptied tiers, harness pins (`WW_PREFIX_TURN_STEPS=0`: prime = `PRIME_REF`, C6 coding = `A1`, the r82 digests). R
+  (`burst` under rr) is not run: the CPU model shows the rr victim sequence unchanged. Agents probe on C and X2 only.
+- **B2** on X2a/X2b after the probe: a cold ~400k prompt and, 2 s later, six fresh edits (own preambles).
+- `NO_RESTORE=1` on every harness run; the driver's `EXIT` trap restores production.

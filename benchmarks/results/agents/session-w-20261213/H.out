@@ -1,0 +1,29 @@
+  C1         control      {}
+  A          arm          {"WW_PROMPT_ORDER": "arrival:short=32768"}
+  E          arm          {"WW_PREFIX_EVICT": "burst", "WW_PREFIX_SHARE_EXTENT": "step"}
+  C2         control      {}
+2026-12-12T19:30:00-08:00 session start: 4 warm arms, phases c1,plan1, prime cold
+2026-12-12T19:30:00-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-12T19:33:07-08:00 prime prime: 187.2 s, hashes ok, prefix_reused_tokens=0
+2026-12-12T19:36:35-08:00 prime prime-coding: 207.7 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-12T19:38:53-08:00 prime prime-plan1: 138.2 s, hashes ok, prefix_reused_tokens=74752
+2026-12-12T19:38:54-08:00 arm C1: generation 1, set {}
+2026-12-12T19:39:06-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.44, tokens_per_step=6.1, fills=4034
+2026-12-12T19:41:15-08:00   plan1: 129.2 s, hashes 1/1, tok_s=190.61, tokens_per_step=3.154, fills=52443
+2026-12-12T19:41:16-08:00 arm A: generation 3, set {"WW_PROMPT_ORDER": "arrival:short=32768"}
+2026-12-12T19:41:29-08:00   c1: 12.3 s, hashes 3/3, step_ms=19.74, tokens_per_step=6.1, fills=4443
+2026-12-12T19:43:38-08:00   plan1: 129.0 s, hashes 1/1, tok_s=190.89, tokens_per_step=3.154, fills=50796
+2026-12-12T19:43:39-08:00 arm E: generation 5, set {"WW_PREFIX_EVICT": "burst", "WW_PREFIX_SHARE_EXTENT": "step"}
+2026-12-12T19:43:51-08:00   c1: 12.2 s, hashes 3/3, step_ms=19.84, tokens_per_step=6.1, fills=4643
+2026-12-12T19:46:00-08:00   plan1: 128.7 s, hashes 1/1, tok_s=191.29, tokens_per_step=3.154, fills=49702
+2026-12-12T19:46:01-08:00 arm C2: generation 6, set {}
+2026-12-12T19:46:13-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.8, tokens_per_step=6.1, fills=4699
+2026-12-12T19:48:22-08:00   plan1: 128.6 s, hashes 1/1, tok_s=191.43, tokens_per_step=3.154, fills=49162
+warm bracket H: image white-whale:f82531f prime cold (533.1 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.44        -        -        -     6.10        -        -      ok    0     190.6  control
+A             3    19.74        -        -        -     6.10        -        -      ok    0     190.9  not better than both  [c1_step_ms:+0.6% plan1_tok_s:-0.1%]
+E             5    19.84        -        -        -     6.10        -        -      ok    0     191.3  worse than both  [c1_step_ms:+1.1% plan1_tok_s:+0.1%]
+C2            6    19.80        -        -        -     6.10        -        -      ok    0     191.4  control
+control spread: c1_step_ms 1.83%, plan1_tok_s 0.43%
+production: DOWN

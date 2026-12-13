@@ -157,10 +157,14 @@ services:
       # 12.33/12.40 -> 3.47/3.42 s, rows computed 153,900 -> 31,020; every hash (fixture, app 145/145, r82 digests)
       # unchanged; wave 1, C1, app, guards flat. benchmarks/reports/session-g-20261211.md
       WW_PREFIX_SHARE: "${WW_PREFIX_SHARE:-1}"
-      # Pass-throughs (engine defaults: window 2000 ms, min tokens = one chunk, extent chunk).
+      # Pass-throughs (engine defaults: window 2000 ms, min tokens = one chunk).
       WW_PREFIX_SHARE_WINDOW_MS:
       WW_PREFIX_SHARE_MIN_TOKENS:
-      WW_PREFIX_SHARE_EXTENT:
+      # Session W (2026-12-13): share extents at a common cold step end above the last full chunk (engine default
+      # chunk; runtime-switchable). Six concurrent cold 25.6k edits: slowest first token 3.46 / 3.54 -> 2.63 / 2.63 s
+      # (followers restore last_prefix 25,600, prefill 25 rows instead of 1,049); every hash equals a cold
+      # WW_PREFIX_SHARE=0 reference; fallbacks 0; 404k shared fan-out flat. benchmarks/reports/session-w-20261213.md
+      WW_PREFIX_SHARE_EXTENT: "${WW_PREFIX_SHARE_EXTENT:-step}"
       # Pass-throughs, burst-order bracket (engine defaults: oldest, 300 s; runtime-switchable;
       # benchmarks/harness/plans/burst-order-bracket.md).
       WW_PREFIX_EVICT:

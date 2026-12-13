@@ -35,7 +35,7 @@ Notes on the comparison:
 Where vLLM still leads:
 
 - mean and first-client TTFT of a burst;
-- six concurrent cold prompts sharing a prefix (2.7 s against 12.4 s in the comparison; 3.4 s since `WW_PREFIX_SHARE=1`, [session G](benchmarks/reports/session-g-20261211.md));
+- six concurrent cold prompts sharing a prefix (2.7 s against 12.4 s in the comparison; 3.4 s since `WW_PREFIX_SHARE=1`, [session G](benchmarks/reports/session-g-20261211.md); 2.6 s since `WW_PREFIX_SHARE_EXTENT=step`, [session W](benchmarks/reports/session-w-20261213.md), below vLLM's 2.66–3.17 s but not measured back to back);
 - restoring six cached 400k contexts (1.5 s against 2.6 s);
 - its intermittent best single-prompt prefill samples;
 - the slowest client's first token in the first decode wave of the 400k essays (4.0–4.5 s against 5.4–6.0 s);

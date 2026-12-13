@@ -184,6 +184,7 @@ const ADDED_AFTER_RENAME: &[&str] = &[
     "WW_SPEC_VERIFY_SPLIT",
     "WW_IDLE_OWN_OUTPUT",
     "WW_PDL",
+    "WW_PREFIX_SHARE_EXTENT",
 ];
 
 /// The rewritten production env boots with the identical effective configuration.

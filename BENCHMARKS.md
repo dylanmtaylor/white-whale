@@ -15,7 +15,7 @@ with the same client scripts, prompts and seeds.
 | Records | [session record](benchmarks/reports/final-native-vs-vllm-20261209.md) · [raw data](benchmarks/results/agents/final-vllm-20261209/) · [older numbers](docs/notes/benchmark-history.md) |
 
 Rows that changed since:
-- the six-edit cold wave (12.4 → 3.4 s with `WW_PREFIX_SHARE=1`, [session G](benchmarks/reports/session-g-20261211.md));
+- the six-edit cold wave (12.4 → 3.4 s with `WW_PREFIX_SHARE=1`, [session G](benchmarks/reports/session-g-20261211.md); 3.5 → 2.6 s with `WW_PREFIX_SHARE_EXTENT=step`, [session W](benchmarks/reports/session-w-20261213.md));
 - the planning-set section below (measured 2026-12-10);
 - its agent-turn TTFT ([session L](benchmarks/reports/session-l-20261211.md), 2026-12-11).
 
@@ -33,7 +33,7 @@ vLLM still wins on these:
 
 - mean and first-client TTFT of a six-prompt burst, because it serves prompts one at a time;
 - restoring six cached 400k prompts;
-- the first wave of six concurrent prompts that share a 25k prefix;
+- the first wave of six concurrent prompts that share a 25k prefix in this comparison (2.67 s against 12.36 s; since 2026-12-13 White Whale takes 2.63 s, below vLLM's 2.66–3.17 s, measured on another day: §2 below);
 - its own best per-prompt prefill samples;
 - a slightly shorter C1 step and more tokens per C6 step;
 - the slowest client's first token in the first decode wave of the 400k essays (4.0–4.5 s against 5.4–6.0 s);
@@ -315,6 +315,10 @@ The medians use every sample, so the fast mode does not move them.
    - White Whale's round-robin prefill finishes all six together and reaches the last first token 88 s sooner.
    - FCFS ordering was measured in r81/r82 (arrival v2/v3): it cut mean TTFT by ~41 % but cost the first decode wave
      5–16 %, so it was not promoted.
+   - [Session W](benchmarks/reports/session-w-20261213.md) (2026-12-13) measured FCFS with burst-aware eviction
+     (`WW_PROMPT_ORDER=arrival:short=32768`, `WW_PREFIX_EVICT=burst`): first / mean / last client 30.9 / 107.0 / 183.0 s
+     against rr's 180.0 / 180.7 / 180.9 s and vLLM's 49.1 / 159.1 / 269.1 s, identical outputs. The first warm decode
+     wave still lost 3.9 % (plain FCFS 9.2 %), so it is not promoted; production stays round robin.
 2. **Concurrent prompts with a shared prefix.**
    - Six simultaneous cold 25.6k edits of the same file reach their first tokens in 2.7 s on vLLM against 12.4 s on
      White Whale. vLLM's counters show 332,800 of 358,750 prompt tokens served from its prefix cache in that phase:
@@ -323,6 +327,10 @@ The medians use every sample, so the fast mode does not move them.
    - Since 2026-12-11 (`WW_PREFIX_SHARE=1`, [session G](benchmarks/reports/session-g-20261211.md)) it computes the
      shared prefix once too: 3.47 / 3.42 s against 12.33 / 12.40 s, 31,020 instead of 153,900 rows, outputs
      unchanged. vLLM's 2.7 s is still ahead.
+   - Since 2026-12-13 (`WW_PREFIX_SHARE_EXTENT=step`, [session W](benchmarks/reports/session-w-20261213.md)) the
+     followers restore at the prompts' common `last_prefix` (25,600) instead of the last full chunk (24,576): 2.63 /
+     2.63 s against 3.46 / 3.54 s on the same boot, outputs equal to cold prefill. That is below vLLM's 2.66–3.17 s in
+     this comparison; the two were not measured back to back.
 3. **Restoring cached long contexts.** The essays' second pass brought back six ~401k contexts in 1.5 s on vLLM
    (GPU prefix cache) against 2.6 s on White Whale (RAM prefix tier).
 4. **Peak per-prompt prefill rate.**

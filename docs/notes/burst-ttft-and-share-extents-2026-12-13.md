@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: CPU design study of the two prompt-side gaps to vLLM. (A) Burst TTFT: vLLM's 49 / 159 / 269 s is first-come-first-served on a slower prefill; the same order here (arrival:short=32768, scaled from r82 V3a/V3b to the 2026-12-09 production rates) predicts 30.5 / 106.9 / 183.8 s for the six-client 404k prime (rr: 180.3 / 181.0 / 181.2). The decode-wave loss that blocked r81/r82 is not GPU sharing but the 6 GiB RAM prefix tier's LRU: staggered prompts store their whole checkpoint sets one after another, so the earliest prompts' last_prefix snapshots go to disk (3 of 6 predicted and measured for V3a). A burst-aware eviction (WW_PREFIX_EVICT=burst: inside one burst evict the shallowest position first) keeps rr's retained set, predicted to bring the first warm wave back within +-3 % of rr. Hybrids, shortest-remaining-first and decode priority do not beat plain FCFS on mean or last TTFT (decode work is conserved); the 768-token cold burst completes +4.4 % later under FCFS from small-batch decode (still 75–79 s ahead of vLLM). A per-request priority hint is worth a two-class field after A1, not before. (B) The six-edit fan-out: the shared extent can be any cold step end both prompts have, not only a chunk multiple; for the fixture that is last_prefix 25,600 (first differing token 25,603, checked with the pack tokenizer), a legacy checkpoint every request already stores, so no schedule or numerics change: modelled 3.44 -> ~2.5 s on session G's image (~2.8 -> ~2.2 s on today's production, baseline unmeasured since session L). The share window never fires under rr (the clock restarts every step the leader advances; a prefilling leader has no stream to back up); under arrival order a masked leader ages it and the followers lose the dedup, so the clock must count only steps the leader was offered a chunk. GPU plan burst-order-bracket.md.
+<!-- status: promoted
+conclusion: Session W (2026-12-13, section 8): B1 promoted (WW_PREFIX_SHARE_EXTENT=step in production on white-whale:f82531f: six cold 25.6k edits 3.46 / 3.54 -> 2.63 / 2.63 s, every hash = a cold WW_PREFIX_SHARE=0 reference); A measured, not promoted (FCFS + WW_PREFIX_EVICT=burst: prime first / mean / last 30.9 / 107.0 / 183.0 s with identical hashes, but the first warm C6 wave -3.9 % against rr, gate +-3 %; plain FCFS -9.2 %). Original conclusion: CPU design study of the two prompt-side gaps to vLLM. (A) Burst TTFT: vLLM's 49 / 159 / 269 s is first-come-first-served on a slower prefill; the same order here (arrival:short=32768, scaled from r82 V3a/V3b to the 2026-12-09 production rates) predicts 30.5 / 106.9 / 183.8 s for the six-client 404k prime (rr: 180.3 / 181.0 / 181.2). The decode-wave loss that blocked r81/r82 is not GPU sharing but the 6 GiB RAM prefix tier's LRU: staggered prompts store their whole checkpoint sets one after another, so the earliest prompts' last_prefix snapshots go to disk (3 of 6 predicted and measured for V3a). A burst-aware eviction (WW_PREFIX_EVICT=burst: inside one burst evict the shallowest position first) keeps rr's retained set, predicted to bring the first warm wave back within +-3 % of rr. Hybrids, shortest-remaining-first and decode priority do not beat plain FCFS on mean or last TTFT (decode work is conserved); the 768-token cold burst completes +4.4 % later under FCFS from small-batch decode (still 75–79 s ahead of vLLM). A per-request priority hint is worth a two-class field after A1, not before. (B) The six-edit fan-out: the shared extent can be any cold step end both prompts have, not only a chunk multiple; for the fixture that is last_prefix 25,600 (first differing token 25,603, checked with the pack tokenizer), a legacy checkpoint every request already stores, so no schedule or numerics change: modelled 3.44 -> ~2.5 s on session G's image (~2.8 -> ~2.2 s on today's production, baseline unmeasured since session L). The share window never fires under rr (the clock restarts every step the leader advances; a prefilling leader has no stream to back up); under arrival order a masked leader ages it and the followers lose the dedup, so the clock must count only steps the leader was offered a chunk. GPU plan burst-order-bracket.md.
 link: ../../benchmarks/harness/plans/burst-order-bracket.md
 -->
 # Burst TTFT ordering and sub-chunk share extents (2026-12-13)
@@ -377,4 +377,30 @@ step; in the next plan a leader with that flag restarts its followers' clock lik
 (the plan sees the mask one step late, so the first offered step restarts it once more). CPU test: a masked leader for
 ten 500 ms windows keeps both followers waiting; when it runs they restore at the extent, no fallback; the same stall
 without the mask still falls back.
+
+## 8. Measured (2026-12-13, session W)
+
+Appended after the GPU session; §1–7 are unchanged. Record: [session W](../../benchmarks/reports/session-w-20261213.md)
+(image `white-whale:f82531f`, `main` `f82531fd`).
+
+| Item | Prediction | Measured | Verdict |
+|---|---|---|---|
+| B1, six cold 25.6k edits, slowest first token | ~2.2 s (chunk ~2.8 s) | step 2.63 / 2.63 s, chunk 3.46 / 3.54 s | **promoted** (`WW_PREFIX_SHARE_EXTENT=step`) |
+| B1 identity | restored = cold | 24 / 24 requests = a cold `WW_PREFIX_SHARE=0` reference; 5 step-end restores per arm, fallbacks 0 | pass |
+| B1, 404k shared fan-out | flat | 37.2 s (step) vs 37.0 s (chunk); session G 36.6 s | pass |
+| A1, prime first / mean / last, FCFS + `burst` | 30.5 / 106.9 / 183.8 s | 30.9 / 107.0 / 183.0 s (rr 180.0 / 180.7 / 180.9) | as predicted |
+| A1, first warm C6 wave | rr ± 3 % | FCFS + `burst` −3.9 % (2 of 6 `last_prefix` from disk); FCFS + `oldest` −9.2 % (3 of 6); rr itself 1–2 of 6 | **fail**: not promoted |
+| A1, C6 cold burst completion | +4.4 % | +1.6 % | pass |
+| A1, identity | equal to rr | prime and C6 waves 0–2 = the r82 digests in all six boots | pass |
+| Agents probe, worst short turn | ≤ 1.3 × rr | 1.34 × (median 2.5 s against 5.6–7.8 s) | fail |
+| B2, masked leader | followers keep the dedup | `window_masked_restarts` 4, fallbacks 0 | pass |
+
+What the counters say about §2.2's retention argument:
+
+- It explains most of the loss: plain FCFS loses exactly the predicted 3 snapshots, `burst` keeps one more.
+- It does not explain all of it. The six deepest snapshots should fit under shallowest-first, yet at least one `last_prefix`
+  is missing at the start of wave 1. In wave 1, a new burst, every wave-0 entry is "earlier" and goes oldest first, so a
+  disk restore can push out the next prompt's snapshot. rr loses 1–2 of 6 to the same 6 GiB tier.
+- Next: record the RAM tier's positions at each burst's end, then try earlier-burst victims by depth or a larger
+  `WW_PREFIX_RAM_MIB` (ledger open items).
 

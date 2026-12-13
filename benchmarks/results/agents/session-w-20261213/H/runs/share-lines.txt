@@ -1,0 +1,118 @@
+prefix share: on (followers wait up to 2000 ms per leader chunk; at least 12288 shared tokens; chunk 12288)
+prefix tier=ram tokens=404160
+prefix tier=ram tokens=404160
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=37888
+prefix tier=ram tokens=36864
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=37888
+prefix tier=ram tokens=46208
+prefix tier=ram tokens=54464
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=37888
+prefix tier=ram tokens=46208
+prefix tier=ram tokens=54464
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=37888
+prefix tier=ram tokens=46208
+prefix tier=ram tokens=54464
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=404096
+prefix tier=ram tokens=37888
+prefix tier=ram tokens=46208
+prefix tier=ram tokens=54464
+prefix tier=ram tokens=37888
+prefix tier=ram tokens=46208
+prefix tier=ram tokens=54464
+prefix tier=ram tokens=36864
+prefix tier=ram tokens=39616
+prefix tier=ram tokens=36864
+prefix tier=ram tokens=49152
+prefix tier=ram tokens=61440
+prefix tier=ram tokens=61440
+prefix tier=ram tokens=36864
+prefix tier=ram tokens=37888
+prefix tier=ram tokens=36864
+prefix tier=ram tokens=54464
+prefix tier=ram tokens=54464
+prefix tier=ram tokens=54464
+prefix tier=ram tokens=36864
+prefix tier=ram tokens=36864
+prefix tier=ram tokens=36864
+prefix tier=ram tokens=54336
+prefix tier=ram tokens=49152
+prefix tier=ram tokens=62656
+prefix tier=ram tokens=24576
+prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=928
+prefix tier=ram tokens=24576
+prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=928
+prefix tier=ram tokens=24576
+prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=928
+prefix tier=ram tokens=24576
+prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=928
+prefix tier=ram tokens=24576
+prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=928
+prefix tier=ram tokens=25600
+prefix share restore tokens=25600 prompt=25625 rows_saved=25600 waited_ms=1103 extent=step
+prefix tier=ram tokens=25600
+prefix share restore tokens=25600 prompt=25625 rows_saved=25600 waited_ms=1103 extent=step
+prefix tier=ram tokens=25600
+prefix share restore tokens=25600 prompt=25625 rows_saved=25600 waited_ms=1103 extent=step
+prefix tier=ram tokens=25600
+prefix share restore tokens=25600 prompt=25625 rows_saved=25600 waited_ms=1103 extent=step
+prefix tier=ram tokens=25600
+prefix share restore tokens=25600 prompt=25625 rows_saved=25600 waited_ms=1103 extent=step
+prefix tier=ram tokens=25600
+prefix share restore tokens=25600 prompt=25625 rows_saved=25600 waited_ms=1111 extent=step
+prefix tier=ram tokens=25600
+prefix share restore tokens=25600 prompt=25625 rows_saved=25600 waited_ms=1111 extent=step
+prefix tier=ram tokens=25600
+prefix share restore tokens=25600 prompt=25625 rows_saved=25600 waited_ms=1111 extent=step
+prefix tier=ram tokens=25600
+prefix share restore tokens=25600 prompt=25625 rows_saved=25600 waited_ms=1111 extent=step
+prefix tier=ram tokens=25600
+prefix share restore tokens=25600 prompt=25625 rows_saved=25600 waited_ms=1111 extent=step
+prefix tier=ram tokens=24576
+prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=1015
+prefix tier=ram tokens=24576
+prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=1015
+prefix tier=ram tokens=24576
+prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=1015
+prefix tier=ram tokens=24576
+prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=1015
+prefix tier=ram tokens=24576
+prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=1015
+prefix tier=ram tokens=393216
+prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=28438
+prefix tier=ram tokens=393216
+prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=28438
+prefix tier=ram tokens=393216
+prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=28438
+prefix tier=ram tokens=393216
+prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=28438
+prefix tier=ram tokens=393216
+prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=28438
+prefix tier=ram tokens=12288
+prefix tier=ram tokens=12288
+prefix tier=ram tokens=12288
+prefix tier=ram tokens=12288
+prefix tier=ram tokens=393216
+prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=29397
+prefix tier=ram tokens=393216
+prefix share restore tokens=393216 prompt=404000 rows_saved=380928 waited_ms=28343
+prefix tier=ram tokens=393216
+prefix share restore tokens=393216 prompt=404000 rows_saved=380928 waited_ms=28343
+prefix tier=ram tokens=393216
+prefix share restore tokens=393216 prompt=404000 rows_saved=380928 waited_ms=28343
+prefix tier=ram tokens=393216
+prefix share restore tokens=393216 prompt=404000 rows_saved=380928 waited_ms=28343

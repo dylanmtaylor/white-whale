@@ -1,0 +1,19 @@
+image sha256:351c15f939508b72f943c1db71d790351b278df4abc47a06070819ae770e85aa st
+latest sha256:351c15f939508b72
+WW_COLD_RESIDENT_FIRST=1
+WW_HEAD_PARALLEL_MIXED=1
+WW_IDLE_OWN_OUTPUT=1
+WW_PDL=1
+WW_PREFIX_GRID=1
+WW_PREFIX_SHARE=1
+WW_PREFIX_SHARE_EXTENT=step
+WW_PREFIX_TURN_STEPS=1
+WW_SPEC_SAMPLING=1
+WW_SPEC_VERIFY_SPLIT=64
+WW_THINK_STYLE=none
+/plans <- /home/theo/llm/white-whale/plans
+/prefix <- /home/theo/.cache/white-whale/prefix
+/mnt/models/dsv41-flash-exl3 <- /mnt/models/dsv41-flash-exl3
+/usr/local/cuda <- /usr/local/cuda
+
+end_turn ['ok'] None
