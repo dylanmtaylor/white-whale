@@ -252,3 +252,22 @@ fn thinking_disabled_on_the_wire_makes_the_flag_inert() {
     // Validated even when disabled.
     assert!(prepare(req(json!(3)), &state, false, Wire::Anthropic).is_err());
 }
+
+/// Review F2: on both wires a request temperature (and thinking temperature)
+/// below 1e-6 arrives greedy (0); 1e-5 is kept as sent.
+#[test]
+fn a_tiny_temperature_is_greedy_on_every_wire() {
+    let _g = crate::runtime_flags::test_lock();
+    let tok = super::conformance_tests::tokenizer();
+    let (state, _jobs) = super::conformance_tests::state_with(&tok, ApiConfig::default(), 4096);
+    for (t, want) in [(1e-40f64, 0f32), (1e-7, 0.), (1e-5, 1e-5)] {
+        let openai = json!({"model":DEFAULT_MODEL_ID,"temperature":t,"thinking_temperature":t,
+            "messages":[{"role":"user","content":"x x"}]});
+        let input = prepare(openai, &state, false, Wire::OpenAi).unwrap();
+        assert_eq!((input.temperature, input.thinking_temperature), (want, Some(want)), "openai {t:e}");
+        let anthropic = json!({"model":DEFAULT_MODEL_ID,"max_tokens":64,"temperature":t,
+            "thinking":{"type":"enabled","temperature":t},"messages":[{"role":"user","content":"x x"}]});
+        let input = prepare(anthropic, &state, false, Wire::Anthropic).unwrap();
+        assert_eq!((input.temperature, input.thinking_temperature), (want, Some(want)), "anthropic {t:e}");
+    }
+}

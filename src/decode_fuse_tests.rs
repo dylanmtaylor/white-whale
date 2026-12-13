@@ -305,6 +305,17 @@ fn hop_spin_and_publish_are_the_poller_and_push_protocols() {
     assert!(poller.contains("while (!hop_reached(v, want))") && hop.contains("return (long long)(v - want) >= 0;"));
     assert!(spin.contains("while ((long long)(v - s.want) < 0)"));
     assert!(spin.trim_end().ends_with("__syncthreads();"), "the CTA barrier ends the spin");
+    // Review F1: the same abort word, read once per iteration before the
+    // timeout check, stored with the step's epoch by a wait that timed out.
+    assert!(poller.contains("if (hop_ld_acquire(accum + ACCUM_ABORT_EPOCH) == u64(epoch)) { aborted = true; break; }"));
+    assert!(poller.contains("hop_st_release(accum + ACCUM_ABORT_EPOCH, u64(epoch));"));
+    assert!(spin.contains("unsigned long long *abort = s.accum + WW_HOP_ACCUM_ABORT_EPOCH;"));
+    assert!(spin.contains("if (fuse_ld_acquire(abort) == (unsigned long long)s.epoch) {"));
+    assert!(spin.contains("fuse_st_release(abort, (unsigned long long)s.epoch);"));
+    for body in [&poller, &spin] {
+        let abort = body.find("ld_acquire(a").expect("abort load");
+        assert!(abort < body.find("if (waited > ").expect("timeout check"), "abort read before the timeout check");
+    }
     assert!(header.contains("\"ld.acquire.sys.global.u64 %0, [%1];\""));
     assert!(header.contains("\"st.release.sys.global.u64 [%0], %1;\""));
     let push = body_of(&hop, "__device__ void hop_publish(");

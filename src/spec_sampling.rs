@@ -163,6 +163,24 @@ pub(crate) fn adaptive_tau() -> Option<f32> {
     tau.filter(|t| *t > 0. && *t < 1.)
 }
 
+/// Review F2 (docs/notes/code-review-native-2026-12-13.md): request
+/// temperatures (the `temperature` field and the thinking temperature, every
+/// wire) below this are greedy. A tiny positive value used to reach the
+/// verifier, where `logit / temperature` overflowed and every round
+/// committed the drafter's token; at such a temperature the sampled
+/// distribution is the argmax anyway.
+pub(crate) const GREEDY_BELOW: f32 = 1e-6;
+
+/// The request boundary's temperature normalisation (`api::prepare`):
+/// values below `GREEDY_BELOW` become 0 (greedy), all others are unchanged.
+pub(crate) fn request_temperature(t: f32) -> f32 {
+    if t < GREEDY_BELOW {
+        0.
+    } else {
+        t
+    }
+}
+
 /// What a session asks of the drafter for one round.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Request {
@@ -460,6 +478,12 @@ pub(crate) mod reference {
         let Some((q, tq, x)) = draft else {
             return sample(p, tp, seed, row).map(|t| (false, t));
         };
+        // Review F2 (`spec_norm_unusable` / `spec_verify_fallback`): with an
+        // overflowed normaliser the draft is rejected and the token is drawn
+        // from P with the residual key (the target's argmax at a tiny tp).
+        if !(normaliser_usable(p, tp) && normaliser_usable(q, tq)) {
+            return draw_residual_key(p, tp, seed, row).map(|t| (false, t));
+        }
         let (pp, qq) = (softmax(p, tp), softmax(q, tq));
         let mut best = None;
         for v in 0..p.len() {
@@ -473,8 +497,39 @@ pub(crate) mod reference {
             }
         }
         let u = uniform([row, 0, 2, 0], seed);
-        let accepted = u * qq[x as usize] < pp[x as usize];
+        let (px, qx) = (pp[x as usize], qq[x as usize]);
+        let accepted = px.is_finite() && qx.is_finite() && u * qx < px;
         Some((accepted, best.map_or(x, |(_, id)| id)))
+    }
+    /// The softmax normaliser of `row / t` is finite (max below +inf, sum
+    /// finite): `spec_norm_unusable`'s condition, negated.
+    fn normaliser_usable(row: &[f32], t: f32) -> bool {
+        let m = row.iter().filter(|s| s.is_finite()).map(|s| s / t).fold(f32::NEG_INFINITY, f32::max);
+        let z: f32 = row.iter().filter(|s| s.is_finite()).map(|s| (s / t - m).exp()).sum();
+        m < f32::INFINITY && z.is_finite()
+    }
+    /// `spec_verify_fallback`: `sample`'s formula keyed (id, row, 1, 0), -inf
+    /// entries never drawn, `None` on NaN / +inf.
+    fn draw_residual_key(row: &[f32], t: f32, seed: u64, key_row: u32) -> Option<u32> {
+        let mut best = None;
+        for (id, &s) in row.iter().enumerate() {
+            if s.is_nan() || s == f32::INFINITY {
+                return None;
+            }
+            if s == f32::NEG_INFINITY {
+                continue;
+            }
+            let u = uniform([id as u32, key_row, 1, 0], seed);
+            let noise = (-u.ln()).ln();
+            let g = if t >= 1. { s / t - noise } else { s - t * noise };
+            if !g.is_finite() {
+                return None;
+            }
+            if better(g, id as u32, best) {
+                best = Some((g, id as u32));
+            }
+        }
+        best.map(|(_, id)| id)
     }
     /// The lossy variant some engines use where only q(x) is known: accept
     /// with min(1, p(x)/q(x)), on rejection draw from p itself (tests only:

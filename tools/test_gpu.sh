@@ -128,6 +128,19 @@
 #     env $(grep -E '^WW_' benchmarks/harness/production.env | grep -vE '^WW_(COLD_PLAN|SWAP_DIR|PREFIX_DIR)=' | xargs) \
 #     WW_COLD_PLAN=$PWD/plans/cold-local.json \
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_resident_dispatch_identity -- --nocapture
+#
+# Native code review fixes (docs/notes/code-review-native-2026-12-13.md, F1-F3):
+#   F1 hop abort word (two GPUs, no checkpoint): ten pollers on a number nobody publishes at the 10 s bound end in
+#   < 15 s (one timeout, nine aborts; ~100 s before), then in a new step one poller times out again and two
+#   spin-folded consumers of four CTAs abort:
+#     env -u SHELLOPTS bash tools/test_gpu.sh cuda_hop_timeout_aborts_the_step -- --nocapture
+#   F2 tiny temperature (one GPU): tp = 1e-40 arms of the spec_sampling_kernels and spec_verify_split_kernel tests
+#   above (every draft rejected, the target's argmax committed, split equal to the single block).
+#   F3 slow decode builder (one GPU, WW_FAST_BUILD unset): 2,000 builds, counts[2] equal to the host's miss count;
+#   then the race check (build the test binary with --no-run as for the PDL racecheck above):
+#     env -u SHELLOPTS bash tools/test_gpu.sh cuda_slow_builder_counts_every_missing_route -- --nocapture
+#     compute-sanitizer --tool racecheck --racecheck-report hazard --kernel-name "regex=build_decode_descriptors" \
+#       <that binary> moe::tests::cuda_slow_builder_counts_every_missing_route --include-ignored --exact --test-threads=1
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=ww_env.sh

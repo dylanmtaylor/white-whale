@@ -55,8 +55,9 @@ struct HopSpin {
     unsigned long long timeout_ns;
     unsigned long long *accum;   // the device's poller totals (native/hop.cu layout)
     void *status;                // the device's host-mapped status page (native/hop.cu `Status`)
-    int kind;
-    int timing;
+    unsigned short kind;
+    unsigned short timing;
+    unsigned epoch;              // the step's abort epoch (review F1, native/hop.cu `hop_poll_kernel`)
 };
 // A hop signal handed to its producer (`ds_hop_signal_take`): the flag on the
 // consumer, the producer's last-CTA counter for this kind (zero between
@@ -78,11 +79,14 @@ constexpr int WW_HOP_ACCUM_TIMEOUTS = 0;
 constexpr int WW_HOP_ACCUM_WAIT_NS = 1;
 constexpr int WW_HOP_KINDS = 4;
 constexpr int WW_HOP_ACCUM_WAITS = 1 + WW_HOP_KINDS;
+constexpr int WW_HOP_ACCUM_ABORTS = 1 + 2 * WW_HOP_KINDS;
+constexpr int WW_HOP_ACCUM_ABORT_EPOCH = 16;
 struct WwHopStatus {
     unsigned long long timeouts;
     unsigned long long last_kind, last_seq, last_observed;
     unsigned long long wait_ns[WW_HOP_KINDS];
     unsigned long long waits[WW_HOP_KINDS];
+    unsigned long long aborts;
 };
 
 #if defined(__CUDACC__)
@@ -107,14 +111,21 @@ __device__ __forceinline__ void fuse_st_release(unsigned long long *p, unsigned 
 // recorded as the poller records it (device total, now atomic because
 // several CTAs may record; status page), and the CTA proceeds as the
 // poller's successor did. Only the grid's first CTA adds to the wait totals
-// (`WW_STEP_TIMING`), so a consumer counts one wait as the poller did.
+// (`WW_STEP_TIMING`), so a consumer counts one wait as the poller did. The
+// poller's abort word (review F1) the same way: read once per spin
+// iteration, stored by a CTA that timed out, counted per aborted CTA.
 __device__ __forceinline__ void fuse_spin_cta(const HopSpin &s) {
     if (s.flag && threadIdx.x == 0 && threadIdx.y == 0 && threadIdx.z == 0) {
         const unsigned long long start = fuse_now();
         unsigned sleep = 0;
         unsigned long long v = fuse_ld_acquire(s.flag);
-        bool ok = true;
+        unsigned long long *abort = s.accum + WW_HOP_ACCUM_ABORT_EPOCH;
+        bool ok = true, aborted = false;
         while ((long long)(v - s.want) < 0) {
+            if (fuse_ld_acquire(abort) == (unsigned long long)s.epoch) {
+                aborted = true;
+                break;
+            }
             const unsigned long long waited = fuse_now() - start;
             if (waited > s.timeout_ns) {
                 ok = false;
@@ -134,6 +145,11 @@ __device__ __forceinline__ void fuse_spin_cta(const HopSpin &s) {
             st->last_observed = v;
             __threadfence_system();
             st->timeouts = t;
+            __threadfence_system();
+            fuse_st_release(abort, (unsigned long long)s.epoch);
+        }
+        if (aborted) {
+            st->aborts = atomicAdd(&s.accum[WW_HOP_ACCUM_ABORTS], 1ull) + 1;
             __threadfence_system();
         }
         if (s.timing && blockIdx.x == 0 && blockIdx.y == 0 && blockIdx.z == 0) {

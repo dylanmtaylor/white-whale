@@ -506,6 +506,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
             .filter(|t| (0.0..=2.0).contains(t))
             .context("temperature must be between 0 and 2")? as f32,
     };
+    let temperature = crate::model::spec_sampling::request_temperature(temperature); // review F2
     // Anthropic nests it under `thinking`; the OpenAI wires take it top-level.
     let (field, raw) = match wire {
         Wire::Anthropic => ("thinking.temperature", req["thinking"].get("temperature")),
@@ -519,6 +520,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
                 .with_context(|| format!("{field} must be between 0 and 2"))? as f32,
         ),
     };
+    let thinking_temperature = thinking_temperature.map(crate::model::spec_sampling::request_temperature); // review F2
     let seed = match req.get("seed") {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_u64().context("seed must be a non-negative integer")?),

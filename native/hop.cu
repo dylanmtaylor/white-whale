@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+#include <atomic>
 #include <new>
 #include <vector>
 
@@ -45,7 +46,9 @@ constexpr int SCRATCH_FLAG = KINDS; // a flag slot nobody waits on (kernel warm-
 constexpr int ACCUM_TIMEOUTS = 0;
 constexpr int ACCUM_WAIT_NS = 1;
 constexpr int ACCUM_WAITS = 1 + KINDS;
-constexpr int ACCUM_WORDS = 1 + 2 * KINDS;
+constexpr int ACCUM_ABORTS = 1 + 2 * KINDS;  // waits ended by the abort word (review F1)
+constexpr int ACCUM_ABORT_EPOCH = 16;        // the abort word, on its own 128-byte line
+constexpr int ACCUM_WORDS = 32;
 
 // Written by the pollers of one device (all on that device's legacy stream,
 // so one at a time), read by the host without synchronizing.
@@ -54,12 +57,14 @@ struct Status {
     u64 last_kind, last_seq, last_observed;
     u64 wait_ns[KINDS];
     u64 waits[KINDS];
+    u64 aborts;  // waits that stopped on the step's abort word (review F1)
 };
 // A spin-folded consumer (`WW_DECODE_FUSE=hop`, native/decode_fuse.cuh)
 // writes the same words through its own copy of these layouts.
 static_assert(sizeof(Status) == sizeof(WwHopStatus) && KINDS == WW_HOP_KINDS &&
                   ACCUM_TIMEOUTS == WW_HOP_ACCUM_TIMEOUTS && ACCUM_WAIT_NS == WW_HOP_ACCUM_WAIT_NS &&
-                  ACCUM_WAITS == WW_HOP_ACCUM_WAITS,
+                  ACCUM_WAITS == WW_HOP_ACCUM_WAITS && ACCUM_ABORTS == WW_HOP_ACCUM_ABORTS &&
+                  ACCUM_ABORT_EPOCH == WW_HOP_ACCUM_ABORT_EPOCH && ACCUM_WORDS > ACCUM_ABORT_EPOCH,
               "hop status / accumulator layouts");
 
 struct DeviceState {
@@ -86,6 +91,9 @@ struct HopState {
     bool flag_mode = true;
     int timing = 0;
     u64 timeout_ns = 0;
+    // Review F1: the current step's abort epoch (`ds_hop_step_begin`), never
+    // 0 (the boot value of every device's abort word). Handed to every wait.
+    std::atomic<unsigned> epoch{1};
     u64 violations = 0;             // waits refused because no producer was enqueued
     u64 skipped_waits = 0;          // test hook only
     int skip_kind = -1;             // test hook only: the next wait of this kind enqueues nothing
@@ -183,16 +191,27 @@ __global__ void hop_signal_kernel(u64 *flag, u64 seq) {
 // then __nanosleep backoff capped at 256 ns. Bounded: on expiry the timeout
 // is recorded (device total + host-mapped status page) and the kernel exits;
 // the host fails the step at its end. Never traps.
+//
+// Review F1 (docs/notes/code-review-native-2026-12-13.md): the first wait of
+// a step that times out stores the step's `epoch` into its device's abort
+// word (`accum[ACCUM_ABORT_EPOCH]`, system-scope release). Every wait on the
+// same device loads that word once per spin iteration (acquire; a wait whose
+// flag is already reached loads nothing more) and, when it holds this step's
+// epoch, stops at once and is counted as aborted (`Status::aborts`), so the
+// rest of a failed step no longer spins the full bound per wait. The host
+// starts a new epoch per step (`ds_hop_step_begin`), so an abort never
+// reaches a later step's waits; no reset launch is needed.
 template <bool Pdl>
 __global__ void hop_poll_kernel(const u64 *flag, u64 want, u64 timeout_ns, int kind, u64 *accum,
-                                Status *status, int timing) {
+                                Status *status, int timing, unsigned epoch) {
     ww_pdl_wait<Pdl, false>();  // PDL: wait first, then spin; no early trigger (native/pdl.cuh)
     if (threadIdx.x != 0) return;
     const u64 start = hop_now();
     unsigned sleep = 0;
     u64 v = hop_ld_acquire(flag);
-    bool ok = true;
+    bool ok = true, aborted = false;
     while (!hop_reached(v, want)) {
+        if (hop_ld_acquire(accum + ACCUM_ABORT_EPOCH) == u64(epoch)) { aborted = true; break; }
         const u64 waited = hop_now() - start;
         if (waited > timeout_ns) { ok = false; break; }
         if (waited > 4000) {
@@ -209,6 +228,12 @@ __global__ void hop_poll_kernel(const u64 *flag, u64 want, u64 timeout_ns, int k
         s->last_observed = v;
         __threadfence_system();
         s->timeouts = t;
+        __threadfence_system();
+        hop_st_release(accum + ACCUM_ABORT_EPOCH, u64(epoch));
+    }
+    if (aborted) {
+        const u64 t = atomicAdd(&accum[ACCUM_ABORTS], 1ull) + 1;
+        static_cast<volatile Status *>(status)->aborts = t;
         __threadfence_system();
     }
     if (timing) {
@@ -384,7 +409,8 @@ static int canary() {
         HOP_TRY(cudaGetLastError());
         if (g->flag_mode) {
             hop_poll_kernel<false><<<1, 32, 0, ds_stream()>>>(g->dev[c].flags + SCRATCH_FLAG * FLAG_STRIDE, 1,
-                                                       g->timeout_ns, 0, g->dev[c].accum, g->dev[c].status_dev, 0);
+                                                       g->timeout_ns, 0, g->dev[c].accum, g->dev[c].status_dev, 0,
+                                                       g->epoch.load(std::memory_order_relaxed));
             HOP_TRY(cudaGetLastError());
         }
         // The PDL instantiations (`WW_PDL`, native/pdl.cuh) are separate
@@ -532,7 +558,7 @@ extern "C" int ds_hop_wait(int consumer, int kind) {
         ++g->skipped_waits;
     } else if (g->flag_mode) {
         ww_launch(WW_PDL_KERNEL(hop_poll_kernel<Pdl>), 1, 32, 0, ds_stream(), g->dev[c].flags + kind * FLAG_STRIDE, want, g->timeout_ns,
-                  kind, g->dev[c].accum, g->dev[c].status_dev, g->timing);
+                  kind, g->dev[c].accum, g->dev[c].status_dev, g->timing, g->epoch.load(std::memory_order_relaxed));
         HOP_TRY(cudaGetLastError());
     } else {
         HOP_TRY(cudaStreamWaitEvent(ds_stream(), g->dev[p].produced[kind], 0));
@@ -609,8 +635,9 @@ extern "C" int ds_hop_wait_take(int consumer, int kind, HopSpin *out, int *taken
         out->timeout_ns = g->timeout_ns;
         out->accum = g->dev[c].accum;
         out->status = g->dev[c].status_dev;
-        out->kind = kind;
-        out->timing = g->timing;
+        out->kind = static_cast<unsigned short>(kind);
+        out->timing = static_cast<unsigned short>(g->timing);
+        out->epoch = g->epoch.load(std::memory_order_relaxed);
     }
     g->pending[c][kind] = 0;
     *taken = 1;
@@ -622,8 +649,8 @@ extern "C" int ds_hop_wait_take(int consumer, int kind, HopSpin *out, int *taken
 // would have launched it.
 extern "C" int ds_hop_spin_launch(const HopSpin *s) {
     if (!s || !s->flag) return 0;
-    ww_launch(WW_PDL_KERNEL(hop_poll_kernel<Pdl>), 1, 32, 0, ds_stream(), s->flag, s->want, s->timeout_ns, s->kind,
-              s->accum, static_cast<Status *>(s->status), s->timing);
+    ww_launch(WW_PDL_KERNEL(hop_poll_kernel<Pdl>), 1, 32, 0, ds_stream(), s->flag, s->want, s->timeout_ns, int(s->kind),
+              s->accum, static_cast<Status *>(s->status), int(s->timing), s->epoch);
     return int(cudaGetLastError());
 }
 
@@ -696,13 +723,19 @@ extern "C" int ds_hop_fuse_preload() {
     return 0;
 }
 
-// Host view of the counters: timeouts summed over both status pages (pinned
-// loads, no synchronization), waits refused for a missing producer, and the
-// last timeout's (kind, seq, observed).
+// Host view of the counters: waits that ended without their flag (timed out,
+// or aborted after a timeout of the same step: review F1) summed over both
+// status pages (pinned loads, no synchronization), waits refused for a
+// missing producer, and the last timeout's (kind, seq, observed). An aborted
+// wait counts as a timeout here, so `hop::check_step` fails its step the
+// same way.
 extern "C" int ds_hop_counters(unsigned long long *out /* [5] */) {
     if (!g || !out) return int(cudaErrorInvalidValue);
     u64 timeouts = 0;
-    for (auto &d : g->dev) timeouts += reinterpret_cast<volatile Status *>(d.status_host)->timeouts;
+    for (auto &d : g->dev) {
+        const volatile Status *s = d.status_host;
+        timeouts += s->timeouts + s->aborts;
+    }
     out[0] = timeouts;
     out[1] = g->violations;
     const volatile Status *s = g->dev[0].status_host->timeouts ? g->dev[0].status_host : g->dev[1].status_host;
@@ -710,6 +743,17 @@ extern "C" int ds_hop_counters(unsigned long long *out /* [5] */) {
     out[3] = s->last_seq;
     out[4] = s->last_observed;
     return 0;
+}
+
+// Review F1: start the next step's abort epoch (`hop::clear_direct`, the
+// decode-issuing thread's step start). Host only: the waits enqueued from
+// here on carry the new epoch; an abort word still holding an earlier
+// step's epoch never matches it. Skips 0 (the abort word's boot value).
+extern "C" void ds_hop_step_begin() {
+    if (!g) return;
+    unsigned next = g->epoch.load(std::memory_order_relaxed) + 1;
+    if (next == 0) next = 1;
+    g->epoch.store(next, std::memory_order_relaxed);
 }
 
 // Poller wait totals for one kind (WW_STEP_TIMING): nanoseconds and waits,
@@ -728,6 +772,51 @@ extern "C" int ds_hop_wait_stats(int kind, unsigned long long *ns, unsigned long
 }
 
 // Test hooks (ignored GPU identity tests, mock tests).
+// Review F1: waits that stopped on the abort word, summed over both devices.
+extern "C" unsigned long long ds_hop_test_aborts() {
+    if (!g) return 0;
+    u64 n = 0;
+    for (auto &d : g->dev) n += reinterpret_cast<volatile Status *>(d.status_host)->aborts;
+    return n;
+}
+// Review F1: `pollers` plain pollers, then `spinners` spin-folded interleaves
+// of `ctas` CTAs each, on `consumer`'s legacy stream, all waiting on hop
+// (consumer, kind) for a sequence number no producer will publish (the
+// channel's last number + 2^40), at the current epoch. The host bookkeeping
+// (`seq`, `pending`) is not touched. Synchronous: returns after the stream
+// drained.
+extern "C" int ds_hop_test_stale_waits(int consumer, int kind, int pollers, int spinners, int ctas) {
+    if (!valid(consumer, kind) || pollers < 0 || spinners < 0 || ctas < 1) return int(cudaErrorInvalidValue);
+    const int c = index_of(consumer);
+    Restore restore;
+    HOP_TRY(cudaSetDevice(consumer));
+    HopSpin spin{};
+    spin.flag = g->dev[c].flags + kind * FLAG_STRIDE;
+    spin.want = g->seq[c][kind] + (1ull << 40);
+    spin.timeout_ns = g->timeout_ns;
+    spin.accum = g->dev[c].accum;
+    spin.status = g->dev[c].status_dev;
+    spin.kind = static_cast<unsigned short>(kind);
+    spin.timing = 0;
+    spin.epoch = g->epoch.load(std::memory_order_relaxed);
+    for (int i = 0; i < pollers; ++i) {
+        hop_poll_kernel<false><<<1, 32, 0, ds_stream()>>>(spin.flag, spin.want, spin.timeout_ns, kind, spin.accum,
+                                                         static_cast<Status *>(spin.status), 0, spin.epoch);
+        HOP_TRY(cudaGetLastError());
+    }
+    float *buf = nullptr;
+    const int elements = ctas * 256, half = 128;
+    if (spinners) HOP_TRY(cudaMalloc(&buf, size_t(elements) * 4 * sizeof(float)));
+    cudaError_t e = cudaSuccess;
+    for (int i = 0; i < spinners && e == cudaSuccess; ++i) {
+        hop_interleave_split<false><<<ctas, 256, 0, ds_stream()>>>(FuseSpin{}, spin, buf, buf + elements,
+                                                                   buf + 2 * elements, half, elements);
+        e = cudaGetLastError();
+    }
+    const cudaError_t s = cudaStreamSynchronize(ds_stream());
+    if (buf) cudaFree(buf);
+    return int(e != cudaSuccess ? e : s);
+}
 extern "C" void ds_hop_test_skip_next_wait(int kind) { if (g) g->skip_kind = kind; }
 extern "C" unsigned long long ds_hop_test_skipped_waits() { return g ? g->skipped_waits : 0; }
 extern "C" unsigned long long ds_hop_test_pending(int consumer, int kind) {
