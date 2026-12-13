@@ -16,4 +16,7 @@ WW_RESIDENT_DISPATCH, CPU evidence (2026-12-13, no GPU)
    Python before the cargo run: the dispatch body minus its 18 "// dispatch" lines equals the fast builder's
    body minus its 5 replaced lines (94 lines each).
 
-4. Replay (run_replay.sh): NT2.replay-dispatch-r{0,1,2,4}-g{0.825,0.92}.txt; deltas in the note's section 0.
+4. Engine cargo test (host lock, 12:47-12:49 PST): 790 passed, 127 ignored; integration 6 + 14 passed.
+   The 8 CPU tests of moe::dispatch::tests and the runtime-flag test pass. -> cargo-test.txt
+
+5. Replay (run_replay.sh): NT2.replay-dispatch-r{0,1,2,4}-g{0.825,0.92}.txt; deltas in the note's section 0.

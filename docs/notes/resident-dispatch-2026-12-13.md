@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Built, not measured (branch feature/resident-dispatch, CPU only). WW_RESIDENT_DISPATCH=1 (runtime, idle-only, default off) removes the per-layer route read-back from the decode critical path: the host enqueues the router, both builders, both expert passes, a P2P peer gather and the finish without waiting; the builder decides residency on the device from the slot table and serves a missing expert from its pinned cold-plan copy over PCIe in the same pass (unified addressing), so every route is computed by the same kernels from the same bytes (bit-exact by construction). The host reads each layer's mapped report later for the LFU touches and starts a promotion per host-served expert. Blocking host round trips per planning step 52 -> 12. Replay of session Z's NT2 (GPU_SCALE 0.825 / 0.92): -0.31 / -0.48 ms alone and -0.70 / -0.83 on top of the fusion groups at zero device cost, -0.25 / -0.40 and -0.59 / -0.69 at 2 us per expert projection (the upper-bound grid). CPU evidence: builder model = waiting plan (4,500 cases), source identity with the fast builder, LFU bookkeeping identical when resident, 438 existing kernels SASS-identical. Left: the GPU tests (UVA premise, kernel identity, padding cost, end-to-end with forced misses), then the held bracket.
+conclusion: Built, not measured (branch feature/resident-dispatch, CPU only). WW_RESIDENT_DISPATCH=1 (runtime, idle-only, default off) removes the per-layer route read-back from the decode critical path: the host enqueues the router, both builders, both expert passes, a P2P peer gather and the finish without waiting; the builder decides residency on the device from the slot table and serves a missing expert from its pinned cold-plan copy over PCIe in the same pass (unified addressing), so every route is computed by the same kernels from the same bytes (bit-exact by construction). The host reads each layer's mapped report later for the LFU touches and starts a promotion per host-served expert. Blocking host round trips per planning step 52 -> 12. Replay of session Z's NT2 (GPU_SCALE 0.825 / 0.92): -0.31 / -0.48 ms alone and -0.70 / -0.83 on top of the fusion groups at zero device cost, -0.25 / -0.40 and -0.59 / -0.69 at 2 us per expert projection (the upper-bound grid). CPU evidence: builder model = waiting plan (4,500 cases), source identity with the fast builder, LFU bookkeeping identical when resident, 438 existing kernels SASS-identical; engine cargo test 790 passed. Left: the GPU tests (UVA premise, kernel identity, padding cost, end-to-end with forced misses), then the held bracket.
 link: ../../benchmarks/harness/plans/resident-dispatch.md
 -->
 # Resident dispatch: the decode MoE layer without the route read-back (2026-12-13)
@@ -227,6 +227,15 @@ while the first pass runs, then a late pass computes the rows.
 | report, sequence, decision tests | the native layout, sequence 0 never issued, an older report never read as new, the decline order |
 | SASS (`tools/sass_diff.py --base origin/main`) | all 438 existing functions of the six units byte-identical; 3 new ([sass_diff.txt](../../benchmarks/results/agents/resident-dispatch-20261213/sass_diff.txt)) |
 | `resident_dispatch_switches_at_runtime_on_an_idle_engine` | runtime value = boot parse, 409 with sessions, reset, 400 on invalid values |
+
+**Tests run (2026-12-13, no GPU):**
+
+| Suite | Result |
+|---|---|
+| Engine `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (host lock) | 790 passed, 127 ignored; integration 6 + 14 passed ([cargo-test.txt](../../benchmarks/results/agents/resident-dispatch-20261213/cargo-test.txt)) |
+| of which new | the 8 CPU tests of `moe::dispatch::tests` above, `resident_dispatch_switches_at_runtime_on_an_idle_engine`; 3 GPU tests ignored; the extended PDL static check, arena allow-list and flag-registry tests |
+| `python3 -m unittest discover -s tests -p 'test_*.py'` | 371 OK (5 skipped) |
+| Docs checks (`check_links`, `check_names`, `gen_configuration --check`, `gen_notes_index --check`) | clean |
 
 **GPU tests (written, not run):** `cuda_resident_dispatch_kernels` (the unified-addressing premise, the pass with
 cold-served experts bit-identical to an all-VRAM pass, PDL off / on, the left-out branch, the gather),
