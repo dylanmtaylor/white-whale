@@ -1,0 +1,73 @@
+== device 0: 240 steps, mean interval 16.576 ms
+   target       kernel ms/step  13.025   replay span ms/step  14.959
+   graph166     kernel ms/step   1.101   replay span ms/step   1.072
+   eager        kernel ms/step   0.477   replay span ms/step   0.477
+   idle gaps >= 50 us: (prev -> next) ms/step, count/step, mean offset into step
+      mhc_post_tilelang_kernel     -> _engram_lookup_int4_kernel   [target->target]  1.352  1.00/step at   0.34 ms
+      _reduce_kernel               -> ce_combine                   [target->target]  1.139  7.34/step at   9.03 ms
+      _engram_lookup_int4_kernel   -> ce_combine                   [target->target]  0.007  0.07/step at   2.81 ms
+      _reduce_kernel               -> _engram_lookup_int4_kernel   [target->target]  0.003  0.03/step at   2.82 ms
+      exl3_moe_transfer_kernel     -> ce_combine                   [target->target]  0.001  0.00/step at   0.31 ms
+      vectorized_elementwise_kerne -> _expand_idx_mapping_kernel   [eager->eager]  0.000  0.00/step at  16.18 ms
+   non-target kernels per step (top 25):
+      eager      vectorized_elementwise_kernel                                 40.01
+      graph166   _gemv_kernel                                                  24.00
+      graph166   vectorized_elementwise_kernel                                 20.00
+      graph166   _reduce_kernel                                                18.00
+      eager      _compute_swa_indices_and_lens__2...                           15.00
+      graph166   indexSelectSmallIndex                                          8.00
+      graph166   ipc_tp2_remote_push_kernel                                     7.00
+      graph166   fusedDeepseekV4QNormRopeKVRopeQuantInsertKernel                6.00
+      graph166   kernel                                                         6.00
+      graph166   mhc_pre_big_fuse_with_norm_til_5...                            6.00
+      graph166   mhc_fused_tilelang_kernel                                      5.00
+      graph166   _gumbel_sample_kernel                                          5.00
+      graph166   reduce_kernel                                                  5.00
+      graph166   _scatter_gather_elementwise_kernel                             5.00
+      eager      unrolled_elementwise_kernel                                    4.05
+      graph166   rms_norm_kernel                                                4.00
+      eager      kernel                                                         4.00
+      eager      _prepare_dflash_inputs_kernel                                  3.00
+      graph166   _token_request_mapping_kernel                                  3.00
+      graph166   _thf_idx_glue                                                  3.00
+      graph166   sparse_mla_decode_dsv4_kernel                                  3.00
+      graph166   sparse_mla_decode_dsv4_merge_kernel                            3.00
+      graph166   _thf_invrope_actq                                              3.00
+      graph166   _gemvg_kernel                                                  3.00
+      graph166   _ds41_router_partial                                           3.00
+== device 1: 240 steps, mean interval 16.576 ms
+   target       kernel ms/step  12.560   replay span ms/step  14.959
+   graph166     kernel ms/step   1.101   replay span ms/step   1.073
+   eager        kernel ms/step   0.477   replay span ms/step   0.477
+   idle gaps >= 50 us: (prev -> next) ms/step, count/step, mean offset into step
+      mhc_post_tilelang_kernel     -> _engram_lookup_int4_kernel   [target->target]  1.752  1.00/step at   0.34 ms
+      _reduce_kernel               -> ce_combine                   [target->target]  1.188  7.52/step at   9.05 ms
+      _engram_lookup_int4_kernel   -> ce_combine                   [target->target]  0.006  0.06/step at   3.40 ms
+      exl3_moe_transfer_kernel     -> ce_combine                   [target->target]  0.005  0.04/step at   0.30 ms
+      _reduce_kernel               -> _engram_lookup_int4_kernel   [target->target]  0.002  0.02/step at   3.39 ms
+   non-target kernels per step (top 25):
+      eager      vectorized_elementwise_kernel                                 40.01
+      graph166   _gemv_kernel                                                  24.00
+      graph166   vectorized_elementwise_kernel                                 20.00
+      graph166   _reduce_kernel                                                18.00
+      eager      _compute_swa_indices_and_lens__2...                           15.00
+      graph166   indexSelectSmallIndex                                          8.00
+      graph166   ipc_tp2_remote_push_kernel                                     7.00
+      graph166   fusedDeepseekV4QNormRopeKVRopeQuantInsertKernel                6.00
+      graph166   kernel                                                         6.00
+      graph166   mhc_pre_big_fuse_with_norm_til_5...                            6.00
+      graph166   mhc_fused_tilelang_kernel                                      5.00
+      graph166   _gumbel_sample_kernel                                          5.00
+      graph166   reduce_kernel                                                  5.00
+      graph166   _scatter_gather_elementwise_kernel                             5.00
+      eager      unrolled_elementwise_kernel                                    4.05
+      graph166   rms_norm_kernel                                                4.00
+      eager      kernel                                                         4.00
+      eager      _prepare_dflash_inputs_kernel                                  3.00
+      graph166   _token_request_mapping_kernel                                  3.00
+      graph166   _thf_idx_glue                                                  3.00
+      graph166   sparse_mla_decode_dsv4_kernel                                  3.00
+      graph166   sparse_mla_decode_dsv4_merge_kernel                            3.00
+      graph166   _thf_invrope_actq                                              3.00
+      graph166   _gemvg_kernel                                                  3.00
+      graph166   _ds41_router_partial                                           3.00

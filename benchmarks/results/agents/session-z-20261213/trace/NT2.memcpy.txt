@@ -1,0 +1,39 @@
+=== NT2.sqlite: window 4.089 s, 220 steps (gather_embed per device)
+dev kind  src      dst      size     api                          n  n/step        MB  busy ms  ms/step   GB/s     avg B  avg us
+  0 DtoH  device   pageable <=1MiB   cudaMemcpy                 219    1.00     61.19     1.18    0.005  51.82    279426    5.39
+  0 DtoH  device   pageable <=256B   cudaMemcpy                  48    0.22      0.01     0.03    0.000   0.31       186    0.60
+  0 DtoH  device   pageable <=4KiB   ?                            1    0.00      0.00     0.00    0.000   0.55       384    0.70
+  0 DtoH  device   pageable <=4KiB   cudaMemcpy                 171    0.78      0.06     0.11    0.000   0.58       367    0.63
+  0 DtoH  device   pinned   <=256B   cudaMemcpyAsync           4140   18.86      0.65     1.75    0.008   0.37       156    0.42
+  0 DtoH  device   pinned   <=4KiB   cudaMemcpyAsync            240    1.09      0.07     0.12    0.001   0.61       296    0.48
+  0 HtoD  pageable device   <=4KiB   cudaMemcpy                   6    0.03      0.02     0.00    0.000   9.82      3456    0.35
+  0 HtoD  pageable device   <=64KiB  cudaMemcpy                 432    1.97      5.14     0.26    0.001  19.78     11904    0.60
+  0 HtoD  pinned   device   <=256B   cudaMemcpyAsync           7459   33.98      0.85     2.29    0.010   0.37       114    0.31
+  0 HtoD  pinned   device   <=32MiB  cudaMemcpyAsync            233    1.06   3102.53    54.64    0.249  56.79  13315584  234.49
+  0 HtoD  pinned   device   <=4KiB   cudaMemcpyAsync           7211   32.85      5.16     2.60    0.012   1.98       715    0.36
+  0 PtoP  device   device   <=1MiB   cudaMemcpyPeerAsync        186    0.85    147.26     2.76    0.013  53.38    791742   14.83
+  0 PtoP  device   device   <=4KiB   cudaMemcpyPeerAsync          3    0.01      0.01     0.00    0.000   2.02      2024    1.00
+  0 PtoP  device   device   <=64KiB  cudaMemcpyPeerAsync        218    0.99      5.27     0.19    0.001  27.36     24191    0.88
+  0 PtoP  device   device   <=8MiB   cudaMemcpyPeerAsync        252    1.15    555.90     9.91    0.045  56.07   2205968   39.34
+  1 DtoD  device   device   <=1MiB   cudaMemcpy                  70    0.32     10.63     0.08    0.000 140.33    151845    1.08
+  1 DtoD  device   device   <=64KiB  cudaMemcpy                  60    0.27      3.69     0.06    0.000  59.57     61440    1.03
+  1 DtoH  device   pageable <=256B   cudaMemcpy                 874    3.98      0.05     0.50    0.002   0.10        57    0.57
+  1 DtoH  device   pinned   <=256B   cudaMemcpyAsync           4160   18.95      0.65     1.84    0.008   0.35       156    0.44
+  1 DtoH  device   pinned   <=4KiB   cudaMemcpyAsync            240    1.09      0.07     0.14    0.001   0.50       296    0.59
+  1 DtoH  device   pinned   <=64KiB  cudaMemcpyAsync            657    2.99      3.03     0.30    0.001   9.99      4608    0.46
+  1 HtoD  pageable device   <=1MiB   ?                            1    0.00      0.33     0.01    0.000  46.33    327680    7.07
+  1 HtoD  pageable device   <=1MiB   cudaMemcpy                  94    0.43     34.65     0.70    0.003  49.51    368640    7.45
+  1 HtoD  pageable device   <=32MiB  cudaMemcpy                  18    0.08    238.88     9.79    0.045  24.41  13271040  543.71
+  1 HtoD  pageable device   <=64KiB  cudaMemcpy                  18    0.08      0.80     0.03    0.000  29.90     44544    1.49
+  1 HtoD  pinned   device   <=1MiB   cudaMemcpyAsync            125    0.57     26.54     0.73    0.003  36.20    212337    5.87
+  1 HtoD  pinned   device   <=256B   cudaMemcpyAsync           7514   34.23      0.81     2.81    0.013   0.29       108    0.37
+  1 HtoD  pinned   device   <=4KiB   ?                            4    0.02      0.00     0.00    0.000   2.84       864    0.30
+  1 HtoD  pinned   device   <=4KiB   cudaMemcpyAsync           7439   33.89      5.77     3.43    0.016   1.68       776    0.46
+  1 PtoP  device   device   <=1MiB   cudaMemcpyPeerAsync        471    2.15     77.74     1.57    0.007  49.42    165057    3.34
+  1 PtoP  device   device   <=64KiB  cudaMemcpyPeerAsync        188    0.86     10.51     0.24    0.001  44.53     55884    1.25
+  1 PtoP  pinned   device   <=32MiB  cudaMemcpyAsync            501    2.28   6671.11   117.86    0.537  56.60  13315584  235.25
+uploads > 8 MB dev0: 233 (1.06/step), link busy 54.6 ms = 1.3% of the window; same-device concurrency (ms at level) {1: 54.6}; streams {42: 233}
+uploads > 8 MB dev1: 519 (2.36/step), link busy 127.6 ms = 3.1% of the window; same-device concurrency (ms at level) {1: 127.6}; streams {15: 18, 43: 501}
+uploads > 8 MB both devices: ms at concurrency level {1: 173.5, 2: 4.4}
+memset dev0: 657 (3.0/step), 36.9 MB, 0.49 ms
+memset dev1: 1100 (5.0/step), 74.2 MB, 0.84 ms

@@ -1,0 +1,112 @@
+[n92] fat-path dead packed13/svh13 copies skipped (distinct-suh experts)
+[sitecustomize] DS41_ROUTER_SPLITK: GateLinear <=64 rows -> Triton split-K
+[sitecustomize] DS41_MHC_SPLITS=80: mHC prenorm GEMM split cap raised from 16
+[sitecustomize] DS41_DENSE_GEMV: Marlin MXFP8 -> sm120 dense (GEMV decode / dequant+cuBLAS prefill)
+[sitecustomize] DS41_FP8_LMHEAD: enabled
+[sitecustomize] DS41_INDEXER_BUF_MULT=8: indexer prefill K-gather workspace = max_model_len x 8 (3 sites)
+[sitecustomize] DS41_WOA_ACTQ_TRITON: one fused Triton pass (reference scale rule)
+[sitecustomize] DS41_WOA_ACTQ=32: o rounded through FP8 before wo_a (1 importers patched)
+[sitecustomize] DS41_FUSE_ROUTER: router split-K reduce folded into dsv4_topk (one launch per MoE layer)
+[sitecustomize] DS41_FUSE_HCPREP: host-cache hotness count folded into the EXL3 fused routing prep
+[sitecustomize] DS41_FUSE_IDX: sparse-MLA decode global top-k + pad fix fused (one launch per layer)
+[sitecustomize] DS41_FUSE_OPROJ: inverse RoPE + DS41_WOA_ACTQ fused, no contiguous copy (2 sites)
+[sitecustomize] DS41_CAR: custom all-reduce hooks (toggle=1, copy=0, max_kb=vllm, pcie_ipc=1, algo=vllm)
+[fp8ar pid=94] installed: CudaCommunicator.all_reduce -> fp8ar for eager TP2 bf16 inputs >= 256 tokens; embedding all-reduce exact (NCCL/original dispatch)
+[ds41] DS41_ROWTOPK hook installed
+[ds41] length-bounded decode candidate mask installed
+[n92] actq strided installed (rows > 64, enabled True)
+[32;20m[2026-12-13 12:16:46,487] LMCache INFO:[0m torch_dev=<module 'torch.cuda' from '/usr/local/lib/python3.12/dist-packages/torch/cuda/__init__.py'>, torch_device_type=cuda [3m(_device_detect.py:311:lmcache.v1.platform._device_detect)[0m
+[32;20m[2026-12-13 12:16:46,487] LMCache INFO:[0m Auto-selected backend [cuda] for accelerator 'cuda' from candidate backends [cuda, rocm]. [3m(__init__.py:154:lmcache.v1.platform)[0m
+[32;20m[2026-12-13 12:16:46,888] LMCache INFO:[0m Discovered API module: cache_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,889] LMCache INFO:[0m Discovered API module: env_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,890] LMCache INFO:[0m Discovered API module: loglevel_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,890] LMCache INFO:[0m Discovered API module: metrics_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,891] LMCache INFO:[0m Discovered API module: periodic_thread_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,892] LMCache INFO:[0m Discovered API module: run_script_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,893] LMCache INFO:[0m Discovered API module: thread_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,894] LMCache INFO:[0m Discovered API module: common_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,894] LMCache INFO:[0m Discovered API module: config_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,895] LMCache INFO:[0m Discovered API module: info_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,897] LMCache INFO:[0m Discovered API module: l1_reconfigure_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,899] LMCache INFO:[0m Discovered API module: quota_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,900] LMCache INFO:[0m Discovered API module: reconfigure_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-13 12:16:46,913] LMCache INFO:[0m CudaPinMemoryBackend: using torch cudart [3m(pin_memory.py:91:lmcache.v1.platform.devices.cuda.pin_memory)[0m
+[32;20m[2026-12-13 12:16:46,915] LMCache INFO:[0m Starting LMCache HTTP server on http://127.0.0.1:8080 [3m(http_server.py:278:lmcache.v1.multiprocess.http_server)[0m
+INFO:     Started server process [94]
+INFO:     Waiting for application startup.
+[32;20m[2026-12-13 12:16:46,928] LMCache INFO:[0m Starting LMCache HTTP server... (accelerator available: True) [3m(http_server.py:82:lmcache.v1.multiprocess.http_server)[0m
+[32;20m[2026-12-13 12:16:46,930] LMCache INFO:[0m OTel MeterProvider initialised with Prometheus fallback (standalone metrics HTTP server disabled; /metrics must be exposed by the caller), resource={'telemetry.sdk.language': 'python', 'telemetry.sdk.name': 'opentelemetry', 'telemetry.sdk.version': '1.40.0', 'service.instance.id': '5188876d-51b0-4497-8b1d-017df6b0e13b', 'service.name': 'unknown_service'} [3m(otel_init.py:157:lmcache.v1.mp_observability.otel_init)[0m
+[32;20m[2026-12-13 12:16:47,346] LMCache INFO:[0m Starting L1EvictionController... [3m(eviction_controller.py:53:lmcache.v1.distributed.storage_controllers.eviction_controller)[0m
+[32;20m[2026-12-13 12:16:47,358] LMCache INFO:[0m Created FS native L2 adapter: /root/.cache/lmcache-vref-20261213041626 (workers=16, odirect=False, read_ahead=None, num_read_workers=256, read_max_bytes_in_flight=1610612736) [3m(fs_native_l2_adapter.py:231:lmcache.v1.distributed.l2_adapters.fs_native_l2_adapter)[0m
+[32;20m[2026-12-13 12:16:47,366] LMCache INFO:[0m L2 adapter 0 (fs_native) uses L1 _default [3m(storage_manager.py:1590:lmcache.v1.distributed.storage_manager)[0m
+[32;20m[2026-12-13 12:16:47,366] LMCache INFO:[0m Starting L2EvictionController... [3m(eviction_controller.py:250:lmcache.v1.distributed.storage_controllers.eviction_controller)[0m
+[32;20m[2026-12-13 12:16:47,367] LMCache INFO:[0m Starting StoreController... [3m(store_controller.py:314:lmcache.v1.distributed.storage_controllers.store_controller)[0m
+[32;20m[2026-12-13 12:16:47,367] LMCache INFO:[0m Starting PrefetchController... [3m(prefetch_controller.py:809:lmcache.v1.distributed.storage_controllers.prefetch_controller)[0m
+[32;20m[2026-12-13 12:16:47,367] LMCache INFO:[0m Using blake3 hash function [3m(token_hasher.py:109:lmcache.v1.multiprocess.token_hasher)[0m
+[32;20m[2026-12-13 12:16:47,376] LMCache INFO:[0m Computed NONE_HASH=b"~>\xff\x9e\xf7a:P4\x0e\xb1&w\xee\x03\xb8:\xc7Y\xfc\xba\x9b\xb3'\x05\xf0rH\xd5mG;" using hash function [3m(token_hasher.py:210:lmcache.v1.multiprocess.token_hasher)[0m
+[32;20m[2026-12-13 12:16:47,376] LMCache INFO:[0m TokenHasher initialized: chunk_size=256, hash_algorithm=blake3 [3m(token_hasher.py:97:lmcache.v1.multiprocess.token_hasher)[0m
+[32;20m[2026-12-13 12:16:47,383] LMCache INFO:[0m PeriodicThread SessionManager-cleanup-thread-73cdfad6a600 entering main loop (interval=60.0s) [3m(periodic_thread.py:312:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-13 12:16:47,383] LMCache INFO:[0m Started PeriodicThread: SessionManager-cleanup-thread-73cdfad6a600 (level=medium, interval=60.0s, init_wait=0.0s) [3m(periodic_thread.py:254:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-13 12:16:47,416] LMCache INFO:[0m PeriodicThread DeviceHostFuncDispatcher entering main loop (interval=0.0s) [3m(periodic_thread.py:312:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-13 12:16:47,416] LMCache INFO:[0m Started PeriodicThread: DeviceHostFuncDispatcher (level=high, interval=0.0s, init_wait=0.0s) [3m(periodic_thread.py:254:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-13 12:16:47,416] LMCache INFO:[0m LMCache KV load policy: DEFAULT [3m(kv_load_policy.py:144:lmcache.v1.multiprocess.kv_load_policy)[0m
+[32;20m[2026-12-13 12:16:47,424] LMCache INFO:[0m PeriodicThread lmcache-mp-worker-reaper entering main loop (interval=30.0s) [3m(periodic_thread.py:312:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-13 12:16:47,424] LMCache INFO:[0m Started PeriodicThread: lmcache-mp-worker-reaper (level=medium, interval=30.0s, init_wait=0.0s) [3m(periodic_thread.py:254:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-13 12:16:47,424] LMCache INFO:[0m Composed 5 engine modules: lmcache_driven_transfer(dependencies=[]); lookup(dependencies=[]); p2p_controller(dependencies=[]); kv_events(dependencies=[lmcache_driven_transfer, engine_driven_transfer]); management(dependencies=[]) [3m(server.py:269:lmcache.v1.multiprocess.server)[0m
+[32;20m[2026-12-13 12:16:47,450] LMCache INFO:[0m Created AffinityThreadPool 'affinity-pool-0' with 8 worker slots: up to 8 distinct affinity keys each bind to their own thread before slots are shared. Compare this against the number of clients expected to connect to confirm routing. [3m(affinity_pool.py:60:lmcache.v1.multiprocess.affinity_pool)[0m
+[32;20m[2026-12-13 12:16:47,450] LMCache INFO:[0m LMCache zmq cache server is running on 127.0.0.1:5555 [3m(server.py:438:lmcache.v1.multiprocess.server)[0m
+[32;20m[2026-12-13 12:16:47,457] LMCache INFO:[0m LMCache cache server is running... [3m(server.py:454:lmcache.v1.multiprocess.server)[0m
+[32;20m[2026-12-13 12:16:47,457] LMCache INFO:[0m LMCache HTTP server initialized [3m(http_server.py:171:lmcache.v1.multiprocess.http_server)[0m
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8080 (Press CTRL+C to quit)
+[32;20m[2026-12-13 12:16:48,488] LMCache INFO:[0m LazyMemoryAllocator: Expanded 10240 MB pinned memory, now total is 12288 MB / 49152 MB (25.0%) [3m(lazy_memory_allocator.py:354:lmcache.v1.memory_allocators.lazy_memory_allocator)[0m
+[32;20m[2026-12-13 12:16:49,628] LMCache INFO:[0m LazyMemoryAllocator: Expanded 10240 MB pinned memory, now total is 22528 MB / 49152 MB (45.8%) [3m(lazy_memory_allocator.py:354:lmcache.v1.memory_allocators.lazy_memory_allocator)[0m
+[32;20m[2026-12-13 12:16:50,680] LMCache INFO:[0m LazyMemoryAllocator: Expanded 10240 MB pinned memory, now total is 32768 MB / 49152 MB (66.7%) [3m(lazy_memory_allocator.py:354:lmcache.v1.memory_allocators.lazy_memory_allocator)[0m
+[32;20m[2026-12-13 12:16:51,998] LMCache INFO:[0m LazyMemoryAllocator: Expanded 10240 MB pinned memory, now total is 43008 MB / 49152 MB (87.5%) [3m(lazy_memory_allocator.py:354:lmcache.v1.memory_allocators.lazy_memory_allocator)[0m
+[32;20m[2026-12-13 12:16:52,597] LMCache INFO:[0m LazyMemoryAllocator: Expanded 6144 MB pinned memory, now total is 49152 MB / 49152 MB (100.0%) [3m(lazy_memory_allocator.py:354:lmcache.v1.memory_allocators.lazy_memory_allocator)[0m
+[32;20m[2026-12-13 12:21:52,830] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_NH_BS_CS NL x [NB, NH, BS, CS] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-13 12:21:52,839] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_BSV_BSS NL x [NB, BSxVALS, BSxSCALES] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-13 12:21:52,839] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_NH_BS_CS NL x [NB, NH, BS, CS] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-13 12:21:52,839] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_BSV_BSS NL x [NB, BSxVALS, BSxSCALES] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-13 12:21:52,839] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=43 shape=(85439, 1, 64, 584) stride=(138240, 37376, 584, 1) is_contiguous=False dtype=torch.uint8 device=cuda:0 storage_offset=0 numel=3193368064 storage_nbytes=11811087360 padding_per_block=100864 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-13 12:21:52,839] LMCache INFO:[0m group 0: compressed (tokens_per_block=128, slots_per_block=64) [3m(kv_layer_groups.py:795:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-13 12:21:52,839] LMCache INFO:[0m Group 1 first-layer tensor: layer_idx=46 shape=(85439, 64, 132) stride=(138240, 132, 1) is_contiguous=False dtype=torch.uint8 device=cuda:0 storage_offset=112320 numel=721788672 storage_nbytes=11811087360 padding_per_block=129792 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-13 12:21:52,839] LMCache INFO:[0m group 1: compressed (tokens_per_block=128, slots_per_block=64) [3m(kv_layer_groups.py:795:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-13 12:21:52,839] LMCache INFO:[0m Group 2 first-layer tensor: layer_idx=52 shape=(85439, 1, 64, 584) stride=(138240, 37376, 584, 1) is_contiguous=False dtype=torch.uint8 device=cuda:0 storage_offset=0 numel=3193368064 storage_nbytes=11811087360 padding_per_block=100864 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-13 12:21:52,839] LMCache INFO:[0m Group 3 first-layer tensor: layer_idx=53 shape=(85439, 64, 132) stride=(138240, 132, 1) is_contiguous=False dtype=torch.uint8 device=cuda:0 storage_offset=37440 numel=721788672 storage_nbytes=11811087360 padding_per_block=129792 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-13 12:21:52,839] LMCache INFO:[0m KV layer groups: ---
+KernelGroupInfo(layers=3, indices=43-45, shape_desc=(kv=1, nl=3, nb=85439, bs=64, nh=1, hs=584, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=128, slots_per_block=64, engine_group_idx=15, sw_size_tokens=-1)
+KernelGroupInfo(layers=3, indices=46-48, shape_desc=(kv=1, nl=3, nb=85439, bs=64, nh=1, hs=132, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=128, slots_per_block=64, engine_group_idx=15, sw_size_tokens=-1)
+KernelGroupInfo(layers=1, indices=52-52, shape_desc=(kv=1, nl=1, nb=85439, bs=64, nh=1, hs=584, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=64, slots_per_block=64, engine_group_idx=17, sw_size_tokens=-1)
+KernelGroupInfo(layers=1, indices=53-53, shape_desc=(kv=1, nl=1, nb=85439, bs=64, nh=1, hs=132, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=64, slots_per_block=64, engine_group_idx=17, sw_size_tokens=-1)
+--- [3m(kv_layer_groups.py:481:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-13 12:21:53,295] LMCache INFO:[0m Registered KV cache for GPU ID 2123194240134800615 with 54 layers [3m(lmcache_driven_transfer.py:544:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-13 12:21:53,296] LMCache INFO:[0m Initialized cuda stream on device cuda:0 [3m(cache_context.py:469:lmcache.v1.platform.devices.cuda.cache_context)[0m
+[32;20m[2026-12-13 12:21:54,011] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_NH_BS_CS NL x [NB, NH, BS, CS] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-13 12:21:54,011] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_BSV_BSS NL x [NB, BSxVALS, BSxSCALES] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-13 12:21:54,011] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_NH_BS_CS NL x [NB, NH, BS, CS] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-13 12:21:54,011] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_BSV_BSS NL x [NB, BSxVALS, BSxSCALES] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-13 12:21:54,012] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=43 shape=(85439, 1, 64, 584) stride=(138240, 37376, 584, 1) is_contiguous=False dtype=torch.uint8 device=cuda:1 storage_offset=0 numel=3193368064 storage_nbytes=11811087360 padding_per_block=100864 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-13 12:21:54,012] LMCache INFO:[0m group 0: compressed (tokens_per_block=128, slots_per_block=64) [3m(kv_layer_groups.py:795:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-13 12:21:54,012] LMCache INFO:[0m Group 1 first-layer tensor: layer_idx=46 shape=(85439, 64, 132) stride=(138240, 132, 1) is_contiguous=False dtype=torch.uint8 device=cuda:1 storage_offset=112320 numel=721788672 storage_nbytes=11811087360 padding_per_block=129792 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-13 12:21:54,012] LMCache INFO:[0m group 1: compressed (tokens_per_block=128, slots_per_block=64) [3m(kv_layer_groups.py:795:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-13 12:21:54,012] LMCache INFO:[0m Group 2 first-layer tensor: layer_idx=52 shape=(85439, 1, 64, 584) stride=(138240, 37376, 584, 1) is_contiguous=False dtype=torch.uint8 device=cuda:1 storage_offset=0 numel=3193368064 storage_nbytes=11811087360 padding_per_block=100864 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-13 12:21:54,012] LMCache INFO:[0m Group 3 first-layer tensor: layer_idx=53 shape=(85439, 64, 132) stride=(138240, 132, 1) is_contiguous=False dtype=torch.uint8 device=cuda:1 storage_offset=37440 numel=721788672 storage_nbytes=11811087360 padding_per_block=129792 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-13 12:21:54,012] LMCache INFO:[0m KV layer groups: ---
+KernelGroupInfo(layers=3, indices=43-45, shape_desc=(kv=1, nl=3, nb=85439, bs=64, nh=1, hs=584, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=128, slots_per_block=64, engine_group_idx=15, sw_size_tokens=-1)
+KernelGroupInfo(layers=3, indices=46-48, shape_desc=(kv=1, nl=3, nb=85439, bs=64, nh=1, hs=132, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=128, slots_per_block=64, engine_group_idx=15, sw_size_tokens=-1)
+KernelGroupInfo(layers=1, indices=52-52, shape_desc=(kv=1, nl=1, nb=85439, bs=64, nh=1, hs=584, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=64, slots_per_block=64, engine_group_idx=17, sw_size_tokens=-1)
+KernelGroupInfo(layers=1, indices=53-53, shape_desc=(kv=1, nl=1, nb=85439, bs=64, nh=1, hs=132, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=64, slots_per_block=64, engine_group_idx=17, sw_size_tokens=-1)
+--- [3m(kv_layer_groups.py:481:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-13 12:21:54,015] LMCache INFO:[0m Registered KV cache for GPU ID 3300113754711253148 with 54 layers [3m(lmcache_driven_transfer.py:544:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-13 12:21:54,015] LMCache INFO:[0m Initialized cuda stream on device cuda:1 [3m(cache_context.py:469:lmcache.v1.platform.devices.cuda.cache_context)[0m
+[32;20m[2026-12-13 12:22:06,664] LMCache INFO:[0m AffinityThreadPool: affinity_key=4889766426995820216 assigned to worker slot 0 of 8 (thread affinity-pool-0-0); 1 distinct key(s) now bound [3m(affinity_pool.py:108:lmcache.v1.multiprocess.affinity_pool)[0m
+[33;20m[2026-12-13 12:22:06,665] LMCache WARNING:[0m Layout EngineKVFormat.NL_X_NB_NH_BS_CS of kernel group 0 is not eligible for the direct copy path (only token-major layouts whose paged block is one contiguous run qualify); using the block transfer kernel [3m(object_group_transfer.py:109:lmcache.v1.multiprocess.object_group_transfer)[0m
+[32;20m[2026-12-13 12:22:06,789] LMCache INFO:[0m Stored 256 of 256 requested tokens in 0.125 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-13 12:22:09,073] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-13 12:22:09,801] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-13 12:22:10,472] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-13 12:22:11,117] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-13 12:22:12,212] LMCache INFO:[0m Stored 5376 of 5376 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-13 12:24:28,043] LMCache INFO:[0m Stored 256 of 256 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-13 12:26:04,726] LMCache INFO:[0m Stored 256 of 256 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m

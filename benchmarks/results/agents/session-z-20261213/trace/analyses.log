@@ -1,0 +1,15 @@
+2026-12-13T04:42:35-08:00 idle_ledger start
+2026-12-13T04:43:13-08:00 idle_ledger rc=0
+2026-12-13T04:43:13-08:00 launch start
+2026-12-13T04:43:16-08:00 launch rc=0
+2026-12-13T04:43:16-08:00 drafter start
+2026-12-13T04:43:19-08:00 drafter rc=0
+2026-12-13T04:43:19-08:00 overlap start
+2026-12-13T04:43:21-08:00 overlap rc=0
+2026-12-13T04:43:21-08:00 memcpy start
+2026-12-13T04:43:22-08:00 memcpy rc=0
+2026-12-13T04:43:22-08:00 memcpy-V1 start
+2026-12-13T04:43:22-08:00 memcpy-V1 rc=0
+2026-12-13T04:43:22-08:00 replay-untraced start
+2026-12-13T04:43:32-08:00 replay-untraced rc=0
+ALLDONE

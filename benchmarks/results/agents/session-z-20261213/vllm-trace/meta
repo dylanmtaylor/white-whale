@@ -1,0 +1,24 @@
+start 2026-12-13T04:16:26-08:00 harness=4de13bf8 xid_before=519
+image=dsv41-flash-1017-exl3-3bpw-sm120-lmcache image_id=sha256:3689a42b8a151bf85d72d03b733ec6f353dba5936ff2558b577687c4f5908aa0 compose=/home/theo/llm/models/dsv41-flash-exl3.yml sha256=047bd9b4fa55b758 lmcache_dir=/root/.cache/lmcache-vref-20261213041626
+ctk={"thinking": true, "reasoning_effort": "high"}
+stop_production 2026-12-13T04:16:26-08:00
+boot_start 2026-12-13T04:16:36-08:00
+ Container dsv41-flash-exl3 Creating 
+ Container dsv41-flash-exl3 Created 
+ Container dsv41-flash-exl3 Starting 
+ Container dsv41-flash-exl3 Started 
+serving 2026-12-13T04:22:05-08:00
+warmup 2026-12-13T04:22:07-08:00
+arm_V1_start 2026-12-13T04:22:07-08:00
+arm_V1_rc=0 2026-12-13T04:26:08-08:00
+end_start 2026-12-13T04:26:08-08:00
+ Container dsv41-flash-exl3 Stopping 
+ Container dsv41-flash-exl3 Stopped 
+ Container dsv41-flash-exl3 Removing 
+ Container dsv41-flash-exl3 Removed 
+67M	/home/theo/.cache/dsv41-flash-exl3/lmcache-vref-20261213041626
+lmcache_dir_removed=yes
+xid_before=519 xid_after=519
+restore_start 2026-12-13T04:26:16-08:00
+restore_done 2026-12-13T04:26:16-08:00
+done 2026-12-13T04:26:16-08:00

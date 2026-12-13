@@ -1,0 +1,2 @@
+NT2.sqlite: 219 target steps, traced step 18.628 ms; pollers 56182, matched to a producer 46604
+  untraced  step  17.645 ms

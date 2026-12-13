@@ -1,0 +1,11 @@
+2026-12-13T04:41:08-08:00 verify_rows.sh 1996748: end of run: production DOWN, restoring: production host (/home/theo/llm/white-whale/deploy/.env)
+2026-12-13T04:41:08-08:00 restore_production: /home/theo/llm/white-whale/tools/ww up
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-13T04:42:25-08:00 verify_rows.sh 1996748: restore outcome: production running
+2026-12-13T04:42:25-08:00 verify_rows.sh 1996748: post-check production: up

@@ -581,3 +581,54 @@ built from the same sources (the engine `cargo test` waits for the host build lo
 **Remaining for the GPU session:** the two GPU tests with the new arms (`spec_verify_split_kernel_matches_the_single_block`,
 `cuda_spec_sampling_verify_split_matches`), then the held bracket of the plan (promotion bar −0.08 ms per step at
 both seeds with identical text).
+
+## 7. Measured: the two traces of plan step 1 (2026-12-13, session Z)
+
+[Session Z](../../benchmarks/reports/session-z-20261213.md) ran plan step 1 on `white-whale:7e6a429` (PDL + split) and the
+vLLM recipe under `nsys-vllm.yml`. Raw outputs: [`trace/`](../../benchmarks/results/agents/session-z-20261213/trace/).
+The text above stays as written; this section corrects §0 and §2 where the traces disagree.
+
+**vLLM's step, per component (traced 16.58 ms; untraced 16.86, so node tracing does not distort):**
+
+| Part | ms per step |
+|---|---:|
+| Target graph (1,418 kernels), span | 14.96 |
+| of which GPU compute | 12.0–12.5 |
+| of which Engram NVMe gather (host node, once per step) | 1.35–1.75 |
+| of which CPU-expert waits (7.3–7.5 per step) | 1.14–1.19 |
+| DSpark drafter graph (3 stages, 5 draws), both cards | 1.07 |
+| Eager kernels + host between replays | 0.55 |
+| Both GPUs working / one alone / neither | 12.77 / 1.08 / 2.80 |
+
+**§2 checked against our post-PDL capture (NT2, traced 18.63, untraced 15.79 at `GPU_SCALE` 0.825):**
+
+| §2 number | Then | NT2 | Verdict |
+|---|---|---|---|
+| Host and launch floor (`freeP`) | −1.02 (N2) | −2.41 to −2.96 | refuted: larger at T = 1 after PDL |
+| Expert-miss fetch on the path | 0.81 traced (NT), `PX` −0.57 | 0.39 traced, `PX` −0.40 to −0.42; 3.4 uploads per step | refuted: about half |
+| Drafter tail | 1.85 | 1.79 (forward 1.19, select 0.59) | confirmed |
+| Verify after the split | ~0.25–0.30 | 0.217 traced | confirmed (low end) |
+| Fusion groups `PG` | −0.21 | −0.48 to −0.90 | refuted: 2–4× larger |
+| Route read-back `PR` | −0.44 | −0.31 to −0.48 | confirmed |
+| P2P expert fetches (D6) | ~3.9 per step | none: the ≥ 8 MiB "PtoP" copies on device B are uploads from portable pinned host memory | the "miss on the holding card" item has no target |
+
+- **Calibration:** `untraced` lands on the measured 15.77 ms only at `GPU_SCALE` 0.825 (earlier captures: 0.92–0.97).
+  - PDL overlap is visible in the trace: 0.81 ms per step of same-stream overlap.
+  - Every replay delta is therefore given at 0.825 and at 0.92.
+- **vLLM's drafter** is 0.72 ms cheaper than our window. Our forward (1.19) is only 0.12 above vLLM's whole drafter;
+  the rest is our select phase (9 `markov_parts`, 6 blocking copies). So the device gate (b4, plan step 8) moves
+  above the dense split (b1, step 7).
+- **vLLM's miss handling costs more than ours:** CPU experts 1.14–1.19 ms against our 0.40. Its step is shorter
+  because:
+  - its TP keeps both cards busy 77 % of the step (ours 26 %);
+  - it verifies 6 rows;
+  - two graph launches replace our ~3,530 launches.
+- **Re-ranked plan steps:**
+  1. 2 (normaliser, merged `e107106a`);
+  2. 4 (fusion groups, −0.5 to −0.9);
+  3. 3 (cold plan, ≤ −0.4);
+  4. 9 (optimistic dispatch: `PR` precondition met, `PGR` −1.4 to −1.7 with step 4);
+  5. 8;
+  6. 7;
+  7. 6;
+  8. 5 (the miss ceiling of 0.40 leaves little after step 3).

@@ -1,0 +1,10 @@
+start=2026-12-13T04:28:44-08:00
+image=white-whale:7e6a429
+image_id=sha256:53257ab75c908eada68fc77b440c89668659b880f5c18f7bdbfbcb85590229f6
+revision=7e6a42906d33bfa9d32d9f1a88526dfa1c1ec789
+arms=NT2=prod@n
+prod_up=0
+xid_before=519
+xid_after=519
+end=2026-12-13T04:41:08-08:00
+rc=0

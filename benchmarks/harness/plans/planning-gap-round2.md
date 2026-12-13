@@ -1,6 +1,6 @@
 # Planning-gap round 2: traces first, then the cheap exact levers (plan, 2026-12-13)
 
-**Status: not run.** GPU plan for the [round-2 note](../../../docs/notes/planning-gap-round2-2026-12-13.md): planning
+**Status: step 1 run in [session Z](../../reports/session-z-20261213.md) (2026-12-13); steps 2–9 not run.** GPU plan for the [round-2 note](../../../docs/notes/planning-gap-round2-2026-12-13.md): planning
 C1 T = 1, White Whale 168.8 / 166.7 tok/s (session U, `WW_PDL=1`, `WW_SPEC_VERIFY_SPLIT=64`) against vLLM 188.
 Production: `white-whale:f82531f`. Nothing here has used a GPU; the harness additions of step 1 are untested.
 

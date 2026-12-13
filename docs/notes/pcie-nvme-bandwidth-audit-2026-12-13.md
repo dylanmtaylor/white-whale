@@ -199,3 +199,40 @@ All are model-free and run with production stopped. Each finishes in ≤ 10 min 
   `nsys_idle_ledger.py`.
 - No prompt capture exists after r82, so row 7 (prompt peer exchanges) and the per-copy rate of the ring under
   resident-first (row 3) are the two numbers this audit could not refresh from data.
+
+## 7. Measured: the micro-benchmarks (2026-12-13, session Z)
+
+Run in [session Z](../../benchmarks/reports/session-z-20261213.md) on GPUs 1 and 2 with production stopped (full tables:
+report §5–§7; raw [`micro/`](../../benchmarks/results/agents/session-z-20261213/micro/)). §1–§6 stay as written.
+
+| Path | §2 today | Measured here |
+|---|---:|---:|
+| Pinned H2D, 13.32 MB | 56.1–56.9 GB/s | 57.5 GB/s (231.6 µs); D2H 57.2; `asyncEngineCount` = 2 |
+| Pageable H2D, 13.32 MB / 64 MiB | 28.5–30.6 (mmapped) | 41–43 / 32 (heap) |
+| Peer, one way / both ways | 54 / 105 | 56.5 / 106.7 |
+| Two GPUs at once / duplex on one GPU | – | 114 / 100.5 GB/s |
+| Drafter miss (2 sync pageable vs pinned async) | 443 µs | 344–365 vs 232 µs |
+| Snapshot install 722.8 MB, sync pageable | 11–26 GB/s | 29.7 GB/s (24.3 ms) |
+| Disk restore, buffered read + SHA-256 | 1.4–1.7 GB/s | 1.58 GB/s (458 ms); O_DIRECT read 14.3; chunked SHA-256 on 8 threads 17.3 |
+| `/mnt/models` sequential | boot 2.8–3.1 | buffered 7.5, O_DIRECT 9.0 |
+| Engram random 4 KiB | queue depth ≤ 24 | 285k IOPS at QD 24, 535k at QD 64 |
+
+**Lever verdicts (§3):**
+
+| Lever | Verdict |
+|---|---|
+| A | supported: ~50–90 ms per 722.8 MB file instead of 458 |
+| B(a) | survives its kill bar: −0.20 ms at 18 experts |
+| B(b) | the largest ring lever: copies overlapping attention −1.18 ms at 18 experts, −0.93 at 4 |
+| C | real per copy but ~0.01–0.03 ms per planning step: NT2 has 0.08 drafter misses per step |
+| D | killed: the pinned 64 MiB ring installs at 26 GB/s, below today's 29.7; `cudaHostRegister` costs 46 ms per install |
+| E | holds: −40 to −45 s per boot |
+| F | holds: ×1.9 IOPS at QD 64 |
+| G | no bandwidth case |
+| "Not levers" | confirmed: two streams equal one |
+
+**Decode trace refresh (session Z NT2, planning T = 1):**
+
+- Expert uploads per step: 1.06 on device A, 2.28 on device B (CUPTI labels them PtoP: portable pinned memory).
+- Plus 0.08 drafter pageable copies at 24.4 GB/s (544 µs each).
+- Each link is busy 1.3 % / 3.1 % of the window.

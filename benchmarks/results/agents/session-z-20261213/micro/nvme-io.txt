@@ -1,0 +1,35 @@
+== tier: 722.8 MB snapshot in /home/theo/.cache/white-whale/pcie-audit-scratch
+write today: SHA-256 (1 thread)                                      273.7 ms    2.64 GB/s
+write today: buffered write_all (page cache, no fsync)                95.1 ms    7.60 GB/s
+write today: later writeback (fsync)                                  82.1 ms    8.81 GB/s
+write today: SHA-256 (1 thread)                                      285.7 ms    2.53 GB/s
+write today: buffered write_all (page cache, no fsync)                83.5 ms    8.66 GB/s
+write today: later writeback (fsync)                                  62.7 ms   11.53 GB/s
+write O_DIRECT 16 MiB x 8 threads + fsync                             62.8 ms   11.52 GB/s
+read today (cold): buffered read_exact (1 thread)                    184.2 ms    3.92 GB/s
+read today (cold): SHA-256 (1 thread)                                273.8 ms    2.64 GB/s
+read today (warm): buffered read_exact (1 thread)                    138.2 ms    5.23 GB/s
+read today (warm): SHA-256 (1 thread)                                273.6 ms    2.64 GB/s
+read O_DIRECT 16 MiB pieces, 1 in flight (cold)                       55.8 ms   12.95 GB/s
+read O_DIRECT 16 MiB pieces, 4 in flight (cold)                       50.5 ms   14.32 GB/s
+read O_DIRECT 16 MiB pieces, 8 in flight (cold)                       50.6 ms   14.28 GB/s
+read O_DIRECT 16 MiB pieces, 16 in flight (cold)                      53.1 ms   13.60 GB/s
+SHA-256 per 16 MiB chunk on 1 threads (E1b model)                    284.4 ms    2.54 GB/s
+SHA-256 per 16 MiB chunk on 4 threads (E1b model)                     76.3 ms    9.47 GB/s
+SHA-256 per 16 MiB chunk on 8 threads (E1b model)                     41.9 ms   17.27 GB/s
+SHA-256 per 16 MiB chunk on 16 threads (E1b model)                    23.1 ms   31.31 GB/s
+BLAKE3: module not installed (pip install blake3 in a venv to include it)
+six cold restores in parallel, today's read+SHA per worker          1244.5 ms    3.48 GB/s
+== seq: 4.29 GB of /mnt/models/dsv41-flash-exl3/model-00010-of-00048.safetensors
+buffered 8 MiB reads, 1 thread (cold)                                569.7 ms    7.54 GB/s
+O_DIRECT 8 MiB reads, 1 in flight                                    475.7 ms    9.03 GB/s
+O_DIRECT 8 MiB reads, 4 in flight                                    493.0 ms    8.71 GB/s
+O_DIRECT 8 MiB reads, 8 in flight                                    475.0 ms    9.04 GB/s
+O_DIRECT 8 MiB reads, 16 in flight                                   513.0 ms    8.37 GB/s
+== random: O_DIRECT 4 KiB reads over the two Engram shards (model-00047-of-00048.safetensors, model-00048-of-00048.safetensors)
+QD   1:     14.3 k IOPS    0.06 GB/s  mean latency    70.2 us
+QD   4:     57.0 k IOPS    0.23 GB/s  mean latency    70.1 us
+QD   8:    111.3 k IOPS    0.46 GB/s  mean latency    71.9 us
+QD  24:    284.9 k IOPS    1.17 GB/s  mean latency    84.3 us
+QD  32:    352.8 k IOPS    1.44 GB/s  mean latency    90.7 us
+QD  64:    534.7 k IOPS    2.19 GB/s  mean latency   119.7 us
