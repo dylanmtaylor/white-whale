@@ -123,4 +123,4 @@ Tests: see §7.
 | `parallel_dense.cu` SASS, base vs head | identical (5 kernels; names differ only in the anonymous-namespace hash) |
 | `python3 -m unittest discover -s tests -p 'test_*.py'` | 371 OK (5 skipped) |
 | Docs checks | clean |
-| Engine cargo (host lock) on `ef27450a` | see the dated line below |
+| Engine `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (host lock) on `ef27450a` | 774 passed, 124 ignored; integration 6 + 14 passed (1 ignored). The new special-input arms are GPU-only (ignored here; they compile) |
