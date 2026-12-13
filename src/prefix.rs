@@ -756,6 +756,7 @@ impl PrefixCache {
             if let Some(i) = self.ram.iter().position(|(e, _)| e == &k) {
                 let (_, data) = self.ram.remove(i).unwrap();
                 self.ram_bytes -= data.len();
+                self.forget_chain(&k);
                 tier_stats::SHARE_DROPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
@@ -1086,22 +1087,25 @@ impl PrefixCache {
         let key = keys.last().map(|(_, k)| *k).expect("the store position is in the list");
         for (_, below) in &keys[..keys.len() - 1] {
             for k in [*below, self.draft_key_of(below)] {
+                // Unconditionally: a sidecar that never landed (no drafter)
+                // must not keep a protection slot.
+                self.protected.retain(|p| p != &k);
                 if live.contains(&k) || self.tags.contains_key(&k) {
                     self.superseded.insert(k);
-                    self.protected.retain(|p| p != &k);
                 }
             }
         }
-        if self.protect_on() {
-            for k in [key, self.draft_key_of(&key)] {
-                self.superseded.remove(&k);
-                if !self.protected.contains(&k) {
-                    self.protected.push_back(k);
-                }
+        let protect = self.protect_on();
+        for k in [key, self.draft_key_of(&key)] {
+            // A stale mark (a dropped share point, a kept-out store) must not
+            // follow the deepest store of its prefix, protection on or off.
+            self.superseded.remove(&k);
+            if protect && !self.protected.contains(&k) {
+                self.protected.push_back(k);
             }
-            while self.protected.len() > evict::PROTECT_MAX_KEYS {
-                self.protected.pop_front();
-            }
+        }
+        while self.protected.len() > evict::PROTECT_MAX_KEYS {
+            self.protected.pop_front();
         }
         Ok(key)
     }
@@ -3039,6 +3043,27 @@ mod tests {
             out.push(misses);
         }
         assert_eq!(out, [9, 1], "misses without / with protection");
+        Ok(())
+    }
+
+    /// Review fix: without DSpark sidecars (no drafter) each prompt keeps one
+    /// protected checkpoint (target + its never-written sidecar key), not one
+    /// per store, so `PROTECT_MAX_KEYS` bounds 32 prompts as documented.
+    #[test]
+    fn protect_last_keeps_one_checkpoint_per_prompt_without_sidecars() -> Result<()> {
+        let mut c = PrefixCache::ram_only_for_tests(10_000_000)
+            .with_evict_mode_for_tests(evict::Mode::Chain)
+            .with_protect_for_tests(true);
+        for p in 0..9 {
+            let prompt = w_prompt(p);
+            for pos in w_points(6_314) {
+                if let Some(key) = c.issue_for_tests(&prompt, pos)? {
+                    c.land_for_tests(key, pos);
+                }
+            }
+            assert_eq!(c.protected.len(), 2 * (p + 1), "prompt {p}");
+            assert!(c.superseded.len() >= 6 * (p + 1));
+        }
         Ok(())
     }
 
