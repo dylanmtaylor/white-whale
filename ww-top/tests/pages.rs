@@ -128,7 +128,7 @@ fn page_switching_keys() {
         app.handle_key(ch(start));
         let mut seen = vec![app.page.number()];
         for _ in 0..8 {
-            app.handle_key(key(KeyCode::Tab));
+            app.handle_key(key(KeyCode::Right));
             seen.push(app.page.number());
         }
         seen
@@ -142,6 +142,8 @@ fn page_switching_keys() {
         assert_eq!(app.page, Page::Overview, "Tab wraps after page 9");
         app.handle_key(key(KeyCode::BackTab));
         assert_eq!(app.page, Page::Errors, "Shift-Tab wraps before page 1");
+        app.handle_key(key(KeyCode::Left));
+        assert_eq!(app.page, Page::Flags, "← goes back");
         assert_eq!(order(&mut app, '2'), [2, 3, 4, 5, 6, 7, 8, 9, 1], "{m:?}");
     }
     assert_eq!(Mode::User.start(), Page::Overview);
@@ -1187,9 +1189,11 @@ fn up_down_home_end_page_keys_scroll_every_list() {
         assert_eq!(pos(&app), 0, "{page:?}: PgUp");
     }
 
-    // Section pages (steps): the page scroll, its range set while drawing.
+    // Section pages (steps): the page scroll, its range set while drawing (after Tab moves the focus from
+    // the sub-menu to the content).
     let mut app = app_with(LIVE_V2, true);
     app.handle_key(ch('4'));
+    app.handle_key(key(KeyCode::Tab));
     render_checked(&app, 120, 20);
     assert!(
         app.page_scroll_max.get() > 1,
@@ -1247,7 +1251,8 @@ fn footer_and_help_name_the_arrow_keys() {
     app.handle_key(ch('?'));
     let t = render_checked(&app, 120, 40);
     for s in [
-        "Tab, Shift-Tab, ← / →",
+        "1-9, ← / →",
+        "Tab, Shift-Tab",
         "j / k, ↑ / ↓",
         "Shift or Ctrl + ← / →",
     ] {
@@ -1801,27 +1806,32 @@ fn subpages_cycle_and_render() {
     app.handle_key(ch('7'));
     app.handle_key(ch(']'));
     assert_eq!((app.page, app.sub), (Page::Counters, 0));
-    // Every page and subpage renders whole at 100, 120 and 170 columns, the same text with colour on and off,
-    // and the footer names the open subsection.
+    // Every page and subpage renders whole at 100, 120 and 170 columns, menu focused or not, the same text with
+    // colour on and off; the footer's sub-menu row lists every subsection, the status bar names the open one.
     for p in Page::ALL {
         for sub in 0..p.subpages().len().max(1) {
-            app.page = p;
-            app.sub = sub;
-            for (w, h) in [(100u16, 30u16), (120, 40), (170, 45)] {
-                let on = render_checked(&app, w, h);
-                app.theme.color = false;
-                let off = ui::render_text(&app, w, h);
-                app.theme.color = true;
-                assert_eq!(on, off, "{p:?}{sub} {w}x{h}");
-                if !p.subpages().is_empty() {
-                    // The footer lists every subsection with its key; the status bar names the open one.
-                    for (i, s) in p.subpages().iter().enumerate() {
-                        let tab = format!("[{}] {s}", (b'a' + i as u8) as char);
-                        assert!(on.contains(&tab), "{p:?}{sub} {w}x{h}: {tab}\n{on}");
+            for menu in [false, true] {
+                app.open(p, sub);
+                app.menu = menu && !p.subpages().is_empty();
+                for (w, h) in [(100u16, 30u16), (120, 40), (170, 45)] {
+                    let on = render_checked(&app, w, h);
+                    app.theme.color = false;
+                    let off = ui::render_text(&app, w, h);
+                    app.theme.color = true;
+                    assert_eq!(on, off, "{p:?}{sub} {w}x{h}");
+                    if !p.subpages().is_empty() {
+                        let lines: Vec<&str> = on.lines().collect();
+                        let row = lines[h as usize - 2];
+                        for s in p.subpages() {
+                            assert!(row.contains(s), "{p:?}{sub} {w}x{h}: {s}\n{on}");
+                        }
+                        assert!(
+                            row.contains(&format!("▸ {}", p.subpages()[sub])),
+                            "cursor on the open one\n{on}"
+                        );
+                        let open = format!("▸ {}", p.subpages()[sub]);
+                        assert!(lines[0].contains(&open), "{open}\n{on}");
                     }
-                    let open = format!("▸ {} {}", (b'a' + sub as u8) as char, p.subpages()[sub]);
-                    assert!(on.lines().next().unwrap().contains(&open), "{open}\n{on}");
-                    assert!(on.contains("] [ next/prev"), "{p:?} {w}x{h}\n{on}");
                 }
             }
         }
@@ -1845,77 +1855,175 @@ fn page_argument_by_number_letter_or_name() {
 }
 
 #[test]
-fn letter_keys_open_subsections() {
+fn letter_keys_do_nothing() {
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('4'));
-    app.handle_key(ch('b'));
-    assert_eq!((app.page, app.sub), (Page::Steps, 1));
-    app.handle_key(ch('a'));
-    assert_eq!(app.sub, 0);
-    // Page 4 has no c: nothing happens.
-    app.handle_key(ch('c'));
-    assert_eq!(app.sub, 0);
-    app.handle_key(ch('6'));
-    app.handle_key(ch('c'));
-    assert_eq!((app.page, app.sub), (Page::Memory, 2));
-    // Pages without subsections ignore the letters.
-    for p in ['1', '2', '3', '5', '7', '8', '9'] {
+    for p in ['1', '2', '3', '4', '5', '6', '7', '8', '9'] {
         app.handle_key(ch(p));
+        let before = (app.page, app.sub, app.menu, app.menu_sel);
         for k in ['a', 'b', 'c'] {
             assert_eq!(app.handle_key(ch(k)), Action::None);
-            assert_eq!(app.sub, 0, "{p}{k}");
+            assert_eq!(
+                (app.page, app.sub, app.menu, app.menu_sel),
+                before,
+                "{p}{k}"
+            );
         }
     }
 }
 
 #[test]
-fn footer_is_the_last_two_rows() {
+fn sub_menu_focus_select_and_open() {
     let mut app = app_with(LIVE_V2, true);
-    for (p, sub) in [
-        (Page::Overview, 0),
-        (Page::Steps, 0),
-        (Page::Steps, 1),
-        (Page::Memory, 2),
+    // A page without subsections: the content has the focus.
+    app.handle_key(ch('3'));
+    assert!(!app.menu);
+    // Entering a page with subsections focuses its sub-menu on the open (first) one.
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(
+        (app.page, app.sub, app.menu, app.menu_sel),
+        (Page::Steps, 0, true, 0)
+    );
+    // ↓ moves the cursor only; Enter opens it and hands the focus to the content.
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!((app.sub, app.menu_sel, app.page_scroll), (0, 1, 0));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!((app.sub, app.menu), (1, false));
+    // Now ↑/↓ scroll the content.
+    render_checked(&app, 120, 20);
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!((app.page_scroll, app.menu_sel), (1, 1));
+    // Enter (content focused) and Tab toggle the focus; the cursor starts on the open subsection.
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!((app.menu, app.menu_sel), (true, 1));
+    app.handle_key(key(KeyCode::Tab));
+    assert!(!app.menu);
+    app.handle_key(key(KeyCode::BackTab));
+    assert!(app.menu);
+    // The cursor wraps; Esc goes back to the content without opening and resets the cursor.
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.menu_sel, 0);
+    assert_eq!(
+        app.handle_key(key(KeyCode::Esc)),
+        Action::None,
+        "Esc leaves the menu, no quit"
+    );
+    assert_eq!(
+        (app.page, app.sub, app.menu, app.menu_sel),
+        (Page::Steps, 1, false, 1)
+    );
+    // ←/→ still switch pages while the menu is focused; the new page's menu is focused on its first entry.
+    app.handle_key(key(KeyCode::Tab));
+    assert!(app.menu);
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!((app.page, app.sub, app.menu), (Page::Gpus, 0, false));
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(
+        (app.page, app.sub, app.menu, app.menu_sel),
+        (Page::Memory, 0, true, 0)
+    );
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.menu_sel, 2, "↑ wraps to the last");
+    app.handle_key(key(KeyCode::Up));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!((app.sub, app.menu), (1, false));
+    app.handle_key(key(KeyCode::Enter));
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!((app.page, app.menu), (Page::Gpus, false));
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!((app.page, app.menu), (Page::Steps, true));
+    // ] / [ and the page number again still cycle, the cursor following the open subsection.
+    app.handle_key(ch(']'));
+    assert_eq!((app.sub, app.menu_sel), (1, 1));
+    app.handle_key(ch('4'));
+    assert_eq!((app.sub, app.menu_sel), (0, 0));
+    // Keys go to the help overlay while it is open.
+    app.handle_key(ch('?'));
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.menu_sel, 0);
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.help && app.menu);
+    // Esc on the content of a page without a filter still quits.
+    app.handle_key(key(KeyCode::Esc));
+    assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::Quit);
+}
+
+#[test]
+fn footer_rows_and_sub_menu_text() {
+    let mut app = app_with(LIVE_V2, true);
+    // Two footer rows (tabs, keys) on pages without subsections, three (tabs, sub-menu, keys) on pages 4 and 6;
+    // the row count does not change with the focus or the open subsection.
+    for (p, sub, rows) in [
+        (Page::Overview, 0, 2),
+        (Page::Gpus, 0, 2),
+        (Page::Steps, 0, 3),
+        (Page::Steps, 1, 3),
+        (Page::Memory, 2, 3),
     ] {
-        app.page = p;
-        app.sub = sub;
-        for h in [30u16, 40, 50] {
-            for w in [120u16, 180] {
-                let t = ui::render_text(&app, w, h);
-                let lines: Vec<&str> = t.lines().collect();
-                assert_eq!(lines.len(), h as usize);
-                assert!(
-                    lines[h as usize - 2].starts_with(" White Whale ·"),
-                    "{p:?} {w}x{h}\n{t}"
-                );
-                assert!(
-                    lines[h as usize - 1].contains("? help"),
-                    "{p:?} {w}x{h}\n{t}"
-                );
+        for menu in [true, false] {
+            app.open(p, sub);
+            app.menu = menu && rows == 3;
+            for h in [30u16, 40, 50] {
+                for w in [120u16, 180] {
+                    let t = ui::render_text(&app, w, h);
+                    let lines: Vec<&str> = t.lines().collect();
+                    assert_eq!(lines.len(), h as usize);
+                    assert!(
+                        lines[h as usize - rows].starts_with(" White Whale ·"),
+                        "{p:?} {w}x{h}\n{t}"
+                    );
+                    assert!(
+                        lines[h as usize - 1].contains("? help"),
+                        "{p:?} {w}x{h}\n{t}"
+                    );
+                }
             }
         }
     }
-    // The new footer text on page 4 at 120 and 180 columns.
-    app.page = Page::Steps;
-    app.sub = 0;
-    let at = |w: u16| {
-        let t = ui::render_text(&app, w, 40);
+    // Page 4 at 120 and 180 columns: the sub-menu under the active tab's number, menu focused and not.
+    let at = |app: &App, w: u16| {
+        let t = ui::render_text(app, w, 40);
         let l: Vec<String> = t.lines().map(str::to_string).collect();
-        (l[38].clone(), l[39].clone())
+        (l[37].clone(), l[38].clone(), l[39].clone())
     };
-    let (tabs, keys) = at(180);
+    app.open(Page::Steps, 0);
+    let (tabs, menu, keys) = at(&app, 180);
     assert_eq!(
         tabs,
-        " White Whale · 1 overview  2 engine  3 requests  4 steps: [a] speculation  [b] timing  5 GPUs  6 memory  7 counters  8 flags  9 errors"
+        " White Whale · 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors"
+    );
+    assert_eq!(menu, format!("{}▸ speculation   timing", " ".repeat(49)));
+    assert_eq!(
+        tabs[..tabs.find("4 steps").unwrap()].chars().count(),
+        49,
+        "under the tab's number"
     );
     assert!(
-        keys.starts_with(" a/b subsection   ] [ next/prev "),
+        keys.starts_with(" ↑/↓ select · Enter open · Tab focus content   ←/→ 1-9 pages "),
         "{keys}"
     );
-    let (tabs, _) = at(120);
+    app.handle_key(key(KeyCode::Down));
+    let (_, menu, _) = at(&app, 180);
+    assert_eq!(menu, format!("{}  speculation ▸ timing", " ".repeat(49)));
+    app.handle_key(key(KeyCode::Enter));
+    let (tabs, menu, keys) = at(&app, 120);
+    // The tab row is the same at 120 columns (the subsections moved out of it).
     assert_eq!(
         tabs,
-        " White Whale · 1  2  3  4 steps: [a] speculation  [b] timing  5  6  7  8  9"
+        " White Whale · 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors"
+    );
+    assert_eq!(menu, format!("{}  speculation ▸ timing", " ".repeat(49)));
+    assert!(
+        keys.starts_with(" ↑/↓ scroll · Tab menu   s snapshot   ←/→ 1-9 pages "),
+        "{keys}"
+    );
+    // The status bar names the open subsection.
+    let t = ui::render_text(&app, 120, 40);
+    assert!(
+        t.lines()
+            .next()
+            .unwrap()
+            .contains("Steps & speculation ▸ timing"),
+        "{t}"
     );
 }
 

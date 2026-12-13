@@ -872,7 +872,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     let [top, body, footer] = Layout::vertical([
         Constraint::Length(if app.page == Page::Overview { 0 } else { 1 }),
         Constraint::Min(1),
-        Constraint::Length(2),
+        Constraint::Length(footer_height(app)),
     ])
     .areas(area);
     match app.page {
@@ -898,36 +898,17 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
 }
 
-/// The page title with its subsection, in `room` cells: `Steps & speculation ▸ a timing (b speculation: press
-/// b)`, else `Steps & speculation ▸ a timing · b`.
+/// The page title with the open subsection, in `room` cells: `Steps & speculation ▸ timing`, else `▸ timing`
+/// (the footer tab names the page, its sub-menu the other subsections).
 pub fn page_title(app: &App, room: usize) -> String {
     let Some(cur) = app.sub_label() else {
         return app.page.title().to_string();
     };
-    let others: Vec<(char, &str)> = app
-        .page
-        .subpages()
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != app.sub)
-        .map(|(i, s)| ((b'a' + i as u8) as char, *s))
-        .collect();
-    let names: Vec<String> = others.iter().map(|(k, s)| format!("{k} {s}")).collect();
-    let keys: Vec<String> = others.iter().map(|(k, _)| k.to_string()).collect();
-    let full = format!(
-        "{} ▸ {cur} ({}: press {})",
-        app.page.title(),
-        names.join(", "),
-        keys.join("/")
-    );
-    let short = format!("{} ▸ {cur} · {}", app.page.title(), keys.join(" "));
+    let full = format!("{} ▸ {cur}", app.page.title());
     if tw(&full) <= room {
         full
-    } else if tw(&short) <= room {
-        short
     } else {
-        // Narrow: the subsection without the page name (the footer tab names the page).
-        format!("▸ {cur} · {}", keys.join(" "))
+        format!("▸ {cur}")
     }
 }
 
@@ -1066,43 +1047,21 @@ pub fn decode_badge(app: &App, label: &str) -> Vec<Span<'static>> {
 
 // ---------------------------------------------------------------- footer and help
 
-fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
+/// The tab row's spans and the index of the active tab's span.
+fn tab_spans(app: &App, compact: bool) -> (Vec<Span<'static>>, usize) {
     let th = app.theme;
     let mut v = Vec::new();
+    let mut active = 0;
     for p in Page::ALL {
-        let subs = p.subpages();
-        if p == app.page && !subs.is_empty() {
-            // The active section with its subsections as tabs with their keys:
-            // `4 steps: [a] timing  [b] speculation`, the open one highlighted like the section tab.
-            let mut text = format!(" {} {}: ", p.number(), p.name());
-            v.push(Span::styled(text.clone(), th.tab_active()));
-            for (i, s) in subs.iter().enumerate() {
-                if i > 0 {
-                    v.push(Span::raw("  "));
-                    text.push_str("  ");
-                }
-                let key = format!("[{}]", (b'a' + i as u8) as char);
-                if i == app.sub {
-                    v.push(Span::styled(format!("{key} {s}"), th.tab_active()));
-                } else {
-                    v.push(Span::styled(
-                        key.clone(),
-                        th.accent().add_modifier(Modifier::BOLD),
-                    ));
-                    v.push(Span::styled(format!(" {s}"), th.dim()));
-                }
-                text.push_str(&format!("{key} {s}"));
-            }
-            v.push(Span::raw(" "));
-            note_label(&text);
-            continue;
-        }
         let text = if compact && p != app.page {
             format!(" {} ", p.number())
         } else {
             format!(" {} {} ", p.number(), p.name())
         };
         note_label(&text);
+        if p == app.page {
+            active = v.len();
+        }
         v.push(Span::styled(
             text,
             if p == app.page {
@@ -1112,6 +1071,47 @@ fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
             },
         ));
     }
+    (v, active)
+}
+
+/// Footer rows: the tab row, the sub-menu row on pages with subsections, the key row.
+pub fn footer_height(app: &App) -> u16 {
+    if app.page.subpages().is_empty() { 2 } else { 3 }
+}
+
+/// The sub-menu row under the active tab (`▸ speculation   timing`): the cursor `▸` on the selected
+/// subsection, the open one highlighted like the tab. `at` is the active tab's column; the row moves left when
+/// it would not fit there.
+fn menu_spans(app: &App, at: usize, w: usize) -> Vec<Span<'static>> {
+    let th = app.theme;
+    let mut items: Vec<Span<'static>> = Vec::new();
+    for (i, s) in app.page.subpages().iter().enumerate() {
+        if i > 0 {
+            items.push(Span::raw(" "));
+        }
+        let cursor = if i == app.menu_sel { "▸ " } else { "  " };
+        items.push(Span::styled(
+            cursor,
+            if app.menu {
+                th.accent().add_modifier(Modifier::BOLD)
+            } else {
+                th.dim()
+            },
+        ));
+        let style = if i == app.sub {
+            th.tab_active()
+        } else if app.menu {
+            th.bold()
+        } else {
+            th.dim()
+        };
+        items.push(Span::styled(s.to_string(), style));
+    }
+    let text: String = items.iter().map(|s| s.content.as_ref()).collect();
+    note_label(&text);
+    let indent = at.min(w.saturating_sub(tw(&text)));
+    let mut v = vec![Span::raw(" ".repeat(indent))];
+    v.extend(items);
     v
 }
 
@@ -1130,18 +1130,13 @@ fn footer_keys(app: &App) -> Vec<String> {
         Page::Overview => vec!["s snapshot"],
         _ => vec!["↑/↓ scroll", "s snapshot"],
     };
-    // Pages with subsections: their letter keys and ] [.
-    let subs = app.page.subpages().len();
-    if subs > 0 {
-        k.insert(
-            0,
-            if subs == 2 {
-                "a/b subsection"
-            } else {
-                "a/b/c subsection"
-            },
-        );
-        k.insert(1, "] [ next/prev");
+    // Pages with subsections: what ↑/↓ do depends on the focus (the sub-menu or the content).
+    if !app.page.subpages().is_empty() {
+        if app.menu {
+            k = vec!["↑/↓ select · Enter open · Tab focus content"];
+        } else {
+            k[0] = "↑/↓ scroll · Tab menu";
+        }
     }
     k.extend(["←/→ 1-9 pages", "? help"]);
     let mut k: Vec<String> = k.into_iter().map(String::from).collect();
@@ -1160,7 +1155,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
     // fit, else numbers only (the open section keeps its name and subsections).
     let name = format!(" {} ·", engine_name(app));
     let full = tab_spans(app, false);
-    let mut tabs = if tw(&name) + width(&full) <= w {
+    let (mut tabs, mut active) = if tw(&name) + width(&full.0) <= w {
         full
     } else {
         LABELS.with(|l| {
@@ -1172,7 +1167,11 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
     };
     if tw(&name) + width(&tabs) <= w {
         tabs.insert(0, Span::styled(name, th.bold().patch(th.accent())));
+        active += 1;
     }
+    // The sub-menu sits under the active tab's number.
+    let menu =
+        (!app.page.subpages().is_empty()).then(|| menu_spans(app, width(&tabs[..active]) + 1, w));
     let mut l2: Vec<Span<'static>> = Vec::new();
     let mut used = 0;
     if app.input {
@@ -1204,19 +1203,25 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
             l2.push(Span::styled(s, th.warn()));
         }
     }
-    f.render_widget(Paragraph::new(vec![Line::from(tabs), Line::from(l2)]), area);
+    let mut lines = vec![Line::from(tabs)];
+    lines.extend(menu.map(Line::from));
+    lines.push(Line::from(l2));
+    f.render_widget(Paragraph::new(lines), area);
 }
 
 /// Every key, for the `?` overlay and docs/dashboard.md.
-pub const HELP_KEYS: [(&str, &str); 19] = [
+pub const HELP_KEYS: [(&str, &str); 22] = [
+    ("1-9, ← / →", "switch page (numeric order 1-9, wraps)"),
     (
-        "1-9, Tab, Shift-Tab, ← / →",
-        "switch page (numeric order 1-9, wraps)",
+        "Tab, Shift-Tab",
+        "pages 4, 6: focus the sub-menu / content; else switch page",
     ),
+    ("↑ / ↓ (sub-menu)", "pages 4, 6: move the sub-menu cursor ▸"),
     (
-        "a / b / c (pages 4, 6)",
-        "open that subsection (4a 4b, 6a 6b 6c)",
+        "Enter",
+        "sub-menu: open the selection; content (4, 6): focus the menu",
     ),
+    ("Esc (sub-menu)", "back to the content without opening"),
     ("same number again, ] / [", "next / previous subsection"),
     ("?", "this help (Esc or ? closes)"),
     ("q, Ctrl-C", "quit (Esc too, unless a filter is set)"),
@@ -1225,7 +1230,10 @@ pub const HELP_KEYS: [(&str, &str); 19] = [
     ("r", "reset rate baselines"),
     ("s", "save a JSON snapshot (requests page: sort)"),
     ("S", "save a JSON snapshot (every page)"),
-    ("j / k, ↑ / ↓", "scroll; requests: move the selection"),
+    (
+        "j / k, ↑ / ↓",
+        "scroll (↑/↓ not in the sub-menu); requests: select",
+    ),
     ("PgDn / PgUp", "scroll one screen"),
     ("g / G, Home / End", "top / bottom"),
     (
@@ -1261,25 +1269,22 @@ fn draw_help(f: &mut Frame, area: Rect, app: &App) {
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::styled("pages", th.header()));
     for p in Page::ALL {
-        lines.push(Line::from(vec![
+        let mut l = vec![
             Span::styled(pad(&p.number().to_string(), kw, false), th.accent()),
             Span::raw("  "),
             Span::raw(p.title()),
-        ]));
-        for (i, s) in p.subpages().iter().enumerate() {
-            lines.push(Line::from(vec![
-                Span::styled(
-                    pad(
-                        &format!("{}{}", p.number(), (b'a' + i as u8) as char),
-                        kw,
-                        false,
-                    ),
-                    th.dim(),
-                ),
-                Span::raw("  "),
-                Span::styled(format!("▸ {s}"), th.dim()),
-            ]));
+        ];
+        // Subsections on the same line, with their `--page` names: `▸ 4a speculation · 4b timing`.
+        let subs: Vec<String> = p
+            .subpages()
+            .iter()
+            .enumerate()
+            .map(|(i, s)| format!("{}{} {s}", p.number(), (b'a' + i as u8) as char))
+            .collect();
+        if !subs.is_empty() {
+            l.push(Span::styled(format!("  ▸ {}", subs.join(" · ")), th.dim()));
         }
+        lines.push(Line::from(l));
     }
     lines.push(Line::raw(""));
     if app.page == Page::Engine {

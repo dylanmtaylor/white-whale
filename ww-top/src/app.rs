@@ -68,8 +68,8 @@ impl Page {
             Page::Errors => "errors",
         }
     }
-    /// Subpages (`4a`, `4b`, ...): their names; empty for a page without subpages. Pressing the page's number
-    /// again, or `]` / `[`, cycles them.
+    /// Subpages (`4a`, `4b`, ...): their names; empty for a page without subpages. The footer's sub-menu opens
+    /// them (↑/↓ and Enter); pressing the page's number again, or `]` / `[`, cycles them.
     pub fn subpages(self) -> &'static [&'static str] {
         match self {
             Page::Steps => &["speculation", "timing"],
@@ -212,6 +212,11 @@ pub struct App {
     pub page: Page,
     /// The current page's subpage (index into `Page::subpages`, 0 for pages without subpages).
     pub sub: usize,
+    /// The footer sub-menu has the focus (pages with subpages only): ↑/↓ move its cursor, Enter opens. Otherwise
+    /// the content has it and ↑/↓ scroll.
+    pub menu: bool,
+    /// The sub-menu cursor (index into `Page::subpages`); follows `sub` whenever the menu is not focused.
+    pub menu_sel: usize,
     pub help: bool,
     /// `/` filter being typed on the counters or flags page.
     pub input: bool,
@@ -273,6 +278,8 @@ impl App {
             theme: Theme { color: true },
             page: Page::Overview,
             sub: 0,
+            menu: false,
+            menu_sel: 0,
             help: false,
             input: false,
             counter_filter: String::new(),
@@ -765,6 +772,35 @@ impl App {
         let sideways = self.page == Page::Requests
             && k.modifiers
                 .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL);
+        let has_menu = !self.page.subpages().is_empty();
+        // The footer sub-menu, while focused: ↑/↓ move its cursor, Enter opens the selection and hands the focus
+        // to the content, Esc / Tab hand it back without opening. Every other key works as usual.
+        if self.menu && has_menu {
+            let n = self.page.subpages().len();
+            match k.code {
+                KeyCode::Down => {
+                    self.menu_sel = (self.menu_sel + 1) % n;
+                    return Action::None;
+                }
+                KeyCode::Up => {
+                    self.menu_sel = (self.menu_sel + n - 1) % n;
+                    return Action::None;
+                }
+                KeyCode::Enter => {
+                    if self.menu_sel != self.sub {
+                        self.sub = self.menu_sel.min(n - 1);
+                        self.page_scroll = 0;
+                    }
+                    self.menu = false;
+                    return Action::None;
+                }
+                KeyCode::Esc | KeyCode::Tab | KeyCode::BackTab => {
+                    self.focus_content();
+                    return Action::None;
+                }
+                _ => {}
+            }
+        }
         match k.code {
             KeyCode::Char('q') => return Action::Quit,
             KeyCode::Esc => {
@@ -779,12 +815,11 @@ impl App {
                 f.clear();
             }
             KeyCode::Char('?') => self.help = true,
-            // On a page with subsections, their letters open them directly (letters are otherwise unused there).
-            KeyCode::Char(c @ 'a'..='c')
-                if ((c as u8 - b'a') as usize) < self.page.subpages().len() =>
-            {
-                self.sub = (c as u8 - b'a') as usize;
-                self.page_scroll = 0;
+            // On a page with subsections, Tab / Shift-Tab and Enter move the focus to the footer sub-menu
+            // (the cursor starts on the open subsection).
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter if has_menu => {
+                self.menu = true;
+                self.menu_sel = self.sub;
             }
             KeyCode::Char(c @ '1'..='9') => {
                 let p = Page::from_number(c as usize - '0' as usize).unwrap();
@@ -846,10 +881,24 @@ impl App {
 
     fn set_page(&mut self, p: Page) {
         if p != self.page {
-            self.page = p;
-            self.sub = 0;
-            self.page_scroll = 0;
+            self.open(p, 0);
         }
+    }
+
+    /// Show page `p` at subpage `sub` from the top. A page with subpages starts with its footer sub-menu
+    /// focused (so ↓ Enter opens the next one); any other page with the content focused.
+    pub fn open(&mut self, p: Page, sub: usize) {
+        self.page = p;
+        self.sub = sub.min(p.subpages().len().saturating_sub(1));
+        self.menu_sel = self.sub;
+        self.menu = !p.subpages().is_empty();
+        self.page_scroll = 0;
+    }
+
+    /// Hand the focus back to the content; the sub-menu cursor returns to the open subsection.
+    fn focus_content(&mut self) {
+        self.menu = false;
+        self.menu_sel = self.sub;
     }
 
     /// Move to the next (`d` = 1) or previous (-1) subpage of the current page, wrapping.
@@ -857,15 +906,14 @@ impl App {
         let n = self.page.subpages().len();
         if n > 1 {
             self.sub = (self.sub as isize + d).rem_euclid(n as isize) as usize;
+            self.menu_sel = self.sub;
             self.page_scroll = 0;
         }
     }
 
-    /// The subpage name (`a step timing`), or `None` on a page without subpages.
+    /// The open subpage's name (`timing`), or `None` on a page without subpages.
     pub fn sub_label(&self) -> Option<String> {
-        let subs = self.page.subpages();
-        subs.get(self.sub)
-            .map(|s| format!("{} {s}", (b'a' + self.sub as u8) as char))
+        self.page.subpages().get(self.sub).map(|s| s.to_string())
     }
 
     /// Move the current page's scroll position or selection by `d` (clamped to its list).

@@ -71,8 +71,11 @@ The `?` overlay lists the same keys.
 
 | Key | Action |
 |---|---|
-| `1`–`9`, `Tab` / `Shift-Tab`, `→` / `←` | Switch page ([Pages](#pages)); `Tab` and `→` go to the next page number, `Shift-Tab` and `←` to the previous one, both wrap (9 → 1, 1 → 9). Same order in both modes |
-| `a` / `b` / `c` (pages 4 and 6) | Open that subsection ([subsections](#subsections)); elsewhere the letters do nothing |
+| `1`–`9`, `→` / `←` | Switch page ([Pages](#pages)); `→` goes to the next page number, `←` to the previous one, both wrap (9 → 1, 1 → 9). Same order in both modes. The arrows switch pages also while the sub-menu is focused |
+| `Tab` / `Shift-Tab` | Pages 4 and 6: move the focus between the content and the footer sub-menu ([subsections](#subsections)). Other pages: next / previous page, like `→` / `←` |
+| `↓` / `↑` (sub-menu focused) | Move the sub-menu cursor `▸`, wrapping |
+| `Enter` | Sub-menu focused: open the selected subsection and focus the content. Content focused on pages 4 and 6: focus the sub-menu |
+| `Esc` (sub-menu focused) | Focus the content without opening; the cursor returns to the open subsection |
 | the open page's number again, `]` / `[` | Next / previous subsection of pages 4 and 6, wrapping |
 | `?` | Help overlay; `Esc` or `?` closes it. On page 2 it lists the page's terms instead of the keys |
 | `q`, `Ctrl-C` | Quit. `Esc` quits too, except on the counters or flags page with a filter set, where it clears the filter |
@@ -81,7 +84,7 @@ The `?` overlay lists the same keys.
 | `r` | Reset rate baselines: `avg/s` and the time series restart from the current sample |
 | `s` | Save the snapshot document as `ww-top-snapshot-<unix_ms>.json` in the working directory. On the requests page `s` cycles the sort instead |
 | `S` | Save the snapshot document on every page |
-| `j` / `k`, `↓` / `↑` | Scroll one row; on the requests page, move the selected row |
+| `j` / `k`, `↓` / `↑` | Scroll one row; on the requests page, move the selected row. While the sub-menu is focused, `↓` / `↑` move its cursor instead; `j` / `k` still scroll |
 | `PgDn` / `PgUp` | Scroll one screen |
 | `g` / `G`, `Home` / `End` | Top / bottom |
 | `h` / `l`, `Shift` or `Ctrl` + `←` / `→` | Requests page: scroll the columns sideways (the `id` column stays). `Ctrl` is for terminals that do not report `Shift` with the arrows |
@@ -97,8 +100,8 @@ what changed". Each gets its own first page:
 | User | 1 Overview ([blocks](#overview-page-1)) | Plain words, units on every number, no internal names | `--mode user` (the default) |
 | Engine tuner | 2 Engine ([sections](#engine-page-2)) | Internal names (`rows`, `clips`, hop waits); the `?` overlay explains each term | `--mode tuner` |
 
-- The mode sets only the start page. The footer lists the pages 1–9 in numeric order in both modes, and `Tab` /
-  `→` cycle in that order.
+- The mode sets only the start page. The footer lists the pages 1–9 in numeric order in both modes, and `→`
+  cycles in that order.
 - Pages 3–9 hold the detail for both audiences.
 
 ## Pages
@@ -118,18 +121,31 @@ gauges (`[###..]`) for shares and ratios coloured by meaning, `n/a` dimmed, no b
 
 ### Subsections
 
-Pages 4 and 6 are split into subsections. Press a subsection's letter (`a`, `b`, `c`), the page's number again, or
-`]` / `[`; `--page 4a` or `--page steps/speculation` opens one directly. Where they show:
+Pages 4 and 6 are split into subsections, opened from a sub-menu in the footer with the arrow keys and `Enter` (one
+hand). `--page 4a` or `--page steps/speculation` opens one directly.
 
-| Place | Text (page 4, subsection a open) |
+Navigation:
+
+- Entering page 4 or 6 focuses its sub-menu, the cursor `▸` on the open subsection: `↓` `Enter` opens the next one.
+- `↑` / `↓` move the cursor; `Enter` opens the selection and focuses the content, where `↑` / `↓` scroll.
+- `Tab` (or `Enter` on the content) focuses the sub-menu again; `Tab` or `Esc` in the sub-menu focuses the content
+  without opening.
+- `←` / `→` switch pages in either focus; the page's number again and `]` / `[` cycle the subsections.
+- Letters do not open subsections (the `a` / `b` / `c` keys were removed 2026-12-12).
+
+Where they show (page 4, speculation open, 180 columns):
+
+| Place | Text |
 |---|---|
-| Footer tab row | `4 steps: [a] speculation  [b] timing`, the open subsection highlighted like the tab |
-| Footer key row | starts with `a/b subsection   ] [ next/prev` (`a/b/c` on page 6) |
-| Status bar | `Steps & speculation ▸ a speculation (b timing: press b)`; narrower `Steps & speculation ▸ a speculation · b`, then `▸ a speculation · b` |
-| `?` overlay | the page list with `4a ▸ speculation`, `4b ▸ timing`, ... and the subsection keys |
+| Footer tab row | ` White Whale · 1 overview  2 engine  3 requests  4 steps  5 GPUs  ...`, the same as on other pages |
+| Footer sub-menu row (pages 4 and 6 only) | `▸ speculation   timing`, starting under the `4` of the active tab; the open subsection highlighted like the tab, the cursor `▸` on the selected one |
+| Footer key row, sub-menu focused | starts with `↑/↓ select · Enter open · Tab focus content` |
+| Footer key row, content focused | starts with `↑/↓ scroll · Tab menu` |
+| Status bar | `Steps & speculation ▸ speculation`; narrower `▸ speculation` |
+| `?` overlay | the page list with `▸ 4a speculation · 4b timing` on the page's line, and the keys |
 
-I chose this over a separate navigation bar or side menu: it costs no rows or columns (the footer's tab row
-already exists), number keys keep working, and every subsection stays addressable by `--page`.
+The sub-menu row costs one footer row on pages 4 and 6 only; the page content is one row shorter there. The row is
+there in both focus states, so nothing moves while you navigate within a page.
 
 | Page | Subsections |
 |---|---|
@@ -1045,7 +1061,7 @@ Xid             n/a (dmesg)
 | `gpu::tests` | The `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name; the `PATH` lookup behind the `--no-gpu` fallback |
 | `config::tests` | Base, key and GPU resolution order (including the in-container port and GPU defaults), the legacy prefix fallbacks, env-file order, the `serve --port` parser |
 | `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving the fixtures (`metrics-sample.json`, recorded from the live engine; `metrics-proposed.json`; `metrics-engine.json`, the engine's serializer); `--screen --page N` for pages 1–9, `--page 10` rejected, `--mode tuner` starts on page 2 with the same numeric footer as `user`, `--no-color`; 401 and connection-refused handling; the key never printed; the no-terminal fallback |
-| `tests/pages.rs`: pages | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole; page keys, numeric tab order in both modes and its arrow-key equivalents; the footer tab row at 120 columns (both modes) and numbers-only at 80; the `?` page list in numeric order; requests sort, selection and sideways scroll; counters and flags filters; the help overlay; colour on and off give the same text |
+| `tests/pages.rs`: pages | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole; page keys, numeric tab order in both modes and its arrow-key equivalents; the footer tab row at 120 columns (both modes) and numbers-only at 80; the subsection sub-menu (`sub_menu_focus_select_and_open`: focus on entering pages 4 and 6, `↑`/`↓` + `Enter` open the right subsection, `Tab` / `Enter` / `Esc` focus, `←`/`→` switch pages while the menu is focused; `letter_keys_do_nothing`; `footer_rows_and_sub_menu_text`: footer rows and text at 120 and 180 columns in both focus states); the `?` page list in numeric order; requests sort, selection and sideways scroll; counters and flags filters; the help overlay; colour on and off give the same text |
 | `tests/pages.rs`: overview | Every panel's labels and gauges at 120 and 170 columns; three whale animation ticks move the whale but no label (`whale.rs` unit tests: every frame 14 cells wide, the animation switches; `tests/stub.rs`: `--screen` with and without `--no-animation` shows frame 0); the same text with colour on and off and no colour at all with `--no-color`; hero, gauge-fill, badge, strip and border colours; the status strip states; fixed-width gauge text and block digits; no internal terms and none of the moved fields on page 1; the collapsed overview at 100 columns; the drop order at 80, 90 and 100 columns; the generation speed at 80–200 columns and the status-bar rate on pages 2–9; per-request split and colours |
 | `tests/pages.rs`: stability | `user_overview_labels_never_move`: page 1 at 120x40 from a small snapshot (no requests) and a large one (five requests, 12,345.6 tok/s); every label at the same row and column in both frames; the per-concurrency line (`n/a` and `2+` vs five-digit maxima at 12 requests) ends at the same column |
 | `tests/pages.rs`: concurrency maxima | `concurrency_session_maxima`: a 1 → 3 → 1 generating sequence; transition intervals skipped, C1 and C3 maxima, the page 1 line at 120 and 100 columns, page 2's C1 to C6 table, `r` clears them |

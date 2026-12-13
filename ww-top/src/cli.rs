@@ -208,8 +208,7 @@ where
         ModeArg::Tuner => app::Mode::Tuner,
     };
     let (page, sub) = args.page.unwrap_or((app.mode.start(), 0));
-    app.page = page;
-    app.sub = sub;
+    app.open(page, sub);
     app.whale = match args.whale {
         WhaleArg::Braille => crate::whale::Style::Braille,
         WhaleArg::Ascii => crate::whale::Style::Ascii,
