@@ -17,7 +17,10 @@
 #
 # Environment: WW_MODEL_DIR (default /mnt/models/dsv41-flash-exl3), WW_RECIPE_DIR (default
 # $WW_MODEL_DIR/recipe), WW_FLASHINFER_DIR (host: required; source: optional offline copy, else fetched),
-# WW_CUDA_DIR (host: toolkit, default /usr/local/cuda), CARGO_BUILD_JOBS, LATEST=1, DRY_RUN=1 (print the commands).
+# WW_CUDA_DIR (host: toolkit, default /usr/local/cuda), CARGO_BUILD_JOBS, LATEST=1, DRY_RUN=1 (print the commands),
+# WW_TARGET_CPU (empty = the portable x86-64 build, the default and the published image; a value such as znver5, native or
+# x86-64-v4 adds -C target-cpu=<value> to RUSTFLAGS: an opt-in native build that only runs on hosts with that CPU, labelled
+# io.whitewhale.target-cpu on the image; use it only for a measured gain, see docs/setup.md).
 # Unset WW_* names above are also read from deploy/.env.
 # Run with `env -u SHELLOPTS bash deploy/build-image.sh ...` on hosts that export SHELLOPTS.
 set -euo pipefail
@@ -55,14 +58,18 @@ source)
     args=(-f deploy/Dockerfile.source --build-context "recipe=$recipe" --build-arg "REVISION=$rev")
     [[ -n ${WW_FLASHINFER_DIR:-} ]] && args+=(--build-context "flashinfer=$WW_FLASHINFER_DIR")
     [[ -n ${CARGO_BUILD_JOBS:-} ]] && args+=(--build-arg "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS")
+    [[ -n ${WW_TARGET_CPU:-} ]] && args+=(--build-arg "TARGET_CPU=$WW_TARGET_CPU")
     run docker build "${args[@]}" "${tags[@]}" .
     ;;
 host)
     [[ -n ${WW_FLASHINFER_DIR:-} ]] || die "host build: set WW_FLASHINFER_DIR to a FlashInfer 946200de checkout (csrc/, include/)"
     [[ -z ${CARGO_TARGET_DIR:-} ]] || die "host build: unset CARGO_TARGET_DIR (the Dockerfile copies target/release/white-whale)"
+    rustflags=${RUSTFLAGS:-}
+    [[ -n ${WW_TARGET_CPU:-} ]] && rustflags="$rustflags -C target-cpu=$WW_TARGET_CPU"
     run env CUDA_HOME="${WW_CUDA_DIR:-/usr/local/cuda}" WW_RECIPE_DIR="$recipe" WW_FLASHINFER_DIR="$WW_FLASHINFER_DIR" \
-        cargo build --release --locked --features recipe-prefill,flashinfer-prefill
-    run docker build --label "org.opencontainers.image.revision=$rev" --build-arg "REVISION=$rev" "${tags[@]}" .
+        RUSTFLAGS="$rustflags" cargo build --release --locked --features recipe-prefill,flashinfer-prefill
+    run docker build --label "org.opencontainers.image.revision=$rev" --build-arg "REVISION=$rev" \
+        --build-arg "TARGET_CPU=${WW_TARGET_CPU:-}" "${tags[@]}" .
     ;;
 *) die "unknown mode $mode (source or host)" ;;
 esac

@@ -1,0 +1,12 @@
+steps 60; per step (us GPU, launches) per device; /40 = per layer
+expert pass                                 d0   3310.8 us  209.5  d1   3368.0 us  215.8
+hop push/poll/signal/interleave             d0   3523.4 us  298.0  d1   2788.8 us  302.0
+attn dense proj + split-K sum               d0   2541.3 us  441.0  d1   2558.1 us  442.0
+residual / HC / between / tail              d0   1375.8 us  199.0  d1   2399.5 us  367.2
+shared expert                               d0    725.6 us  220.0  d1    728.8 us  220.0
+attention core / indexer / compressor       d0    476.3 us  128.0  d1    548.3 us  125.0
+router (dot + top-k)                        d0    180.2 us   40.0  d1    180.7 us   40.0
+descriptors (res_acquire)                   d0    117.2 us   44.1  d1    119.8 us   46.9
+norm / QKV prep                             d0    110.6 us   40.0  d1    112.0 us   40.0
+attn tail (window_out_rot)                  d0     38.5 us   20.0  d1     38.7 us   20.0
+collect epilogue (scatter/finish)           d0     34.6 us   40.0  d1     35.3 us   40.0

@@ -1,0 +1,16 @@
+/tmp/vrc/N2.sqlite: 239 target steps, traced step 17.127 ms; pollers 61138, matched to a producer 51654
+  G groups prep,dot,hop,entry,markov: launches joined per step 1203 (prep 453, hop 428, entry 157, dot 149, markov 17); FUSE_SUM_US 0.0
+  untraced  step  15.446 ms
+  P         step  15.030 ms
+  freeP     step  14.008 ms
+  freeSRP   step  13.914 ms
+  PR        step  14.588 ms
+  PX        step  14.457 ms
+  PT        step  14.889 ms
+  PE        step  14.801 ms
+  SP        step  14.883 ms
+  AP        step  14.611 ms, graph replays/step 53
+  PG        step  14.820 ms
+  PGR       step  14.362 ms
+  PGRX      step  13.730 ms
+  freePX    step  13.359 ms

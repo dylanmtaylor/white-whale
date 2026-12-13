@@ -1,0 +1,32 @@
+  G groups prep: launches joined per step 453 (prep 453); FUSE_SUM_US 0.0
+  PG        step  14.942 ms
+  G groups dense: launches joined per step 905 (dense 905); FUSE_SUM_US 0.0
+  PG        step  14.876 ms
+  G groups dot: launches joined per step 149 (dot 149); FUSE_SUM_US 0.0
+  PG        step  14.993 ms
+  G groups hop: launches joined per step 428 (hop 428); FUSE_SUM_US 0.0
+  PG        step  14.958 ms
+  G groups entry: launches joined per step 157 (entry 157); FUSE_SUM_US 0.0
+  PG        step  14.979 ms
+  G groups markov: launches joined per step 17 (markov 17); FUSE_SUM_US 0.0
+  PG        step  15.028 ms
+  G groups prep,dot,hop,entry,markov: launches joined per step 1203 (prep 453, hop 428, entry 157, dot 149, markov 17); FUSE_SUM_US 0.0
+  PG        step  14.820 ms
+  G groups dense,dot,hop,entry,markov: launches joined per step 1656 (dense 905, hop 428, entry 157, dot 149, markov 17); FUSE_SUM_US 0.0
+  PG        step  14.765 ms
+  G groups expert: launches joined per step 389 (expert 389); FUSE_SUM_US 0.0
+  PG        step  14.878 ms
+  G groups attn: launches joined per step 121 (attn 121); FUSE_SUM_US 0.0
+  PG        step  14.975 ms
+  G groups dense,dot,hop,entry,markov,expert,attn: launches joined per step 2165 (dense 905, hop 428, expert 389, entry 157, dot 149, attn 121, markov 17); FUSE_SUM_US 0.0
+  PG        step  14.593 ms
+  G groups dense: launches joined per step 905 (dense 905); FUSE_SUM_US 0.5
+  PG        step  15.014 ms
+  G groups dense: launches joined per step 905 (dense 905); FUSE_SUM_US 1.0
+  PG        step  15.155 ms
+  G groups dense: launches joined per step 905 (dense 905); FUSE_SUM_US 2.0
+  PG        step  15.439 ms
+X_CK=1
+  PX        step  14.797 ms
+X_CK=10
+  PX        step  14.704 ms

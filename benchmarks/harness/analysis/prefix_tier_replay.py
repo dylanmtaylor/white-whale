@@ -19,6 +19,7 @@ sidecar), and `(84 - the burst's stores) / 2` checkpoints (2 = the last prompt's
 `burst` (session W) and `chain` (+ `--protect`).
 
 Usage: prefix_tier_replay.py RESULTS_DIR [ARM ...] [--rule measured|chain] [--protect] [--late N] [--json]
+       [--no-size-check]
 """
 import argparse
 import gzip
@@ -266,8 +267,8 @@ def replay(arm, rule='measured', protect=False, late=None):
 def measured_bursts(metrics):
     out = {}
     for b in (metrics.get('prefix_evict') or {}).get('bursts', []):
-        for k in ('stores', 'victims_oldest', 'victims_earlier', 'victims_current', 'kept_out', 'restores_ram',
-                  'restores_disk'):
+        for k in ('stores', 'victims_oldest', 'victims_earlier', 'victims_current', 'victims_superseded',
+                  'victims_final', 'victims_protected', 'kept_out', 'restores_ram', 'restores_disk'):
             if b.get(k):
                 out[(b['id'], k)] = b[k]
     return out
@@ -347,6 +348,9 @@ def main():
     ap.add_argument('--protect', action='store_true')
     ap.add_argument("--late", type=int, default=None)
     ap.add_argument('--json', action='store_true')
+    ap.add_argument('--no-size-check', action='store_true',
+                    help='skip the prefix.ls size check (a listing taken after later runs pushed files out of the '
+                         'disk tier, as in session X)')
     a = ap.parse_args()
     rows, ok = [], True
     for name in a.arms:
@@ -365,9 +369,12 @@ def main():
                 c6_bytes_measured=arm['metrics']['c6']['prefix_tier']['ram_bytes'],
                 bursts_equal=mb == rb,
                 missing_sizes=arm['missing_sizes'])
-            row['match'] = (row['bursts_equal'] and row['warm_measured'] == row['warm_replay']
-                            and row['prime_bytes'] == row['prime_bytes_measured']
-                            and row['c6_bytes'] == row['c6_bytes_measured'] and not arm['missing_sizes'])
+            checks = dict(bursts=row['bursts_equal'], warm=row['warm_measured'] == row['warm_replay'],
+                          prime_bytes=row['prime_bytes'] == row['prime_bytes_measured'],
+                          c6_bytes=row['c6_bytes'] == row['c6_bytes_measured'],
+                          sizes=a.no_size_check or not arm['missing_sizes'])
+            row['failed'] = [k for k, v in checks.items() if not v]
+            row['match'] = not row['failed']
             ok &= row['match']
         rows.append(row)
     if a.json:
@@ -375,7 +382,7 @@ def main():
     else:
         for row in rows:
             disk = [t for t, s in row['warm_replay'] if s == 'disk']
-            extra = f" match={row['match']}" if 'match' in row else ''
+            extra = f" match={row['match']}" + (f" failed={row['failed']}" if row.get('failed') else '') if 'match' in row else ''
             print(f"{row['arm']:4} {row['order']:24} {row['evict']:7} lost at wave-0 end {row['lost']} "
                   f"wave-1 disk {disk} RAM {row['c6_bytes']}{extra}")
     return 0 if ok else 1

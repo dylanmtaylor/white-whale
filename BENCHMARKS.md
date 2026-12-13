@@ -16,6 +16,7 @@ with the same client scripts, prompts and seeds.
 
 Rows that changed since:
 - the six-edit cold wave (12.4 → 3.4 s with `WW_PREFIX_SHARE=1`, [session G](benchmarks/reports/session-g-20261211.md); 3.5 → 2.6 s with `WW_PREFIX_SHARE_EXTENT=step`, [session W](benchmarks/reports/session-w-20261213.md));
+- the C6 decode rows' first warm wave after a cold prime (+6.2 %, 511 → 543 tok/s, means of two and three boots, all six snapshots restored from RAM since `WW_PREFIX_EVICT=chain`, [session X](benchmarks/reports/session-x-20261213.md); not measured back to back with vLLM);
 - the planning-set section below (measured 2026-12-10);
 - its agent-turn TTFT ([session L](benchmarks/reports/session-l-20261211.md), 2026-12-11).
 
@@ -319,6 +320,11 @@ The medians use every sample, so the fast mode does not move them.
      (`WW_PROMPT_ORDER=arrival:short=32768`, `WW_PREFIX_EVICT=burst`): first / mean / last client 30.9 / 107.0 / 183.0 s
      against rr's 180.0 / 180.7 / 180.9 s and vLLM's 49.1 / 159.1 / 269.1 s, identical outputs. The first warm decode
      wave still lost 3.9 % (plain FCFS 9.2 %), so it is not promoted; production stays round robin.
+   - [Session X](benchmarks/reports/session-x-20261213.md) (2026-12-13) measured FCFS with `WW_PREFIX_EVICT=chain`
+     (production since then): first / mean / last client 31.9 / 108.7 / 186.4 s (two boots), identical outputs, and the
+     first warm wave within 1.9 % of round robin (all six snapshots restored from RAM). Still not promoted: on a
+     six-client closed-loop agent run the median user turn rose from 1.71 to 2.29 / 2.42 s, and the worst short turn
+     behind a long prompt reached 1.34 × round robin's.
 2. **Concurrent prompts with a shared prefix.**
    - Six simultaneous cold 25.6k edits of the same file reach their first tokens in 2.7 s on vLLM against 12.4 s on
      White Whale. vLLM's counters show 332,800 of 358,750 prompt tokens served from its prefix cache in that phase:
@@ -333,6 +339,8 @@ The medians use every sample, so the fast mode does not move them.
      this comparison; the two were not measured back to back.
 3. **Restoring cached long contexts.** The essays' second pass brought back six ~401k contexts in 1.5 s on vLLM
    (GPU prefix cache) against 2.6 s on White Whale (RAM prefix tier).
+   - [Session X](benchmarks/reports/session-x-20261213.md) measured 2.5–2.6 s with three of the six snapshots in RAM
+     and 3.7 s with one; each disk restore takes 0.39–0.57 s on the scheduler thread, a RAM restore ~1 ms.
 4. **Peak per-prompt prefill rate.**
    - vLLM's fast-mode samples (13.4–13.9k tok/s; 505k in 37.7 s) beat White Whale's best single prompts (12.9–13.4k
      tok/s; 505k in 39.3 s).

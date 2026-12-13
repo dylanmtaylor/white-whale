@@ -44,7 +44,9 @@ FROM toolchain AS builder
 WORKDIR /src
 COPY . .
 # CARGO_BUILD_JOBS empty = all cores; WW_CUDA_ARCH defaults to sm_120f in build.rs.
+# TARGET_CPU empty = portable x86-64 (the published image); else -C target-cpu=<value> (opt-in native build, build-image.sh WW_TARGET_CPU).
 ARG CARGO_BUILD_JOBS=
+ARG TARGET_CPU=
 RUN --mount=type=bind,from=recipe,target=/recipe \
     --mount=type=bind,from=flashinfer,target=/flashinfer \
     --mount=type=cache,target=/opt/cargo/registry \
@@ -52,6 +54,7 @@ RUN --mount=type=bind,from=recipe,target=/recipe \
       || { echo "pass the model pack's recipe directory: --build-context recipe=<pack>/recipe" >&2; exit 1; } \
  && export CUDA_HOME=/usr/local/cuda WW_RECIPE_DIR=/recipe WW_FLASHINFER_DIR=/flashinfer \
  && if [ -n "$CARGO_BUILD_JOBS" ]; then export CARGO_BUILD_JOBS; else unset CARGO_BUILD_JOBS; fi \
+ && if [ -n "$TARGET_CPU" ]; then export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=$TARGET_CPU"; fi \
  && cargo build --release --locked --features recipe-prefill,flashinfer-prefill \
  && install -D target/release/white-whale /out/bin/white-whale \
  && mkdir -p /out/lib \
@@ -60,13 +63,15 @@ RUN --mount=type=bind,from=recipe,target=/recipe \
 
 FROM ${RUNTIME_IMAGE}
 ARG REVISION=
+ARG TARGET_CPU=
 LABEL org.opencontainers.image.title="White Whale" \
       org.opencontainers.image.description="Native Rust + CUDA TP2 inference engine for DeepSeek V4.1 Flash" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.licenses="MIT AND LicenseRef-NVIDIA-CUDA-EULA" \
       io.whitewhale.env-prefix="WW_" \
       io.whitewhale.image="white-whale" \
-      io.whitewhale.cuda="bundled-13.5"
+      io.whitewhale.cuda="bundled-13.5" \
+      io.whitewhale.target-cpu="${TARGET_CPU}"
 # /metrics build.revision (src/api.rs; empty = the build-time git fallback).
 ENV WW_BUILD_REVISION="${REVISION}"
 # The binary's RUNPATH is /usr/local/cuda/lib64: the bundled libraries live there (a host toolkit mounted

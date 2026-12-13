@@ -13,6 +13,18 @@ The executable runs on the first visible CUDA device. On the measured workstatio
 CUDA_VISIBLE_DEVICES=$(nvidia-smi -i 1 --query-gpu=uuid --format=csv,noheader) /tmp/ds4-head-micro
 ```
 
+## PCIe / NVMe audit (2026-12-13)
+
+Two standalone, model-free benchmarks for the transfer paths of the
+[PCIe / NVMe audit](../../docs/notes/pcie-nvme-bandwidth-audit-2026-12-13.md) (§4 lists every case and what it decides).
+They need no engine revision and no `build.py`. Run them with production stopped; each takes ≤ 10 min.
+
+```sh
+nvcc -O2 -std=c++17 -arch=sm_120 -o /tmp/pcie-bw benchmarks/micro/pcie-bandwidth-20261213.cu
+CUDA_VISIBLE_DEVICES=$(nvidia-smi -i 1,2 --query-gpu=uuid --format=csv,noheader | paste -sd,) /tmp/pcie-bw | tee pcie-bw.txt
+python3 -I benchmarks/micro/nvme-tier-io-20261213.py all | tee nvme-io.txt
+```
+
 ## Prefix snapshot checksum (CPU)
 
 `checksum/` is a standalone Rust crate (its own workspace, not part of the engine build): SHA-256, BLAKE3, XXH3-128

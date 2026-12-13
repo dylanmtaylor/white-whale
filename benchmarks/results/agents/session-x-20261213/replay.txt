@@ -1,0 +1,9 @@
+C1   rr                       oldest  lost at wave-0 end [404155] wave-1 disk [404155] RAM 5793088016 match=True
+C2   rr                       oldest  lost at wave-0 end [404151] wave-1 disk [404151] RAM 5793088016 match=True
+R1   rr                       chain   lost at wave-0 end [] wave-1 disk [] RAM 5831973408 match=False failed=['bursts', 'c6_bytes']
+R2   rr                       chain   lost at wave-0 end [] wave-1 disk [] RAM 5831973408 match=False failed=['bursts', 'c6_bytes']
+R3   rr                       chain   lost at wave-0 end [] wave-1 disk [] RAM 5831973408 match=False failed=['bursts', 'c6_bytes']
+Y1   arrival:short=32768      chain   lost at wave-0 end [] wave-1 disk [] RAM 5831973408 match=False failed=['bursts', 'c6_bytes']
+Y2   arrival:short=32768      chain   lost at wave-0 end [] wave-1 disk [] RAM 5831973408 match=False failed=['bursts', 'c6_bytes']
+P1   rr                       chain   lost at wave-0 end [] wave-1 disk [] RAM 5831973408 match=False failed=['bursts', 'c6_bytes']
+P2   rr                       chain   lost at wave-0 end [] wave-1 disk [] RAM 5831973408 match=False failed=['bursts', 'c6_bytes']

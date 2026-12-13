@@ -78,6 +78,10 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
 - Every setup value (GPUs, paths, port, key, image tag) is a `WW_*` variable with a default; never hard-code this
   workstation's values in code or compose ([docs/setup.md](docs/setup.md)).
 - Secrets: `WW_API_KEY` (unset = open server). Never print or commit a key; grep a diff for `sk-` before committing.
+- Builds are portable x86-64 by default (the published image). A native build (`WW_TARGET_CPU=znver5|native` on
+  `deploy/build-image.sh`) is allowed when the host supports it and a side-by-side measurement shows a significant
+  end-to-end gain; record both columns in the ledger. Prefer runtime CPU dispatch (sha2, blake3 do it) when it reaches
+  the same number ([docs/setup.md](docs/setup.md#build-the-image)).
 
 ## Benchmarking rules
 

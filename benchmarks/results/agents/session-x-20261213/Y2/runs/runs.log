@@ -1,0 +1,21 @@
+2026-12-13T01:45:21-08:00 holding Y2; /home free  184G
+2026-12-13T01:45:22-08:00 warm-up rc=0 {"prompt_tokens": 36, "completion_tokens": 64, "total_tokens": 100, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 64}, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 36}
+2026-12-13T01:45:22-08:00 start prime
+2026-12-13T01:48:31-08:00 end prime rc=0
+2026-12-13T01:48:31-08:00 start c6
+2026-12-13T01:52:16-08:00 end c6 rc=0
+2026-12-13T01:52:16-08:00 start probe-730001
+2026-12-13T01:53:29-08:00 end probe-730001 rc=0
+2026-12-13T01:53:29-08:00 start probe-730011
+2026-12-13T01:54:45-08:00 end probe-730011 rc=0
+2026-12-13T01:54:46-08:00 start essay1 (soft)
+2026-12-13T01:58:25-08:00 end essay1 rc=0
+2026-12-13T01:58:25-08:00 start essay2 (soft)
+2026-12-13T01:59:01-08:00 end essay2 rc=0
+2026-12-13T01:59:07-08:00 flip own ok
+2026-12-13T01:59:07-08:00 start own (soft)
+2026-12-13T02:03:40-08:00 end own rc=0
+2026-12-13T02:03:41-08:00 start closed (soft)
+2026-12-13T02:09:55-08:00 end closed rc=0
+2026-12-13T02:09:55-08:00 fatal-grep lines: 0; xid=519
+2026-12-13T02:09:55-08:00 release: all runs done

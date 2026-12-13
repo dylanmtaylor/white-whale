@@ -7,6 +7,9 @@ LABEL org.opencontainers.image.title="White Whale" \
 # /metrics build.revision (deploy/build-image.sh passes the checkout revision; empty = the build-time git fallback).
 ARG REVISION=
 ENV WW_BUILD_REVISION="${REVISION}"
+# Empty = portable x86-64 binary; else the -C target-cpu value the binary was built for (deploy/build-image.sh WW_TARGET_CPU).
+ARG TARGET_CPU=
+LABEL io.whitewhale.target-cpu="${TARGET_CPU}"
 COPY target/release/white-whale /usr/local/bin/white-whale
 # Deprecated pre-rename binary name for tooling that runs or copies it by path; removed after one release cycle
 # (docs/notes/rename-white-whale-2026-12-09.md, stage 3). Copy the binary out with `docker cp -L` or by the entrypoint path.

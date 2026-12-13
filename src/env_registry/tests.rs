@@ -185,6 +185,7 @@ const ADDED_AFTER_RENAME: &[&str] = &[
     "WW_IDLE_OWN_OUTPUT",
     "WW_PDL",
     "WW_PREFIX_SHARE_EXTENT",
+    "WW_PREFIX_EVICT",
 ];
 
 /// The rewritten production env boots with the identical effective configuration.

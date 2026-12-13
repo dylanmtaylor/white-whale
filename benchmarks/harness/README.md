@@ -714,6 +714,11 @@ VLLM_COMPOSE=<recipe compose file> nohup env -u SHELLOPTS bash benchmarks/harnes
 
 First run: [vLLM planning reference](../reports/vllm-planning-reference-20261211.md).
 
+**vLLM under nsys** ([planning-gap round 2](plans/planning-gap-round2.md) step 1): `VLLM_EXTRA_COMPOSE` adds compose
+files after the driver's own; [`nsys-vllm.yml`](nsys-vllm.yml) runs the recipe's entrypoint under `nsys launch`
+(CUDA graphs traced per node), and the arm [`vllm_nsys_arm.sh`](vllm_nsys_arm.sh) starts a planning T = 1 client and
+captures `DUR` seconds after `DELAY`. Analyse the export with `analysis/nsys_vllm_step.py`.
+
 ## Analysis (`analysis/`)
 
 | Script | Input | Output |
@@ -725,6 +730,7 @@ First run: [vLLM planning reference](../reports/vllm-planning-reference-20261211
 | `nsys_gap_api.py` | nsys sqlite | what the host did inside each GPU idle gap (API call, host code, latency, dependency) |
 | `nsys_families.py` | nsys sqlite (`WW_NVTX=1`) | per decode step: busy / one-GPU-alone / both-idle ms, GPU ms by kernel family and by NVTX phase, host time per NVTX range, H2D/P2P copies by size (expert fetches), what the engine thread did while both GPUs were idle, per-layer phase windows |
 | `nsys_range_api.py` | nsys sqlite, comma-separated NVTX range names | per step: host time inside each range on the engine thread, split into CUDA API calls (one row per correlation id, calls and ms) and host code |
+| `nsys_vllm_step.py` | nsys sqlite of a graph-replay decode (vLLM under `nsys-vllm.yml`), or of the engine with `STEP_KERNEL=^gather_embed$` | per step and device: kernels in target replays / other replays / eager, runtime API, kernel families (all-reduce, router, experts, attention, GEMM, norm, sampling, drafter), copies, the largest idle gaps by kernel transition, both / one / neither busy ([round-2 note](../../docs/notes/planning-gap-round2-2026-12-13.md)) |
 | `nsys_overlap.py` | nsys sqlite (`WW_NVTX=1`) | per decode step: time both GPUs run work, one GPU alone, neither (`hop_poll` spins are not work), and the kernel families that run while the other GPU has no work ([planning gap ledger](../../docs/notes/planning-gap-ledger-2026-12-12.md)) |
 | `nsys_route_readback.py` | nsys sqlite (`WW_NVTX=1`) | route read-back (`res_wait`) split into GPU wait (until the awaited copy and the kernel before it finish) and API overhead (copy done → call returns), per step and per call, from CUPTI event-sync and event-record rows |
 | `nsys_dep_gaps.py` | nsys sqlite | which cross-GPU copy or kernel a dependency gap waited for |
