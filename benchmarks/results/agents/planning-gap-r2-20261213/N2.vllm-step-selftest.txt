@@ -1,0 +1,114 @@
+/tmp/vrc/N2.sqlite: devices [0, 1]; step definition: kernel ^gather_embed$
+
+== device 0: 234 steps, step interval 17.127 ms
+   kernels per step: eager 1681.4
+   api cudaLaunchKernel               3541.6/step   7.995 ms/step
+   api cudaMemcpy                        7.4/step   1.106 ms/step
+   api cudaEventSynchronize             58.0/step   0.751 ms/step
+   api cudaMemcpyAsync                 182.1/step   0.443 ms/step
+   api cudaMemcpyPeerAsync               6.0/step   0.034 ms/step
+   family                                      ms/step   kernels/step
+   dense GEMM / GEMV                             4.392      786.0
+   all-reduce / collective                       3.626      298.0
+   MoE: experts (fused / EXL3)                   3.350      227.6
+   norm / residual / hyper-connections           0.382      103.0
+   attention / indexer / MLA                     0.381      120.0
+   other                                         0.325       98.7
+   MoE: router / top-k                           0.066       20.0
+   elementwise / copy / misc                     0.021       24.0
+   sampling / speculative verify                 0.004        4.1
+   top kernels (ms/step, n/step):
+      mx_project                                                     3.468   214.0
+      hop_poll_kernel                                                3.215   128.0
+      project                                                        2.950    83.1
+      mx_sum                                                         0.448   286.0
+      stable_dot                                                     0.335    72.0
+      hop_push_kernel                                                0.328    82.0
+      prepare_down                                                   0.218    41.5
+      expand_prepare_v2                                              0.191    37.0
+      prepare                                                        0.142   214.0
+      build_decode_descriptors_fast                                  0.118    41.5
+      mix_update                                                     0.112    37.0
+      fast_pv_g2                                                     0.091    20.0
+      rotate_output                                                  0.089    41.5
+      fast_keys_g2                                                   0.077    20.0
+      fast_qk_g2                                                     0.073    20.0
+   copies H2D >=8MB      1.6/step   0.369 ms/step
+   copies P2P <8MB       1.0/step   0.042 ms/step
+   copies H2D <64KB     69.0/step   0.025 ms/step
+   copies D2H <64KB     21.0/step   0.009 ms/step
+   copies D2H <1MB       1.0/step   0.005 ms/step
+   copies P2P <64KB      2.0/step   0.002 ms/step
+   idle gaps >= 5 us inside the window: 4.294 ms/step; largest by (previous -> next kernel):
+      hop_signal_kernel            -> hop_poll_kernel                1.332 ms/step  31.9/step
+      hop_poll_kernel              -> build_decode_descriptors_fas   0.716 ms/step  19.2/step
+      build_decode_descriptors_fas -> rotate_input                   0.436 ms/step  34.4/step
+      mx_sum                       -> gather_embed                   0.291 ms/step   1.0/step
+      hop_signal_kernel            -> prepare                        0.206 ms/step   1.0/step
+      mx_sum                       -> hop_poll_kernel                0.204 ms/step   1.0/step
+      rotate_output                -> fetch_split_view               0.197 ms/step   1.5/step
+      expand                       -> hop_poll_kernel                0.139 ms/step   1.0/step
+      hop_push_kernel              -> prepare                        0.135 ms/step   7.7/step
+      route_topk_kernel            -> hop_push_kernel                0.123 ms/step   8.8/step
+      mix_update                   -> stable_dot                     0.093 ms/step   2.0/step
+      score_rows                   -> prepare                        0.057 ms/step   1.0/step
+
+== device 1: 234 steps, step interval 17.127 ms
+   kernels per step: eager 1860.2
+   api cudaLaunchKernel               3541.6/step   7.995 ms/step
+   api cudaMemcpy                        7.4/step   1.106 ms/step
+   api cudaEventSynchronize             58.0/step   0.751 ms/step
+   api cudaMemcpyAsync                 182.1/step   0.443 ms/step
+   api cudaMemcpyPeerAsync               6.0/step   0.034 ms/step
+   family                                      ms/step   kernels/step
+   dense GEMM / GEMV                             4.637      865.0
+   MoE: experts (fused / EXL3)                   3.729      249.9
+   all-reduce / collective                       2.840      302.0
+   other                                         0.609      143.6
+   norm / residual / hyper-connections           0.454      117.0
+   attention / indexer / MLA                     0.388      120.0
+   drafter (DSpark / MTP / Markov)               0.154       10.0
+   MoE: router / top-k                           0.068       20.0
+   elementwise / copy / misc                     0.042       26.0
+   sampling / speculative verify                 0.008        6.8
+   top kernels (ms/step, n/step):
+      mx_project                                                     3.676   237.0
+      project                                                        3.282    90.8
+      hop_poll_kernel                                                2.408   128.0
+      mx_sum                                                         0.444   313.0
+      hop_push_kernel                                                0.347    86.0
+      stable_dot                                                     0.341    76.0
+      prepare_down                                                   0.244    45.4
+      expand_prepare_v2                                              0.202    39.0
+      prepare                                                        0.177   239.0
+      attend                                                         0.154     3.0
+      markov_parts                                                   0.145     9.0
+      build_decode_descriptors_fast                                  0.121    42.4
+      mix_update                                                     0.118    39.0
+      rotate_output                                                  0.098    45.4
+      ib_rcollect                                                    0.096     6.0
+   copies P2P >=8MB      2.5/step   0.584 ms/step
+   copies H2D >=8MB      0.1/step   0.050 ms/step
+   copies H2D <64KB     67.1/step   0.029 ms/step
+   copies D2H <64KB     26.0/step   0.012 ms/step
+   copies P2P <1MB       1.9/step   0.007 ms/step
+   copies H2D <1MB       1.0/step   0.006 ms/step
+   copies P2P <64KB      1.1/step   0.002 ms/step
+   copies D2D <1MB       0.1/step   0.000 ms/step
+   copies D2D <64KB      0.1/step   0.000 ms/step
+   idle gaps >= 5 us inside the window: 3.983 ms/step; largest by (previous -> next kernel):
+      hop_signal_kernel            -> hop_poll_kernel                1.478 ms/step  32.2/step
+      hop_poll_kernel              -> build_decode_descriptors_fas   0.868 ms/step  19.0/step
+      build_decode_descriptors_fas -> rotate_input                   0.383 ms/step  29.7/step
+      rotate_output                -> fetch_split_view               0.330 ms/step   2.4/step
+      hop_push_kernel              -> stable_dot                     0.124 ms/step   1.0/step
+      hop_push_kernel              -> hop_poll_kernel                0.114 ms/step   3.5/step
+      confidence                   -> hop_poll_kernel                0.105 ms/step   1.0/step
+      slot_table_set               -> slot_table_set                 0.092 ms/step   2.1/step
+      mx_sum                       -> interleave                     0.069 ms/step   1.0/step
+      hop_poll_kernel              -> slot_table_set                 0.069 ms/step   1.0/step
+      finish_split                 -> prepare                        0.068 ms/step   1.0/step
+      hop_push_kernel              -> prepare                        0.045 ms/step   3.2/step
+
+== overlap, devices 0 / 1, 233 steps of device 0 in the common window (17.193 ms/step)
+   busy 9.085 / 10.223; both 4.790; 0 alone 4.295; 1 alone 5.433; neither 2.675 ms/step

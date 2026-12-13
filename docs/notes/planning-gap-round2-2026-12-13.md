@@ -1,0 +1,416 @@
+<!-- status: open
+conclusion: Round 2 of the planning C1 T = 1 gap after PDL and the split verify (ours 168.8 / 166.7 tok/s at 15.77 / 16.35 ms and 2.66 / 2.73 tokens per step, session U; vLLM 188 at 16.9 ms, 3.17 tokens, 6 rows). Closing it at our tokens per step needs a 14.2 ms step (-1.6 ms). Replay of the session H capture with PDL in force: host and launch floor -1.0 ms, of which the per-layer route read-back reset is -0.44; expert-miss fetches on the critical path -0.57 (not in the round-1 ledger; vLLM computes misses on the CPU instead of fetching); exact launch fusion of 1,203 launches per step only -0.21 (PDL already took the gaps; markov fusion -0.002; a fused GEMV loses above 0.55 us of serial sum per projection); the three together -1.30 (model over-predicted PDL by 1.4x on this capture). Ranked: (1) traces first: vLLM per kernel (nsys on its graph replay, <= 25 min, harness added) and our post-PDL step; (2) the split verify's normaliser (q fold hoisted off the path, loads prefetched; exact, T = 1 only, -0.1 to -0.2); (3) expert misses at planning contexts (5.6 per step: planning-aware plan, adaptive capacity; exact, -0.2 to -0.4); (4) exact launch-fusion groups (-0.15); then the drafter dense split, the shared expert on the idle card, a device-side gate; the optimistic resident dispatch (R) after the misses are down; TP decode parked.
+link: ../../benchmarks/harness/plans/planning-gap-round2.md
+-->
+# The planning-decode gap to vLLM, round 2: what is left after PDL and the split verify (2026-12-13)
+
+Where the remaining ~11 % between White Whale and vLLM on planning C1 decode at temperature 1 sits, per component, and
+which levers close it. For whoever runs the [round-2 plan](../../benchmarks/harness/plans/planning-gap-round2.md).
+Round 1: [planning-gap ledger](planning-gap-ledger-2026-12-12.md) (its §0–§11 are not repeated here).
+
+CPU-only design study: no cargo, no container, no GPU. Branch `design/planning-gap-r2` from `main` `9d1ee96e`.
+
+**Inputs**
+
+- Speed: [session U](../../benchmarks/reports/session-u-20261213.md) (PDL promoted), [session Q](../../benchmarks/reports/session-q-20261212.md)
+  (split verify promoted, decode graphs killed), the [vLLM planning reference](../../benchmarks/reports/vllm-planning-reference-20261211.md).
+- Traces: session O's T = 1 capture NT ([results](../../benchmarks/results/agents/session-o-20261212/trace/): ledger,
+  launch, drafter, overlap and replay text outputs; its SQLite was not kept) and session H's greedy captures N2
+  (3.04 rows) and N7 (8.01 rows), whose SQLite exports were still on this host (`/tmp/vrc/`, image `79e7cbe`).
+- Tools: `nsys_host_replay.py` with three new scenario letters (`G` fusion groups, `X` miss-free, and the post-PDL
+  combinations `P…`), the new `nsys_vllm_step.py` (per-step families of a graph-replay capture), and three small
+  query scripts beside the raw data.
+- Raw outputs: [results/agents/planning-gap-r2-20261213/](../../benchmarks/results/agents/planning-gap-r2-20261213/).
+
+**Units.** "Traced" = inside an nsys capture (slower host). "Modelled" = the replay model, untraced-calibrated
+(`GPU_SCALE` 0.97 on N2, 0.985 on N7). Deltas are against scenario `P` (PDL on the converted chains,
+`PDL_SET` of session O's `NT.replay-pdl-chains.txt`), i.e. against today's production. On N2 that `P` predicts
+−0.42 ms where session U measured −0.30 (on NT it predicted −0.30): **read N2 deltas as upper bounds, ~1.4× high.**
+
+## 0. Answer first
+
+| | White Whale (session U, P arms) | vLLM (reference) |
+|---|---|---|
+| tok/s, seed 1000 / 20261210 | 168.8 / 166.7 | 188.2 / 187.7 |
+| Tokens per step | 2.662 / 2.725 | 3.173 / 3.193 |
+| Step ms | 15.77 / 16.35 | 16.86 / 17.01 |
+| Verify rows per step | ~3.4 (session O: 3.44) | 6 |
+
+- **What closes the gap at our tokens per step:** a 14.15 ms step at seed 1000, **−1.6 ms**. At equal rows (6) our
+  step would be ~18.3 ms (T = 1 row 1.00 ms), 1.4–1.5 ms above vLLM's.
+- **Where the 1.6 ms is** (modelled on N2 with PDL in force, upper bounds):
+
+| Component | ms per step | Kind |
+|---|---:|---|
+| Host and launch floor (`freeP`: host infinitely fast) | 1.02 | of which the per-layer route read-back reset (`PR`) 0.44 |
+| Expert-miss fetches on the critical path (`PX`) | 0.57 (N7 at 8 rows: 0.84) | **new in this round**: 5.6 misses per planning step; vLLM computes misses on its CPU experts |
+| Sampling path remainder after the split | ~0.25–0.35 (estimate) | the split's serial normaliser fold; the id read-back |
+| Drafter tail | 1.85 traced, GPU-bound on device B | device A idles ~1.4 ms of it |
+| Host floor and misses together (`freePX`) | 1.67 | |
+
+- **Launch fusion is a small lever now.** Joining 1,203 launches per step (34 %) into their neighbours, exactly,
+  buys −0.21 ms (modelled). PDL already removed the gaps; the host's lead is reset by the route read-back in every
+  layer, so fewer launches mostly wait sooner. Fused with the read-back removed it is −0.67; with misses gone too,
+  −1.30.
+- **Top three levers after the traces** (ms per step at planning C1 T = 1, modelled):
+
+| # | Lever | ms per step | Identity | Effort |
+|---:|---|---:|---|---|
+| 1 | Split-verify normaliser: q fold hoisted off the critical path, loads prefetched in the fold | −0.1 to −0.2 (T = 1) | bit-exact (same fold order) | 1–2 d |
+| 2 | Expert misses at planning contexts: planning-aware cold plan, then an adaptive cache cap | −0.2 to −0.4 (ceiling −0.57) | bit-exact decode (placement only); prompt hashes gated | 2–5 d |
+| 3 | Exact launch-fusion groups (`prepare` into `mx_project`, pollers into consumers, signals into producers, sum into the router / mix / qkv consumers) | −0.15 to −0.21 (−0.45 to −0.67 with the optimistic dispatch, §3c) | bit-exact | 4–6 d |
+
+- **The vLLM trace comes first** ([plan](../../benchmarks/harness/plans/planning-gap-round2.md) step 1):
+  nsys on vLLM's planning C1 T = 1 decode, its CUDA graph traced per node, ≤ 25 min of GPU time with the new
+  `VLLM_EXTRA_COMPOSE=nsys-vllm.yml` and `vllm_nsys_arm.sh`; `nsys_vllm_step.py` gives its per-component table.
+  Our own post-PDL step is captured in the same session (≤ 15 min): NT's SQLite is gone, and every number above
+  comes from pre-PDL captures with PDL modelled.
+
+## 1. The gap after PDL and the split
+
+tok/s = tokens per step ÷ step time.
+
+| Δ against vLLM | Seed 1000 | Seed 20261210 |
+|---|---:|---:|
+| tok/s | −10.3 % | −11.2 % |
+| Tokens per step | −16.1 % | −14.7 % |
+| Step | −6.5 % (ours shorter) | −3.9 % |
+
+- **Our step is shorter, vLLM's is fuller.** vLLM verifies 6 rows every step; our gate verifies ~3.4 and gets
+  0.5 fewer tokens per step. The gate is right on our cost curve (round 1 §2: `cap:5` −4.7 %); it is the cost curve
+  that differs.
+- **Per-step fixed cost** (step − rows × row cost):
+
+| | Step | Rows | Row cost | Fixed part |
+|---|---:|---:|---:|---:|
+| White Whale, T = 1 | 15.77 | 3.44 | 0.93–1.00 (session H) | **12.3–12.6 ms** |
+| vLLM, T = 1 | 16.86 | 6 | 0.87–0.93 (assumed; never measured) | **11.3–11.6 ms** |
+
+  The fixed part is 0.7–1.3 ms above vLLM's, and every row costs 0.0–0.13 ms more. At our tokens per step the fixed
+  part has to fall by ~1.6 ms; a lower fixed part also moves the gate deeper (more rows pay off), which this note
+  does not model.
+- **Acceptance per position is not the gap** (session K: identical on identical text). The head (code vs released)
+  and T = 1 acceptance stay round 1's 8 % + 5 % residual.
+
+## 2. Per-step ledger of our planning T = 1 step after PDL and the split
+
+### 2.1 Method
+
+- **Structure and GPU time per component:** N2 (greedy, 3.04 rows), every kernel classified by the NVTX phase of its
+  launch ([`comp.py`](../../benchmarks/results/agents/planning-gap-r2-20261213/comp.py), 60 steps). The layer
+  sequence ([`N2.layer-sequence.txt`](../../benchmarks/results/agents/planning-gap-r2-20261213/N2.layer-sequence.txt),
+  layers 5 and 25) is the per-layer launch order used for §2.6.
+- **Host per phase and the critical path:** session O's NT (T = 1, 3.44 rows, pre-PDL, pre-split) launch ledger and
+  idle ledger.
+- **After PDL and the split:** NT's untraced replay step 16.36 ms − 0.30 (PDL, session U) − 0.36 (split, session Q)
+  = **15.70 ms**, against session U's measured 15.73–15.80 (seed 1000). PDL is charged to host/launch and back-to-back
+  gaps, the split to `spec_verify_rows`.
+
+### 2.2 Per layer (× 40)
+
+GPU µs per layer are summed over both devices (traced, N2, 3.04 rows); "owner" = the device that holds the layer
+(layers 0–19 device A, 20–39 device B), "peer" = the other.
+
+| Component | Kernels | GPU µs / layer | Launches / layer | Runs on | On the critical path (NT, traced ms / step) |
+|---|---|---:|---:|---|---:|
+| Norm / QKV prep | `normalize_rows_v2`, `qkv_prep` | 5.6 | 2.0 | owner | in "owner attention" below |
+| Attention core / indexer / compressor | `fast_keys/qk/softmax/pv_g2`, indexer, compressor | 25.6 | 6.3 | owner | 0.39 |
+| Attention tail | `window_out_rot` | 1.9 | 1.0 | owner | (above) |
+| Dense projection + split-K sum, attention | 7 × `prepare → mx_project → mx_sum`: `wq_a`, `wq_b` (TP halves), `wkv`, `wo_a`, `wo_b` (TP halves) | 127 | 22.1 | owner, peer for the TP halves | 0.98 |
+| Residual / hyper-connections (×2) | `expand_prepare_v2`; side stream `stable_dot → mx_sum → mix_update` | ~28 | 8 | owner | 0.21 |
+| Router + route read-back | `stable_dot → mx_sum → route_topk`, push of x and routes to the peer | 9.0 | 2.0 + 1 push | owner | 0.40 with the shared expert |
+| Route read-back wait (host) | `cudaEventSynchronize` in `res_wait` | — | — | host | host blocked 24 µs per layer (0.96 ms per step); < 10 µs in 71 % of layer-steps |
+| Shared expert | 3 × `prepare → mx_project → mx_sum`, `shared_swiglu` | 36 | 11 | owner | (in the 0.40) |
+| Descriptors | `build_decode_descriptors_fast` per device | 6.0 | 2.3 | both | — |
+| Expert pass | `rotate_input`, `project` (gate/up), `prepare_down`, `project` (down), `rotate_output` per device | 167 (~84 per device) | 10.6 | both (EP by parity) | 1.39 kernels + **0.82 flag waits** (one half waits for the other) |
+| Collect epilogue | `scatter_peer`, `finish` | 1.8 | 2.0 | owner | — |
+| Hop push / poll / signal / interleave | `hop_*` | 158, mostly poller spin | 15.0 | both | 0.12 push wire + 0.14 flag waits (attention) + 0.07 hop latency |
+| Expert-miss fetches | H2D and P2P copies ≥ 8 MiB (~235 µs each) | — | — | copy engines | **0.81** (P2P 0.49, H2D 0.32); N2 0.53, NG 0.71 |
+| **Host issue, traced** | attention 181 µs (41 launches), expand 23 (4), MoE entry 63 (15), `res_wait` 24, `res_acquire` 17 (2.5), `res_launch` 44 (14), `res_finish` 3 (1), between 33 (4.6) | | **82.6** | host | **10.78 ms per step** by the walker (attention issue 5.05, MoE entry 1.84, between 1.39, launch decisions 0.99, acquire 0.45) |
+
+- **The layer is host-paced.** 391 µs of host per layer (traced) × 40 = 15.6 ms of the 18.84 ms traced step. The
+  walker's host share overstates the lever (when the host is free, the GPU chain binds); the replay prices it (§2.4).
+- **After PDL:** 2,452 launches per step carry the PDL attribute (session U): the dense, hop, residual and
+  attention entry/tail chains above. Per layer that is ~0.3 µs of gap per edge and the drain/fill overlap:
+  −0.30 ms per step measured. Launch counts are unchanged (3,560 per step).
+
+### 2.3 Per step: the tail
+
+Traced (NT, 3.44 rows), and the post-split estimate.
+
+| Part | Traced ms | After the split (estimate) | Host round trips |
+|---|---:|---:|---|
+| Head: target logits halves, split argmax / scores | GPU 0.26 (A) + ~0.32 (B) | same | — |
+| `spec_verify` | 0.617 (`spec_verify_rows`) | ~0.25–0.30 (`spec_verify_norm/part/finish`; session Q saved 0.32–0.40) | — |
+| Head end → verify read-back returned | 0.664 | ~0.30 | 1 (verify read-back, 2 × rows floats) |
+| Drafter forward: 3 MTP stages + drafter head | 1.255 (device B busy 1.13; `mx_project` 0.54 in 25 launches, experts 0.27, attention 0.16) | same | 3 (drafter route read-backs, `router_wait` 0.32 ms host) |
+| Select: 9 sequential `markov_parts` (16 µs each) + `finish_parts`, confidence | 0.597 (device B busy 0.47, idle 0.12) | same | 2 (ids, confidence logits; 6 blocking copies in the window) |
+| T = 1 draw: `markov_rows_batch`, `score_draft_rows`, `finish_draft_rows` | 0.048 kernels | same | — |
+| Draft-id read-back and upload (pre-forward) | 0.117 (greedy 0.031) | same (device feed −0.02 to −0.04, not promoted) | 1 |
+| Step tail host before layer 0 | 0.065 | same | — |
+| **Drafter window total** | **1.85** (device A busy 0.45 + 0.49 poller spin) | same | |
+
+- **The drafter window is GPU-bound on device B.** Device B idles 0.12 ms in forward and 0.12 ms in select;
+  device A has ~1.4 ms of idle in the window. The `D` scenario (drafter host free) is −0.03 ms (round 1).
+
+### 2.4 Step total, untraced, after PDL and the split
+
+| Part | ms | Source |
+|---|---:|---|
+| GPU dependency chain | 13.9–14.4 | NT `freeSRP` 14.23 − the split 0.36 = 13.9; built up: zero-row greedy chain ~10.9 (NG intercept, round 1 §3.6.1) + 3.44 rows × 0.92 + ~0.3 of T = 1 sampling kernels after the split = 14.4 |
+| + host and launch remainder after PDL | 1.1–1.8 | NT `freeSRP` 2.13 − PDL's 0.30 = 1.8; N2 `freeSRP` with PDL in force 1.12 |
+| = step | **15.7** | measured 15.73–15.80 (seed 1000) |
+
+### 2.4.1 What the host and the misses are worth with PDL in force (replay, N2 and N7)
+
+[`N2.replay-r2.txt`](../../benchmarks/results/agents/planning-gap-r2-20261213/N2.replay-r2.txt),
+[`N7.replay-r2.txt`](../../benchmarks/results/agents/planning-gap-r2-20261213/N7.replay-r2.txt); Δ against `P`.
+
+| Scenario | N2 (3.04 rows) Δ ms | N7 (8.01 rows) Δ ms | Meaning |
+|---|---:|---:|---|
+| `P` (today) | 15.030 ms | 19.704 ms | untraced 15.446 / 20.131 |
+| `freeP` | **−1.02** | −1.15 | host infinitely fast: the host and launch floor |
+| `freeSRP` | −1.12 | | + async in-layer copies, no route wait |
+| `PR` | **−0.44** | −0.50 | no route read-back wait, GPU unchanged |
+| `PX` | **−0.57** (H2D only −0.23, P2P only −0.33) | **−0.84** | every expert fetch free |
+| `PT` | −0.14 | | step-tail host free |
+| `PE` | −0.23 | | launches 0.5 µs cheaper |
+| `SP` | −0.15 | | async Engram unpack + layer-19 hand-off |
+| `AP` | −0.42 | | attention/dense/router graphs at 12 µs per replay (measured +1.5 ms in session Q: killed) |
+| `PG` (exact groups, §3a) | **−0.21** | −0.16 | 1,203 launches per step joined |
+| `PGR` | −0.67 | | |
+| `PGRX` | **−1.30** | −1.60 | |
+| `freePX` | −1.67 | | |
+
+- **Misses are the largest single item.** NT carried more fetch on the path than N2 (0.81 against 0.53 ms traced),
+  so the T = 1 value can be above N2's −0.57.
+- **Fusion and the read-back stack:** `PG` + `PR` = −0.65 against `PGR` −0.67. Both are capped by the same host
+  floor.
+
+### 2.5 Host round trips per step (blocking)
+
+[`N2.roundtrips.txt`](../../benchmarks/results/agents/planning-gap-r2-20261213/N2.roundtrips.txt) (greedy, deduplicated
+by correlation id) plus the T = 1 additions of round 1 §10.1.
+
+| # per step | Round trip | Host blocked (traced) | Why it exists | Removable by |
+|---:|---|---:|---|---|
+| 40 | Route read-back, `res_wait` (`cudaEventSynchronize`) | 0.33 ms (+ lead reset every layer) | host acquires (LFU touch, uploads misses), fits the expert grids | §3c optimistic dispatch |
+| 3 | Drafter route read-back (`router_wait`, one per MTP stage) | 0.32 ms | host decides the drafter's expert groups | device-side drafter dispatch (GPU-bound window: ≤ −0.03) |
+| 2 | Select: draft ids and confidence logits (36 B each) | 0.48 ms (mostly waiting for the GPU) | host gate fixes L | §3b device gate (merges into one) |
+| 1 | Commit / verify read-back (12 B greedy; 2 × rows floats at T = 1) | 0.26 ms | host commits tokens, schedules | no (it ends the step) |
+| 1 | T = 1 draft-id read-back (128 B) | in the 0.117 ms pre-forward | verify forward's ids from the host | device feed (built, −0.02 to −0.04) |
+| 2 | Layer-19 → 20 hand-off (245 KB D2H + 288 B) | 0.13 ms | `move_activation` synchronous | `S` (async hand-off) |
+| 2 | Engram unpack H2D at layers 0 and 13 (10 KB, pageable) | 0.16 ms | synchronous pageable copy | `S` (pinned ring + async) |
+| ~14 | Event syncs on completed events (tail 5, attention 7, layer 19 2) | 0.02 ms | bookkeeping | not worth it |
+| **~52** (+14 trivial) | | | | |
+
+### 2.6 Launch groups that could be one launch
+
+From the layer sequence (layer 5, owner A; the 61-launch indexer layers add compressor and indexer kernels):
+
+| Group (same stream, adjacent) | Per layer | Exact fusion | Modelled (`PG`, one group alone) |
+|---|---:|---|---:|
+| `prepare → mx_project` (BF16 rounding of the input) | 10 | yes: `mx_project`'s `Fused` B path already rounds the FP32 input on the fly | −0.09 (453 launches) |
+| `mx_project → mx_sum` (split-K sum in the last CTA) | 10 | yes (`WW_FUSED_GEMV`, ordered) but **slower** if the serial sum costs > 0.55 µs per projection (1 µs: +0.13 ms; 2026-11-30: −4–5 % at C4/C6) | −0.15 at 0 µs, −0.02 at 0.5 µs |
+| `stable_dot → mx_sum` (router, HC) | 3 | yes, same serial-sum caveat (`WW_STABLE_DOT_WS` uses `mx_sum`) | −0.04 |
+| `hop_poll → hop_interleave_split / prepare / scatter_peer` (the consumer spins first) | 5 | yes (no arithmetic) | −0.07 with the next row (428 launches) |
+| `mx_sum / normalize_rows_v2 / rotate_output → hop_push / hop_signal` (producer publishes) | 5 | yes (last-CTA release) | (above) |
+| `mx_sum → route_topk / mix_update / qkv_prep / normalize_rows_v2` | 4 | yes if the consumer's row reduction runs in the last CTA of the sum | −0.05 (157) |
+| 9 × `markov_parts → finish_parts` (drafter select) | 0.45 | yes (grid-wide barrier, same per-position code) | **−0.002**: GPU-bound, 9 × 16 µs of L2-bound head reads |
+| Expert pass, 5 → 1 per device | 4 | not proven: cooperative phases as `WW_FETCH_LATE_ONE` (rejected: +0.5 / +0.8 % alone) | −0.15 (389) |
+| Attention core, 5 → 1 | 4 | no (block decompositions change) | −0.06 (121) |
+| **Exact set** (`prepare`, dot, hop, entry, markov) | **~30** | | **−0.21** (1,203 launches, 34 %) |
+
+## 3. Candidate levers
+
+Each with mechanism, modelled ms per planning C1 T = 1 step, identity class, effort, risk and how to measure it.
+
+### (a) Launch fusion on the decode path
+
+- **Mechanism:** §2.6. Build order by value per day: (i) `prepare` into `mx_project` (a `RoundB` template flag on
+  the plain kernel; the `Fused` instantiation already reads FP32 and rounds per element), (ii) pollers that spin
+  inside their consumer and producers that publish in their last CTA (hop wires), (iii) the sum's consumers.
+- **Modelled:** −0.21 ms all exact groups (N2 upper bound; ~−0.15 at the PDL calibration), −0.45 to −0.67 if the
+  route read-back goes too (§3c). Launch removal is worth ~0.17 µs per launch here, against the 0.5 µs per launch of
+  a 1.75 ms / 3,560 average: PDL already took the same-stream gaps, and the per-layer route wait re-synchronises the
+  host.
+- **Not worth building:** the `markov_parts` chain (−0.002) and a fused GEMV with a serial last-CTA sum (break-even
+  0.55 µs per projection; re-measure only with a parallel ordered sum, round-1 owner-phase item E).
+- **Identity:** bit-exact (same arithmetic, order and data; only launch boundaries move). **Effort** 4–6 d.
+  **Risk** low–medium (hop flag protocol inside kernels; the PDL static check must cover the new kernels).
+- **Measure:** runtime flag `WW_DECODE_FUSE=prep,hop,entry`; `plan1` greedy hash; T = 1 identical text; `/metrics`
+  launches per step (new counter) must drop by ≥ 1,000.
+
+### (b) The drafter tail (1.85 ms traced per step for ~2.7 tokens)
+
+| Item | Mechanism | Modelled | Identity | Effort / risk |
+|---|---|---:|---|---|
+| b1 Drafter dense split over both cards | `mx_project` on device B is 0.54 ms in 25 launches; N-split the large MTP projections like the target's `wq_b`/`wo_b` (each output on one card, same K order), one gather hop each | −0.15 to −0.25 (estimate: half of 0.54 minus 3–6 hops of ~8 µs) | bit-exact (N-split) | 5–8 d / medium |
+| b2 Overlap with the next step | Not possible: the next proposal needs this step's verified tokens and target taps | 0 | | |
+| b3 Weight prefetch on the idle card | Device A idles ~1.4 ms in the window: prefetch layers 0–1's dense weights into its 128 MB L2 (a read-only kernel on a side stream, no copy) | −0.02 to −0.05 (estimate) | bit-exact | 1–2 d / low; microbench first |
+| b4 Device-side gate | The policy (`fixed:0.4+survival:0.2`) runs on device after the confidence kernel; the T = 1 draw takes L from device memory; the host reads ids, L and the sampled chain in **one** copy after the draw instead of three round trips | −0.05 to −0.10 (device B idle in select 0.12 + pre-forward 0.09) | bit-exact only if the device sigmoid equals the host's f32 `1/(1+exp(-x))` for every finite f32 (an exhaustive 2³² GPU test, ~1 s); greedy text never depends on L; else a T = 1 output class | 2–3 d / medium |
+| b5 Fuse the 3-stage chain | Each MTP stage is a full layer (attention, MoE with a route read-back); stages are sequential by construction | ~0 (GPU-bound) | | |
+| b6 `markov_parts` fusion | §2.6 | −0.002 | | drop |
+
+- **What vLLM's DSpark costs per step:** unknown. Its whole step minus 6 rows at our slope (0.93–1.00) leaves
+  10.9–11.3 ms for target fixed cost + drafter + sampling; ours is 12.3–12.6. vLLM presumably runs the drafter inside
+  the decode graph on both cards (TP2). Plan step 1 measures it.
+
+### (c) Route read-back elimination for miss-free layers
+
+- **Value at zero GPU cost:** `PR` −0.44 ms (N2), −0.50 (N7); with fusion −0.67, with misses gone too −1.30.
+- **Why F2b lost +2.0 ms at 404k** (r68, `WW_RESIDENT_NOWAIT`):
+  - **No lead to win there.** At 404k the host waited 91 µs per layer at the read-back: the read-back was already
+    hidden behind long attention. Any device-side cost was pure loss.
+  - **It still synchronised.** The path waited on a counts mirror every layer (`ds_desc_counts_wait`), then read the
+    routes and acquired: the round trip moved, it did not go away.
+  - **It added GPU latency before the experts.** Device builders ran before the expert kernels on fixed-geometry
+    grids: ~50 µs per layer measured in total (not traced).
+- **At 50k the premise differs:** the host lead is < 10 µs in 71 % of layers, so the read-back is on the path. The
+  lever pays only if the device path adds ≤ ~5 µs per layer.
+- **Design (optimistic dispatch, "fetch-split without the wait"):**
+  1. After `route_topk` the owner stream runs `build_decode_descriptors_fast` straight away (it already reads the
+     device slot table; `WW_GPU_SLOT_TABLE=1`), marking slot-less routes as late.
+  2. The expert pass launches on upper-bound grids (rows × 6 jobs per device, empty CTAs exit; `WW_EXPERT_GRID_FIT`
+     today fits the grid from the host's routes).
+  3. A late pass is always enqueued and spins on a host-written job count (0 when nothing missed); the host reads the
+     routes asynchronously, LFU-touches every routed expert (F2b's bookkeeping), uploads misses and publishes the late
+     jobs. This is today's `WW_FETCH_SPLIT` late pass, with the first pass no longer waiting for the host.
+  4. Collect and finish sum per route slot in the fixed order, whichever pass computed a row: bit-exact.
+- **The miss rate decides it:** each miss layer pays the fetch either way, but the late pass's spin keeps the GPU
+  waiting on the host there. At 11.5 % of layers with a miss (NT: 4,510 of 39,200 layer-steps) the optimistic path is
+  the common case, but lever (g) should come first.
+- **Identity:** bit-exact if the slot order and the collect order are kept (F2b's CPU bookkeeping test extends).
+  **Effort** 8–12 d. **Risk** high (F2 / F2b history; spin-on-host-flag kernels; arena-v2 audit).
+- **Measure:** first a trace of the F2b path at 50k on the post-PDL image (`WW_RESIDENT_NOWAIT=1` is merged
+  default-off and boot-only: one cold traced arm) to attribute its per-layer cost. Build only if the device-side cost
+  per layer in that trace is ≤ 10 µs.
+
+### (d) Two-GPU overlap
+
+Traced NT step 18.84 ms: both cards working 4.87, A alone 4.37, B alone 6.22, neither 3.38 (pollers' spin counted as
+waiting).
+
+| Item | Mechanism | Modelled | Identity | Effort / risk |
+|---|---|---:|---|---|
+| d1 Cross-layer pipelining under today's split | The next layer's first work (`wq_a` on the owner, then the peer's `wq_b` half) needs this layer's full output after collect and finish: nothing independent to start early except weight reads | ~0 (weight prefetch only, §b3) | — | — |
+| d2 Shared expert on the idle card | The peer idles from its MoE-entry poll to its expert pass while the owner runs the shared expert (36 µs per layer) and the host reads routes. Run it on the peer from the x it already receives; return its output as a separate block in the collect; `finish` sums in today's order | −0.10 to −0.25 (on-path router/shared/staging 0.40 ms; host-paced layers absorb part) | bit-exact | 3–5 d / low–medium |
+| d3 EP flag waits (0.82 ms on the path) | Expert balance (session Q: exact, within noise) | — | | closed |
+| d4 Head-parallel decode attention | Attention core is 25.6 µs per layer at 50k; the r4-6b design adds ~26 µs of host per layer | ≥ 0 at 50k (host-bound) | exact | parked (round 1) |
+| d5 vLLM-style TP decode (every dense split, experts TP, all-reduces) | Halves the single-card dense/attention/residual time (~5.4 ms traced alone) but adds ~80 all-reduces per step and ~25 launches per layer on a host-bound step | −0.5 to −1.5 only with the host cost of fused groups or graphs; ≥ 0 today | new output class (all-reduce order) unless N-split + gathers | 4–8 weeks / high; parked |
+
+### (e) Sampling path remainder (~0.25–0.35 ms after the split)
+
+- **Where it is (inferred, plan step 1 measures it):** `spec_verify_norm` runs 8 warps × {p, q} × rows blocks of
+  32 threads (~55 warps at 3.4 rows). Each lane folds `max_sum` over 505 entries in order, with one load and two
+  `expf` per entry on a loop-carried dependency. With one warp per SM the loads are latency-bound: ~0.15–0.2 ms,
+  which matches the 0.15–0.25 ms the split did not deliver (session Q).
+- **e1 Hoist the q normaliser.** The q rows exist after the drafter's draw, ~13 ms before the verification. Run
+  `spec_verify_norm`'s q half on a side stream of device B right after the draw (event-joined before
+  `spec_verify_part`). Same kernel, same order: bit-exact. Removes half the norm from the path.
+- **e2 Prefetch inside the fold.** Load 8–16 entries ahead into registers, then fold them in the same order. Same
+  operations: bit-exact. Halves to quarters the p half.
+- **e3 Device feed** (built, `WW_SPEC_SAMPLING_DEVICE`): −0.02 to −0.04, below its bar; keep off.
+- **Modelled:** −0.1 to −0.2 ms per T = 1 step. **Effort** 1–2 d. **Risk** low. **Measure:** the existing
+  `spec_verify_split_kernel_matches_the_single_block` GPU test (every output float equal) plus T = 1 identical text.
+
+### (f) The vLLM kernel-level trace (first in the plan)
+
+- **Never done.** Every vLLM entry in both rounds is its configuration or its step time.
+- **How:** `vllm_reference.sh` with `VLLM_EXTRA_COMPOSE=benchmarks/harness/nsys-vllm.yml` (the recipe's entrypoint
+  under `nsys launch --cuda-graph-trace=node`) and one arm `vllm_nsys_arm.sh` (planning half A, T = 1, seed 1000; a
+  4 s capture 90 s into the first task). ≤ 25 min of GPU time; production restored by the driver's exit trap.
+- **Analysis:** `nsys_vllm_step.py` (new; self-tested on N2 with `STEP_KERNEL=^gather_embed$`: it reproduces
+  `nsys_overlap.py`'s both / alone / neither split to 0.03 ms,
+  [`N2.vllm-step-selftest.txt`](../../benchmarks/results/agents/planning-gap-r2-20261213/N2.vllm-step-selftest.txt)).
+  Per device and step: target-graph and eager kernels, kernel families (all-reduce, router, fused MoE / EXL3,
+  attention, GEMM, norm, sampling, DSpark), copies, the largest idle gaps (CPU-expert waits show there), and the
+  both / one / neither split.
+- **What it settles:** vLLM's all-reduce cost, its MoE time at 6 rows (its row cost), its drafter, its idle and
+  CPU-expert waits per step. Each of our components in §2.2–§2.3 then gets a measured counterpart.
+
+### (g) New: expert-miss stalls at planning contexts
+
+- **Measured (NT `/metrics`, 980 steps):** 5,455 misses, 5,551 evictions, 4,510 fetch-split layers: **5.6 misses
+  per step, 11.5 % of layer-steps fetch**. The cache is full (12,806 of 12,902 slots; `WW_MOE_CACHE_GIB=80` per
+  card); the static hot set (`WW_HOT_PIN=1`, 10,460 experts) comes from earlier, coding-dominated routing counts, and
+  the rest is an LFU region that churns on planning prose.
+- **On the path:** 0.81 ms per step traced (NT), modelled −0.57 (N2) / −0.84 (N7, 8 rows) if every fetch were free.
+  The early-copy variant (`WW_FETCH_EARLY`, session M) moved 92 % of H2D copies earlier and gained 0.02 ms: the copy
+  duration, not its start, is on the path.
+- **vLLM:** has no fetch stall in this form: its misses run on the CPU experts (`EXL3_CPU_EXPERTS=1`) while the GPU
+  continues.
+- **Options:**
+
+| Item | Mechanism | Modelled | Identity | Effort / risk |
+|---|---|---:|---|---|
+| g1 Planning-aware cold plan | `WW_EXPERT_STATS` on planning runs (T = 1, both seeds) + the coding stats → `tools/make_plan.py` with planning weight; same hot-set size | −0.1 to −0.3 (if misses halve) | decode bit-exact (residency only); prompt path: gate the prime and `plan1` hashes (cold-plan experts take the ring path in prompts) | 1–2 d + 1 stats session / low |
+| g2 Adaptive cache cap | Let the LFU region grow above 80 GiB while the live contexts are short (VRAM free above the headroom), evict back on KV growth through the existing capacity path; all 15,360 experts need +2,458 slots, ~+15.6 GiB per card at ~12.7 MiB per expert | −0.2 to −0.5 (most misses gone at C1) | bit-exact (residency only) | 3–5 d / medium (C6 404k VRAM floor: 100–500 MiB) |
+| g3 Run a P2P miss where the expert lives | 0.33 ms of the modelled 0.57 is P2P fetches: compute on the card that holds the slot, return the rows in the collect | ≤ −0.33 | exact if the collect order holds | 3–5 d / medium; needs the fetch source attributed first |
+| g4 CPU experts for misses (vLLM's way) | `WW_CPU_EXPERTS` exists (lost on six 404k contexts) | unknown at C1 | exact if the CPU kernel's arithmetic matches; it does not today | large |
+
+- **Measure:** `/metrics` `expert_cache.misses` and `decode_moe.fetch_split_layers` per step on planning T = 1, plus
+  the critical-path fetch time in the step-1 trace. Kill if misses per step do not fall by ≥ 40 %.
+
+### Summary
+
+| Lever | ms per step (planning C1 T = 1) | Identity | Effort | Risk | Rank |
+|---|---:|---|---|---|---:|
+| f vLLM trace + our post-PDL trace | measurement | — | 1 GPU session | low | 1 |
+| e1 + e2 split-verify normaliser | −0.1 to −0.2 (T = 1) | bit-exact | 1–2 d | low | 2 |
+| g1 planning-aware cold plan | −0.1 to −0.3 | bit-exact decode | 1–2 d | low | 3 |
+| a exact launch-fusion groups | −0.15 to −0.21 | bit-exact | 4–6 d | low–medium | 4 |
+| g2 adaptive cache cap | −0.2 to −0.5 | bit-exact | 3–5 d | medium | 5 |
+| d2 shared expert on the idle card | −0.10 to −0.25 | bit-exact | 3–5 d | low–medium | 6 |
+| b1 drafter dense split | −0.15 to −0.25 | bit-exact | 5–8 d | medium | 7 |
+| b4 device-side gate, one read-back | −0.05 to −0.10 | exact if the sigmoid matches (exhaustive test) | 2–3 d | medium | 8 |
+| c optimistic resident dispatch | −0.3 to −0.44 (−0.67 with a, −1.30 with a + g) | bit-exact | 8–12 d | high | 9 (after g) |
+| g3 miss on the holding card | ≤ −0.33 | exact | 3–5 d | medium | after the trace |
+| b3 L2 prefetch on the idle card | −0.02 to −0.05 | bit-exact | 1–2 d | low | optional |
+| d5 TP decode | −0.5 to −1.5 with a host fix, ≥ 0 today | new output class | weeks | high | parked |
+| `markov_parts` fusion, fused GEMV (serial sum), drafter graph | ~0 or worse | | | | dropped |
+
+**Program arithmetic (modelled, seed 1000, 2.662 tokens per step):**
+
+| Set | Δ ms | Step | tok/s |
+|---|---:|---:|---:|
+| Today | — | 15.77 | 168.8 |
+| Ranks 2–4 (cheap, exact) | −0.35 to −0.7 | 15.1–15.4 | 173–177 |
+| + ranks 5–8 (rank 5 adds only what rank 3 left of the −0.57 miss ceiling) | −0.75 to −1.6 | 14.2–15.0 | 177–188 |
+| + rank 9 (`PGR` − `PG`: −0.3 to −0.46 more, capped by the host floor) | −1.05 to −2.0 | 13.8–14.7 | 181–193 |
+
+These are upper-bound-leaning (the replay over-predicted PDL 1.4× on N2). A cheaper step also lets the gate go
+deeper, which is not in the table.
+
+## 4. C3 (aggregate 255 against 322, provisional)
+
+- **Every lever here is per step** and C3 steps are longer (~25–27 ms): host and launch removal is worth more per C3
+  step (round 1: `free` −1.75 at C3).
+- **Misses grow with sessions:** distinct experts per layer go 19 → 40 from C1 to C3 (session D); lever g is worth
+  more there, and c's fix-up share rises with it.
+- **The shared expert and the drafter split** apply per step unchanged; the sampling remainder scales with sampled
+  sessions per step.
+
+## 5. Open questions this study could not close
+
+- **vLLM's per-component step:** plan step 1.
+- **Our post-PDL step:** NT's SQLite is gone; every N2 delta is pre-T = 1 and pre-PDL-calibrated. Plan step 1
+  re-captures and the replay is re-run with the new scenarios.
+- **The P2P expert fetches' source** (> 4 MiB peer copies in decode; ~3.9 per step on device B): the step-1 trace
+  attributes them (call stacks) before g3 is designed.
+- **The split normaliser's real cost:** inferred from session Q's shortfall, not traced.
+
+## Raw data
+
+[results/agents/planning-gap-r2-20261213/](../../benchmarks/results/agents/planning-gap-r2-20261213/), all from
+session H's N2 / N7 SQLite exports (not committed: they embed the target environment):
+
+| File | Contents |
+|---|---|
+| `run_replays.sh` | Re-runs everything below (~4 min, CPU) |
+| `N2.replay-r2.txt`, `N7.replay-r2.txt` | `nsys_host_replay.py` scenarios with PDL in force (§2.4.1) |
+| `N2.replay-groups.txt` | `PG` per fusion group, the fused-sum penalty sweep, `PX` by copy kind (§2.6) |
+| `N2.components.txt` (`comp.py`) | GPU µs and launches per component per device (§2.2) |
+| `N2.roundtrips.txt` (`syncs.py`) | Blocking host calls per step by phase and layer (§2.5) |
+| `N2.layer-sequence.txt` (`seq.py`) | Kernel order of layers 5 and 25 (§2.6) |
+| `N2.vllm-step-selftest.txt` | `nsys_vllm_step.py` on N2 (`STEP_KERNEL=^gather_embed$`) |
