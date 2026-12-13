@@ -464,6 +464,8 @@ built from the same sources (the engine `cargo test` waits for the host build lo
 | `hoisted_and_prefetched_normalisers_match_the_plain_launch_bit_for_bit` | 369 warp-state buffers (rows 1–9, 17, 64, 70; three temperature pairs; −inf, +inf, NaN entries; hoisted at every depth pair) | bit-identical to the plain launch |
 | `split_with_normaliser_levers_matches_the_single_block` | 432 (case, row, arm, block count) results | equal to the single block bit for bit |
 
+- The bit tests see the order: folding each prefetched block in reverse (a mutation of the model) fails all three.
+
 **Remaining for the GPU session:** the two GPU tests with the new arms (`spec_verify_split_kernel_matches_the_single_block`,
 `cuda_spec_sampling_verify_split_matches`), then the held bracket of the plan (promotion bar −0.08 ms per step at
 both seeds with identical text).
