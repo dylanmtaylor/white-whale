@@ -53,12 +53,14 @@
 #   env -u SHELLOPTS bash tools/test_gpu.sh spec_sampling_kernels -- --nocapture
 #
 # Split verification and device feed (WW_SPEC_VERIFY_SPLIT, WW_SPEC_SAMPLING_DEVICE,
-# docs/notes/planning-gap-ledger-2026-12-12.md section 10):
-#   kernels (no checkpoint; the split kernel bit-identical to ds4_spec_verify at 1-256 blocks per row, the device feed's
-#   async read-back and scatter on one GPU and onto the peer):
+# docs/notes/planning-gap-ledger-2026-12-12.md section 10; the normaliser levers WW_SPEC_VERIFY_HOIST_Q and
+# WW_SPEC_VERIFY_PREFETCH, docs/notes/planning-gap-round2-2026-12-13.md section 6):
+#   kernels (no checkpoint; the split kernel bit-identical to ds4_spec_verify at 1-256 blocks per row, also with
+#   prefetch 8 / 16 and the hoisted q half; the device feed's async read-back and scatter on one GPU and onto the peer):
 #     env -u SHELLOPTS bash tools/test_gpu.sh spec_verify_split_kernel -- --nocapture
 #     env -u SHELLOPTS bash tools/test_gpu.sh spec_sampling_device_kernels -- --nocapture
-#   end-to-end identity (checkpoint; seeded T = 1, arms control / split 32 / split 7 / feed / split + feed / control, one
+#   end-to-end identity (checkpoint; seeded T = 1, arms control / split 32 / split 7 / feed / split + feed / split 64
+#   with hoist, prefetch 16, hoist + prefetch 8, hoist + prefetch 16 + feed / hoist without split / control, one
 #   session >= 200 decode steps, then two concurrent sessions: every step's committed tokens and the spec_sampling
 #   counters must equal the control's; needs the device embedding gather and the production decode path, which this
 #   script does not export):

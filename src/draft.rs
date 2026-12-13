@@ -203,6 +203,7 @@ fn sample_chains(
         proposals[index] = d.tokens.clone();
         let pending = d.feed.is_some();
         requests[index].state.spec_sampling = Some(crate::model::spec_sampling::Draft {
+            q_norm: d.q_norm,
             q: d.q,
             q_temperature: b.temperature,
             tokens: d.tokens,

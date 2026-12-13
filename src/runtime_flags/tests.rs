@@ -276,6 +276,8 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_SPEC_SAMPLING_DRAFT_TEMP", &["1", "0.4", "1.5", "4"]),
         ("WW_SPEC_SAMPLING_ADAPTIVE_TAU", &["0.7", "0.9", "1"]),
         ("WW_SPEC_VERIFY_SPLIT", &["0", "1", "16", "32", "256"]),
+        ("WW_SPEC_VERIFY_HOIST_Q", &["0", "1"]),
+        ("WW_SPEC_VERIFY_PREFETCH", &["0", "8", "16"]),
         ("WW_SPEC_ACCEPT", &["exact", "typical"]),
         ("WW_SPEC_ACCEPT_EPS", &["0.09", "0.05", "1"]),
         ("WW_SPEC_ACCEPT_DELTA", &["0.3", "0.2", "1"]),
@@ -520,7 +522,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &TREE_LOWCONF_WIDTH, &TREE_LOWCONF_DEPTH, &TREE_LOWCONF_MAX_CONF,
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &GATE_MIN_CHAIN,
         &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY, &SPEC_SAMPLING, &SPEC_SAMPLING_DRAFT_TEMP,
-        &SPEC_SAMPLING_DEVICE, &SPEC_VERIFY_SPLIT,
+        &SPEC_SAMPLING_DEVICE, &SPEC_VERIFY_SPLIT, &SPEC_VERIFY_HOIST_Q, &SPEC_VERIFY_PREFETCH,
         &SPEC_ACCEPT, &SPEC_ACCEPT_EPS, &SPEC_ACCEPT_DELTA,
         &THINKING_TEMPERATURE, &THINK_STYLE, &TOKENIZER, &CONFIDENCE_POLICY, &CONFIDENCE_POLICY_SOLO, &CONFIDENCE_TRACE,
         &IDLE_TOOL_PREFILL_MAX_TOKENS, &PROMPT_LOOKUP, &LOOKUP_K, &ADAPTIVE_LOOKUP, &OUTPUT_LOOKUP,
@@ -1233,6 +1235,46 @@ fn spec_verify_split_switches_at_runtime_and_resets() {
     assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!(parts(), boot);
     assert_eq!(SPEC_VERIFY_SPLIT.get(), None);
+}
+
+/// `WW_SPEC_VERIFY_HOIST_Q` / `WW_SPEC_VERIFY_PREFETCH`
+/// (src/spec_verify_split.rs): adopted on a busy engine, read at the next
+/// draw / verification, back to the boot values on a reset; the hoist is
+/// in effect only while the split is on; invalid values are refused.
+#[test]
+fn spec_verify_normaliser_flags_switch_at_runtime_and_reset() {
+    use crate::model::spec_verify_split::{hoist_q, parse_hoist, parse_prefetch, parts, prefetch};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let s = global();
+    let boot_depth = prefetch();
+    assert_eq!(boot_depth, parse_prefetch(crate::env::var("WW_SPEC_VERIFY_PREFETCH").ok().as_deref()).unwrap());
+    let boot_hoist = parse_hoist(crate::env::var("WW_SPEC_VERIFY_HOIST_Q").ok().as_deref()).unwrap();
+    let boot_draw = hoist_q();
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_PREFETCH", "16")], true), Outcome::Applied { .. }));
+    assert_eq!(prefetch(), 16);
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_PREFETCH", "8")], true), Outcome::Applied { .. }));
+    assert_eq!(prefetch(), 8);
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_PREFETCH", "0")], true), Outcome::Applied { .. }));
+    assert_eq!(prefetch(), 0);
+    // The hoist needs the split: off with the split off, the depth with it on.
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_HOIST_Q", "1"), ("WW_SPEC_VERIFY_SPLIT", "0")], true),
+                     Outcome::Applied { .. }));
+    assert_eq!((parts(), hoist_q()), (None, None));
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_SPLIT", "64"), ("WW_SPEC_VERIFY_PREFETCH", "16")], true),
+                     Outcome::Applied { .. }));
+    assert_eq!(hoist_q(), Some(16));
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_HOIST_Q", "0")], true), Outcome::Applied { .. }));
+    assert_eq!(hoist_q(), None);
+    for bad in ["2", "on", "-1"] {
+        assert!(s.parse(&set(&[("WW_SPEC_VERIFY_HOIST_Q", bad)])).unwrap_err().contains("invalid"), "{bad}");
+    }
+    for bad in ["4", "32", "-8", "8.0", "x"] {
+        assert!(s.parse(&set(&[("WW_SPEC_VERIFY_PREFETCH", bad)])).unwrap_err().contains("invalid"), "{bad}");
+    }
+    assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((prefetch(), hoist_q()), (boot_depth, boot_draw));
+    assert_eq!(hoist_q().is_some(), boot_hoist && parts().is_some());
+    assert_eq!((SPEC_VERIFY_HOIST_Q.get(), SPEC_VERIFY_PREFETCH.get()), (None, None));
 }
 
 /// `WW_EXPERT_BALANCE` (idle engine only), `WW_EXPERT_BALANCE_BIAS` and

@@ -4,7 +4,9 @@
 //! and reduction order (Rust `exp` / `ln`, the kernels' Philox keys), must
 //! agree bit for bit on the normalisers, the residual / bonus winner, the
 //! acceptance and the token, for every block count; and the reasons the
-//! order matters (a per-half partial-sum design would not be exact).
+//! order matters (a per-half partial-sum design would not be exact). The
+//! normaliser levers (`WW_SPEC_VERIFY_PREFETCH`, `WW_SPEC_VERIFY_HOIST_Q`):
+//! the same fold order, the same warp-state buffer, the same results.
 use super::*;
 use crate::model::spec_sampling::reference::uniform;
 use rand::{rngs::StdRng, Rng, SeedableRng};
@@ -186,6 +188,13 @@ fn split(r: &Row<'_>, parts: usize) -> ((bool, i32), MaxSum, MaxSum, Winner) {
         Some(q) => (norm(r.p, r.tp), norm(q, r.tq)),
         None => (NEG, NEG),
     };
+    let (result, pick) = split_from(r, parts, a, b);
+    (result, a, b, pick)
+}
+/// The split after the normalisers: the residual / bonus winner over `parts`
+/// contiguous ranges, the parts' reduction and the finish, given (a, b).
+fn split_from(r: &Row<'_>, parts: usize, a: MaxSum, b: MaxSum) -> ((bool, i32), Winner) {
+    let vocab = r.p.len();
     let chunk = vocab.div_ceil(parts);
     let winners: Vec<Winner> = (0..parts)
         .map(|part| {
@@ -206,7 +215,7 @@ fn split(r: &Row<'_>, parts: usize) -> ((bool, i32), MaxSum, MaxSum, Winner) {
         w[i % 256] = best(w[i % 256], part);
     }
     let pick = block_best(&w);
-    (finish(pick, r.p, r.q, r.x, r.row, r.tp, r.tq, a, b, r.seed), a, b, pick)
+    (finish(pick, r.p, r.q, r.x, r.row, r.tp, r.tq, a, b, r.seed), pick)
 }
 
 fn bits(m: MaxSum) -> (u32, u32) {
@@ -326,4 +335,231 @@ fn parse_encode_and_runtime_switch() {
     assert_eq!(parts(), None);
     crate::runtime_flags::SPEC_VERIFY_SPLIT.set(None);
     assert_eq!(parts(), boot);
+}
+
+// ---- `WW_SPEC_VERIFY_HOIST_Q` / `WW_SPEC_VERIFY_PREFETCH` (e1 / e2) ----
+
+/// One lane of `spec_verify_norm_x<Which, Prefetch>` (and, at depth 0, of
+/// `spec_verify_norm`): ids v = 32 warp + lane, + 256, ...; with a depth D
+/// the main loop runs while v + 256 (D - 1) < vocab, loads D entries, then
+/// folds them in order; the rest takes the plain loop. `visit` sees every
+/// folded id in fold order.
+fn lane_fold(src: &[f32], t: f32, warp: usize, lane: usize, depth: usize, visit: &mut dyn FnMut(usize)) -> MaxSum {
+    let vocab = src.len();
+    let mut a = NEG;
+    let mut v = warp * 32 + lane;
+    if depth > 0 {
+        while v + (depth - 1) * 256 < vocab {
+            let loaded: Vec<f32> = (0..depth).map(|i| src[v + i * 256]).collect();
+            for (i, s) in loaded.into_iter().enumerate() {
+                visit(v + i * 256);
+                if s.is_finite() {
+                    a = max_sum(a, (s / t, 1.));
+                }
+            }
+            v += depth * 256;
+        }
+    }
+    while v < vocab {
+        visit(v);
+        if src[v].is_finite() {
+            a = max_sum(a, (src[v] / t, 1.));
+        }
+        v += 256;
+    }
+    a
+}
+
+/// A normaliser launch into `warps` (rows x 2 x 8 states, the split's
+/// layout): `which` = None is the both-halves grid (y = 2 x rows: row =
+/// y >> 1, half = y & 1), Some(0) the p half, Some(1) the q half (y = rows).
+/// Rows at or past `rows_q` (the bonus row) store {-inf, 0}. `p` and `q`
+/// hold `vocab` entries per row.
+#[allow(clippy::too_many_arguments)]
+fn norm_launch(
+    which: Option<usize>,
+    depth: usize,
+    rows: usize,
+    rows_q: usize,
+    p: &[f32],
+    q: &[f32],
+    vocab: usize,
+    (tp, tq): (f32, f32),
+    warps: &mut [MaxSum],
+) {
+    let grid_y = if which.is_none() { 2 * rows } else { rows };
+    for y in 0..grid_y {
+        let (row, half) = match which {
+            None => (y >> 1, y & 1),
+            Some(h) => (y, h),
+        };
+        for warp in 0..8 {
+            let out = (row * 2 + half) * 8 + warp;
+            if row >= rows_q {
+                warps[out] = NEG;
+                continue;
+            }
+            let (src, t) = if half == 0 { (&p[row * vocab..][..vocab], tp) } else { (&q[row * vocab..][..vocab], tq) };
+            let lanes: Vec<MaxSum> = (0..32).map(|lane| lane_fold(src, t, warp, lane, depth, &mut |_| {})).collect();
+            warps[out] = warp_tree(lanes, max_sum);
+        }
+    }
+}
+
+/// `spec_norm`: the in-order fold of a row's 8 warp states.
+fn spec_norm(w: &[MaxSum]) -> MaxSum {
+    w[1..8].iter().fold(w[0], |t, &x| max_sum(t, x))
+}
+
+/// The prefetching lane folds exactly the plain lane's ids in the plain
+/// order, for both depths and for vocabularies around the main loop's
+/// bounds (shorter than one stride, exact multiples of 256 D, one past).
+#[test]
+fn prefetch_lane_visits_the_plain_ids_in_order() {
+    let mut vocabs = vec![1usize, 31, 255, 256, 257, 4096, 4133, 129_280];
+    for d in [8usize, 16] {
+        for k in [1usize, 2, 3] {
+            vocabs.extend([256 * d * k - 1, 256 * d * k, 256 * d * k + 1, 256 * d * k + 200]);
+        }
+    }
+    let mut checked = 0;
+    for &vocab in &vocabs {
+        let src = vec![0f32; vocab];
+        for warp in 0..8 {
+            for lane in [0usize, 1, 17, 31] {
+                let mut plain = Vec::new();
+                lane_fold(&src, 1., warp, lane, 0, &mut |v| plain.push(v));
+                let want: Vec<usize> = (warp * 32 + lane..vocab).step_by(256).collect();
+                assert_eq!(plain, want, "plain walk, vocab {vocab}");
+                for depth in [8usize, 16] {
+                    let mut got = Vec::new();
+                    lane_fold(&src, 1., warp, lane, depth, &mut |v| got.push(v));
+                    assert_eq!(got, want, "vocab {vocab} warp {warp} lane {lane} depth {depth}");
+                    checked += 1;
+                }
+            }
+        }
+    }
+    eprintln!("prefetch lane walk: {checked} (vocab, warp, lane, depth) walks equal to the plain walk");
+}
+
+/// The warp-state buffer the split's later kernels read is bit-identical
+/// whether the normalisers run as one both-halves launch at depth 0 (today's
+/// `spec_verify_norm`), at depth 8 or 16, or hoisted (the q half launched
+/// first, the p half at verification, each at any depth, into a buffer that
+/// starts as NaN so every slot must be written). Row counts 1..=9, 17, 64,
+/// 70 (past the old grid z limit); random rows with -inf, +inf and NaN
+/// entries; three (T, tq) pairs.
+#[test]
+fn hoisted_and_prefetched_normalisers_match_the_plain_launch_bit_for_bit() {
+    let mut rng = StdRng::seed_from_u64(20_261_213);
+    let mut buffers = 0;
+    let row_counts = [1usize, 2, 3, 4, 5, 6, 7, 8, 9, 17, 64, 70];
+    for (case, &rows) in row_counts.iter().enumerate() {
+        let vocab = if rows <= 5 && case % 2 == 0 { 129_280 } else { [4133usize, 256 * 16 * 2, 300][case % 3] };
+        let rows_q = rows - 1;
+        let mut p: Vec<f32> = (0..rows * vocab).map(|_| rng.gen_range(-8f32..8.)).collect();
+        let mut q: Vec<f32> = (0..rows_q.max(1) * vocab).map(|_| rng.gen_range(-8f32..8.)).collect();
+        for v in (0..p.len()).step_by(11) {
+            p[v] = f32::NEG_INFINITY;
+        }
+        for v in (5..q.len()).step_by(13) {
+            q[v] = f32::NEG_INFINITY;
+        }
+        p[vocab / 2] = f32::NAN;
+        q[7] = f32::INFINITY;
+        let key = |w: &[MaxSum]| w.iter().map(|&m| bits(m)).collect::<Vec<_>>();
+        for temps in [(1.0f32, 1.0f32), (0.7, 0.5), (1.3, 0.9)] {
+            let mut want = vec![(f32::NAN, f32::NAN); rows * 16];
+            norm_launch(None, 0, rows, rows_q, &p, &q, vocab, temps, &mut want);
+            for depth in [8usize, 16] {
+                let mut got = vec![(f32::NAN, f32::NAN); rows * 16];
+                norm_launch(None, depth, rows, rows_q, &p, &q, vocab, temps, &mut got);
+                assert_eq!(key(&got), key(&want), "both halves, rows {rows} vocab {vocab} depth {depth}");
+                buffers += 1;
+            }
+            if rows_q == 0 {
+                continue; // nothing is hoisted without a drafted row
+            }
+            for q_depth in [0usize, 8, 16] {
+                for p_depth in [0usize, 8, 16] {
+                    let mut got = vec![(f32::NAN, f32::NAN); rows * 16];
+                    norm_launch(Some(1), q_depth, rows, rows_q, &p, &q, vocab, temps, &mut got);
+                    norm_launch(Some(0), p_depth, rows, rows_q, &p, &q, vocab, temps, &mut got);
+                    assert_eq!(key(&got), key(&want), "hoisted, rows {rows} vocab {vocab} q {q_depth} p {p_depth}");
+                    buffers += 1;
+                }
+            }
+        }
+    }
+    eprintln!("normaliser buffers: {buffers} prefetched / hoisted arms equal to the plain launch");
+}
+
+/// End to end: the split fed with prefetched or hoisted normalisers (a
+/// `norm_launch` buffer folded by `spec_norm`) gives the single block's
+/// normalisers, winner, acceptance and token bit for bit, at 1, 64 and 256
+/// blocks per row, on drafted and bonus rows.
+#[test]
+fn split_with_normaliser_levers_matches_the_single_block() {
+    let mut rng = StdRng::seed_from_u64(20_261_214);
+    let mut checked = 0;
+    for case in 0..12usize {
+        let vocab = if case % 4 == 0 { 129_280 } else { 4096 + 37 * case };
+        let p: Vec<f32> = (0..vocab).map(|_| rng.gen_range(-6f32..6.)).collect();
+        let mut q: Vec<f32> = (0..vocab).map(|_| rng.gen_range(-6f32..6.)).collect();
+        if case % 6 == 1 {
+            q.clone_from(&p);
+        }
+        let x = rng.gen_range(0..vocab) as f32;
+        let (tp, tq) = ([1.0f32, 0.7, 1.3][case % 3], [1.0f32, 0.5, 0.9][case % 3]);
+        let seed = rng.gen::<u64>();
+        // Row 0 drafted, row 1 the bonus row (its p is the same row here).
+        let p2: Vec<f32> = p.iter().chain(p.iter()).copied().collect();
+        for (hoist, depth) in [(false, 0usize), (false, 8), (false, 16), (true, 0), (true, 8), (true, 16)] {
+            let mut warps = vec![(f32::NAN, f32::NAN); 2 * 16];
+            if hoist {
+                norm_launch(Some(1), depth, 2, 1, &p2, &q, vocab, (tp, tq), &mut warps);
+                norm_launch(Some(0), depth, 2, 1, &p2, &q, vocab, (tp, tq), &mut warps);
+            } else {
+                norm_launch(None, depth, 2, 1, &p2, &q, vocab, (tp, tq), &mut warps);
+            }
+            for bonus in [false, true] {
+                let row = usize::from(bonus);
+                let r = Row { p: &p, q: (!bonus).then_some(&q[..]), x, row: row as u32, tp, tq, seed };
+                let (want, wa, wb, wpick) = single_block(&r);
+                let (a, b) = (spec_norm(&warps[row * 16..][..8]), spec_norm(&warps[row * 16 + 8..][..8]));
+                if !bonus {
+                    assert_eq!((bits(a), bits(b)), (bits(wa), bits(wb)), "case {case} hoist {hoist} depth {depth}");
+                }
+                for parts in [1usize, 64, 256] {
+                    let (got, gpick) = split_from(&r, parts, a, b);
+                    assert_eq!(got, want, "case {case} bonus {bonus} hoist {hoist} depth {depth} parts {parts}");
+                    assert_eq!((gpick.0.to_bits(), gpick.1), (wpick.0.to_bits(), wpick.1));
+                    checked += 1;
+                }
+            }
+        }
+    }
+    eprintln!("split with normaliser levers: {checked} (case, row, arm, parts) results equal to the single block");
+}
+
+#[test]
+fn normaliser_flags_parse_and_encode() {
+    assert_eq!(parse_hoist(None), Ok(false));
+    assert_eq!(parse_hoist(Some("")), Ok(false));
+    assert_eq!(parse_hoist(Some("0")), Ok(false));
+    assert_eq!(parse_hoist(Some("1")), Ok(true));
+    for bad in ["2", "true", " 1", "-1"] {
+        assert!(parse_hoist(Some(bad)).is_err(), "{bad}");
+    }
+    assert_eq!((encode_hoist(None), encode_hoist(Some("1"))), (0, 1));
+    assert_eq!(parse_prefetch(None), Ok(0));
+    assert_eq!(parse_prefetch(Some("")), Ok(0));
+    for (s, n) in [("0", 0), ("8", 8), ("16", 16)] {
+        assert_eq!(parse_prefetch(Some(s)), Ok(n));
+        assert_eq!(encode_prefetch(Some(s)), u64::from(n));
+    }
+    for bad in ["4", "32", "+8", " 8", "8.0", "-8", "x"] {
+        assert!(parse_prefetch(Some(bad)).is_err(), "{bad}");
+    }
 }

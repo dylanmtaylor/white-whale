@@ -3362,6 +3362,25 @@ source = "src/spec_verify_split.rs"
 doc = "WW_SPEC_SAMPLING's verification (min(1, p/q) acceptance, residual and bonus draws) spread over this many GPU blocks per verify row instead of one, in 1..=256; empty or 0 = the single-block kernel. Outputs are bit-identical to the single-block kernel at every value: the softmax normalisers keep the kernel's per-thread summation order and the draws are reduced with an order-independent tie rule. /metrics spec_sampling verify_split_rounds."
 note = "Read once per verification. The single-block kernel is 0.617 ms of the planning T = 1 step at ~3.4 rows (session O); the split runs three launches (normalisers as 16 one-warp blocks per row, the residual over N blocks per row, a per-row finish). Bracket: benchmarks/harness/plans/planning-gap-round.md step 3; docs/notes/planning-gap-ledger-2026-12-12.md section 10. This installation: 64 since 2026-12-12, session Q (deploy/profiles/tp2-prefill.yml, production.env, the workstation's rotation template): planning C1 T = 1 step -0.32 to -0.40 ms (+2.0 to +2.5 % tok/s) at seeds 1000 and 20261210 with identical texts; 16 / 32 / 64 gave -0.28 / -0.33 / -0.36 ms on half A (benchmarks/reports/session-q-20261212.md)."
 
+[flags.WW_SPEC_VERIFY_HOIST_Q]
+group = "draft"
+kind = "bool"
+default = "unset (off)"
+status = "experimental"
+source = "src/spec_verify_split.rs"
+doc = "WW_SPEC_VERIFY_SPLIT's q-side softmax normaliser (the drafter rows' max and sum) is computed right after the drafter's draw, on a side stream of the drafting GPU, instead of inside the verification; the verification computes only the target side and waits for the side launch with an event (no host wait). Same kernel arithmetic in the same order: outputs are bit-identical. Effective only while WW_SPEC_VERIFY_SPLIT is on. 1 = on; empty or 0 = off. /metrics spec_sampling verify_hoisted_rounds, verify_hoist_declined."
+note = "Read once per draw; a round keeps the q half its draw launched, so a flip between steps never mixes paths. Declined (the verification then computes both halves) under a capture or prompt-lane stream and during a decode-graph recording. Built 2026-12-13, not measured: bracket benchmarks/harness/plans/verify-normaliser.md; docs/notes/planning-gap-round2-2026-12-13.md section 6."
+
+[flags.WW_SPEC_VERIFY_PREFETCH]
+group = "draft"
+kind = "enum"
+values = "0, 8, 16"
+default = "unset (0: the plain loop)"
+status = "experimental"
+source = "src/spec_verify_split.rs"
+doc = "WW_SPEC_VERIFY_SPLIT's softmax-normaliser fold loads this many vocabulary entries per thread into registers before folding them, in the same order as the plain loop (which waits on one load per entry). Same operations in the same order: outputs are bit-identical. Effective only while WW_SPEC_VERIFY_SPLIT is on; also applies to a hoisted q half (WW_SPEC_VERIFY_HOIST_Q), at the depth in force at its draw. Empty or 0 = off. /metrics spec_sampling verify_prefetch_rounds."
+note = "Read once per verification. Each depth is its own kernel instantiation; the plain kernel is unchanged (its SASS is identical to the pre-lever build). Built 2026-12-13, not measured: bracket benchmarks/harness/plans/verify-normaliser.md; docs/notes/planning-gap-round2-2026-12-13.md section 6."
+
 [flags.WW_SPEC_SAMPLING_DEVICE]
 group = "draft"
 kind = "bool"

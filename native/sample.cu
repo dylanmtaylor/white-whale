@@ -6,6 +6,8 @@
 #include <climits>
 #include <cstring>
 #include <new>
+#include <mutex>
+#include <atomic>
 
 // Negative IDs propagate nonfinite logits. Equal scores prefer the smaller token.
 struct Winner { float value; int id; };
@@ -864,6 +866,69 @@ __global__ void spec_verify_norm(const float *p, const float *q, int rows_q, int
     }
     if (threadIdx.x==0) *out=a;
 }
+// `WW_SPEC_VERIFY_PREFETCH` / `WW_SPEC_VERIFY_HOIST_Q` (src/spec_verify_split.rs;
+// docs/notes/planning-gap-round2-2026-12-13.md section 3(e) and section 6):
+// `spec_verify_norm` with two exact variations, chosen at launch. The plain
+// kernel above stays the default path, untouched.
+//   Which: -1 = both halves (grid y = 2 x rows, as `spec_verify_norm`);
+//          0 = the p half only, 1 = the q half only (grid y = rows; the
+//          bonus row still stores {-inf, 0} in its slot). The q half runs
+//          right after the drafter's draw on a side stream (`hoist` below),
+//          the p half at verification.
+//   Prefetch: 0 = the plain loop; D > 0 = each lane first loads its next D
+//          entries (ids v, v + 256, ..., v + 256 (D - 1)) into registers,
+//          then folds them in that order; the last < D entries take the
+//          plain loop. The same `max_sum` calls on the same values in the
+//          same order: the same bits (CPU model: src/spec_verify_split/
+//          tests.rs).
+// The store address and the bonus-row rule are `spec_verify_norm`'s.
+template <int Which, int Prefetch>
+__global__ void spec_verify_norm_x(const float *p, const float *q, int rows_q, int vocab, float tp, float tq,
+                                   MaxSum *warps) {
+    const int row=Which<0 ? int(blockIdx.y>>1) : int(blockIdx.y);
+    const int which=Which<0 ? int(blockIdx.y&1) : Which;
+    const int warp=blockIdx.x;
+    MaxSum *out=&warps[(size_t(row)*2+which)*8+warp];
+    if (row>=rows_q) {
+        if (threadIdx.x==0) *out=MaxSum{-INFINITY,0.f};
+        return;
+    }
+    const float *src=(which==0 ? p : q)+size_t(row)*vocab;
+    const float t=which==0 ? tp : tq;
+    MaxSum a{-INFINITY,0.f};
+    int v=warp*32+threadIdx.x;
+    if constexpr (Prefetch>0) {
+        for (; v+(Prefetch-1)*256<vocab; v+=Prefetch*256) {
+            float s[Prefetch];
+#pragma unroll
+            for (int i=0;i<Prefetch;++i) s[i]=src[v+i*256];
+#pragma unroll
+            for (int i=0;i<Prefetch;++i)
+                if (isfinite(s[i])) a=max_sum(a,{s[i]/t,1.f});
+        }
+    }
+    for (; v<vocab; v+=256) {
+        float s=src[v];
+        if (isfinite(s)) a=max_sum(a,{s/t,1.f});
+    }
+    for(int d=16;d;d/=2) {
+        MaxSum n{__shfl_down_sync(0xffffffff,a.m,d),__shfl_down_sync(0xffffffff,a.s,d)};
+        a=max_sum(a,n);
+    }
+    if (threadIdx.x==0) *out=a;
+}
+// One normaliser launch: `Which` halves at prefetch depth 0, 8 or 16 (the
+// caller validated it). Which = -1 at depth 0 is the plain kernel itself.
+template <int Which>
+static void spec_norm_launch(int prefetch, int rows, cudaStream_t stream, const float *p, const float *q, int rows_q,
+                             int vocab, float tp, float tq, MaxSum *warps) {
+    const dim3 grid(8, Which<0 ? 2*rows : rows);
+    if (prefetch==16) spec_verify_norm_x<Which,16><<<grid,32,0,stream>>>(p,q,rows_q,vocab,tp,tq,warps);
+    else if (prefetch==8) spec_verify_norm_x<Which,8><<<grid,32,0,stream>>>(p,q,rows_q,vocab,tp,tq,warps);
+    else if constexpr (Which<0) spec_verify_norm<<<grid,32,0,stream>>>(p,q,rows_q,vocab,tp,tq,warps);
+    else spec_verify_norm_x<Which,0><<<grid,32,0,stream>>>(p,q,rows_q,vocab,tp,tq,warps);
+}
+static bool spec_prefetch_valid(int prefetch) { return prefetch==0 || prefetch==8 || prefetch==16; }
 // `block_max_sum`'s final fold of the 8 warp states, in its order.
 __device__ __forceinline__ MaxSum spec_norm(const MaxSum *w) {
     MaxSum t=w[0];
@@ -945,19 +1010,177 @@ extern "C" size_t ds4_spec_verify_split_floats(int rows, int parts) {
 // `ds4_spec_verify` with `parts` (1..=256) residual blocks per row; same
 // arguments and outputs, bit-identical; `scratch` holds
 // `ds4_spec_verify_split_floats(rows, parts)` floats on `device`.
+extern "C" int ds4_spec_verify_split_ex(int device,const float *p,const float *q,const float *draft,int rows_q,
+                                        int rows,int vocab,float tp,float tq,unsigned long long seed,float *out,
+                                        float *scratch,int parts,float *hoisted,int slot,int prefetch);
 extern "C" int ds4_spec_verify_split(int device,const float *p,const float *q,const float *draft,int rows_q,
                                      int rows,int vocab,float tp,float tq,unsigned long long seed,float *out,
                                      float *scratch,int parts) {
-    if (rows<=0 || rows>32767 || rows_q<0 || rows_q>=rows || !(tp>0.f) || (rows_q>0 && !(tq>0.f)) || vocab>=(1<<24)
-        || parts<1 || parts>SPEC_SPLIT_MAX_PARTS || !scratch)
+    return ds4_spec_verify_split_ex(device,p,q,draft,rows_q,rows,vocab,tp,tq,seed,out,scratch,parts,nullptr,-1,0);
+}
+// `WW_SPEC_VERIFY_HOIST_Q`: the q half of the normalisers, computed right
+// after the drafter's draw (~13 ms before the verification) on a per-device
+// non-blocking side stream, event-joined before `spec_verify_part`.
+//   hoist:  ds_stream() records `drawn` (after the draw's kernels);
+//           side waits `drawn`; q-half norm on side; side records done[s]
+//   join:   ds_stream() waits done[s] (no host sync); s is free again
+// A wait captures the event's record at the time of the call, so a slot may
+// be re-recorded by a later hoist right after its join is enqueued. The side
+// stream comes from ds_create_stream (a registered reader stream for the
+// WW_FREE_ALL_DEVICES lifetime fence). Not taken (`*slot = -1`, the caller
+// keeps the plain path) under a capture or prompt-lane stream, during a
+// decode-graph recording, or with every slot held. The Rust owner of a slot
+// (`runtime::HoistedNorm`) always joins it, also when the round is dropped
+// unverified, so no pooled buffer the side kernel touches is reused on the
+// current stream before the side kernel ran. Event waits are full
+// dependencies, so the main stream's PDL kernel chains are untouched (the
+// verify and draw kernels are plain launches).
+extern "C" int ds_dg_capturing();
+namespace {
+constexpr int SPEC_HOIST_DEVICES=16;
+constexpr int SPEC_HOIST_SLOTS=64;
+struct SpecHoist {
+    std::mutex mutex;
+    bool ready=false;
+    cudaStream_t side=nullptr;
+    cudaEvent_t drawn=nullptr;
+    cudaEvent_t done[SPEC_HOIST_SLOTS]={};
+    bool held[SPEC_HOIST_SLOTS]={};
+    int next=0;
+};
+SpecHoist spec_hoist[SPEC_HOIST_DEVICES];
+// hoisted, joined, not taken
+std::atomic<unsigned long long> spec_hoist_counters[3];
+struct SpecRestore {
+    int dev=-1;
+    SpecRestore() { cudaGetDevice(&dev); }
+    ~SpecRestore() { if (dev>=0) cudaSetDevice(dev); }
+};
+cudaError_t spec_hoist_init(SpecHoist &h) {
+    if (h.ready) return cudaSuccess;
+    cudaError_t e=ds_create_stream(&h.side, cudaStreamNonBlocking);
+    if (e==cudaSuccess) e=cudaEventCreateWithFlags(&h.drawn, cudaEventDisableTiming);
+    for (int s=0; e==cudaSuccess && s<SPEC_HOIST_SLOTS; ++s)
+        e=cudaEventCreateWithFlags(&h.done[s], cudaEventDisableTiming);
+    if (e!=cudaSuccess) {
+        if (h.side) ds_destroy_stream(h.side);
+        if (h.drawn) cudaEventDestroy(h.drawn);
+        for (auto &d : h.done) { if (d) cudaEventDestroy(d); d=nullptr; }
+        h.side=nullptr; h.drawn=nullptr;
+        cudaGetLastError();
+        return e;
+    }
+    h.ready=true;
+    return cudaSuccess;
+}
+}  // namespace
+
+// The q half of `rows` verify rows (rows_q drafted + the bonus row) into
+// `warps` (the layout of `ds4_spec_verify_split`'s first rows x 32 floats;
+// only the q slots are written) at `prefetch` (0, 8, 16). `*slot` = the
+// join handle, or -1 when not taken (nothing was enqueued).
+extern "C" int ds4_spec_verify_norm_hoist(int device, const float *q, int rows_q, int rows, int vocab, float tq,
+                                          float *warps, int prefetch, int *slot) {
+    *slot=-1;
+    if (device<0 || device>=SPEC_HOIST_DEVICES || rows<=0 || rows>32767 || rows_q<=0 || rows_q>=rows ||
+        !(tq>0.f) || vocab<=0 || vocab>=(1<<24) || !q || !warps || !spec_prefetch_valid(prefetch))
         return int(cudaErrorInvalidValue);
+    if (ds_capture_streams[device] || ds_dg_capturing()) {
+        spec_hoist_counters[2].fetch_add(1, std::memory_order_relaxed);
+        return 0;
+    }
+    auto &h=spec_hoist[device];
+    std::lock_guard<std::mutex> guard(h.mutex);
     auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;
-    MaxSum *warps=reinterpret_cast<MaxSum*>(scratch);
+    e=spec_hoist_init(h); if (e!=cudaSuccess) return e;
+    int s=-1;
+    for (int i=0;i<SPEC_HOIST_SLOTS;++i) {
+        const int c=(h.next+i)%SPEC_HOIST_SLOTS;
+        if (!h.held[c]) { s=c; break; }
+    }
+    if (s<0) {
+        spec_hoist_counters[2].fetch_add(1, std::memory_order_relaxed);
+        return 0;
+    }
+    e=cudaEventRecord(h.drawn, ds_stream()); if (e!=cudaSuccess) return e;
+    e=cudaStreamWaitEvent(h.side, h.drawn, 0); if (e!=cudaSuccess) return e;
+    spec_norm_launch<1>(prefetch,rows,h.side,nullptr,q,rows_q,vocab,0.f,tq,reinterpret_cast<MaxSum*>(warps));
+    e=cudaGetLastError();
+    if (e==cudaSuccess) e=cudaEventRecord(h.done[s], h.side);
+    if (e!=cudaSuccess) {
+        // Something may be queued without its event: drain the side stream
+        // so no reader of the buffers is left in flight, then report.
+        cudaStreamSynchronize(h.side);
+        return e;
+    }
+    h.held[s]=true;
+    h.next=(s+1)%SPEC_HOIST_SLOTS;
+    *slot=s;
+    spec_hoist_counters[0].fetch_add(1, std::memory_order_relaxed);
+    return 0;
+}
+// The current stream of `device` waits the hoisted half `slot` (a decode-
+// graph recording, which may not wait an outside event, waits on the host).
+// Restores the caller's device.
+extern "C" int ds4_spec_verify_norm_join(int device, int slot) {
+    if (device<0 || device>=SPEC_HOIST_DEVICES || slot<0 || slot>=SPEC_HOIST_SLOTS)
+        return int(cudaErrorInvalidValue);
+    auto &h=spec_hoist[device];
+    std::lock_guard<std::mutex> guard(h.mutex);
+    if (!h.ready || !h.held[slot]) return int(cudaErrorInvalidValue);
+    SpecRestore restore;
+    auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;
+    if (ds_dg_capturing()) e=cudaEventSynchronize(h.done[slot]);
+    else e=cudaStreamWaitEvent(ds_stream(), h.done[slot], 0);
+    if (e!=cudaSuccess) {
+        // Order the readers on the host instead; the slot is then free.
+        e=cudaEventSynchronize(h.done[slot]);
+        if (e!=cudaSuccess) return e;  // the slot stays held (retired)
+    }
+    h.held[slot]=false;
+    spec_hoist_counters[1].fetch_add(1, std::memory_order_relaxed);
+    return 0;
+}
+// hoisted, joined, not taken (server-wide).
+extern "C" void ds4_spec_verify_hoist_counters(unsigned long long *out) {
+    for (int i=0;i<3;++i) out[i]=spec_hoist_counters[i].load(std::memory_order_relaxed);
+}
+
+// `ds4_spec_verify_split` with the two normaliser variations: `prefetch`
+// (0, 8, 16: `WW_SPEC_VERIFY_PREFETCH`) and, with `slot` >= 0, the q half
+// already computed into `hoisted` (rows x 32 floats, by
+// `ds4_spec_verify_norm_hoist` with the same rows, rows_q, vocab and tq;
+// `WW_SPEC_VERIFY_HOIST_Q`): only the p half runs here, into `hoisted`, and
+// the stream joins the hoisted half before `spec_verify_part`. The join is
+// consumed on every return. With prefetch 0 and no slot this is exactly the
+// plain split.
+extern "C" int ds4_spec_verify_split_ex(int device,const float *p,const float *q,const float *draft,int rows_q,
+                                        int rows,int vocab,float tp,float tq,unsigned long long seed,float *out,
+                                        float *scratch,int parts,float *hoisted,int slot,int prefetch) {
+    int e=0;
+    if (rows<=0 || rows>32767 || rows_q<0 || rows_q>=rows || !(tp>0.f) || (rows_q>0 && !(tq>0.f)) || vocab>=(1<<24)
+        || parts<1 || parts>SPEC_SPLIT_MAX_PARTS || !scratch || !spec_prefetch_valid(prefetch)
+        || (slot>=0 && (!hoisted || rows_q==0)))
+        e=int(cudaErrorInvalidValue);
+    if (!e) e=int(cudaSetDevice(device));
+    if (e) {
+        if (slot>=0) ds4_spec_verify_norm_join(device,slot);
+        return e;
+    }
+    MaxSum *warps=reinterpret_cast<MaxSum*>(slot>=0 ? hoisted : scratch);
     Winner *winners=reinterpret_cast<Winner*>(scratch+size_t(rows)*2*8*2);
-    spec_verify_norm<<<dim3(8,2*rows),32,0,ds_stream()>>>(p,q,rows_q,vocab,tp,tq,warps);
-    e=cudaGetLastError(); if (e!=cudaSuccess) return e;
+    if (slot>=0) {
+        spec_norm_launch<0>(prefetch,rows,ds_stream(),p,q,rows_q,vocab,tp,tq,warps);
+        e=int(cudaGetLastError());
+        const int j=ds4_spec_verify_norm_join(device,slot);
+        if (e) return e;
+        if (j) return j;
+    } else {
+        spec_norm_launch<-1>(prefetch,rows,ds_stream(),p,q,rows_q,vocab,tp,tq,warps);
+        e=int(cudaGetLastError()); if (e) return e;
+    }
     spec_verify_part<<<dim3(parts,rows),256,0,ds_stream()>>>(p,q,rows_q,vocab,tp,tq,seed,warps,winners);
-    e=cudaGetLastError(); if (e!=cudaSuccess) return e;
+    e=int(cudaGetLastError()); if (e) return e;
     spec_verify_finish<<<rows,256,0,ds_stream()>>>(p,q,draft,rows_q,vocab,tp,tq,seed,warps,winners,parts,out);
     return int(cudaGetLastError());
 }
