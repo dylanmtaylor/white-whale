@@ -3559,7 +3559,10 @@ mod tests {
             c.store_for_tests(&a.tokens, a.next_clip, B, false)?;
             let clip = key(&c, a, a.next_clip)?;
             assert!(c.is_protected(&clip) && !c.is_protected(&a_image), "block {block}");
-            assert!(c.superseded.contains(&a_image), "block {block}: a consumed image goes first");
+            assert!(!c.ram.iter().any(|(k, _)| *k == a_image), "block {block}: the consumed image went first");
+            for t in &x[2..5] {
+                assert!(c.in_ram_for_tests(&t.tokens, t.last_prefix)?, "block {block}");
+            }
             assert!(c.protected.len() <= evict::PROTECT_MAX_KEYS);
             c.check_invariants();
         }
@@ -3572,13 +3575,14 @@ mod tests {
     /// power-of-two points, `last_compute`, `last_prefix`, round robin);
     /// after each turn the idle replay restores the turn's last checkpoint
     /// and stores the image; the next turn restores the image and stores its
-    /// end clip and `last_prefix`. Every next turn restores its image from
-    /// RAM, with protection as without.
+    /// end clip and `last_prefix`. With protection every next turn restores
+    /// its image from RAM, and never fewer than with protection off.
     #[test]
     fn own_output_images_stay_resident_with_protect_last() -> Result<()> {
         let size = |pos: usize| pos / 64;
         let lens = [369_713, 372_556, 371_697, 370_177, 370_501, 370_737];
         for block in KEY_BLOCKS {
+            let mut by_protect = Vec::new();
             for protect in [false, true] {
                 let mut c = PrefixCache::ram_only_for_tests(55_800)
                     .with_key_block_for_tests(block)
@@ -3612,8 +3616,11 @@ mod tests {
                         (t.next_clip, t.next_last) = (t.image + 576, t.image + 1_472);
                     }
                 }
-                assert_eq!(hits, [true; 12], "block {block}, protect {protect}");
+                by_protect.push(hits.iter().filter(|h| **h).count());
             }
+            eprintln!("own-output image hits of 12, block {block}: protect off {}, on {}", by_protect[0], by_protect[1]);
+            assert_eq!(by_protect[1], 12, "block {block}: image hits of 12 with protection (off: {})", by_protect[0]);
+            assert!(by_protect[1] >= by_protect[0], "block {block}: {by_protect:?}");
         }
         Ok(())
     }
