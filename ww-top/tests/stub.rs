@@ -124,7 +124,7 @@ fn screen_pages_hide_proposed_panels_until_published() {
         live.contains("White Whale")
             && live.contains("Generation (decode) · tok/s")
             && live.contains("prompt (prefix) cache")
-            && live.contains("7 counters"),
+            && live.contains("7 Counters"),
         "{live}"
     );
     assert!(live.contains("not published by this engine"), "{live}");
@@ -214,7 +214,7 @@ fn no_terminal_falls_back_to_one_screen_frame() {
         .map_or(40, |n| n.max(20));
     assert_eq!(out.lines().count(), rows, "{out}");
     assert!(
-        out.contains("White Whale") && out.contains("7 counters"),
+        out.contains("White Whale") && (out.contains("7 Counters") || out.contains(" 7 ")),
         "{out}"
     );
 }
@@ -252,9 +252,30 @@ fn screen_renders_the_engine_serializer_sample() {
     assert_eq!(v["derived"]["step_ms"], 18.5);
 }
 
-/// The footer tabs at 120 columns, in numeric order whatever the mode.
-const FULL_TABS: &str =
-    " 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors";
+/// A sidebar row at 120 columns, the same whatever the mode.
+const SIDEBAR_TREE: &str = "  Prefix & restores";
+
+/// The sidebar column of a 120-column frame (rows 0-15).
+fn sidebar_tree(t: &str) -> Vec<String> {
+    t.lines()
+        .take(16)
+        .map(|l| {
+            l.chars()
+                .take(19)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect()
+}
+
+/// A 120-column frame without the sidebar.
+fn without_sidebar(t: &str) -> String {
+    let n = ww_top::ui::sidebar_width(120) as usize;
+    t.lines()
+        .map(|l| l.chars().skip(n).collect::<String>() + "\n")
+        .collect()
+}
 
 #[test]
 fn mode_sets_only_the_start_page() {
@@ -265,15 +286,15 @@ fn mode_sets_only_the_start_page() {
         user.contains("Generation (decode) · tok/s"),
         "user mode starts on page 1\n{user}"
     );
-    assert!(user.contains(FULL_TABS), "{user}");
+    assert!(user.contains(SIDEBAR_TREE), "{user}");
     let (code, tuner) = ww_top(&["--screen", "120x40", "--mode", "tuner", "--base", &base]);
     assert_eq!(code, 0);
     assert!(
-        tuner.contains("Engine (tuner summary)") && tuner.contains("decode step"),
+        tuner.contains("Engine   CONNECTED") && tuner.contains("decode by concurrency"),
         "tuner mode starts on page 2\n{tuner}"
     );
     assert!(
-        tuner.contains(FULL_TABS),
+        sidebar_tree(&tuner) == sidebar_tree(&user),
         "same numeric footer in both modes\n{tuner}"
     );
     // --page wins over the mode's start page.
@@ -294,15 +315,17 @@ fn screen_shows_the_first_whale_frame_with_or_without_animation() {
     assert_eq!(code, 0);
     let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0);
     for out in [&plain, &still] {
-        let first = out.lines().next().unwrap();
+        let page = without_sidebar(out);
+        let first = page.lines().next().unwrap();
         assert!(first.starts_with(&format!(" {}", whale[0])), "{out}");
         assert!(!first.contains("White Whale"), "{out}");
         assert_eq!(
             out.matches("White Whale").count(),
             1,
-            "the name once, in the footer\n{out}"
+            "the name once, at the top of the sidebar\n{out}"
         );
     }
+    let (plain, still) = (without_sidebar(&plain), without_sidebar(&still));
     // Frames differ only in the sampled values; the whale field is the same.
     let field = |t: &str| -> Vec<String> {
         t.lines()
@@ -324,7 +347,8 @@ fn whale_flag_picks_the_style() {
     assert_eq!(code, 0);
     let w = ww_top::whale::frame(ww_top::whale::Style::Ascii, 0);
     assert!(
-        out.lines()
+        without_sidebar(&out)
+            .lines()
             .next()
             .unwrap()
             .starts_with(&format!(" {}", w[0])),

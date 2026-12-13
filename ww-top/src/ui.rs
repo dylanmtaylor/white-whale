@@ -1,5 +1,5 @@
-//! ratatui rendering: the page dispatcher, layout helpers, the status bar, footer and help overlay (page 1:
-//! `overview.rs`, page 2: `tuner.rs`, pages 3–9: `pages.rs`).
+//! ratatui rendering: the page dispatcher, layout helpers, the navigation sidebar, the status bar, footer and help
+//! overlay (page 1: `overview.rs`, page 2: `tuner.rs`, pages 3–9: `pages.rs`).
 //!
 //! Layout rule: nothing is cut. Tables size their columns from the content and show whole columns only
 //! (the requests table scrolls sideways with `h`/`l`); titles pick the longest variant that fits; rows of
@@ -866,15 +866,42 @@ pub fn render_text(app: &App, w: u16, h: u16) -> String {
     out
 }
 
+/// The sidebar tree's width with its one-cell gap: the whole tree (`20` cells: `  Prefix & restores` is 19) from
+/// [`SIDEBAR_FULL_FROM`] columns, the numbers only (`4a`, 4 cells) from [`SIDEBAR_MIN`], none below. Constant per
+/// terminal width, so nothing shifts while navigating.
+pub const SIDEBAR_FULL: u16 = 20;
+pub const SIDEBAR_NUMBERS: u16 = 4;
+/// The full tree from this terminal width: page 1's panel layout needs `overview::FULL_WIDTH` content columns.
+pub const SIDEBAR_FULL_FROM: u16 = crate::overview::FULL_WIDTH as u16 + SIDEBAR_FULL;
+/// Below this width there is no sidebar; the footer carries a row of numbered tabs instead.
+pub const SIDEBAR_MIN: u16 = 100;
+
+pub fn sidebar_width(w: u16) -> u16 {
+    if w >= SIDEBAR_FULL_FROM {
+        SIDEBAR_FULL
+    } else if w >= SIDEBAR_MIN {
+        SIDEBAR_NUMBERS
+    } else {
+        0
+    }
+}
+
 pub fn draw(f: &mut Frame, app: &App) {
     LABELS.with(|l| l.borrow_mut().clear());
     let area = f.area();
-    let [top, body, footer] = Layout::vertical([
-        Constraint::Length(if app.page == Page::Overview { 0 } else { 1 }),
+    let side_w = sidebar_width(area.width);
+    let [main, footer] = Layout::vertical([
         Constraint::Min(1),
-        Constraint::Length(2),
+        Constraint::Length(footer_height(area.width)),
     ])
     .areas(area);
+    let [side, content] =
+        Layout::horizontal([Constraint::Length(side_w), Constraint::Fill(1)]).areas(main);
+    let [top, body] = Layout::vertical([
+        Constraint::Length(if app.page == Page::Overview { 0 } else { 1 }),
+        Constraint::Min(1),
+    ])
+    .areas(content);
     match app.page {
         Page::Overview => crate::overview::draw(f, body, app),
         Page::Engine => crate::tuner::draw(f, body, app),
@@ -888,7 +915,10 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
     if app.page != Page::Overview {
         // After the page: the section pages set their scroll range while drawing.
-        draw_status_bar(f, top, app);
+        draw_status_bar(f, top, app, side_w < SIDEBAR_FULL);
+    }
+    if side_w > 0 {
+        draw_sidebar(f, side, app);
     }
     draw_footer(f, footer, app);
     if app.help {
@@ -898,37 +928,64 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
 }
 
-/// The page title with its subsection, in `room` cells: `Steps & speculation ▸ a timing (b speculation: press
-/// b)`, else `Steps & speculation ▸ a timing · b`.
-pub fn page_title(app: &App, room: usize) -> String {
-    let Some(cur) = app.sub_label() else {
-        return app.page.title().to_string();
-    };
-    let others: Vec<(char, &str)> = app
-        .page
-        .subpages()
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != app.sub)
-        .map(|(i, s)| ((b'a' + i as u8) as char, *s))
-        .collect();
-    let names: Vec<String> = others.iter().map(|(k, s)| format!("{k} {s}")).collect();
-    let keys: Vec<String> = others.iter().map(|(k, _)| k.to_string()).collect();
-    let full = format!(
-        "{} ▸ {cur} ({}: press {})",
-        app.page.title(),
-        names.join(", "),
-        keys.join("/")
-    );
-    let short = format!("{} ▸ {cur} · {}", app.page.title(), keys.join(" "));
-    if tw(&full) <= room {
-        full
-    } else if tw(&short) <= room {
-        short
-    } else {
-        // Narrow: the subsection without the page name (the footer tab names the page).
-        format!("▸ {cur} · {}", keys.join(" "))
+/// The sidebar rows in tree order: `(text, item)`, `item` = `Some((page, sub))` for an openable row, `None` for the
+/// heading row of a page with children (it opens its first child). `numbers`: the 3-cell form (` 4 `, ` 4a`).
+pub fn sidebar_rows(numbers: bool) -> Vec<(String, Page, Option<usize>)> {
+    let mut rows = Vec::new();
+    for p in Page::ALL {
+        let n = p.number();
+        let kids = p.sub_labels();
+        let text = if numbers {
+            format!(" {n} ")
+        } else {
+            format!("{n} {}", p.label())
+        };
+        rows.push((text, p, kids.is_empty().then_some(0)));
+        for (i, k) in kids.iter().enumerate() {
+            let text = if numbers {
+                format!(" {n}{}", (b'a' + i as u8) as char)
+            } else {
+                format!("  {k}")
+            };
+            rows.push((text, p, Some(i)));
+        }
     }
+    rows
+}
+
+/// The left navigation tree: every page and its children, always expanded; the open item in the active-tab style,
+/// its parent page bold. The full form is headed by the engine name and a blank row (the status bar then leaves
+/// the name out).
+fn draw_sidebar(f: &mut Frame, area: Rect, app: &App) {
+    let th = app.theme;
+    let text_w = area.width.saturating_sub(1) as usize;
+    let numbers = area.width < SIDEBAR_FULL;
+    let mut lines: Vec<Line> = Vec::new();
+    if !numbers {
+        let name = engine_name(app);
+        if tw(&name) <= text_w {
+            note_label(&name);
+            lines.push(Line::styled(name, th.bold().patch(th.accent())));
+        } else {
+            lines.push(Line::raw(""));
+        }
+        lines.push(Line::raw(""));
+    }
+    lines.extend(sidebar_rows(numbers).into_iter().map(|(text, p, item)| {
+        note_label(&text);
+        let open = item == Some(app.sub) && p == app.page;
+        let style = if open {
+            th.tab_active()
+        } else if p == app.page {
+            th.bold()
+        } else if item.is_some() && !p.subpages().is_empty() {
+            th.dim()
+        } else {
+            Style::new()
+        };
+        Line::from(Span::styled(pad(&text, text_w, false), style))
+    }));
+    f.render_widget(Paragraph::new(lines), area);
 }
 
 pub fn status_span(app: &App) -> Span<'static> {
@@ -972,17 +1029,26 @@ pub fn uptime(app: &App) -> String {
     }
 }
 
-/// One-line context bar above pages 2–9, the decode rate on the right.
-fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
+/// One-line context bar above pages 2–9, the decode rate on the right. `named`: starts with the engine name (not
+/// when the full sidebar shows it).
+fn draw_status_bar(f: &mut Frame, area: Rect, app: &App, named: bool) {
     let th = app.theme;
-    let mut items = vec![
-        vec![Span::styled(
-            format!(" {}", engine_name(app)),
-            th.bold().patch(th.accent()),
-        )],
-        vec![status_span(app)],
-        vec![Span::raw(uptime(app))],
-    ];
+    // The breadcrumb of the open item (`Steps ▸ Timing`) right after the engine name, or first when the full
+    // sidebar names the engine; the items after it wrap away first.
+    let crumb = app.breadcrumb();
+    let mut items = if named {
+        vec![
+            vec![Span::styled(
+                format!(" {}", engine_name(app)),
+                th.bold().patch(th.accent()),
+            )],
+            vec![Span::styled(crumb, th.title())],
+        ]
+    } else {
+        vec![vec![Span::styled(format!(" {crumb}"), th.title())]]
+    };
+    items.push(vec![status_span(app)]);
+    items.push(vec![Span::raw(uptime(app))]);
     if app.paused {
         items.push(vec![Span::styled(
             "PAUSED",
@@ -1009,13 +1075,6 @@ fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
     let badge = decode_badge(app, "decode");
     let bw: usize = badge.iter().map(|s| tw(&s.content)).sum();
     let w = area.width as usize;
-    // The page title, with the subsection and how to reach the others when there is room.
-    let used: usize = items
-        .iter()
-        .map(|i| i.iter().map(|s| tw(&s.content)).sum::<usize>() + 3)
-        .sum();
-    let room = w.saturating_sub(bw + 3 + used);
-    items.insert(3, vec![Span::styled(page_title(app, room), th.title())]);
     let mut lines = flow(items, w.saturating_sub(bw + 3));
     lines.truncate(1);
     if let Some(l) = lines.first_mut() {
@@ -1066,43 +1125,27 @@ pub fn decode_badge(app: &App, label: &str) -> Vec<Span<'static>> {
 
 // ---------------------------------------------------------------- footer and help
 
-fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
+/// The narrow footer's tab row (no sidebar): `(spans, index of the active tab)`. The active tab carries the open
+/// subsection (` 4 steps ▸ timing `); `compact` shows only the numbers of the other pages.
+fn tab_spans(app: &App, compact: bool) -> (Vec<Span<'static>>, usize) {
     let th = app.theme;
     let mut v = Vec::new();
+    let mut active = 0;
     for p in Page::ALL {
-        let subs = p.subpages();
-        if p == app.page && !subs.is_empty() {
-            // The active section with its subsections as tabs with their keys:
-            // `4 steps: [a] timing  [b] speculation`, the open one highlighted like the section tab.
-            let mut text = format!(" {} {}: ", p.number(), p.name());
-            v.push(Span::styled(text.clone(), th.tab_active()));
-            for (i, s) in subs.iter().enumerate() {
-                if i > 0 {
-                    v.push(Span::raw("  "));
-                    text.push_str("  ");
-                }
-                let key = format!("[{}]", (b'a' + i as u8) as char);
-                if i == app.sub {
-                    v.push(Span::styled(format!("{key} {s}"), th.tab_active()));
-                } else {
-                    v.push(Span::styled(
-                        key.clone(),
-                        th.accent().add_modifier(Modifier::BOLD),
-                    ));
-                    v.push(Span::styled(format!(" {s}"), th.dim()));
-                }
-                text.push_str(&format!("{key} {s}"));
+        let text = if p == app.page {
+            match app.sub_label() {
+                Some(sub) => format!(" {} {} ▸ {sub} ", p.number(), p.name()),
+                None => format!(" {} {} ", p.number(), p.name()),
             }
-            v.push(Span::raw(" "));
-            note_label(&text);
-            continue;
-        }
-        let text = if compact && p != app.page {
+        } else if compact {
             format!(" {} ", p.number())
         } else {
             format!(" {} {} ", p.number(), p.name())
         };
         note_label(&text);
+        if p == app.page {
+            active = v.len();
+        }
         v.push(Span::styled(
             text,
             if p == app.page {
@@ -1112,42 +1155,32 @@ fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
             },
         ));
     }
-    v
+    (v, active)
 }
 
-/// Keys shown in the footer for the current page (the full list is in the `?` overlay).
-fn footer_keys(app: &App) -> Vec<String> {
-    let mut k: Vec<&'static str> = match app.page {
-        Page::Requests => vec![
-            "↑/↓ select",
-            "h/l Shift-←/→ columns",
-            "s sort",
-            "S snapshot",
-        ],
-        Page::Counters | Page::Flags => {
-            vec!["/ filter", "↑/↓ scroll", "g/G top/bottom", "s snapshot"]
-        }
-        Page::Overview => vec!["s snapshot"],
-        _ => vec!["↑/↓ scroll", "s snapshot"],
-    };
-    // Pages with subsections: their letter keys and ] [.
-    let subs = app.page.subpages().len();
-    if subs > 0 {
-        k.insert(
-            0,
-            if subs == 2 {
-                "a/b subsection"
-            } else {
-                "a/b/c subsection"
-            },
-        );
-        k.insert(1, "] [ next/prev");
-    }
-    k.extend(["←/→ 1-9 pages", "? help"]);
-    let mut k: Vec<String> = k.into_iter().map(String::from).collect();
+/// Footer rows: the key row, plus the tab row when the terminal is too narrow for the sidebar.
+pub fn footer_height(w: u16) -> u16 {
+    if sidebar_width(w) > 0 { 1 } else { 2 }
+}
+
+/// The footer key hints, the same on every page (the full list is in the `?` overlay).
+pub fn footer_keys(app: &App) -> Vec<String> {
+    let mut k: Vec<String> = [
+        "↑/↓ navigate",
+        "←/→ page",
+        "PgUp/PgDn scroll",
+        "/ filter",
+        "s snapshot",
+        "r reset",
+        "p pause",
+        "? help",
+        "q quit",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
     // The poll interval, named so it reads as what it is.
     k.push(format!("refresh {:.1} s (+/-)", app.interval_s));
-    k.extend(["p pause".into(), "r reset rates".into(), "q quit".into()]);
     k
 }
 
@@ -1155,26 +1188,28 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
     let th = app.theme;
     let w = area.width as usize;
     let width = |v: &[Span]| v.iter().map(|s| tw(&s.content)).sum::<usize>();
-    // The engine name leads the tab row on every page (page 1 has no title text; the whale stands for it), so
-    // the footer is the same on all pages apart from the highlighted tab: the full tab names when name and tabs
-    // fit, else numbers only (the open section keeps its name and subsections).
-    let name = format!(" {} ·", engine_name(app));
-    let full = tab_spans(app, false);
-    let mut tabs = if tw(&name) + width(&full) <= w {
-        full
-    } else {
-        LABELS.with(|l| {
-            let mut l = l.borrow_mut();
-            let n = l.len();
-            l.truncate(n - Page::ALL.len());
-        });
-        tab_spans(app, true)
-    };
-    if tw(&name) + width(&tabs) <= w {
-        tabs.insert(0, Span::styled(name, th.bold().patch(th.accent())));
+    let mut lines = Vec::new();
+    if sidebar_width(area.width) == 0 {
+        // No sidebar: one row of numbered tabs, led by the engine name when it fits; the full names when they
+        // fit, else numbers only (the open page keeps its name and subsection).
+        let name = format!(" {} ·", engine_name(app));
+        let full = tab_spans(app, false);
+        let mut tabs = if tw(&name) + width(&full.0) <= w {
+            full.0
+        } else {
+            LABELS.with(|l| {
+                let mut l = l.borrow_mut();
+                let n = l.len();
+                l.truncate(n - Page::ALL.len());
+            });
+            tab_spans(app, true).0
+        };
+        if tw(&name) + width(&tabs) <= w {
+            tabs.insert(0, Span::styled(name, th.bold().patch(th.accent())));
+        }
+        lines.push(Line::from(tabs));
     }
     let mut l2: Vec<Span<'static>> = Vec::new();
-    let mut used = 0;
     if app.input {
         let filter = if app.page == Page::Flags {
             &app.flag_filter
@@ -1182,67 +1217,67 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
             &app.counter_filter
         };
         let s = format!(" filter: {filter}_   Enter keep · Esc clear ");
-        used += tw(&s);
         l2.push(Span::styled(s, th.warn().add_modifier(Modifier::BOLD)));
     } else {
+        // A fresh message (snapshot path, reset) takes the room of the last hints.
+        let msg = app
+            .message
+            .as_ref()
+            .filter(|(_, at)| at.elapsed().as_secs() < 10)
+            .map(|(m, _)| format!("  {m}"));
+        let room = w.saturating_sub(msg.as_deref().map_or(0, tw));
+        let mut used = 0;
         for k in footer_keys(app) {
-            let s = format!(" {k} ");
-            if used + tw(&s) > w {
+            let s = if used == 0 {
+                format!(" {k}")
+            } else {
+                format!("  {k}")
+            };
+            if used + tw(&s) > room {
                 break;
             }
             used += tw(&s);
             l2.push(Span::styled(s, th.key_bar()));
-            l2.push(Span::raw(" "));
-            used += 1;
+        }
+        if let Some(m) = msg
+            && used + tw(&m) <= w
+        {
+            l2.push(Span::styled(m, th.warn()));
         }
     }
-    if let Some((msg, at)) = &app.message
-        && at.elapsed().as_secs() < 10
-    {
-        let s = format!(" {msg}");
-        if used + tw(&s) <= w {
-            l2.push(Span::styled(s, th.warn()));
-        }
-    }
-    f.render_widget(Paragraph::new(vec![Line::from(tabs), Line::from(l2)]), area);
+    lines.push(Line::from(l2));
+    f.render_widget(Paragraph::new(lines), area);
 }
 
-/// Every key, for the `?` overlay and docs/dashboard.md.
-pub const HELP_KEYS: [(&str, &str); 19] = [
+/// Every key, for the `?` overlay and docs/dashboard.md ("Keys").
+pub const HELP_KEYS: [(&str, &str); 18] = [
     (
-        "1-9, Tab, Shift-Tab, ← / →",
-        "switch page (numeric order 1-9, wraps)",
+        "↑ / ↓",
+        "previous / next item of the tree, opened at once (wraps)",
     ),
+    ("Tab / Shift-Tab", "same as ↓ / ↑"),
+    ("← / →", "previous / next page, at its first item (wraps)"),
+    ("1-9", "jump to a page, at its first item"),
+    ("PgUp / PgDn", "scroll the content one screen"),
+    ("j / k", "scroll one row; requests: move the selected row"),
+    ("Home / End, g / G", "content top / bottom"),
+    ("mouse wheel", "scroll the content"),
+    ("/", "counters, flags: filter by substring; Enter keeps"),
+    ("Esc", "clear the filter (counters, flags); close this help"),
+    ("s, S", "save a JSON snapshot"),
     (
-        "a / b / c (pages 4, 6)",
-        "open that subsection (4a 4b, 6a 6b 6c)",
+        "o",
+        "requests: sort by newest, context, tok/s, TTFT, phase, id",
     ),
-    ("same number again, ] / [", "next / previous subsection"),
-    ("?", "this help (Esc or ? closes)"),
-    ("q, Ctrl-C", "quit (Esc too, unless a filter is set)"),
-    ("p, space", "pause / resume polling"),
-    ("+ / -", "double / halve the interval"),
-    ("r", "reset rate baselines"),
-    ("s", "save a JSON snapshot (requests page: sort)"),
-    ("S", "save a JSON snapshot (every page)"),
-    ("j / k, ↑ / ↓", "scroll; requests: move the selection"),
-    ("PgDn / PgUp", "scroll one screen"),
-    ("g / G, Home / End", "top / bottom"),
     (
         "h / l, Shift or Ctrl + ← / →",
         "requests: scroll columns sideways",
     ),
-    (
-        "s (requests)",
-        "cycle sort: newest, context, tok/s, TTFT, phase, id",
-    ),
-    ("/ (counters, flags)", "filter by substring; Enter keeps"),
-    ("Esc (in a filter)", "clear the filter"),
-    ("wide tables", "show whole columns only; h/l for the rest"),
-    (
-        "small terminals",
-        "overview: summary lines, then drops requests",
-    ),
+    ("r", "reset rate baselines"),
+    ("p, space", "pause / resume polling"),
+    ("+ / -", "double / halve the refresh interval"),
+    ("?", "this help (Esc or ? closes)"),
+    ("q, Ctrl-C", "quit"),
 ];
 
 fn draw_help(f: &mut Frame, area: Rect, app: &App) {
@@ -1259,25 +1294,75 @@ fn draw_help(f: &mut Frame, area: Rect, app: &App) {
     }
     let kw = HELP_KEYS.iter().map(|(k, _)| tw(k)).max().unwrap_or(0);
     let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::styled("pages", th.header()));
+    // The tree with each item's `--page` address: one row per item when the overlay fits, else one row per page.
+    let rows = 2
+        + Page::ALL.len()
+        + 3
+        + if app.page == Page::Engine {
+            crate::tuner::GLOSSARY.len() + 1
+        } else {
+            HELP_KEYS.len()
+        };
+    let tall = rows + nav_rows_extra() <= area.height as usize;
+    lines.push(Line::styled(
+        "pages · ↑/↓ walk this tree, ←/→ jump between pages",
+        th.header(),
+    ));
     for p in Page::ALL {
-        lines.push(Line::from(vec![
-            Span::styled(pad(&p.number().to_string(), kw, false), th.accent()),
-            Span::raw("  "),
-            Span::raw(p.title()),
-        ]));
-        for (i, s) in p.subpages().iter().enumerate() {
-            lines.push(Line::from(vec![
-                Span::styled(
-                    pad(
-                        &format!("{}{}", p.number(), (b'a' + i as u8) as char),
-                        kw,
-                        false,
-                    ),
-                    th.dim(),
-                ),
+        let open = |i: usize| p == app.page && app.sub == i;
+        let style = |i: usize| {
+            if open(i) {
+                th.tab_active()
+            } else {
+                Style::new()
+            }
+        };
+        if tall || p.sub_labels().is_empty() {
+            let mut l = vec![
+                Span::styled(pad(&p.number().to_string(), kw, false), th.accent()),
                 Span::raw("  "),
-                Span::styled(format!("▸ {s}"), th.dim()),
+                Span::styled(
+                    p.label().to_string(),
+                    if p.sub_labels().is_empty() {
+                        style(0)
+                    } else if p == app.page {
+                        th.bold()
+                    } else {
+                        Style::new()
+                    },
+                ),
+            ];
+            if p.title() != p.label() {
+                l.push(Span::styled(format!("  {}", p.title()), th.dim()));
+            }
+            lines.push(Line::from(l));
+            for (i, s) in p.sub_labels().iter().enumerate() {
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        pad(
+                            &format!("{}{}", p.number(), (b'a' + i as u8) as char),
+                            kw,
+                            false,
+                        ),
+                        th.accent(),
+                    ),
+                    Span::raw("    "),
+                    Span::styled(s.to_string(), style(i)),
+                ]));
+            }
+        } else {
+            // Short terminals: the children on the page's row, `▸ 4a Speculation · 4b Timing`.
+            let subs: Vec<String> = p
+                .sub_labels()
+                .iter()
+                .enumerate()
+                .map(|(i, s)| format!("{}{} {s}", p.number(), (b'a' + i as u8) as char))
+                .collect();
+            lines.push(Line::from(vec![
+                Span::styled(pad(&p.number().to_string(), kw, false), th.accent()),
+                Span::raw("  "),
+                Span::raw(p.label()),
+                Span::styled(format!("  ▸ {}", subs.join(" · ")), th.dim()),
             ]));
         }
     }
@@ -1317,4 +1402,9 @@ fn draw_help(f: &mut Frame, area: Rect, app: &App) {
         ),
         r,
     );
+}
+
+/// Tree rows the one-row-per-item help form adds over the one-row-per-page form (the children).
+fn nav_rows_extra() -> usize {
+    Page::ALL.iter().map(|p| p.subpages().len()).sum()
 }

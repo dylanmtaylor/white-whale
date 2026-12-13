@@ -3,7 +3,7 @@
 use crate::client::{GpuState, Health, Sample, Status};
 use crate::metrics::{self, CounterRow, Derived};
 use crate::theme::Theme;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
@@ -13,8 +13,11 @@ use std::time::Instant;
 pub const HISTORY: usize = 600;
 /// Events kept for the errors page.
 pub const EVENTS: usize = 500;
+/// Rows one mouse-wheel notch scrolls.
+pub const WHEEL_ROWS: isize = 3;
 
-/// The dashboard pages, by number (`1`–`9`). Tabs, the footer and the `?` overlay always use this numeric order.
+/// The dashboard pages, by number (`1`–`9`). The sidebar tree, the narrow footer tabs and the `?` overlay always use
+/// this numeric order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Overview,
@@ -68,12 +71,34 @@ impl Page {
             Page::Errors => "errors",
         }
     }
-    /// Subpages (`4a`, `4b`, ...): their names; empty for a page without subpages. Pressing the page's number
-    /// again, or `]` / `[`, cycles them.
+    /// Subpages (`4a`, `4b`, ...): their `--page` names; empty for a page without subpages. In the navigation tree
+    /// they are the page's children; the page itself opens its first child.
     pub fn subpages(self) -> &'static [&'static str] {
         match self {
             Page::Steps => &["speculation", "timing"],
             Page::Memory => &["tiers", "prefix & restores", "expert cache"],
+            _ => &[],
+        }
+    }
+    /// Sidebar and breadcrumb name of the page (`Steps`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Page::Overview => "Overview",
+            Page::Engine => "Engine",
+            Page::Requests => "Requests",
+            Page::Steps => "Steps",
+            Page::Gpus => "GPUs",
+            Page::Memory => "Memory",
+            Page::Counters => "Counters",
+            Page::Flags => "Flags",
+            Page::Errors => "Errors",
+        }
+    }
+    /// Sidebar and breadcrumb names of the subpages (`Timing`), in `subpages` order.
+    pub fn sub_labels(self) -> &'static [&'static str] {
+        match self {
+            Page::Steps => &["Speculation", "Timing"],
+            Page::Memory => &["Tiers", "Prefix & restores", "Expert cache"],
             _ => &[],
         }
     }
@@ -93,13 +118,25 @@ impl Page {
     }
 }
 
-/// Who the dashboard is for: sets the start page only. Tab order and footer are the same in both.
+/// Who the dashboard is for: sets the start item only. The tree, keys and footer are the same in both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// Starts on page 1 (overview).
     User,
     /// Starts on page 2 (engine summary).
     Tuner,
+}
+
+/// The navigation tree in walk order: every item ↑/↓ visit, as `(page, subpage)`. A page without subpages is one
+/// item; a page with subpages is its children only (its row in the tree is a heading; the page opens its first child).
+pub fn nav_items() -> Vec<(Page, usize)> {
+    Page::ALL
+        .iter()
+        .flat_map(|p| {
+            let n = p.subpages().len().max(1);
+            (0..n).map(move |i| (*p, i))
+        })
+        .collect()
 }
 
 impl Mode {
@@ -210,7 +247,8 @@ pub struct App {
     pub show_gpu: bool,
     pub theme: Theme,
     pub page: Page,
-    /// The current page's subpage (index into `Page::subpages`, 0 for pages without subpages).
+    /// The current page's subpage (index into `Page::subpages`, 0 for pages without subpages). `(page, sub)` is
+    /// the open navigation item.
     pub sub: usize,
     pub help: bool,
     /// `/` filter being typed on the counters or flags page.
@@ -245,6 +283,10 @@ pub struct App {
     /// The highest prompt-processing (prefill) rate seen, on the same basis as `decode_max` (since ww-top
     /// started or `r`; `/metrics` publishes no since-boot maximum).
     pub prompt_max: f64,
+    /// Per-concurrency decode maxima on the same basis as `decode_max`: the highest aggregate decode tok/s per
+    /// number of generating requests (index n - 1). A sample counts for n only when both ends of its interval
+    /// had n requests generating, so a rate measured across a 3 -> 1 change is not taken as a C1 rate.
+    pub decode_max_by_n: Vec<f64>,
     /// The last non-zero `tok_s_recent` seen per request id: a finished request without timings keeps it.
     pub last_rate: HashMap<String, f64>,
     /// Per GPU index, its time series.
@@ -292,6 +334,7 @@ impl App {
             mode: Mode::User,
             decode_max: 0.0,
             prompt_max: 0.0,
+            decode_max_by_n: Vec::new(),
             last_rate: HashMap::new(),
             gpu_history: Vec::new(),
             flags_first: None,
@@ -399,6 +442,15 @@ impl App {
                     Derived::compute(p.metrics.as_ref().unwrap(), c.metrics.as_ref().unwrap(), dt);
                 if let Some(v) = self.derived.decode_tok_s {
                     self.decode_max = self.decode_max.max(v);
+                    let gen_n = |s: &Sample| s.metrics.as_ref().map_or(0, metrics::generating);
+                    let n = gen_n(c);
+                    if n > 0 && n == gen_n(p) && v > 0.0 {
+                        if self.decode_max_by_n.len() < n {
+                            self.decode_max_by_n.resize(n, 0.0);
+                        }
+                        let m = &mut self.decode_max_by_n[n - 1];
+                        *m = m.max(v);
+                    }
                 }
                 if let Some(v) = self.derived.prompt_tok_s {
                     self.prompt_max = self.prompt_max.max(v);
@@ -488,7 +540,27 @@ impl App {
         self.history.clear();
         self.decode_max = 0.0;
         self.prompt_max = 0.0;
+        self.decode_max_by_n.clear();
         self.derived = Derived::default();
+    }
+
+    /// The session decode max with exactly `n` requests generating (aggregate tok/s), if one was sampled.
+    pub fn decode_max_at(&self, n: usize) -> Option<f64> {
+        n.checked_sub(1)
+            .and_then(|i| self.decode_max_by_n.get(i))
+            .copied()
+            .filter(|v| *v > 0.0)
+    }
+
+    /// The highest session decode rate with more than one request generating, and that request count (the
+    /// smaller count on a tie).
+    pub fn decode_max_multi(&self) -> Option<(usize, f64)> {
+        (2..=self.decode_max_by_n.len())
+            .filter_map(|n| Some((n, self.decode_max_at(n)?)))
+            .fold(None, |best: Option<(usize, f64)>, (n, v)| match best {
+                Some((_, b)) if b >= v => best,
+                _ => Some((n, v)),
+            })
     }
 
     pub fn status(&self) -> Status {
@@ -638,7 +710,7 @@ impl App {
         }
     }
 
-    /// `requests[]` rows in the requests-page sort order.
+    /// `requests[]` rows in the requests-page sort order, live rows before done rows.
     pub fn request_rows(&self) -> Vec<Value> {
         let mut rows = self
             .metrics()
@@ -658,6 +730,8 @@ impl App {
             SortKey::Phase => rows.sort_by_key(|r| phase_rank(&s(r, "phase"))),
             SortKey::Id => rows.sort_by_key(|r| s(r, "id")),
         }
+        // Live rows (generating, prefilling, queued, ...) stay on top in every sort; done rows follow.
+        rows.sort_by_key(|r| s(r, "phase") == "done");
         rows
     }
 
@@ -731,45 +805,29 @@ impl App {
         let sideways = self.page == Page::Requests
             && k.modifiers
                 .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL);
+        // One modeless key map (docs/dashboard.md, "Keys"): ↑/↓ walk the navigation tree and open the item,
+        // ←/→ jump between top-level pages, the content scrolls with PgUp/PgDn, j/k, Home/End.
         match k.code {
             KeyCode::Char('q') => return Action::Quit,
-            KeyCode::Esc => {
-                let f = match self.page {
-                    Page::Counters => &mut self.counter_filter,
-                    Page::Flags => &mut self.flag_filter,
-                    _ => return Action::Quit,
-                };
-                if f.is_empty() {
-                    return Action::Quit;
-                }
-                f.clear();
-            }
+            KeyCode::Esc => match self.page {
+                Page::Counters => self.counter_filter.clear(),
+                Page::Flags => self.flag_filter.clear(),
+                _ => {}
+            },
             KeyCode::Char('?') => self.help = true,
-            // On a page with subsections, their letters open them directly (letters are otherwise unused there).
-            KeyCode::Char(c @ 'a'..='c')
-                if ((c as u8 - b'a') as usize) < self.page.subpages().len() =>
-            {
-                self.sub = (c as u8 - b'a') as usize;
-                self.page_scroll = 0;
-            }
             KeyCode::Char(c @ '1'..='9') => {
                 let p = Page::from_number(c as usize - '0' as usize).unwrap();
-                if p == self.page {
-                    // The page's number again: the next subpage.
-                    self.step_sub(1);
-                } else {
-                    self.set_page(p);
-                }
+                self.open(p, 0);
             }
-            KeyCode::Char(']') => self.step_sub(1),
-            KeyCode::Char('[') => self.step_sub(-1),
             // Shift/Ctrl + arrows scroll the requests table sideways (before the plain arrows below).
             KeyCode::Right if sideways => {
                 self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
             }
             KeyCode::Left if sideways => self.req_hscroll = self.req_hscroll.saturating_sub(1),
-            KeyCode::Tab | KeyCode::Right => self.set_page(self.page.next()),
-            KeyCode::BackTab | KeyCode::Left => self.set_page(self.page.prev()),
+            KeyCode::Right => self.open(self.page.next(), 0),
+            KeyCode::Left => self.open(self.page.prev(), 0),
+            KeyCode::Down | KeyCode::Tab => self.step_nav(1),
+            KeyCode::Up | KeyCode::BackTab => self.step_nav(-1),
             KeyCode::Char('p') | KeyCode::Char(' ') => {
                 self.paused = !self.paused;
                 if !self.paused {
@@ -784,17 +842,16 @@ impl App {
                 self.reset_baseline();
                 self.message = Some(("rate baselines reset".into(), Instant::now()));
             }
-            KeyCode::Char('S') => return Action::Snapshot,
-            KeyCode::Char('s') if self.page == Page::Requests => {
+            KeyCode::Char('s') | KeyCode::Char('S') => return Action::Snapshot,
+            KeyCode::Char('o') if self.page == Page::Requests => {
                 self.req_sort = self.req_sort.next();
                 self.req_sel = 0;
             }
-            KeyCode::Char('s') => return Action::Snapshot,
             KeyCode::Char('/') if matches!(self.page, Page::Counters | Page::Flags) => {
                 self.input = true
             }
-            KeyCode::Char('j') | KeyCode::Down => self.scroll(1),
-            KeyCode::Char('k') | KeyCode::Up => self.scroll(-1),
+            KeyCode::Char('j') => self.scroll(1),
+            KeyCode::Char('k') => self.scroll(-1),
             KeyCode::PageDown => self.scroll(page_rows as isize),
             KeyCode::PageUp => self.scroll(-(page_rows as isize)),
             KeyCode::Char('g') | KeyCode::Home => self.scroll(isize::MIN),
@@ -810,28 +867,55 @@ impl App {
         Action::None
     }
 
-    fn set_page(&mut self, p: Page) {
-        if p != self.page {
-            self.page = p;
-            self.sub = 0;
-            self.page_scroll = 0;
+    /// Mouse events: the wheel scrolls the content (`WHEEL_ROWS` a notch), like `j` / `k`.
+    pub fn handle_mouse(&mut self, kind: MouseEventKind) {
+        if self.help || self.input {
+            return;
+        }
+        match kind {
+            MouseEventKind::ScrollDown => self.scroll(WHEEL_ROWS),
+            MouseEventKind::ScrollUp => self.scroll(-WHEEL_ROWS),
+            _ => {}
         }
     }
 
-    /// Move to the next (`d` = 1) or previous (-1) subpage of the current page, wrapping.
-    fn step_sub(&mut self, d: isize) {
-        let n = self.page.subpages().len();
-        if n > 1 {
-            self.sub = (self.sub as isize + d).rem_euclid(n as isize) as usize;
+    /// Show page `p` at subpage `sub` (clamped); a different item starts at the top.
+    pub fn open(&mut self, p: Page, sub: usize) {
+        let sub = sub.min(p.subpages().len().saturating_sub(1));
+        if (p, sub) != (self.page, self.sub) {
             self.page_scroll = 0;
         }
+        self.page = p;
+        self.sub = sub;
     }
 
-    /// The subpage name (`a step timing`), or `None` on a page without subpages.
+    /// The open item's position in [`nav_items`].
+    pub fn nav_index(&self) -> usize {
+        nav_items()
+            .iter()
+            .position(|i| *i == (self.page, self.sub))
+            .unwrap_or(0)
+    }
+
+    /// Open the next (`d` = 1) or previous (-1) item of the navigation tree, wrapping.
+    fn step_nav(&mut self, d: isize) {
+        let items = nav_items();
+        let i = (self.nav_index() as isize + d).rem_euclid(items.len() as isize) as usize;
+        let (p, s) = items[i];
+        self.open(p, s);
+    }
+
+    /// The open subpage's name (`timing`), or `None` on a page without subpages.
     pub fn sub_label(&self) -> Option<String> {
-        let subs = self.page.subpages();
-        subs.get(self.sub)
-            .map(|s| format!("{} {s}", (b'a' + self.sub as u8) as char))
+        self.page.subpages().get(self.sub).map(|s| s.to_string())
+    }
+
+    /// The open item as a breadcrumb: `Steps ▸ Timing`, or `Requests`.
+    pub fn breadcrumb(&self) -> String {
+        match self.page.sub_labels().get(self.sub) {
+            Some(s) => format!("{} ▸ {s}", self.page.label()),
+            None => self.page.label().to_string(),
+        }
     }
 
     /// Move the current page's scroll position or selection by `d` (clamped to its list).

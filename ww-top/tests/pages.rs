@@ -115,6 +115,32 @@ fn render_checked(app: &App, w: u16, h: u16) -> String {
     text
 }
 
+/// The terminal width that gives the page `content` columns beside the sidebar: the full tree (20 cells) from 100
+/// content columns, no sidebar below.
+fn term_w(content: u16) -> u16 {
+    if content >= 100 {
+        content + ui::SIDEBAR_FULL
+    } else {
+        content
+    }
+}
+
+/// The page body of a `w` x `h` terminal: (columns beside the sidebar, rows above the footer).
+fn body(w: u16, h: u16) -> (usize, usize) {
+    (
+        (w - ui::sidebar_width(w)) as usize,
+        (h - ui::footer_height(w)) as usize,
+    )
+}
+
+/// A frame without the sidebar columns.
+fn content(t: &str, w: u16) -> String {
+    let n = ui::sidebar_width(w) as usize;
+    t.lines()
+        .map(|l| l.chars().skip(n).collect::<String>() + "\n")
+        .collect()
+}
+
 #[test]
 fn page_switching_keys() {
     let mut app = app_with(LIVE_V2, true);
@@ -128,7 +154,7 @@ fn page_switching_keys() {
         app.handle_key(ch(start));
         let mut seen = vec![app.page.number()];
         for _ in 0..8 {
-            app.handle_key(key(KeyCode::Tab));
+            app.handle_key(key(KeyCode::Right));
             seen.push(app.page.number());
         }
         seen
@@ -139,9 +165,19 @@ fn page_switching_keys() {
         app.mode = m;
         assert_eq!(order(&mut app, '1'), numeric, "{m:?}");
         app.handle_key(key(KeyCode::Tab));
-        assert_eq!(app.page, Page::Overview, "Tab wraps after page 9");
+        assert_eq!(
+            app.page,
+            Page::Overview,
+            "Tab (= ↓) wraps after the last item"
+        );
         app.handle_key(key(KeyCode::BackTab));
-        assert_eq!(app.page, Page::Errors, "Shift-Tab wraps before page 1");
+        assert_eq!(
+            app.page,
+            Page::Errors,
+            "Shift-Tab (= ↑) wraps before the first item"
+        );
+        app.handle_key(key(KeyCode::Left));
+        assert_eq!(app.page, Page::Flags, "← goes back");
         assert_eq!(order(&mut app, '2'), [2, 3, 4, 5, 6, 7, 8, 9, 1], "{m:?}");
     }
     assert_eq!(Mode::User.start(), Page::Overview);
@@ -165,9 +201,15 @@ fn page_switching_keys() {
     assert_eq!(
         app.handle_key(ch('s')),
         Action::Snapshot,
-        "s is the snapshot outside the requests page"
+        "s is the snapshot"
     );
-    assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::Quit);
+    app.handle_key(ch('3'));
+    assert_eq!(app.handle_key(ch('s')), Action::Snapshot, "on every page");
+    assert_eq!(
+        app.handle_key(key(KeyCode::Esc)),
+        Action::None,
+        "Esc only clears filters"
+    );
 }
 
 #[test]
@@ -184,7 +226,8 @@ fn every_page_renders_uncut_at_120x40_and_200x60() {
                 app.page = p;
                 for (w, h) in [(120, 40), (200, 60)] {
                     let text = render_checked(&app, w, h);
-                    let tab = format!(" {} {}", p.number(), p.name());
+                    // The sidebar lists every page.
+                    let tab = format!("{} {}", p.number(), p.label());
                     assert!(
                         text.contains(&tab),
                         "{name} {p:?} {w}x{h}: tab {tab:?}\n{text}"
@@ -294,9 +337,9 @@ const NOT_ON_OVERVIEW: [&str; 6] = [
 ];
 
 #[test]
-fn user_overview_blocks_at_120_and_170_columns() {
+fn user_overview_blocks_at_120_and_170_content_columns() {
     let app = app_with(LIVE_V2, true);
-    for (w, h) in [(120, 40), (170, 45)] {
+    for (w, h) in [(term_w(120), 40), (term_w(170), 45)] {
         let t = render_checked(&app, w, h);
         for (block, labels) in USER_BLOCKS {
             for l in labels {
@@ -312,7 +355,8 @@ fn user_overview_blocks_at_120_and_170_columns() {
             assert!(!t.contains(jargon), "{w}x{h}: {jargon:?} on page 1\n{t}");
         }
         // The request table takes the spare rows (5 to 8, by terminal size only).
-        let v = overview::pick_variant(&app, w as usize, h as usize - 2).unwrap();
+        let (bw, bh) = body(w, h);
+        let v = overview::pick_variant(&app, bw, bh).unwrap();
         assert_eq!(v.trends, Some(4), "{w}x{h}");
         assert!((5..=overview::REQ_ROWS_MAX).contains(&v.req), "{v:?}");
         assert_eq!(
@@ -411,7 +455,8 @@ fn generation_speed_renders_at_every_width() {
     for (w, h) in [(80, 24), (100, 30), (120, 40), (170, 45), (200, 60)] {
         let t = render_checked(&app, w, h);
         assert!(t.contains("decode") && t.contains("tok/s"), "{w}x{h}\n{t}");
-        if overview::pick_variant(&app, w as usize, h as usize - 2).is_some() {
+        let (bw, bh) = body(w, h);
+        if overview::pick_variant(&app, bw, bh).is_some() {
             // Panel layout: the hero number in block digits under the generation panel title.
             let big = overview::big_rate(Some(100.0));
             assert!(
@@ -480,10 +525,11 @@ fn generation_per_request_and_colours() {
 fn engine_page_labels_at_120_and_170_columns() {
     let mut app = app_with(LIVE_V2, true);
     app.page = Page::Engine;
-    for (w, h) in [(120, 40), (170, 45)] {
+    // Tall enough for every section (at 40 rows the bookkeeping sections at the end scroll into view with j/k).
+    for (w, h) in [(120, 80), (170, 60)] {
         let t = render_checked(&app, w, h);
         for l in [
-            "Engine (tuner summary)",
+            "Engine   CONNECTED",
             "revision   a4421c335b8c",
             "uptime",
             "decode step",
@@ -550,45 +596,58 @@ fn requests_sort_cycle_and_details() {
     let mut app = app_with(LIVE_V2, true);
     app.handle_key(ch('3'));
     assert_eq!(app.req_sort, SortKey::Newest);
+    // Live rows stay on top in every sort; the sort orders each group (the fixture has one live row).
+    let done_rows = |a: &App| -> Vec<Value> {
+        let rows = a.request_rows();
+        let live = rows.iter().take_while(|r| r["phase"] != "done").count();
+        assert!(
+            rows[live..].iter().all(|r| r["phase"] == "done"),
+            "live first"
+        );
+        rows[live..].to_vec()
+    };
+    assert_eq!(
+        app.request_rows()[0]["phase"],
+        "decode",
+        "the generating row pins to the top"
+    );
     let ctx = |a: &App| -> Vec<f64> {
-        a.request_rows()
+        done_rows(a)
             .iter()
             .map(|r| r["context_tokens"].as_f64().unwrap())
             .collect()
     };
-    let started: Vec<f64> = app
-        .request_rows()
+    let started: Vec<f64> = done_rows(&app)
         .iter()
         .map(|r| r["started_at"].as_f64().unwrap())
         .collect();
     assert!(started.windows(2).all(|w| w[0] >= w[1]), "newest first");
-    app.handle_key(ch('s'));
+    app.handle_key(ch('o'));
     assert_eq!(app.req_sort, SortKey::Context);
     let c = ctx(&app);
     assert!(c.windows(2).all(|w| w[0] >= w[1]), "context desc: {c:?}");
-    app.handle_key(ch('s'));
+    app.handle_key(ch('o'));
     assert_eq!(app.req_sort, SortKey::TokS);
-    let ts: Vec<f64> = app
-        .request_rows()
+    let ts: Vec<f64> = done_rows(&app)
         .iter()
         .map(|r| r["tok_s_recent"].as_f64().unwrap())
         .collect();
     assert!(ts.windows(2).all(|w| w[0] >= w[1]));
-    app.handle_key(ch('s'));
+    app.handle_key(ch('o'));
     assert_eq!(app.req_sort, SortKey::Ttft);
-    app.handle_key(ch('s'));
+    app.handle_key(ch('o'));
     assert_eq!(app.req_sort, SortKey::Phase);
     assert_eq!(app.request_rows()[0]["phase"], "decode");
-    app.handle_key(ch('s'));
+    app.handle_key(ch('o'));
     assert_eq!(app.req_sort, SortKey::Id);
-    app.handle_key(ch('s'));
+    app.handle_key(ch('o'));
     assert_eq!(app.req_sort, SortKey::Newest);
 
     let t = render_checked(&app, 200, 60);
     for h in ui::REQ_COLS.iter().map(|(h, _)| *h) {
         assert!(t.contains(h), "header {h:?}\n{t}");
     }
-    assert!(t.contains("sort newest first (s)"), "{t}");
+    assert!(t.contains("sort newest first (o)"), "{t}");
     // Details of the selected row: every field, the derived acceptance.
     for f in [
         "prepare_ms",
@@ -913,20 +972,24 @@ fn small_and_large() -> (App, App) {
             r["tok_s_recent"] = 1234.5.into();
         }
     }
-    (
-        app_delta(small, 1.0, true),
-        app_delta(large, 12_345.6, true),
-    )
+    let mut large = app_delta(large, 12_345.6, true);
+    // Five-digit maxima and a two-digit request count: the per-concurrency line keeps its width.
+    large.decode_max_by_n = vec![1.0; 12];
+    large.decode_max_by_n[0] = 12_345.6;
+    large.decode_max_by_n[11] = 99_999.0;
+    (app_delta(small, 1.0, true), large)
 }
 
 /// Labels of page 1 that must not move when the numbers change.
-const FIXED_LABELS: [&str; 46] = [
+const FIXED_LABELS: [&str; 48] = [
     "DeepSeek V4.1 Flash",
     "━━",
     "Generation (decode) · tok/s",
     "generating, each",
     "session max",
     "1-min avg",
+    "1 request max",
+    "requests max",
     "of session max",
     "First token & prompt processing",
     "first token [",
@@ -969,30 +1032,75 @@ const FIXED_LABELS: [&str; 46] = [
     "paused-conversation swap",
 ];
 
+/// Labels the panel layout leaves out at 100 content columns and 39 body rows: the short first-token field
+/// variants, and the efficiency panel's second row (its first row wraps there, so the panel shows one row).
+const NARROW_ONLY_MISSING: [&str; 8] = [
+    "last request",
+    "median of last",
+    "new in",
+    "tokens saved",
+    "since start",
+    "accepted now",
+    "peak slots",
+    "conversations held",
+];
+
 #[test]
 fn user_overview_labels_never_move() {
+    // A 120x40 terminal (100 columns beside the full sidebar, the panel layout's narrowest width) and 140x40
+    // (120 content columns).
+    labels_never_move_at(120, 40);
+    labels_never_move_at(term_w(120), 40);
+}
+
+fn labels_never_move_at(w: u16, h: u16) {
     let (small, large) = small_and_large();
-    let (w, h) = (120, 40);
     let a = render_checked(&small, w, h);
     let la = ui::drawn_labels();
     let b = render_checked(&large, w, h);
     let lb = ui::drawn_labels();
     // The snapshots really differ: no requests vs five, small vs large rates.
     assert!(a.contains("no requests yet") && !a.contains(" req_"), "{a}");
-    let rows = overview::pick_variant(&large, w as usize, h as usize - 2)
-        .unwrap()
-        .req;
+    let (bw, bh) = body(w, h);
+    let rows = overview::pick_variant(&large, bw, bh).unwrap().req;
+    // (At 100 columns the id column of the large snapshot is one of the hidden whole columns.)
     assert_eq!(
-        b.lines().filter(|l| l.contains(" req_")).count(),
+        b.lines()
+            .filter(|l| {
+                l.contains(" req_") || l.contains("│ generating ") || l.contains("│ done ")
+            })
+            .count(),
         rows,
         "{b}"
     );
     assert!(b.contains("12346 tok/s") && b.contains("12 waiting"), "{b}");
+    let mut missing = Vec::new();
     for l in FIXED_LABELS {
         let (pa, pb) = (label_at(&a, l), label_at(&b, l));
-        assert!(pa.is_some(), "{l:?} missing\n{a}");
+        if pa.is_none() {
+            missing.push(l);
+        }
         assert_eq!(pa, pb, "{l:?} moved\n{a}\n{b}");
     }
+    let allowed: &[&str] = if bw < 120 { &NARROW_ONLY_MISSING } else { &[] };
+    assert_eq!(missing, allowed, "labels missing at {w}x{h}\n{a}");
+    // The per-concurrency line ends at the same column with `n/a` and with five-digit maxima at 12 requests.
+    let cn_line = |t: &str| -> String {
+        t.lines()
+            .find(|l| l.contains("requests max"))
+            .unwrap()
+            .to_string()
+    };
+    let (ca, cb) = (cn_line(&a), cn_line(&b));
+    assert!(
+        ca.contains("1 request max    n/a  2+ requests max    n/a,   n/a each"),
+        "{ca}"
+    );
+    assert!(
+        cb.contains("1 request max  12346  12 requests max  99999,  8333 each"),
+        "{cb}"
+    );
+    assert_eq!(ca.find(" each"), cb.find(" each"), "{ca}\n{cb}");
     // A third snapshot reading a prompt at 13,034 tok/s: prompt processing becomes the big number; the idle
     // text lines of that panel give way, everything else stays put.
     let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
@@ -1002,10 +1110,14 @@ fn user_overview_labels_never_move() {
     let pre = app_delta(v, 13_034.0, true);
     let c = render_checked(&pre, w, h);
     let big = overview::big_rate(Some(13_034.0));
+    // (At 100 columns the panel uses its short labels.)
+    let (reading, max) = if bw >= 120 {
+        (" 1 reading · prompt tok/s", "session max  13034 tok/s")
+    } else {
+        (" 1 reading", "max   13034")
+    };
     assert!(
-        c.contains(&big[0])
-            && c.contains(" 1 reading · prompt tok/s")
-            && c.contains("session max  13034 tok/s"),
+        c.contains(&big[0]) && c.contains(reading) && c.contains(max),
         "{c}"
     );
     let idle_only = [
@@ -1115,28 +1227,34 @@ fn left_right_arrows_switch_pages_like_tab() {
 }
 
 #[test]
-fn up_down_home_end_page_keys_scroll_every_list() {
+fn scroll_keys_and_wheel_scroll_every_list_without_moving_the_selection() {
+    use crossterm::event::MouseEventKind;
     // Requests: the selection.
     let mut app = app_with(LIVE_V2, true);
     app.handle_key(ch('3'));
     render_checked(&app, 120, 40);
-    app.handle_key(key(KeyCode::Down));
-    app.handle_key(key(KeyCode::Down));
-    assert_eq!(app.req_sel, 2, "Down = j");
-    app.handle_key(key(KeyCode::Up));
-    assert_eq!(app.req_sel, 1, "Up = k");
+    app.handle_key(ch('j'));
+    app.handle_key(ch('j'));
+    assert_eq!(app.req_sel, 2, "j");
+    app.handle_key(ch('k'));
+    assert_eq!(app.req_sel, 1, "k");
     app.handle_key(key(KeyCode::End));
     assert_eq!(app.req_sel, 16, "End = G");
-    app.handle_key(key(KeyCode::Down));
+    app.handle_key(ch('j'));
     assert_eq!(app.req_sel, 16, "clamped at the last row");
     app.handle_key(key(KeyCode::Home));
     assert_eq!(app.req_sel, 0, "Home = g");
-    app.handle_key(key(KeyCode::Up));
+    app.handle_key(ch('k'));
     assert_eq!(app.req_sel, 0, "clamped at the first row");
     app.handle_key(key(KeyCode::PageDown));
     assert!(app.req_sel > 1, "PgDn moves one screen");
     app.handle_key(key(KeyCode::PageUp));
     assert_eq!(app.req_sel, 0);
+    app.handle_mouse(MouseEventKind::ScrollDown);
+    assert_eq!(app.req_sel, ww_top::app::WHEEL_ROWS as usize, "wheel");
+    app.handle_mouse(MouseEventKind::ScrollUp);
+    assert_eq!(app.req_sel, 0);
+    assert_eq!((app.page, app.sub), (Page::Requests, 0), "never navigates");
 
     // Counters and flags: the scroll offset.
     for (page, n) in [(Page::Counters, '7'), (Page::Flags, '8')] {
@@ -1148,10 +1266,10 @@ fn up_down_home_end_page_keys_scroll_every_list() {
             Page::Counters => a.counter_scroll,
             _ => a.flag_scroll,
         };
-        app.handle_key(key(KeyCode::Down));
-        assert_eq!(pos(&app), 1, "{page:?}: Down");
-        app.handle_key(key(KeyCode::Up));
-        assert_eq!(pos(&app), 0, "{page:?}: Up");
+        app.handle_key(ch('j'));
+        assert_eq!(pos(&app), 1, "{page:?}: j");
+        app.handle_key(ch('k'));
+        assert_eq!(pos(&app), 0, "{page:?}: k");
         app.handle_key(key(KeyCode::End));
         let bottom = pos(&app);
         assert!(bottom > 1, "{page:?}: End");
@@ -1164,24 +1282,41 @@ fn up_down_home_end_page_keys_scroll_every_list() {
         assert_eq!(pos(&app), app.viewport.get(), "{page:?}: PgDn");
         app.handle_key(key(KeyCode::PageUp));
         assert_eq!(pos(&app), 0, "{page:?}: PgUp");
+        assert_eq!(app.page, page, "scrolling never navigates");
     }
 
-    // Section pages (steps): the page scroll, its range set while drawing.
+    // Section pages (steps / timing): the page scroll, its range set while drawing; PgUp/PgDn and j/k scroll the
+    // content and leave the tree selection where it is.
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('4'));
+    app.open(Page::Steps, 1);
     render_checked(&app, 120, 20);
     assert!(
         app.page_scroll_max.get() > 1,
         "steps page scrolls at 120x20"
     );
-    app.handle_key(key(KeyCode::Down));
+    app.handle_key(ch('j'));
     assert_eq!(app.page_scroll, 1);
-    app.handle_key(key(KeyCode::Up));
+    app.handle_key(ch('k'));
     assert_eq!(app.page_scroll, 0);
+    app.handle_key(key(KeyCode::PageDown));
+    assert!(app.page_scroll > 1, "PgDn");
+    app.handle_key(key(KeyCode::PageUp));
+    assert_eq!(app.page_scroll, 0, "PgUp");
     app.handle_key(key(KeyCode::End));
     assert_eq!(app.page_scroll, app.page_scroll_max.get());
+    app.handle_mouse(MouseEventKind::ScrollUp);
+    assert_eq!(
+        app.page_scroll,
+        app.page_scroll_max.get().saturating_sub(3),
+        "wheel up"
+    );
     app.handle_key(key(KeyCode::Home));
     assert_eq!(app.page_scroll, 0);
+    assert_eq!((app.page, app.sub), (Page::Steps, 1), "selection unchanged");
+    // ↓ opens the next item and starts it at the top.
+    app.handle_key(key(KeyCode::End));
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!((app.page, app.sub, app.page_scroll), (Page::Gpus, 0, 0));
 }
 
 #[test]
@@ -1212,36 +1347,39 @@ fn shift_or_ctrl_arrows_scroll_requests_sideways() {
 #[test]
 fn footer_and_help_name_the_arrow_keys() {
     let mut app = app_with(LIVE_V2, true);
-    app.page = Page::Requests;
-    let t = render_checked(&app, 200, 60);
-    for s in ["↑/↓ select", "Shift-←/→ columns", "←/→ 1-9 pages"] {
-        assert!(t.contains(s), "{s}\n{t}");
+    // One key row, the same on every page, item and terminal size from 120 columns.
+    let want = " ↑/↓ navigate  ←/→ page  PgUp/PgDn scroll  / filter  s snapshot  r reset  p pause  ? help  q quit  refresh 1.0 s (+/-)";
+    for (p, s) in ww_top::app::nav_items() {
+        app.open(p, s);
+        for (w, h) in [(120u16, 40u16), (200, 60)] {
+            let t = render_checked(&app, w, h);
+            assert_eq!(t.lines().last().unwrap(), want, "{p:?}{s} {w}x{h}");
+        }
     }
-    app.page = Page::Steps;
-    let t = render_checked(&app, 200, 60);
-    assert!(
-        t.contains("↑/↓ scroll") && t.contains("←/→ 1-9 pages"),
-        "{t}"
-    );
+    app.open(Page::Steps, 0);
     app.handle_key(ch('?'));
     let t = render_checked(&app, 120, 40);
     for s in [
-        "Tab, Shift-Tab, ← / →",
-        "j / k, ↑ / ↓",
+        "↑ / ↓",
+        "← / →",
+        "1-9",
+        "PgUp / PgDn",
+        "Tab / Shift-Tab",
+        "mouse wheel",
         "Shift or Ctrl + ← / →",
     ] {
         assert!(t.contains(s), "{s}\n{t}");
     }
     // Arrows do nothing while help is open; Esc still closes it.
     app.handle_key(key(KeyCode::Right));
-    assert_eq!(app.page, Page::Steps);
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!((app.page, app.sub), (Page::Steps, 0));
     app.handle_key(key(KeyCode::Esc));
     assert!(!app.help);
-    assert_eq!(
-        app.handle_key(key(KeyCode::Esc)),
-        Action::Quit,
-        "Esc keeps its meaning"
-    );
+    assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::None);
+    // Enter does nothing (no focus to move).
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!((app.page, app.sub, app.help), (Page::Steps, 0, false));
 }
 
 /// The footer's tab row (second-to-last line of the frame).
@@ -1252,16 +1390,26 @@ fn tab_row(app: &App, w: u16) -> String {
 }
 
 #[test]
-fn footer_lists_pages_in_numeric_order_in_both_modes() {
-    let full = " 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors";
+fn narrow_footer_lists_pages_in_numeric_order_in_both_modes() {
     for m in [Mode::User, Mode::Tuner] {
         for p in [Page::Overview, Page::Engine, Page::Gpus, Page::Errors] {
             let mut app = app_with(LIVE_V2, true);
             app.mode = m;
             app.page = p;
-            // The engine name leads the tab row on every page.
-            let want = format!(" White Whale ·{full}");
-            assert_eq!(tab_row(&app, 120), want, "{m:?} {p:?}");
+            // Below 100 columns: numbers, the open page named, the engine name first.
+            let row = tab_row(&app, 99);
+            assert!(row.starts_with(" White Whale · 1"), "{m:?} {p:?}: {row}");
+            let mut at = 0;
+            for q in Page::ALL {
+                let i = row[at..]
+                    .find(&q.number().to_string())
+                    .unwrap_or_else(|| panic!("{q:?} out of order: {row}"));
+                at += i;
+            }
+            assert!(
+                row.contains(&format!("{} {}", p.number(), p.name())),
+                "{row}"
+            );
         }
     }
 }
@@ -1269,12 +1417,15 @@ fn footer_lists_pages_in_numeric_order_in_both_modes() {
 #[test]
 fn whale_replaces_the_title_and_the_name_appears_once() {
     let app = app_with(LIVE_V2, true);
-    for (w, h) in [(120, 40), (80, 24)] {
+    // The name heads the full sidebar (120) or leads the footer tabs (80); the content starts with the whale.
+    for (w, h) in [(120u16, 40), (80, 24)] {
         let t = ui::render_text(&app, w, h);
         let first = t.lines().next().unwrap();
+        let side = ui::sidebar_width(w) as usize;
+        let content: String = first.chars().skip(side).collect();
         let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0);
-        assert!(first.starts_with(&format!(" {}", whale[0])), "{t}");
-        assert!(!first.contains("White Whale"), "{t}");
+        assert!(content.starts_with(&format!(" {}", whale[0])), "{t}");
+        assert!(!content.contains("White Whale"), "{t}");
         assert_eq!(t.matches("White Whale").count(), 1, "{w}x{h}\n{t}");
     }
     // The header has no rate (whale, rev, model, up, health only).
@@ -1339,7 +1490,7 @@ fn overview_header_has_no_counts_or_interval_and_footer_names_the_refresh() {
     // The counts are in the requests title, the interval in the footer key row.
     assert!(t.contains("╭ Active requests ·  1 generating ·"), "{t}");
     let keys = lines[lines.len() - 1];
-    assert!(keys.contains(" refresh 1.0 s (+/-) "), "{keys}");
+    assert!(keys.ends_with("  refresh 1.0 s (+/-)"), "{keys}");
     // Narrow frames shorten the title instead of cutting it.
     let n = ui::render_text(&app, 60, 40);
     assert!(
@@ -1386,6 +1537,7 @@ fn overview_gauges_and_colours_keep_the_text() {
     let mut app = app_with(LIVE_V2, true);
     // Colour on and off give the same text at every full-layout size, gauges included.
     for (w, h) in [(120, 40), (170, 45), (200, 60)] {
+        let w = term_w(w);
         let on = ui::render_text(&app, w, h);
         app.theme.color = false;
         let off = ui::render_text(&app, w, h);
@@ -1393,7 +1545,7 @@ fn overview_gauges_and_colours_keep_the_text() {
         assert_eq!(on, off, "{w}x{h}");
         assert!(on.contains("drafts accepted [######......]  51 %"), "{on}");
     }
-    let cells = styled_cells(&app, 120, 40);
+    let cells = styled_cells(&app, term_w(120), 40);
     // Hero number in the accent colour; gauge fills solid (background = foreground); phase badges.
     let big = overview::big_rate(Some(100.0));
     let hero = style_at(&cells, big[0].trim());
@@ -1416,7 +1568,7 @@ fn overview_gauges_and_colours_keep_the_text() {
     // The whale and every other header cell sit on the default background; body white, eye in the accent.
     let plain_bg = |c: Option<Color>| matches!(c, None | Some(Color::Reset));
     for row in &cells[..3] {
-        for (_, st) in row {
+        for (_, st) in row.iter().skip(ui::SIDEBAR_FULL as usize) {
             assert!(plain_bg(st.bg), "header cell {st:?}");
         }
     }
@@ -1424,9 +1576,10 @@ fn overview_gauges_and_colours_keep_the_text() {
     assert_eq!(style_at(&cells, whale[1].trim()).fg, Some(Color::White));
     // Eye and spout cells by their part (the header starts after a 1-cell margin).
     let parts = ww_top::whale::frame_parts(ww_top::whale::Style::Braille, 0);
+    let x0 = ui::SIDEBAR_FULL as usize + 1;
     for (y, row) in parts.iter().enumerate() {
         for (x, (_, p)) in row.iter().enumerate() {
-            let fg = cells[y][1 + x].1.fg;
+            let fg = cells[y][x0 + x].1.fg;
             match p {
                 ww_top::whale::Part::Eye => assert_eq!(fg, Some(Color::Cyan)),
                 ww_top::whale::Part::Spout => assert_eq!(fg, Some(Color::LightBlue)),
@@ -1435,9 +1588,9 @@ fn overview_gauges_and_colours_keep_the_text() {
             }
         }
     }
-    // Footer key hints have no background either; the active tab keeps its inverted accent.
+    // Footer key hints have no background either; the open sidebar item has the inverted accent.
     assert!(plain_bg(style_at(&cells, "? help").bg));
-    let tab = style_at(&cells, "1 overview");
+    let tab = style_at(&cells, "1 Overview");
     assert_eq!(tab.bg, Some(Color::Cyan));
     assert!(tab.add_modifier.contains(ratatui::style::Modifier::BOLD));
     assert_eq!(style_at(&cells, "━━ OK").fg, Some(Color::Green));
@@ -1491,13 +1644,16 @@ fn gauge_text_is_fixed_width() {
 #[test]
 fn panel_layout_adapts_to_the_rows() {
     let app = app_with(LIVE_V2, true);
-    // From 26 terminal rows (24 body rows) at 120 columns and wider: the panel layout, shrinking step by step.
+    // From 25 terminal rows (24 body rows) at 120 content columns and wider: the panel layout, shrinking step by
+    // step.
     let mut last = None;
-    for rows in (26..=60).rev() {
-        for w in [120usize, 185] {
-            let v = overview::pick_variant(&app, w, rows - 2);
+    for rows in (25..=60).rev() {
+        for cw in [120u16, 185] {
+            let w = term_w(cw);
+            let (bw, bh) = body(w, rows as u16);
+            let v = overview::pick_variant(&app, bw, bh);
             assert!(v.is_some(), "{w}x{rows}");
-            let t = render_checked(&app, w as u16, rows as u16);
+            let t = render_checked(&app, w, rows as u16);
             assert!(
                 t.contains("╭ Generation (decode) · tok/s"),
                 "{w}x{rows}\n{t}"
@@ -1505,17 +1661,17 @@ fn panel_layout_adapts_to_the_rows() {
             assert!(!t.contains("Speed right now"), "{w}x{rows}");
             // No blank space left at the bottom beyond one row.
             let body: Vec<&str> = t.lines().collect();
-            let used = body[..rows - 2]
+            let used = body[..bh]
                 .iter()
                 .rposition(|l| !l.trim().is_empty())
                 .unwrap()
                 + 1;
             if v.unwrap().req < overview::REQ_ROWS_MAX {
-                assert!(rows - 2 - used <= 4, "{w}x{rows}: {used} rows used\n{t}");
+                assert!(bh - used <= 4, "{w}x{rows}: {used} rows used\n{t}");
             }
         }
-        // Fewer rows never give a fuller variant: count the shrink steps taken.
-        let v = overview::pick_variant(&app, 120, rows - 2).unwrap();
+        // Fewer rows never give a fuller variant: count the shrink steps taken (one footer row).
+        let v = overview::pick_variant(&app, 120, rows - 1).unwrap();
         let steps = usize::from(v.trends != Some(4))
             + usize::from(v.req < 5)
             + usize::from(!v.tiers)
@@ -1529,7 +1685,7 @@ fn panel_layout_adapts_to_the_rows() {
     assert_eq!(
         overview::pick_variant(&app, 120, 23),
         None,
-        "25 rows: compact"
+        "24 rows: compact"
     );
     assert_eq!(
         overview::pick_variant(&app, 99, 60),
@@ -1589,7 +1745,7 @@ fn docs_list_the_whale_frames_from_the_code() {
 fn ascii_whale_style() {
     let mut app = app_with(LIVE_V2, true);
     app.whale = ww_top::whale::Style::Ascii;
-    let t = ui::render_text(&app, 120, 40);
+    let t = content(&ui::render_text(&app, 120, 40), 120);
     let whale = ww_top::whale::frame(ww_top::whale::Style::Ascii, 0);
     for (l, w) in t.lines().zip(&whale) {
         assert!(l.starts_with(&format!(" {w}")), "{t}");
@@ -1606,9 +1762,11 @@ fn whale_in_every_layout_from_20_rows() {
             .zip(&whale)
             .all(|(l, w)| l.starts_with(&format!(" {w}")))
     };
-    // 110x30: the panel layout with the 3-row whale.
-    let t = render_checked(&app, 110, 30);
-    assert!(overview::pick_variant(&app, 110, 28).is_some());
+    // 110x30: the panel layout (106 columns beside the numbers sidebar) with the 3-row whale.
+    let t = content(&render_checked(&app, 110, 30), 110);
+    let (bw, bh) = body(110, 30);
+    assert_eq!(bw, 106);
+    assert!(overview::pick_variant(&app, bw, bh).is_some());
     assert!(
         has_whale(&t) && t.contains("╭ Generation (decode) · tok/s"),
         "{t}"
@@ -1622,16 +1780,17 @@ fn whale_in_every_layout_from_20_rows() {
         "{t}"
     );
     // 100x18: no whale; the header text starts the page.
-    let t = render_checked(&app, 100, 18);
+    let t = content(&render_checked(&app, 100, 18), 100);
     assert!(!has_whale(&t), "{t}");
     assert!(t.lines().next().unwrap().starts_with(" rev a4421c3"), "{t}");
     assert!(!t.contains('\u{2800}'), "{t}");
 }
 
 #[test]
-fn top_panels_fit_from_100_columns() {
+fn top_panels_fit_from_100_content_columns() {
     let app = app_with(LIVE_V2, true);
-    for w in 100..=130u16 {
+    // Content widths 100-130 beside the full tree, and 104-119 terminal columns beside the numbers sidebar.
+    for w in (100..=130u16).map(term_w).chain(104..=119) {
         let t = render_checked(&app, w, 40);
         for s in [
             " 1 generating, each 100.0 tok/s",
@@ -1656,7 +1815,7 @@ fn panels_fill_the_rows() {
     for (w, h) in [(110u16, 30u16), (185, 32), (100, 26), (120, 30), (140, 34)] {
         let t = render_checked(&app, w, h);
         let lines: Vec<&str> = t.lines().collect();
-        let last_body = lines[h as usize - 3];
+        let last_body = lines[body(w, h).1 - 1];
         assert!(
             !last_body.trim().is_empty(),
             "{w}x{h}: blank last body row\n{t}"
@@ -1754,55 +1913,138 @@ fn status_strip_says_why() {
 }
 
 #[test]
-fn subpages_cycle_and_render() {
+fn every_item_renders_whole_with_its_breadcrumb_colour_on_and_off() {
     let mut app = app_with(LIVE_V2, true);
-    // The page's number again cycles its subpages; ] and [ step them; another page resets to its first.
-    app.handle_key(ch('4'));
-    assert_eq!((app.page, app.sub), (Page::Steps, 0));
-    app.handle_key(ch('4'));
-    assert_eq!(app.sub, 1);
-    app.handle_key(ch('4'));
-    assert_eq!(app.sub, 0, "wraps");
-    app.handle_key(ch(']'));
-    assert_eq!(app.sub, 1);
-    app.handle_key(ch('['));
-    assert_eq!(app.sub, 0);
-    app.handle_key(ch('6'));
-    assert_eq!((app.page, app.sub), (Page::Memory, 0));
-    for want in [1, 2, 0] {
-        app.handle_key(ch('6'));
-        assert_eq!(app.sub, want);
-    }
-    app.handle_key(ch('['));
-    assert_eq!(app.sub, 2, "[ wraps backwards");
-    // Pages without subpages ignore the keys.
-    app.handle_key(ch('7'));
-    app.handle_key(ch('7'));
-    app.handle_key(ch(']'));
-    assert_eq!((app.page, app.sub), (Page::Counters, 0));
-    // Every page and subpage renders whole at 100, 120 and 170 columns, the same text with colour on and off,
-    // and the footer names the open subsection.
-    for p in Page::ALL {
-        for sub in 0..p.subpages().len().max(1) {
-            app.page = p;
-            app.sub = sub;
-            for (w, h) in [(100u16, 30u16), (120, 40), (170, 45)] {
-                let on = render_checked(&app, w, h);
-                app.theme.color = false;
-                let off = ui::render_text(&app, w, h);
-                app.theme.color = true;
-                assert_eq!(on, off, "{p:?}{sub} {w}x{h}");
-                if !p.subpages().is_empty() {
-                    // The footer lists every subsection with its key; the status bar names the open one.
-                    for (i, s) in p.subpages().iter().enumerate() {
-                        let tab = format!("[{}] {s}", (b'a' + i as u8) as char);
-                        assert!(on.contains(&tab), "{p:?}{sub} {w}x{h}: {tab}\n{on}");
-                    }
-                    let open = format!("▸ {} {}", (b'a' + sub as u8) as char, p.subpages()[sub]);
-                    assert!(on.lines().next().unwrap().contains(&open), "{open}\n{on}");
-                    assert!(on.contains("] [ next/prev"), "{p:?} {w}x{h}\n{on}");
-                }
+    // Every item renders whole at 90 (no sidebar), 100 and 110 (numbers), 120 and 170 columns (full tree), the same
+    // text with colour on and off; the status bar (pages 2-9) names the open item as a breadcrumb.
+    for (p, sub) in ww_top::app::nav_items() {
+        app.open(p, sub);
+        for (w, h) in [(90u16, 30u16), (100, 30), (110, 36), (120, 40), (170, 45)] {
+            let on = render_checked(&app, w, h);
+            app.theme.color = false;
+            let off = ui::render_text(&app, w, h);
+            app.theme.color = true;
+            assert_eq!(on, off, "{p:?}{sub} {w}x{h}");
+            if p != Page::Overview {
+                let crumb = app.breadcrumb();
+                assert!(on.lines().next().unwrap().contains(&crumb), "{crumb}\n{on}");
             }
+        }
+    }
+    app.open(Page::Steps, 1);
+    assert_eq!(app.breadcrumb(), "Steps ▸ Timing");
+    app.open(Page::Memory, 1);
+    assert_eq!(app.breadcrumb(), "Memory ▸ Prefix & restores");
+    app.open(Page::Gpus, 0);
+    assert_eq!(app.breadcrumb(), "GPUs");
+}
+
+/// The sidebar column of a frame: the first `ui::sidebar_width(w) - 1` cells of each row, trimmed.
+fn sidebar(t: &str, w: u16) -> Vec<String> {
+    let n = ui::sidebar_width(w).saturating_sub(1) as usize;
+    t.lines()
+        .map(|l| l.chars().take(n).collect::<String>().trim_end().to_string())
+        .collect()
+}
+
+#[test]
+fn sidebar_full_numbers_or_hidden_by_width() {
+    let mut app = app_with(LIVE_V2, true);
+    app.open(Page::Steps, 1);
+    let tree = [
+        "1 Overview",
+        "2 Engine",
+        "3 Requests",
+        "4 Steps",
+        "  Speculation",
+        "  Timing",
+        "5 GPUs",
+        "6 Memory",
+        "  Tiers",
+        "  Prefix & restores",
+        "  Expert cache",
+        "7 Counters",
+        "8 Flags",
+        "9 Errors",
+    ];
+    // The full tree from 120 columns, under the engine name and a blank row; constant width per terminal size.
+    for w in [120u16, 180] {
+        assert_eq!(ui::sidebar_width(w), ui::SIDEBAR_FULL);
+        let t = ui::render_text(&app, w, 40);
+        let side = sidebar(&t, w);
+        assert_eq!(side[0], "White Whale", "{t}");
+        assert_eq!(side[1], "");
+        assert_eq!(side[2..2 + tree.len()], tree, "{t}");
+        // The footer is the key row only.
+        assert!(
+            t.lines().last().unwrap().starts_with(" ↑/↓ navigate"),
+            "{t}"
+        );
+        assert!(!t.contains("1 overview"), "no tab row\n{t}");
+    }
+    // Numbers only from 100 to 119 columns.
+    let nums = [
+        "1", "2", "3", "4", "4a", "4b", "5", "6", "6a", "6b", "6c", "7", "8", "9",
+    ];
+    for w in [100u16, 110, 115, 119] {
+        assert_eq!(ui::sidebar_width(w), ui::SIDEBAR_NUMBERS, "{w}");
+        let t = ui::render_text(&app, w, 40);
+        let side: Vec<String> = sidebar(&t, w)
+            .iter()
+            .map(|s| s.trim().to_string())
+            .collect();
+        assert_eq!(side[..nums.len()], nums, "{w}\n{t}");
+        assert!(
+            t.lines().last().unwrap().starts_with(" ↑/↓ navigate"),
+            "{t}"
+        );
+    }
+    // Hidden at 90: the footer carries the numbered tabs, the open one with its subsection.
+    assert_eq!(ui::sidebar_width(90), 0);
+    let t = ui::render_text(&app, 90, 30);
+    let lines: Vec<&str> = t.lines().collect();
+    assert!(lines[28].contains("4 steps ▸ timing"), "{t}");
+    assert!(
+        lines[28].starts_with(" White Whale · 1  2  3  4 steps"),
+        "{t}"
+    );
+    assert!(lines[29].starts_with(" ↑/↓ navigate"), "{t}");
+    assert!(
+        lines[0].starts_with(" White Whale "),
+        "status bar names the engine\n{t}"
+    );
+    assert!(lines[0].contains("Steps ▸ Timing"), "{t}");
+}
+
+#[test]
+fn sidebar_highlights_the_item_and_bolds_its_parent() {
+    let mut app = app_with(LIVE_V2, true);
+    app.open(Page::Memory, 2);
+    let cells = styled_cells(&app, 120, 40);
+    let row = |text: &str| {
+        cells
+            .iter()
+            .position(|r| {
+                let s: String = r.iter().take(19).map(|(c, _)| c.as_str()).collect();
+                s.trim_end() == text
+            })
+            .unwrap_or_else(|| panic!("{text}"))
+    };
+    let open = cells[row("  Expert cache")][0].1;
+    assert_eq!(open.bg, Some(Color::Cyan), "inverted accent");
+    // The highlight spans the whole sidebar text width.
+    assert_eq!(cells[row("  Expert cache")][18].1.bg, Some(Color::Cyan));
+    let parent = cells[row("6 Memory")][0].1;
+    assert!(parent.add_modifier.contains(ratatui::style::Modifier::BOLD));
+    assert_ne!(parent.bg, Some(Color::Cyan));
+    assert_ne!(cells[row("  Tiers")][2].1.bg, Some(Color::Cyan));
+    // The sidebar's width does not depend on the open item: the content starts at the same column.
+    for (p, s) in ww_top::app::nav_items() {
+        app.open(p, s);
+        let t = ui::render_text(&app, 140, 40);
+        for l in t.lines().take(16) {
+            let c: Vec<char> = l.chars().collect();
+            assert!(c.len() <= 19 || c[19] == ' ', "{p:?}{s}: {l}");
         }
     }
 }
@@ -1824,80 +2066,148 @@ fn page_argument_by_number_letter_or_name() {
 }
 
 #[test]
-fn letter_keys_open_subsections() {
+fn letter_keys_do_nothing() {
     let mut app = app_with(LIVE_V2, true);
-    app.handle_key(ch('4'));
-    app.handle_key(ch('b'));
-    assert_eq!((app.page, app.sub), (Page::Steps, 1));
-    app.handle_key(ch('a'));
-    assert_eq!(app.sub, 0);
-    // Page 4 has no c: nothing happens.
-    app.handle_key(ch('c'));
-    assert_eq!(app.sub, 0);
-    app.handle_key(ch('6'));
-    app.handle_key(ch('c'));
-    assert_eq!((app.page, app.sub), (Page::Memory, 2));
-    // Pages without subsections ignore the letters.
-    for p in ['1', '2', '3', '5', '7', '8', '9'] {
+    for p in ['1', '2', '3', '4', '5', '6', '7', '8', '9'] {
         app.handle_key(ch(p));
-        for k in ['a', 'b', 'c'] {
+        let before = (app.page, app.sub);
+        for k in ['a', 'b', 'c', ']', '['] {
             assert_eq!(app.handle_key(ch(k)), Action::None);
-            assert_eq!(app.sub, 0, "{p}{k}");
+            assert_eq!((app.page, app.sub), before, "{p}{k}");
         }
     }
 }
 
 #[test]
-fn footer_is_the_last_two_rows() {
+fn up_down_walk_the_tree_and_open_each_item() {
     let mut app = app_with(LIVE_V2, true);
-    for (p, sub) in [
+    let items = ww_top::app::nav_items();
+    let want: Vec<(Page, usize)> = vec![
         (Page::Overview, 0),
+        (Page::Engine, 0),
+        (Page::Requests, 0),
         (Page::Steps, 0),
         (Page::Steps, 1),
+        (Page::Gpus, 0),
+        (Page::Memory, 0),
+        (Page::Memory, 1),
         (Page::Memory, 2),
-    ] {
-        app.page = p;
-        app.sub = sub;
-        for h in [30u16, 40, 50] {
-            for w in [120u16, 180] {
-                let t = ui::render_text(&app, w, h);
-                let lines: Vec<&str> = t.lines().collect();
-                assert_eq!(lines.len(), h as usize);
-                assert!(
-                    lines[h as usize - 2].starts_with(" White Whale ·"),
-                    "{p:?} {w}x{h}\n{t}"
-                );
-                assert!(
-                    lines[h as usize - 1].contains("? help"),
-                    "{p:?} {w}x{h}\n{t}"
-                );
-            }
-        }
+        (Page::Counters, 0),
+        (Page::Flags, 0),
+        (Page::Errors, 0),
+    ];
+    assert_eq!(items, want, "the openable items in tree order");
+    // ↓ opens every item in turn (no Enter), then wraps; ↑ walks back.
+    app.open(Page::Overview, 0);
+    for (i, it) in items.iter().enumerate().skip(1) {
+        assert_eq!(app.handle_key(key(KeyCode::Down)), Action::None);
+        assert_eq!((app.page, app.sub), *it, "step {i}");
+        assert_eq!(app.nav_index(), i);
+        // Each item renders with itself highlighted and the breadcrumb on top.
+        render_checked(&app, 120, 40);
     }
-    // The new footer text on page 4 at 120 and 180 columns.
-    app.page = Page::Steps;
-    app.sub = 0;
-    let at = |w: u16| {
-        let t = ui::render_text(&app, w, 40);
-        let l: Vec<String> = t.lines().map(str::to_string).collect();
-        (l[38].clone(), l[39].clone())
-    };
-    let (tabs, keys) = at(180);
-    assert_eq!(
-        tabs,
-        " White Whale · 1 overview  2 engine  3 requests  4 steps: [a] speculation  [b] timing  5 GPUs  6 memory  7 counters  8 flags  9 errors"
-    );
-    assert!(
-        keys.starts_with(" a/b subsection   ] [ next/prev "),
-        "{keys}"
-    );
-    let (tabs, _) = at(120);
-    assert_eq!(
-        tabs,
-        " White Whale · 1  2  3  4 steps: [a] speculation  [b] timing  5  6  7  8  9"
-    );
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!((app.page, app.sub), (Page::Overview, 0), "↓ wraps");
+    for it in items.iter().rev() {
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!((app.page, app.sub), *it, "↑");
+    }
+    // Tab / Shift-Tab are ↓ / ↑.
+    app.open(Page::Steps, 0);
+    app.handle_key(key(KeyCode::Tab));
+    assert_eq!((app.page, app.sub), (Page::Steps, 1));
+    app.handle_key(key(KeyCode::BackTab));
+    assert_eq!((app.page, app.sub), (Page::Steps, 0));
 }
 
+#[test]
+fn left_right_and_numbers_jump_to_a_page_at_its_first_item() {
+    let mut app = app_with(LIVE_V2, true);
+    app.open(Page::Steps, 1);
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!((app.page, app.sub), (Page::Gpus, 0));
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!((app.page, app.sub), (Page::Memory, 0), "first child");
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!((app.page, app.sub), (Page::Memory, 2));
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!(
+        (app.page, app.sub),
+        (Page::Gpus, 0),
+        "← leaves the children"
+    );
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!((app.page, app.sub), (Page::Steps, 0), "first child");
+    // Numbers: the page at its first item, also when a child of it is open.
+    app.open(Page::Memory, 2);
+    app.handle_key(ch('6'));
+    assert_eq!((app.page, app.sub), (Page::Memory, 0));
+    app.handle_key(ch('4'));
+    assert_eq!((app.page, app.sub), (Page::Steps, 0));
+    app.handle_key(ch('9'));
+    assert_eq!((app.page, app.sub), (Page::Errors, 0));
+    // Keys go to the help overlay while it is open.
+    app.handle_key(ch('?'));
+    app.handle_key(key(KeyCode::Up));
+    app.handle_key(ch('1'));
+    assert_eq!((app.page, app.sub), (Page::Errors, 0));
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.help);
+}
+
+#[test]
+fn esc_clears_filters_only() {
+    let mut app = app_with(LIVE_V2, true);
+    for (n, page) in [('7', Page::Counters), ('8', Page::Flags)] {
+        app.handle_key(ch(n));
+        app.handle_key(ch('/'));
+        for c in "pre".chars() {
+            app.handle_key(ch(c));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        let f = |a: &App| match page {
+            Page::Counters => a.counter_filter.clone(),
+            _ => a.flag_filter.clone(),
+        };
+        assert_eq!(f(&app), "pre");
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::None);
+        assert_eq!(f(&app), "", "{page:?}");
+        assert_eq!(app.page, page);
+    }
+    app.handle_key(ch('1'));
+    assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::None);
+    assert_eq!(app.page, Page::Overview);
+}
+
+#[test]
+fn engine_page_shows_decode_first_and_errors_last() {
+    let mut app = app_with(LIVE_V2, true);
+    app.open(Page::Engine, 0);
+    let titles: Vec<String> = ww_top::tuner::sections(&app)
+        .into_iter()
+        .map(|s| s.title)
+        .collect();
+    assert_eq!(
+        titles,
+        ww_top::tuner::ORDER,
+        "decode, prefill, speculation, ..., errors"
+    );
+    assert_eq!(titles[0], "decode by concurrency");
+    assert_eq!(titles[1], "decode step");
+    assert_eq!(titles[2], "prefill");
+    assert_eq!(titles[3], "speculation");
+    assert_eq!(titles.last().unwrap(), "errors");
+    // The first panel is top-left, under the status bar, at 120 and 180 columns.
+    for w in [120u16, 180] {
+        let t = render_checked(&app, w, 40);
+        let row = t.lines().nth(1).unwrap();
+        let side = ui::sidebar_width(w) as usize;
+        let content: String = row.chars().skip(side).collect();
+        assert!(content.starts_with("╭ decode by concurrency "), "{w}\n{t}");
+        assert!(t.contains("C1 max"), "decode visible without a scroll\n{t}");
+    }
+}
 #[test]
 fn done_requests_keep_their_average_speed() {
     // A done row with timings: 2000 tokens over 11 s from start, 1 s to the first token = 200.0 tok/s.
@@ -1978,13 +2288,13 @@ fn prompt_processing_session_max() {
     // Idle: the third reserved row of the first-token panel carries the prompt session max.
     let app = app_with(LIVE_V2, true);
     assert_eq!(app.prompt_max, 100.0);
-    let t = ui::render_text(&app, 120, 40);
+    let t = ui::render_text(&app, term_w(120), 40);
     assert!(t.contains("│ session max        100.0 tok/s"), "{t}");
     // Reading a prompt: next to the big number.
     let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
     v["requests"].as_array_mut().unwrap()[0]["phase"] = "prefill".into();
     let pre = app_delta(v, 13_034.0, true);
-    let t = ui::render_text(&pre, 120, 40);
+    let t = ui::render_text(&pre, term_w(120), 40);
     assert!(t.contains("session max  13034 tok/s"), "{t}");
     // Page 2 prefill section and page 4a tokens.
     let mut app = app_delta(serde_json::from_str(LIVE_V2).unwrap(), 13_034.0, true);
@@ -2171,4 +2481,79 @@ fn flags_boot_column_from_runtime_flags_boot() {
     app.page = Page::Engine;
     let t = render_checked(&app, 170, 45);
     assert!(t.contains("changed since first seen"), "{t}");
+}
+
+/// Per-concurrency session maxima: a sample counts for n only when both ends of its interval had n requests
+/// generating (1 -> 3 -> 1 here); page 1 shows C1 and the best Cn, page 2 the C1..C6 table; `r` resets them.
+#[test]
+fn concurrency_session_maxima() {
+    let base: Value = serde_json::from_str(LIVE_V2).unwrap();
+    let mut app = App::new(
+        "http://127.0.0.1:8001".into(),
+        "key: test".into(),
+        1.0,
+        true,
+    );
+    let t0 = Instant::now();
+    // (generating, generated_tokens) one second apart: rates 150 (1->1), 450 (1->3, skipped), 600 and 500
+    // (3->3), 600 (3->1, skipped: it would inflate C1), 170 (1->1).
+    let seq = [
+        (1, 0.0),
+        (1, 150.0),
+        (3, 600.0),
+        (3, 1200.0),
+        (3, 1700.0),
+        (1, 2300.0),
+        (1, 2470.0),
+    ];
+    for (i, (n, tok)) in seq.iter().enumerate() {
+        let mut m = base.clone();
+        m["decoding"] = (*n).into();
+        m["generated_tokens"] = (1_000_000.0 + tok).into();
+        app.push(sample(
+            &m,
+            t0 + Duration::from_secs(i as u64),
+            1_797_026_625_000 + 1000 * i as u128,
+            true,
+        ));
+    }
+    assert_eq!(app.decode_max, 600.0);
+    assert_eq!(app.decode_max_at(1), Some(170.0));
+    assert_eq!(app.decode_max_at(2), None);
+    assert_eq!(app.decode_max_at(3), Some(600.0));
+    assert_eq!(app.decode_max_multi(), Some((3, 600.0)));
+    let t = render_checked(&app, term_w(120), 40);
+    assert!(
+        t.contains("1 request max  170.0   3 requests max  600.0, 200.0 each"),
+        "{t}"
+    );
+    let t = render_checked(&app, term_w(100), 40);
+    assert!(
+        t.contains("│ 1 request max  170.0   3 requests max  600.0, 200.0 each │"),
+        "{t}"
+    );
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    for want in ["decode by concurrency", "C1 max", "C6 max", "200.0 each"] {
+        assert!(t.contains(want), "{want:?}\n{t}");
+    }
+    assert!(
+        t.lines()
+            .any(|l| l.contains("C3 max") && l.contains("600.0 (200.0 each)")),
+        "{t}"
+    );
+    assert!(
+        t.lines().any(|l| l.contains("C2 max") && l.contains("n/a")),
+        "{t}"
+    );
+    // `r` clears them with the other session maxima.
+    app.reset_baseline();
+    assert_eq!(app.decode_max_at(1), None);
+    assert_eq!(app.decode_max_multi(), None);
+    app.page = Page::Overview;
+    let t = render_checked(&app, 120, 40);
+    assert!(
+        t.contains("1 request max    n/a  2+ requests max    n/a,   n/a each"),
+        "{t}"
+    );
 }
