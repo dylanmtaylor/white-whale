@@ -441,7 +441,7 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
             ),
             kv(
                 "prompt tok/s",
-                fmt_opt(d.prompt_tok_s, ""),
+                fmt_opt(app.prompt_tok_s_recent(), ""),
                 th.series("prompt"),
             ),
             kv(

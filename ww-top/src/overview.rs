@@ -200,6 +200,26 @@ pub fn last_big_prompt(app: &App) -> Option<(f64, f64, f64)> {
     })
 }
 
+/// Prompt tokens computed so far and to compute, summed over the requests reading a prompt (restored prefix
+/// tokens excluded on both sides): `(done, total)`; `None` when no request is reading or the rows lack the
+/// fields.
+pub fn prompt_progress(app: &App) -> Option<(f64, f64)> {
+    let rows = app.metrics().and_then(metrics::requests)?;
+    let mut done = 0.0;
+    let mut total = 0.0;
+    let mut any = false;
+    for r in rows.iter().filter(|r| r.get("phase").and_then(Value::as_str) == Some("prefill")) {
+        let restored = num(r, "restored_prefix_tokens").unwrap_or(0.0);
+        let (Some(p), Some(d)) = (num(r, "prompt_tokens"), num(r, "prompt_tokens_done")) else {
+            continue;
+        };
+        total += (p - restored).max(0.0);
+        done += (d - restored).max(0.0).min((p - restored).max(0.0));
+        any = true;
+    }
+    (any && total > 0.0).then_some((done, total))
+}
+
 /// Seconds a request has been generating (after its first token).
 fn gen_seconds(r: &Value, now: Option<f64>) -> Option<f64> {
     let start = num(r, "started_at")? / 1000.0;
@@ -451,7 +471,7 @@ pub fn speed(app: &App, width: usize) -> Vec<Line<'static>> {
                 labels[1],
                 lw,
                 vec![
-                    Span::raw(format!("{} tok/s", f_rate(d.prompt_tok_s))),
+                    Span::raw(format!("{} tok/s", f_rate(app.prompt_tok_s_recent()))),
                     Span::styled(" now", th.dim()),
                 ],
                 th,
@@ -1156,8 +1176,29 @@ fn latency_lines(app: &App, inner: usize) -> Vec<Line<'static>> {
     let blue = th.color(Color::LightBlue);
     // The highest prompt-processing rate seen, like the generation session max.
     let pmax = (app.prompt_max > 0.0).then_some(app.prompt_max);
+    let rate = app.prompt_tok_s_recent();
     if reading > 0 {
-        // A prompt is being read: prompt processing as the big number (3 rows).
+        // A prompt is being read: prompt processing as the big number (3 rows). Until a big prompt has
+        // finished, the third row shows how far the prompts being read have got instead of `last n/a`.
+        let progress = prompt_progress(app);
+        let third = match (big, progress) {
+            (Some(b), _) => vec![
+                Span::styled(if wide { "last big " } else { "last " }, th.dim()),
+                Span::styled(f_rate(Some(b.2)), blue),
+                Span::styled(" tok/s", th.dim()),
+            ],
+            (None, Some((done, total))) => vec![
+                Span::styled(if wide { "read so far " } else { "read " }, th.dim()),
+                Span::styled(f_tok(Some(done)), blue),
+                Span::styled(" of ", th.dim()),
+                Span::raw(f_tok(Some(total))),
+            ],
+            (None, None) => vec![
+                Span::styled(if wide { "last big " } else { "last " }, th.dim()),
+                Span::styled(f_rate(None), blue),
+                Span::styled(" tok/s", th.dim()),
+            ],
+        };
         let right: [Vec<Span<'static>>; 3] = [
             vec![
                 Span::raw(f_int(Some(reading as f64), 2)),
@@ -1175,14 +1216,10 @@ fn latency_lines(app: &App, inner: usize) -> Vec<Line<'static>> {
                 Span::styled(f_rate(pmax), blue),
                 Span::styled(" tok/s", th.dim()),
             ],
-            vec![
-                Span::styled(if wide { "last big " } else { "last " }, th.dim()),
-                Span::styled(f_rate(big.map(|b| b.2)), blue),
-                Span::styled(" tok/s", th.dim()),
-            ],
+            third,
         ];
         let hero = th.accent().add_modifier(Modifier::BOLD);
-        for (b, r) in big_rate(app.derived.prompt_tok_s).into_iter().zip(right) {
+        for (b, r) in big_rate(rate).into_iter().zip(right) {
             let mut s = vec![
                 Span::styled(b, hero),
                 Span::raw(if wide { "  " } else { " " }),
@@ -1193,10 +1230,7 @@ fn latency_lines(app: &App, inner: usize) -> Vec<Line<'static>> {
     } else {
         out.push(Line::from(vec![
             Span::styled("prompt processing ", th.dim()),
-            Span::styled(
-                f_rate(app.derived.prompt_tok_s),
-                blue.add_modifier(Modifier::BOLD),
-            ),
+            Span::styled(f_rate(rate), blue.add_modifier(Modifier::BOLD)),
             Span::styled(" tok/s now", th.dim()),
         ]));
         let mut lb = vec![

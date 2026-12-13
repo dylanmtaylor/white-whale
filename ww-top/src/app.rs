@@ -11,6 +11,8 @@ use std::time::Instant;
 
 /// Samples kept per time series.
 pub const HISTORY: usize = 600;
+/// Window of the smoothed prompt-processing rate (`App::prompt_tok_s_recent`).
+pub const PROMPT_RATE_WINDOW_S: f64 = 5.0;
 /// Events kept for the errors page.
 pub const EVENTS: usize = 500;
 /// Rows one mouse-wheel notch scrolls.
@@ -285,7 +287,7 @@ pub struct App {
     /// steady intervals only (same number of generating requests at both ends), so it never exceeds the best
     /// per-concurrency maximum below.
     pub decode_max: f64,
-    /// The highest prompt-processing (prefill) rate seen, on the same basis as `decode_max` (since ww-top
+    /// The highest smoothed prompt-processing (prefill) rate seen (`prompt_tok_s_recent`; since ww-top
     /// started or `r`; `/metrics` publishes no since-boot maximum).
     pub prompt_max: f64,
     /// Per-concurrency decode maxima on the same basis as `decode_max`: the highest aggregate decode tok/s per
@@ -463,12 +465,14 @@ impl App {
                         *m = m.max(v);
                     }
                 }
-                if let Some(v) = self.derived.prompt_tok_s {
-                    self.prompt_max = self.prompt_max.max(v);
-                }
                 self.history.push_back(self.derived.clone());
                 while self.history.len() > HISTORY {
                     self.history.pop_front();
+                }
+                // The prompt rate is bursty (a 12k-token chunk lands at once, nothing in between), so the
+                // maximum is taken on the smoothed rate, like the panel's number.
+                if let Some(v) = self.prompt_tok_s_recent() {
+                    self.prompt_max = self.prompt_max.max(v);
                 }
             }
         } else {
@@ -553,6 +557,21 @@ impl App {
         self.prompt_max = 0.0;
         self.decode_max_by_n.clear();
         self.derived = Derived::default();
+    }
+
+    /// The prompt-processing rate averaged over the last `PROMPT_RATE_WINDOW_S` seconds of samples (zeros
+    /// included): prompt tokens land one prefill chunk at a time, so the raw per-sample rate flips between
+    /// 0 and tens of thousands; `None` before the first sample.
+    pub fn prompt_tok_s_recent(&self) -> Option<f64> {
+        let n = (PROMPT_RATE_WINDOW_S / self.interval_s.max(0.1)).round().max(1.0) as usize;
+        let v: Vec<f64> = self
+            .history
+            .iter()
+            .rev()
+            .take(n)
+            .filter_map(|d| d.prompt_tok_s)
+            .collect();
+        (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
     }
 
     /// The session decode max with exactly `n` requests generating (aggregate tok/s), if one was sampled.

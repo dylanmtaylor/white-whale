@@ -521,7 +521,7 @@ pub fn sections(app: &App) -> Vec<Section> {
     let mut pre = vec![
         kv(
             "prompt tok/s now",
-            app.derived.prompt_tok_s.map(fmt_num).unwrap_or_else(na),
+            app.prompt_tok_s_recent().map(fmt_num).unwrap_or_else(na),
             Style::new(),
         ),
         // Since ww-top started or `r`, like the generation session max.
