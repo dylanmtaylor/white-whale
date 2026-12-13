@@ -2735,6 +2735,6 @@ fn prompt_reading_progress() {
     v["requests"] = Value::Array(vec![only]);
     let app = app_delta(v, 13_034.0, true);
     let t = render_checked(&app, term_w(120), 40);
-    assert!(t.contains("read so far  143.0k of  404.0k"), "{t}");
+    assert!(t.contains("read so far  143k of  404k"), "{t}");
     assert!(!t.contains("last big "), "{t}");
 }

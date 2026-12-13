@@ -1011,11 +1011,12 @@ fn glyph(c: char) -> [&'static str; 3] {
 pub const BIG_W: usize = 23;
 
 /// A rate in 3-row block digits from its [`f_rate`] field (one decimal below 1,000, whole from 1,000; `-`
-/// when unknown), right-aligned in `BIG_W` cells.
+/// when unknown), left-aligned in `BIG_W` cells so the big numbers of the two top panels start on the same
+/// column whatever their digit counts (a right-aligned `0.0` beside a right-aligned `14093` looked misaligned).
 pub fn big_rate(v: Option<f64>) -> [String; 3] {
     let s = match v {
-        Some(_) => f_rate(v),
-        None => format!("{:>6}", "-"),
+        Some(_) => f_rate(v).trim_start().to_string(),
+        None => "-".to_string(),
     };
     let mut rows = [String::new(), String::new(), String::new()];
     for (i, c) in s.chars().enumerate() {
@@ -1027,7 +1028,7 @@ pub fn big_rate(v: Option<f64>) -> [String; 3] {
             row.push_str(g[r]);
         }
     }
-    rows.map(|r| format!("{r:>BIG_W$}"))
+    rows.map(|r| format!("{r:<BIG_W$}"))
 }
 
 /// Mean generation tok/s over the last minute of samples (while generating).
@@ -1219,9 +1220,9 @@ fn latency_lines(app: &App, inner: usize) -> Vec<Line<'static>> {
             ],
             (None, Some((done, total))) => vec![
                 Span::styled(if wide { "read so far " } else { "read " }, th.dim()),
-                Span::styled(f_tok(Some(done)), blue),
-                Span::styled(" of ", th.dim()),
-                Span::raw(f_tok(Some(total))),
+                Span::styled(format!("{:>5}", fmt_short(done)), blue),
+                Span::styled(if wide { " of " } else { "/" }, th.dim()),
+                Span::raw(format!("{:>5}", fmt_short(total))),
             ],
             (None, None) => vec![
                 Span::styled(if wide { "last big " } else { "last " }, th.dim()),
