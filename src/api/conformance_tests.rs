@@ -87,6 +87,9 @@ pub(super) fn state_with(
     let mut plain = tokenizer.clone();
     plain.with_added_vocabulary(AddedVocabulary::new());
     let (queue, jobs) = mpsc::channel(8);
+    // One liveness for `/health` and the scheduler (as in `serve`).
+    let metrics: Arc<Mutex<Metrics>> = Default::default();
+    let liveness = metrics.lock().unwrap().liveness.clone();
     (
         Arc::new(ServerState {
             tokenizer: Arc::new(tokenizer.clone()),
@@ -95,10 +98,11 @@ pub(super) fn state_with(
             text_cache: None,
             context: window,
             queue,
-            metrics: Default::default(),
+            metrics,
             config,
             encoders: Arc::new(Semaphore::new(8)),
             swap: SwapStore::new(0, 0, None).unwrap(),
+            liveness,
         }),
         jobs,
     )

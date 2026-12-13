@@ -9,6 +9,7 @@ mod api;
 mod attention;
 mod chat;
 mod copy_hide;
+mod cuda_fault;
 mod prompt_rebalance;
 mod prefix_store;
 mod decode_fuse;
@@ -230,6 +231,12 @@ fn engine_main(args: Args) -> Result<()> {
     if let Some(config) = &api_config {
         runtime_flags::set_open_server(config.key.is_none());
     }
+    // Ops review M7: bind the port before the model load, so a taken port fails in milliseconds;
+    // until `api::serve` takes over, GET /health answers 503 `starting`.
+    let startup = match &args.command {
+        Action::Serve { host, port, .. } => Some(api::Startup::bind(&format!("{host}:{port}"))?),
+        _ => None,
+    };
     select_cards()?;
     let tok =
         Tokenizer::from_file(args.model_dir.join("tokenizer.json")).map_err(|e| anyhow!("{e}"))?;
@@ -244,10 +251,10 @@ fn engine_main(args: Args) -> Result<()> {
     eprintln!("Opened checkpoint in {:.2}s", t.elapsed().as_secs_f64());
     match args.command {
         Action::Top { .. } => unreachable!("handled before CUDA setup"),
-        Action::Serve { host, port, .. } => api::serve(
+        Action::Serve { .. } => api::serve(
             model,
             tok,
-            &format!("{host}:{port}"),
+            startup.expect("bound for serve"),
             api_config.expect("read for serve"),
         ),
         Action::Infer { prompt, max_tokens } => {

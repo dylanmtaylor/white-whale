@@ -211,9 +211,11 @@ def cmd_up(a):
         die(f"compose up failed (exit {r.returncode}); `ww logs` or `docker logs {container}` shows why", r.returncode)
     if a.no_wait:
         return 0
-    status, _ = http_get(base_url() + "/health")
+    status, body = http_get(base_url() + "/health")
     if status != 200:
-        die(f"started, but GET {base_url()}/health answered {status or 'nothing'}")
+        state, detail = health_state(status, body)
+        why = f" ({state}: {detail})" if state in ("starting", "down") else ""
+        die(f"started, but GET {base_url()}/health answered {status or 'nothing'}{why}")
     print(f"serving on {base_url()} (image {profile_image}{', bundled CUDA' if bundled else ''})")
     return 0
 
@@ -236,8 +238,9 @@ def status_doc():
     legacy = [c for c in LEGACY_CONTAINERS if docker_out("ps", "-q", "-f", f"name=^{c}$")]
     if legacy:
         doc["legacy_containers"] = legacy
-    status, _ = http_get(doc["base"] + "/health")
+    status, body = http_get(doc["base"] + "/health")
     doc["health_endpoint"] = status or "unreachable"
+    doc["health_state"], doc["health_detail"] = health_state(status, body)
     key, where = key_source()
     doc["key"] = where
     status, body = http_get(doc["base"] + "/v1/models", key)
@@ -251,6 +254,23 @@ def status_doc():
     return doc
 
 
+def health_state(status, body):
+    """(state, detail) of a GET /health answer: up; starting (503 while the engine loads or warms up: not yet
+    ready, not down); down (503 with the reason: the engine stops and restarts after WW_FAULT_EXIT_SECONDS);
+    unreachable; or the bare HTTP status."""
+    if status == 200:
+        return "up", None
+    if not status:
+        return "unreachable", None
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        doc = None
+    if status == 503 and isinstance(doc, dict) and doc.get("status") in ("starting", "down"):
+        return doc["status"], doc.get("phase") if doc["status"] == "starting" else doc.get("reason")
+    return f"HTTP {status}", None
+
+
 def cmd_status(a):
     doc = status_doc()
     if a.json:
@@ -261,7 +281,9 @@ def cmd_status(a):
               + (f", health {doc['health']}" if doc.get("health") else ""))
         for c in doc.get("legacy_containers", []):
             print(f"legacy     {c}: running (pre-rename container; `ww up` replaces it)")
-        print(f"/health    {doc['base']}/health: {doc['health_endpoint']}")
+        state = doc["health_state"] if doc["health_state"] in ("starting", "down") else None
+        detail = f" ({state}: {doc['health_detail']})" if state else ""
+        print(f"/health    {doc['base']}/health: {doc['health_endpoint']}{detail}")
         models = doc["models"]
         print(f"/v1/models {', '.join(models) if isinstance(models, list) else models} (key: {doc['key']})")
     return 0 if doc["health_endpoint"] == 200 else 1

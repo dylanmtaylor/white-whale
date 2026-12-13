@@ -44,6 +44,8 @@ twox-hash = { version = "2", default-features = false, features = ["std", "xxhas
 tempfile = "3.27.0"
 # `white-whale top`: the CUDA-free dashboard as a library (HTTP + nvidia-smi; docs/dashboard.md).
 ww-top = { path = "ww-top" }
+# `ServiceExt::oneshot`: the starting gate hands requests to the engine's router once it serves (src/api/startup.rs).
+tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 debug = 1
@@ -51,4 +53,3 @@ debug = 1
 [dev-dependencies]
 # The class-table test compares with Oniguruma, the regex engine HF tokenizers runs (already in the tree).
 onig = { version = "6", default-features = false }
-tower = { version = "0.5", features = ["util"] }

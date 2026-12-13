@@ -8,9 +8,14 @@ use crate::{
 mod conformance_tests;
 #[cfg(test)]
 mod context_tests;
+#[cfg(test)]
+mod liveness_tests;
 mod live;
+mod liveness;
 mod request_errors;
 mod scheduler;
+mod startup;
+pub use startup::{StartPhase, Startup};
 #[cfg(test)]
 mod thinking_temperature_tests;
 use request_errors::{Class as ErrorClass, Phase as ErrorPhase};
@@ -37,8 +42,8 @@ use std::{
     collections::VecDeque,
     convert::Infallible,
     sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -324,7 +329,7 @@ impl Wire {
             StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
             StatusCode::NOT_FOUND => "not_found_error",
             StatusCode::PAYLOAD_TOO_LARGE => "request_too_large",
-            StatusCode::INTERNAL_SERVER_ERROR => "api_error",
+            StatusCode::INTERNAL_SERVER_ERROR | StatusCode::SERVICE_UNAVAILABLE => "api_error",
             _ => "invalid_request_error",
         };
         let body = match self {
@@ -376,6 +381,22 @@ struct ServerState {
     encoders: Arc<Semaphore>,
     metrics: Arc<Mutex<Metrics>>,
     swap: SwapStore,
+    /// `GET /health`: down once the inference thread ended or the GPU faulted (`liveness`); the
+    /// same `Arc` as `Metrics::liveness`.
+    liveness: Arc<liveness::Liveness>,
+}
+/// The metrics lock, recovered when a panic poisoned it (review M1): the counters are plain values,
+/// so a torn update is harmless, and a poisoned lock must not turn every later request into a
+/// panicking handler. One log line at the first recovery.
+fn lock_metrics(metrics: &Mutex<Metrics>) -> MutexGuard<'_, Metrics> {
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    metrics.lock().unwrap_or_else(|poisoned| {
+        if !LOGGED.swap(true, Ordering::Relaxed) {
+            eprintln!("warning: the metrics lock was poisoned by a panic; recovered (counters may be off by one update)");
+        }
+        metrics.clear_poison();
+        poisoned.into_inner()
+    })
 }
 struct Prepared {
     /// The model id as requested (echoed back in responses).
@@ -570,6 +591,25 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
     })
 }
 
+/// The client went away (review M6): recorded as a cancellation (`requests_cancelled`, row phase
+/// `cancelled`), never as an engine error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClientGone {
+    /// The connection closed (stream receiver or JSON reply dropped).
+    Disconnected,
+    /// The stream was not read for `WRITE_TIMEOUT` while events were staged.
+    StoppedReading,
+}
+impl std::fmt::Display for ClientGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Disconnected => "client disconnected",
+            Self::StoppedReading => "client stopped reading its response",
+        })
+    }
+}
+impl std::error::Error for ClientGone {}
+
 // A step may emit a burst of verified tokens. Stage only the remainder of
 // that step if the HTTP body cannot take it; other sessions stay runnable.
 struct EventChannel {
@@ -592,7 +632,7 @@ impl EventChannel {
         }
         match self.sender.try_send(Ok(event)) {
             Ok(()) => Ok(()),
-            Err(mpsc::error::TrySendError::Closed(_)) => Err(anyhow!("client disconnected")),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(ClientGone::Disconnected.into()),
             Err(mpsc::error::TrySendError::Full(Ok(event))) => {
                 self.pending.borrow_mut().push_back(event);
                 self.last_progress.set(Some(Instant::now()));
@@ -601,8 +641,10 @@ impl EventChannel {
             Err(mpsc::error::TrySendError::Full(Err(never))) => match never {},
         }
     }
-    fn ready(&self) -> Result<bool> {
-        ensure!(!self.sender.is_closed(), "client disconnected");
+    fn ready(&self) -> Result<bool, ClientGone> {
+        if self.sender.is_closed() {
+            return Err(ClientGone::Disconnected);
+        }
         let mut pending = self.pending.borrow_mut();
         while !pending.is_empty() {
             match self.sender.try_reserve() {
@@ -610,16 +652,11 @@ impl EventChannel {
                     slot.send(Ok(pending.pop_front().unwrap()));
                     self.last_progress.set(Some(Instant::now()));
                 }
-                Err(mpsc::error::TrySendError::Closed(_)) => {
-                    return Err(anyhow!("client disconnected"))
-                }
+                Err(mpsc::error::TrySendError::Closed(_)) => return Err(ClientGone::Disconnected),
                 Err(mpsc::error::TrySendError::Full(_)) => {
-                    ensure!(
-                        self.last_progress
-                            .get()
-                            .is_some_and(|t| t.elapsed() < WRITE_TIMEOUT),
-                        "client stopped reading its response"
-                    );
+                    if !self.last_progress.get().is_some_and(|t| t.elapsed() < WRITE_TIMEOUT) {
+                        return Err(ClientGone::StoppedReading);
+                    }
                     return Ok(false);
                 }
             }
@@ -723,7 +760,11 @@ async fn post_request_with_id(
     // Own-output round 5: counted from here until the job is queued (or
     // this handler returns without one): no idle replay step starts
     // meanwhile (`scheduler::Preparing`, its ordering argument).
-    let preparing = (!count).then(|| state.metrics.lock().unwrap().preparing.enter());
+    // Review H1: a dead engine answers 503 with the reason instead of queueing work nobody runs.
+    if let (false, Some(reason)) = (count, state.liveness.reason()) {
+        return wire.logged_error(StatusCode::SERVICE_UNAVAILABLE, ErrorPhase::Queue, &format!("engine is down: {reason}"));
+    }
+    let preparing = (!count).then(|| lock_metrics(&state.metrics).preparing.enter());
     let slot = match state.encoders.clone().try_acquire_owned() {
         Ok(slot) => slot,
         Err(_) => return wire.logged_error(StatusCode::TOO_MANY_REQUESTS, ErrorPhase::Queue, "too many pending requests"),
@@ -793,7 +834,7 @@ async fn post_request_with_id(
         row.started_at_ms = arrival.unix_ms;
         row.prepare_ms = arrival.at.elapsed().as_secs_f64() * 1e3;
         row.think_style = input.think_style.map(crate::think_style::Style::name);
-        let index = state.metrics.lock().unwrap().live.table.insert(row);
+        let index = lock_metrics(&state.metrics).live.table.insert(row);
         track.row = Some(live::RowGuard::new(state.metrics.clone(), index));
     }
     let mut response = if input.stream {
@@ -821,6 +862,10 @@ async fn post_request_with_id(
         drop(preparing);
         match recv.await {
             Ok(Ok(v)) => Json(v).into_response(),
+            // The engine went down while the request waited (review H1): 503, as at intake.
+            Ok(Err(e)) if e.downcast_ref::<scheduler::EngineDown>().is_some() => {
+                wire.error(StatusCode::SERVICE_UNAVAILABLE, &format!("{e:#}"))
+            }
             // The scheduler logged this error where it arose (request_errors).
             Ok(Err(e)) => wire.error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
             Err(_) => wire.logged_error(
@@ -870,7 +915,22 @@ fn allowed(headers: &HeaderMap, key: &str) -> bool {
         .and_then(|s| s.split_once(' '))
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
         .map(|(_, v)| v);
-    bearer == Some(key) || headers.get("x-api-key").and_then(|h| h.to_str().ok()) == Some(key)
+    let x_api_key = headers.get("x-api-key").and_then(|h| h.to_str().ok());
+    // Both headers are always compared, each in fixed time (review L4).
+    key_matches(bearer, key) | key_matches(x_api_key, key)
+}
+/// `given == Some(key)` in time independent of where the bytes differ: every byte of the longer
+/// value is visited, and the length check is folded into the same accumulator (review L4).
+/// A missing header never matches (its absence is not secret).
+fn key_matches(given: Option<&str>, key: &str) -> bool {
+    let Some(given) = given else { return false };
+    let (given, key) = (given.as_bytes(), key.as_bytes());
+    let mut diff = (given.len() ^ key.len()) as u64;
+    for i in 0..given.len().max(key.len()) {
+        let (a, b) = (given.get(i).copied().unwrap_or(0), key.get(i).copied().unwrap_or(0));
+        diff |= u64::from(std::hint::black_box(a ^ b));
+    }
+    std::hint::black_box(diff) == 0
 }
 /// No key configured (`WW_API_KEY` unset or empty): every route is open and
 /// credentials are ignored. Otherwise Bearer or x-api-key must match.
@@ -1140,6 +1200,9 @@ struct Metrics {
     reasoning_tokens: u64,
     /// Requests that ended with a complete answer.
     requests_completed: u64,
+    /// Requests whose client went away (disconnect, or a stream not read for `WRITE_TIMEOUT`):
+    /// not errors, not completions (review M6).
+    requests_cancelled: u64,
     /// Draft tokens proposed / accepted by speculative decoding since boot.
     draft_proposed: u64,
     draft_accepted: u64,
@@ -1150,7 +1213,7 @@ struct Metrics {
     /// Arrival to first output token, summed over `ttft_count` requests.
     ttft_ms_sum: f64,
     ttft_count: u64,
-    /// Seconds since the listener was bound; process start to that point.
+    /// Seconds since the engine started serving (`Startup` bound the listener earlier); process start to that point.
     uptime_s: f64,
     boot_time_s: f64,
     build: live::Build,
@@ -1169,9 +1232,12 @@ struct Metrics {
     /// Scheduler-side state behind the views above.
     #[serde(skip)]
     live: live::Live,
-    /// Listener bound (uptime origin) and process start (boot-time origin).
+    /// Serving since (uptime origin) and process start (boot-time origin).
     #[serde(skip)]
     serving_since: Option<Instant>,
+    /// Engine liveness (`GET /health`); the scheduler marks it down (`liveness`).
+    #[serde(skip)]
+    liveness: Arc<liveness::Liveness>,
 }
 /// Process start (`mark_process_start`, first thing in `main`): the `boot_time_s` origin.
 static PROCESS_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -1191,7 +1257,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     // for the clone and back), the rings (fixed arrays) and the rows (`Arc<str>` strings). Sorting,
     // percentiles and the row views run after the lock is released (live::tests::snapshot_cost).
     let (mut sample, snap) = {
-        let mut m = s.metrics.lock().unwrap();
+        let mut m = lock_metrics(&s.metrics);
         let state = std::mem::take(&mut m.live);
         let sample = m.clone();
         let snap = state.snapshot(Instant::now());
@@ -1252,6 +1318,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.prefill_copy_hide = crate::copy_hide::stats();
     sample.prompt_rebalance = crate::prompt_rebalance::stats();
     sample.request_errors = request_errors::stats();
+    sample.health = s.liveness.health();
     sample.scratch_recovery = crate::scratch_recovery::stats();
     let store = crate::runtime_flags::global();
     let flags = store.snapshot();
@@ -1359,6 +1426,48 @@ const ROUTES: &[(&str, &str, &str, bool)] = &[
     ("POST", "/admin/flags/reset", "-", true),
     ("GET", "/health", "-", false),
 ];
+/// `GET /health`: an empty 200 while the engine is up; 503 `{"status":"down","reason":...}` once the
+/// inference thread ended or the GPU faulted (review H1, `liveness`).
+async fn health(State(s): State<Arc<ServerState>>) -> Response {
+    match s.liveness.reason() {
+        None => StatusCode::OK.into_response(),
+        Some(reason) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"status":"down","reason":reason}))).into_response(),
+    }
+}
+/// A handler future with its panics caught (`catch_panic`).
+struct CatchUnwind<F>(std::pin::Pin<Box<F>>);
+impl<F: std::future::Future> std::future::Future for CatchUnwind<F> {
+    type Output = std::thread::Result<F::Output>;
+    fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+        let inner = self.0.as_mut();
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.poll(cx))) {
+            Ok(std::task::Poll::Pending) => std::task::Poll::Pending,
+            Ok(std::task::Poll::Ready(v)) => std::task::Poll::Ready(Ok(v)),
+            Err(panic) => std::task::Poll::Ready(Err(panic)),
+        }
+    }
+}
+/// The text of a panic payload.
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string panic payload")
+}
+/// A panicking handler answers a logged JSON 500 in its wire's shape instead of a reset
+/// connection (review M1). Dropping the future still cancels the handler, as before.
+async fn catch_panic(req: Request, next: Next) -> Response {
+    let wire = Wire::of_path(req.uri().path());
+    match CatchUnwind(Box::pin(next.run(req))).await {
+        Ok(response) => response,
+        Err(panic) => wire.logged_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorPhase::Request,
+            &format!("internal error: the request handler panicked ({})", panic_text(&*panic)),
+        ),
+    }
+}
 fn router(state: Arc<ServerState>) -> Router {
     let private = Router::new().route("/metrics", get(metrics));
     let private = admin_routes(private, crate::runtime_flags::global().enabled())
@@ -1378,14 +1487,18 @@ fn router(state: Arc<ServerState>) -> Router {
         .route("/responses", post(responses))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     private
-        .route("/health", get(|| async { StatusCode::OK }))
+        .route("/health", get(health))
         .fallback(fallback)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(middleware::from_fn(catch_panic))
         .layer(middleware::from_fn(request_id))
         .with_state(state)
 }
-pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConfig) -> Result<()> {
+/// Serve on the listener `Startup::bind` opened before the model load (ops review M7): it answered
+/// 503 `starting` until here; the engine's router takes over once warm-up is done.
+pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: ApiConfig) -> Result<()> {
+    let addr = startup.addr.as_str();
     // Record the boot values of the runtime-switchable flags before serving.
     let open = config.key.is_none();
     let raw_admin = crate::env::var("WW_ADMIN_FLAGS").ok();
@@ -1417,12 +1530,16 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
         );
     }
     let limits = Limits::configured()?;
+    // Review H1: exit this long after the engine went down (`liveness`); 0 = only report.
+    let fault_exit = liveness::parse_fault_exit(crate::env::var("WW_FAULT_EXIT_SECONDS").ok().as_deref())?;
+    let liveness = Arc::new(liveness::Liveness::default());
     // Built before warm_up so a WW_TOKENIZER=fast|parallel boot with an unsupported tokenizer.json fails in
     // milliseconds, not after minutes of warm-up (review M2, docs/notes/tokenizer-fast-2026-12-13-review.md).
     let fast = crate::tokenizer_mode::build(&tokenizer)?.map(Arc::new);
     if let Some(line) = crate::tokenizer_mode::boot_line() {
         eprintln!("{line}");
     }
+    startup.set_phase(StartPhase::Warming);
     model.warm_up(limits.resident)?;
     let mut plain = tokenizer.clone();
     plain.with_added_vocabulary(AddedVocabulary::new());
@@ -1439,6 +1556,7 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
         max_live_seqs: limits.live,
         swap_quantum_steps: limits.quantum,
         live: live::Live { requests_enabled: config.metrics_requests, ..live::Live::default() },
+        liveness: liveness.clone(),
         ..Metrics::default()
     }));
     let bound_metrics = metrics.clone();
@@ -1465,35 +1583,54 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
         encoders: Arc::new(Semaphore::new(limits.live.max(QUEUE))),
         swap: swap.clone(),
         metrics: metrics.clone(),
+        liveness: liveness.clone(),
     });
     let tokenizer = state.tokenizer.clone();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
+    let Startup { runtime, gate, mut server, stop, local, .. } = startup;
     let app = router(state);
     let handle = runtime.handle().clone();
     let mut engine = ServingModel { model, swap };
     let worker = std::thread::Builder::new()
         .name("inference".into())
         .spawn(move || schedule(&mut engine, &tokenizer, jobs, limits, &metrics, &handle))?;
-    let served = runtime.block_on(async move {
+    let fault_liveness = liveness.clone();
+    let served = runtime.block_on(async {
+        // Signal handlers only from here: SIGTERM during the load stops the process as before.
         let mut terminate =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
         let mut interrupt =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-        let listener = tokio::net::TcpListener::bind(addr).await?;
-        bound_metrics.lock().unwrap().serving_since = Some(Instant::now());
-        eprintln!(
-            "serving {served} on {} (engine: {ENGINE_NAME}; api key: {auth})",
-            listener.local_addr()?
-        );
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                tokio::select! { _ = terminate.recv() => (), _ = interrupt.recv() => () }
-            })
-            .await
-            .map_err(anyhow::Error::from)
+        gate.ready(app);
+        lock_metrics(&bound_metrics).serving_since = Some(Instant::now());
+        eprintln!("serving {served} on {local} (engine: {ENGINE_NAME}; api key: {auth})");
+        let fault = tokio::select! {
+            _ = terminate.recv() => false,
+            _ = interrupt.recv() => false,
+            () = liveness::fault_shutdown(&fault_liveness, fault_exit) => {
+                eprintln!("engine down: stopping the listener (WW_FAULT_EXIT_SECONDS) and exiting");
+                true
+            }
+        };
+        stop.notify_one();
+        // A fault shutdown gives open connections `DRAIN` to finish, then stops waiting.
+        let finished = if fault {
+            tokio::time::timeout(liveness::DRAIN, &mut server).await.ok()
+        } else {
+            Some((&mut server).await)
+        };
+        // Dropping the router (its state holds the job queue's sender) lets the worker finish.
+        gate.release();
+        match finished {
+            Some(joined) => joined.map_err(|e| anyhow!("listener task failed: {e}"))?.map_err(anyhow::Error::from),
+            None => Ok(()),
+        }
     });
+    // Review H1: the engine is down and WW_FAULT_EXIT_SECONDS is on: exit non-zero without
+    // waiting for the inference thread (it may be dead or stuck in the faulted device).
+    if let Err(down) = liveness::exit_result(&liveness, fault_exit) {
+        runtime.shutdown_timeout(Duration::from_secs(5));
+        return served.and(Err(down));
+    }
     // Dropping the router closes the job queue. Keep Tokio's runtime alive
     // while outstanding encoders and the worker release their resources.
     let joined = worker
@@ -2068,6 +2205,10 @@ mod tests {
         pub(super) queue_pins: crate::prefix::restore_pool::QueuePins,
         pub(super) pin_ids: std::collections::HashSet<u32>,
         pub(super) pinned_at_start: Vec<(u32, bool)>,
+        /// A lasting fault (`BatchEngine::fault`, as `Model::gpu_fault`).
+        pub(super) gpu_fault: Option<String>,
+        /// A sticky CUDA error: every step fails and `probe_fault` reports it.
+        pub(super) sticky: Option<String>,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
@@ -2190,8 +2331,17 @@ mod tests {
         fn set_sampling(s: &mut TestSession, step: crate::thinking_temperature::Step) {
             s.sampling = step;
         }
+        fn fault(&self) -> Option<&str> {
+            self.gpu_fault.as_deref()
+        }
+        fn probe_fault(&mut self) -> Option<String> {
+            self.sticky.clone()
+        }
         fn step(&mut self, sessions: &mut [&mut TestSession]) -> Vec<Result<Step>> {
             self.calls.push(sessions.iter().map(|s| s.id).collect());
+            if self.sticky.is_some() {
+                return sessions.iter().map(|_| Err(anyhow!("CUDA error: an illegal memory access was encountered"))).collect();
+            }
             self.samplings.push(sessions.iter().map(|s| s.sampling).collect());
             let n = self.calls.len();
             if let Some(hook) = self.step_hook.as_mut() {
@@ -2235,13 +2385,13 @@ mod tests {
                 .collect()
         }
     }
-    fn tokenizer() -> (Tokenizer, u32) {
+    pub(super) fn tokenizer() -> (Tokenizer, u32) {
         let mut tokenizer = Tokenizer::new(WordLevel::default());
         tokenizer.add_tokens(&[AddedToken::from("abc", false)]);
         let token = tokenizer.token_to_id("abc").unwrap();
         (tokenizer, token)
     }
-    fn job(id: u32, max_tokens: usize) -> (Job, oneshot::Receiver<Result<Value>>) {
+    pub(super) fn job(id: u32, max_tokens: usize) -> (Job, oneshot::Receiver<Result<Value>>) {
         let (send, recv) = oneshot::channel();
         let input = Prepared {
             model: DEFAULT_MODEL_ID.into(),

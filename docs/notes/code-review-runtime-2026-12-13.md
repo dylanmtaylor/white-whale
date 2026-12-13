@@ -159,3 +159,18 @@ harness gains one.
   and racecheck, not the error and timeout paths.
 - R5, R7 and R8 have unit-test homes next to the existing cache tests in `src/moe.rs` and
   `src/moe/dispatch_tests.rs`.
+
+## 7. Status (2026-12-13): R2 and R3 fixed
+
+Fixed on branch `fix/api-liveness` (not merged when written); details in the
+[API review status](code-review-api-2026-12-13.md#status-2026-12-13-h1-m1-m6-l4-fixed).
+
+- **R2** (= API review H1): a worker panic marks the engine down; `/health` 503 with the reason, clean errors for
+  every held request, exit after `WW_FAULT_EXIT_SECONDS`.
+- **R3:** after a step with an engine error the scheduler probes devices 0 and 1 once (`src/cuda_fault.rs`: two
+  `cudaGetLastError` calls each; a code from the sticky list, or an error the first call did not reset, latches).
+  A latched error marks the engine down with the device, code and CUDA text: in-flight and queued requests get a
+  clean error, new requests 503, and the process exits after `WW_FAULT_EXIT_SECONDS`. Tests:
+  `cuda_fault::tests::sticky_codes_and_unreset_errors_latch_transient_ones_do_not` (the classification) and
+  `api::liveness_tests::a_sticky_cuda_error_marks_the_engine_down` (an injected sticky error in the test engine).
+  Not exercised on a GPU.

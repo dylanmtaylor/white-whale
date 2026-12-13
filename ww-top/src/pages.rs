@@ -155,7 +155,7 @@ pub fn requests(f: &mut Frame, area: Rect, app: &App) {
             cells[2].1 = Some(th.phase(&phase));
             TRow {
                 cells,
-                style: if phase == "done" {
+                style: if metrics::finished_phase(&phase) {
                     th.dim()
                 } else {
                     Style::new()

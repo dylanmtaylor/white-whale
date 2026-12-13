@@ -284,3 +284,43 @@ Checked and found sound (verified by reading):
 - **Admission.** FIFO over new and suspended work, one eviction per cooldown, the per-row suspend backoff and the
   intake budget behave as documented. `twelve_live_requests_take_fair_prefill_and_decode_quanta_across_both_tiers`
   covers the rotation.
+
+## Status (2026-12-13): H1, M1, M6, L4 fixed
+
+Fixed on branch `fix/api-liveness` (not merged when written). M2–M5 belong to a separate fix; L1–L3, L5, L6 are out
+of scope.
+
+Tests live in `src/api/liveness_tests.rs` unless named otherwise.
+
+**H1** (`src/api/liveness.rs`):
+
+- The scheduler marks the engine down when its thread panics or exits, or when `Model::gpu_fault` is set.
+- `GET /health` then answers 503 `{"status":"down","reason":...}`; `/metrics` `health` mirrors it.
+- A panic answers every request the thread holds (resident, waiting, queued) with an error. Once down, every new
+  request gets 503.
+- `WW_FAULT_EXIT_SECONDS` (default 30; 0 = report only) after the fault the listener stops and `serve` returns an
+  error, so the process exits non-zero.
+- Tests: `api::liveness::tests` (3), `a_panicking_worker_turns_health_503_and_answers_every_request`,
+  `a_gpu_fault_refuses_queued_requests_with_engine_down`.
+
+**M1:**
+
+- Every `metrics` lock goes through `lock_metrics`: a poisoned lock is recovered (`into_inner`, `clear_poison`, one
+  log line).
+- A `catch_panic` layer turns a panicking handler into a logged JSON 500 in the wire's shape.
+- Tests: `a_poisoned_metrics_lock_does_not_break_later_requests`, `a_panicking_handler_answers_a_json_500`.
+
+**M6:**
+
+- `ClientGone` (disconnected, stopped reading) is never recorded as a request error.
+- Every point that notices a departed client counts it under the new `/metrics` counter `requests_cancelled`, logs
+  one `request cancelled` line, folds the last progress and ends the row in the new phase `cancelled`. ww-top
+  treats `cancelled` like `done`.
+- Tests: `a_disconnect_between_steps_is_a_cancellation`, `a_disconnect_during_a_step_is_a_cancellation`,
+  `a_stream_not_read_for_the_write_timeout_is_a_cancellation`, `a_disconnect_before_admission_is_a_cancellation`.
+
+**L4:** `key_matches` compares both headers, each over every byte of the longer value, with the length folded into
+the accumulator. Test: `key_compare_matches_only_the_exact_key`.
+
+The same branch fixes ops review M7 and runtime review R3 ([ops review](code-review-ops-2026-12-13.md),
+[runtime review](code-review-runtime-2026-12-13.md)).

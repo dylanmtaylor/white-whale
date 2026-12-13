@@ -147,7 +147,7 @@ impl Theme {
             "queued" | "draining" => self.warn(),
             "swapped" => self.fg(Color::Magenta),
             "failed" | "error" => self.err(),
-            "done" => self.dim(),
+            "done" | "cancelled" => self.dim(),
             _ => Style::new(),
         }
     }

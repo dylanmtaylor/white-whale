@@ -94,11 +94,28 @@ The boot log line is one of `admin flags: enabled (key required)`, `admin flags:
 | GET | `/admin/flags` | | - | key mode | no | See [Admin routes](#admin-routes) ([runtime flags](docs/notes/runtime-flags-2026-12-07.md)) |
 | POST | `/admin/flags` | | - | key mode | no | See [Admin routes](#admin-routes) |
 | POST | `/admin/flags/reset` | | - | key mode | no | See [Admin routes](#admin-routes) |
-| GET | `/health` | | - | never | no | Empty 200 |
+| GET | `/health` | | - | never | no | Empty 200 while the engine serves; 503 otherwise, see [Health](#health) |
 
 - Unknown paths get a JSON 404 and wrong methods a JSON 405, both in the path's wire shape.
+- A handler that panics answers a JSON 500 in its wire's shape, not a reset connection.
 - Wire by path: `/anthropic/...` and `/v1/messages...` are Anthropic; `/v1/responses...` and `/responses...` are Responses; everything else is OpenAI.
 - Every response carries `request-id` and `x-request-id` (same value, `req_<hex>`).
+
+### Health
+
+`GET /health` (no key) tells readiness and liveness apart; the Compose healthcheck, `tools/ww up` and `tools/ww status`
+read it.
+
+| State | Answer | Other routes |
+|---|---|---|
+| Starting: the port is bound before the model loads | 503 `{"status":"starting","phase":"loading"}`, then `"phase":"warming"` during warm-up | 503 in the path's wire shape, `retry-after: 5` |
+| Serving | 200, empty body | As documented |
+| Down: the inference thread panicked or exited, a lasting GPU fault (failed cache snapshot or restore), or a sticky CUDA error after a failed step | 503 `{"status":"down","reason":"..."}` | Generation routes 503 (`engine is down: <reason>`); requests in flight end with a 500 or the wire's error event |
+
+- A port that is already taken fails the boot at once, before the model loads.
+- `WW_FAULT_EXIT_SECONDS` (default 30, [CONFIGURATION.md](CONFIGURATION.md)) after going down, the listener stops
+  and the process exits non-zero, so `restart: always` restarts the engine; 0 keeps it up and only reports.
+- `/metrics` `health` mirrors the down state (`{status: 503, ok: false, reason}`).
 
 ### `/v1/models`
 
@@ -125,16 +142,17 @@ One JSON object, read-only, no engine call.
 | `prompt_tokens` | u64 | C | Prompt rows prefilled (restored prefix rows are in `prefix_reused_tokens`, not here) |
 | `reasoning_tokens` | u64 | C | Output tokens emitted inside thinking segments |
 | `requests_completed` | u64 | C | Requests answered without an error (`requests_started` counts admissions) |
+| `requests_cancelled` | u64 | C | Requests whose client went away: a closed connection (before admission, between steps or while a step's events were sent) or a stream not read for 3 s. Not errors: never in `request_errors`; one `request cancelled` log line each |
 | `draft_proposed`, `draft_accepted` | u64 | C | Speculative draft tokens proposed / accepted (learned + lookup) |
 | `spec` | object | C / G | `learned`, `lookup` (C): `{proposed, accepted, rounds}` per proposal source since boot (the `speculative source=` log lines' counts; `learned + lookup` = `draft_proposed` / `draft_accepted`); `step` (G): the same two for the last engine step alone |
-| `health` | object | G | `{status: 200, ok: true}`: what `GET /health` answers (an empty 200), so one poll covers both |
+| `health` | object | G | What `GET /health` answers, so one poll covers both: `{status: 200, ok: true}`, or `{status: 503, ok: false, reason}` once the engine is down ([Health](#health)) |
 | `ttft_ms_sum`, `ttft_count` | f64, u64 | C | Arrival (request headers received, before body read, JSON parse and tokenization) to the first committed output token, summed over `ttft_count` requests |
-| `uptime_s` | f64 | G | Since the listener was bound |
-| `boot_time_s` | f64 | | Process start to the listener bound (checkpoint open, warm-up) |
+| `uptime_s` | f64 | G | Since the engine started serving (the listener is bound earlier, at process start; [Health](#health)) |
+| `boot_time_s` | f64 | | Process start to serving (checkpoint open, warm-up) |
 | `build` | object | | `engine`, `version` (crate), `revision` (`WW_BUILD_REVISION`, set by the images; else the build's `git rev-parse`; else `unknown`), `image_label` (`WW_IMAGE_TAG`, null when unset) |
 | `image` | object | | `label`, `revision`: the same values under the names `ww-top` reads |
 
-Totals and the request rows are folded in at the scheduler's existing `record()` calls (around every step), so a sample can trail the stream by one step; a request's last step is folded in when it ends. A cancelled request's last step (client gone) is not counted.
+Totals and the request rows are folded in at the scheduler's existing `record()` calls (around every step), so a sample can trail the stream by one step; a request's last step is folded in when it ends. A cancelled request's progress is folded in when the cancellation is noticed.
 
 **`requests[]`** (absent with `WW_METRICS_REQUESTS=0`): every request from arrival (queued) until it ends, then the last 16 finished ones. In-flight rows first (by arrival), then finished rows (oldest first).
 
@@ -143,7 +161,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `id` | string | The response's `request-id` header value |
 | `wire` | string | `anthropic`, `openai`, `responses` |
 | `model_id` | string | The model id as requested |
-| `phase` | string | `queued` (intake or waiting), `prefill`, `decode`, `draining` (resident, its stream is backed up: the client has not read the buffered events), `swapped` (suspended to the swap tier), `done` |
+| `phase` | string | `queued` (intake or waiting), `prefill`, `decode`, `draining` (resident, its stream is backed up: the client has not read the buffered events), `swapped` (suspended to the swap tier), `done`, `cancelled` (finished because its client went away: `requests_cancelled`) |
 | `started_at` | u64 | Arrival (request headers received), unix ms |
 | `prepare_ms` | f64 | Arrival to the request being queued: body read, JSON parse, chat template, tokenization (part of `ttft_ms`) |
 | `context_tokens` | u64 | Prompt + generated tokens |
@@ -570,6 +588,7 @@ Each frame has `event: <type>`, and `data` carries `type` and a `sequence_number
 | 413 | Body over 32 MiB | `request_too_large` | `type: request_too_large` |
 | 429 | Intake full (see [Limits](#limits)) | `rate_limit_error` | `type: rate_limit_error` |
 | 500 | Inference failure (non-streaming) | `api_error` | `type: api_error` |
+| 503 | Engine starting or down ([Health](#health)) | `api_error` | `type: api_error` |
 
 Shapes:
 

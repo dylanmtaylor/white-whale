@@ -1678,6 +1678,11 @@ impl Model {
     pub fn max_context(&self) -> usize {
         self.max_ctx
     }
+    /// The lasting GPU fault (a failed cache snapshot/restore), once set: every later admission
+    /// and step fails, so the server reports itself down (`api::liveness`, review H1).
+    pub fn gpu_fault(&self) -> Option<&str> {
+        self.gpu_fault.as_deref()
+    }
     /// `WW_WARMUP=1`: before serving, run one synthetic prompt (two full
     /// chunks and a tail) so the first request after a boot does not pay the
     /// first-use cost of the prompt kernels (~1 s at 60k). With

@@ -1370,6 +1370,15 @@ source = "src/residual.rs"
 doc = "Hyper-connection prepare kernels compute the RMS reduction in parallel (ParallelRms variant)."
 note = "Passed to the native prepare calls (src/residual.rs@@fast_rms().into(), ⏎ remote, ⏎ ) ⏎ } else {@@). Part of the prefix-cache key (src/prefix.rs@@u8::from(crate::model::residual::fast_rms()),@@). compose.yml sets 1."
 
+[flags.WW_FAULT_EXIT_SECONDS]
+group = "server"
+kind = "int"
+default = "30"
+status = "active"
+source = "src/api.rs"
+doc = "Seconds the engine keeps answering after it went down (inference thread panicked or exited, lasting GPU fault, sticky CUDA error) before the listener stops and the process exits non-zero, so restart: always restarts it. While down, GET /health answers 503 {\"status\":\"down\",\"reason\":...} and every generation request 503. 0 = report only, never exit."
+note = "Boot-only: read once when serve starts its shutdown watcher (src/api.rs@@let fault_exit = liveness::parse_fault_exit(crate::env::var(\"WW_FAULT_EXIT_SECONDS\").ok().as_deref())?;@@); a whole number from 0 to 86400, else the boot fails. Review H1 (docs/notes/code-review-api-2026-12-13.md)."
+
 [flags.WW_FETCH_EARLY]
 group = "decode"
 kind = "bool"

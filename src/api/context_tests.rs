@@ -37,6 +37,7 @@ fn fixture() -> (Arc<ServerState>, mpsc::Receiver<Job>) {
             config: ApiConfig { key: Some("fixture-key".into()), ..ApiConfig::default() },
             encoders: Arc::new(Semaphore::new(1)),
             swap: SwapStore::new(0, 0, None).unwrap(),
+            liveness: Default::default(),
         }),
         jobs,
     )

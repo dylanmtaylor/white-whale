@@ -200,6 +200,7 @@ pub fn plain_phase(p: &str) -> &str {
         "prefill" => "reading prompt",
         "decode" => "generating",
         "done" => "done",
+        "cancelled" => "cancelled",
         "queued" | "waiting" => "waiting",
         other => other,
     }
@@ -702,7 +703,7 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
         .map(|(i, _)| i);
     for (ri, r) in rows.iter().enumerate() {
         let phase = r.get("phase").and_then(Value::as_str).unwrap_or("");
-        let mut base = if phase == "done" {
+        let mut base = if metrics::finished_phase(phase) {
             th.dim()
         } else {
             Style::new()

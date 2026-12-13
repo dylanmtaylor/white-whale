@@ -1,0 +1,254 @@
+//! Engine liveness and request accounting (docs/notes/code-review-api-2026-12-13.md H1, M1, M6;
+//! docs/notes/code-review-runtime-2026-12-13.md R3): a dead or faulted engine reports itself on
+//! `/health` and answers every request cleanly; a poisoned metrics lock does not take the API down;
+//! client cancellations are counted as cancellations at every point they can be noticed.
+use super::conformance_tests::{state_with, tokenizer as wire_tokenizer};
+use super::tests::{job, tokenizer, TestEngine};
+use super::*;
+use axum::body::{to_bytes, Body};
+use tower::ServiceExt;
+
+fn chat_body(stream: bool) -> Value {
+    json!({"model":DEFAULT_MODEL_ID,"stream":stream,"max_tokens":8,"messages":[{"role":"user","content":"x x"}]})
+}
+async fn send(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, String) {
+    let req = axum::http::Request::builder().method(method).uri(path);
+    let req = match body {
+        Some(b) => req.header("content-type", "application/json").body(Body::from(serde_json::to_vec(&b).unwrap())),
+        None => req.body(Body::empty()),
+    }
+    .unwrap();
+    let response = app.clone().oneshot(req).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+/// A router over `state` and a scheduler thread on its queue; the engine is built on that thread.
+fn serve_with(
+    make: impl FnOnce() -> TestEngine + Send + 'static,
+) -> (Arc<ServerState>, Router, std::thread::JoinHandle<()>) {
+    let tok = wire_tokenizer();
+    // No `gpu[]` sampling: these tests never touch CUDA.
+    let (state, jobs) = state_with(&tok, ApiConfig { metrics_gpu: false, ..ApiConfig::default() }, 4096);
+    let handle = tokio::runtime::Handle::current();
+    let metrics = state.metrics.clone();
+    let worker = std::thread::spawn(move || {
+        let mut engine = make();
+        let limits = scheduler::Limits { resident: 2, live: 8, quantum: 32 };
+        scheduler::schedule(&mut engine, &tok, jobs, limits, &metrics, &handle);
+    });
+    let app = router(state.clone());
+    (state, app, worker)
+}
+
+// ---- H1: worker death and lasting faults --------------------------------------------------
+
+/// The inference thread panics inside a step: the request it held gets a clean 500, `/health`
+/// turns 503 with the reason (and `/metrics` `health` with it), and later requests get 503 at intake.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panicking_worker_turns_health_503_and_answers_every_request() {
+    let (state, app, worker) = serve_with(|| TestEngine {
+        step_hook: Some(Box::new(|_| panic!("engine fault (liveness test)"))),
+        ..Default::default()
+    });
+    assert_eq!(send(&app, "GET", "/health", None).await.0, StatusCode::OK);
+    let (code, body) = send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await;
+    assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert!(body.contains("inference thread panicked: engine fault (liveness test)"), "{body}");
+    let (code, body) = send(&app, "GET", "/health", None).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    let health: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(health["status"], "down");
+    assert!(health["reason"].as_str().unwrap().contains("engine fault (liveness test)"), "{body}");
+    let (code, body) = send(&app, "POST", "/v1/messages", Some(chat_body(true))).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("engine is down: inference thread panicked"), "{body}");
+    let (code, body) = send(&app, "GET", "/metrics", None).await;
+    assert_eq!(code, StatusCode::OK);
+    let m: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((m["health"]["status"].as_u64(), m["health"]["ok"].as_bool()), (Some(503), Some(false)));
+    drop((app, state));
+    assert!(tokio::task::spawn_blocking(move || worker.join()).await.unwrap().is_err());
+}
+
+/// Runtime review R3: a step fails with a sticky CUDA error. The streamed request gets the wire's
+/// error event, the probe after the failed step marks the engine down, and later requests get 503.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sticky_cuda_error_marks_the_engine_down() {
+    let (state, app, worker) = serve_with(|| TestEngine {
+        sticky: Some("device 1: cudaErrorIllegalAddress (700): an illegal memory access was encountered".into()),
+        ..Default::default()
+    });
+    let (code, body) = send(&app, "POST", "/v1/chat/completions", Some(chat_body(true))).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(body.contains("api_error") && body.contains("illegal memory access"), "{body}");
+    let (code, body) = send(&app, "GET", "/health", None).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("sticky CUDA error after a failed step: device 1: cudaErrorIllegalAddress (700)"), "{body}");
+    let (code, body) = send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    drop((app, state));
+    tokio::task::spawn_blocking(move || worker.join().unwrap()).await.unwrap();
+}
+
+/// A lasting GPU fault (`Model::gpu_fault`): the scheduler marks the engine down and refuses the
+/// requests it holds with `EngineDown` (503 at the handler) instead of admitting them.
+#[test]
+fn a_gpu_fault_refuses_queued_requests_with_engine_down() {
+    let (tok, token) = tokenizer();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (tx, rx) = mpsc::channel(4);
+    let (j, reply) = job(1, 4);
+    tx.try_send(j).unwrap_or_else(|_| panic!("queue full"));
+    drop(tx);
+    let mut engine = TestEngine { output_token: token, gpu_fault: Some("snapshot write failed".into()), ..Default::default() };
+    let metrics = Mutex::new(Metrics::default());
+    let limits = scheduler::Limits { resident: 1, live: 1, quantum: 32 };
+    scheduler::schedule(&mut engine, &tok, rx, limits, &metrics, runtime.handle());
+    let err = reply.blocking_recv().unwrap().unwrap_err();
+    assert!(err.downcast_ref::<scheduler::EngineDown>().is_some(), "{err:#}");
+    assert!(engine.calls.is_empty(), "nothing is stepped on a faulted engine");
+    let reason = metrics.lock().unwrap().liveness.reason().unwrap();
+    assert_eq!(reason, "GPU fault: snapshot write failed");
+}
+
+// ---- M1: metrics-lock poisoning ------------------------------------------------------------
+
+/// A panic while the metrics lock is held poisons it; the next requests (generation and
+/// `/metrics`) are still answered normally.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_poisoned_metrics_lock_does_not_break_later_requests() {
+    let (state, app, worker) = serve_with(TestEngine::default);
+    let m = state.metrics.clone();
+    let poisoner = std::thread::spawn(move || {
+        let _held = m.lock().unwrap();
+        panic!("poison the metrics lock (liveness test)");
+    });
+    assert!(poisoner.join().is_err());
+    assert!(state.metrics.is_poisoned());
+    let (code, body) = send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert!(serde_json::from_str::<Value>(&body).unwrap()["choices"].is_array());
+    let (code, body) = send(&app, "GET", "/metrics", None).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(serde_json::from_str::<Value>(&body).unwrap()["requests_completed"].as_u64() >= Some(1));
+    drop((app, state));
+    tokio::task::spawn_blocking(move || worker.join().unwrap()).await.unwrap();
+}
+
+/// A handler that panics answers a JSON 500 in its wire's shape, not a reset connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panicking_handler_answers_a_json_500() {
+    let app = Router::new()
+        .route("/v1/chat/completions", get(|| async { panic!("handler fault (liveness test)") }))
+        .route("/v1/messages", get(|| async { panic!("handler fault (liveness test)") }))
+        .layer(middleware::from_fn(catch_panic));
+    let (code, body) = send(&app, "GET", "/v1/chat/completions", None).await;
+    assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v["error"]["message"].as_str().unwrap().contains("handler panicked (handler fault (liveness test))"));
+    let (_, body) = send(&app, "GET", "/v1/messages", None).await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["type"], "error");
+}
+
+// ---- M6: cancellations ---------------------------------------------------------------------
+
+/// A row for `job` in `metrics` (as `post_request_with_id` makes one).
+fn tracked(metrics: &Arc<Mutex<Metrics>>, job: &mut Job, id: &str) {
+    let index = metrics.lock().unwrap().live.table.insert(live::Row::new(id, "openai", DEFAULT_MODEL_ID, None, 1));
+    job.track.row = Some(live::RowGuard::new(metrics.clone(), index));
+}
+/// Run `jobs` to completion and check: one cancellation, no completion, the row `cancelled`, and no
+/// request-error line for a client that went away.
+fn assert_cancelled(mut engine: TestEngine, metrics: Arc<Mutex<Metrics>>, jobs: Vec<Job>, id: &str) {
+    let (tok, token) = tokenizer();
+    engine.output_token = token;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (tx, rx) = mpsc::channel(4);
+    for j in jobs {
+        tx.try_send(j).unwrap_or_else(|_| panic!("queue full"));
+    }
+    drop(tx);
+    let limits = scheduler::Limits { resident: 2, live: 4, quantum: 32 };
+    scheduler::schedule(&mut engine, &tok, rx, limits, &metrics, runtime.handle());
+    let m = metrics.lock().unwrap();
+    assert_eq!((m.requests_cancelled, m.requests_completed), (1, 0), "{id}");
+    let row = m.live.table.views(0.0).into_iter().find(|r| r.id == id).expect("row");
+    assert_eq!(row.phase, live::Phase::Cancelled, "{id}");
+    assert_eq!(serde_json::to_value(&*m).unwrap()["requests_cancelled"], 1);
+    for text in ["client disconnected", "client stopped reading"] {
+        assert!(request_errors::test_log::matching(text).is_empty(), "{text} was logged as a request error");
+    }
+}
+
+/// Disconnect between steps (a JSON client goes away; noticed at the top of the loop).
+#[test]
+fn a_disconnect_between_steps_is_a_cancellation() {
+    let metrics: Arc<Mutex<Metrics>> = Default::default();
+    let (mut j, reply) = job(1, 10);
+    tracked(&metrics, &mut j, "req_between");
+    let engine = TestEngine { close_after_step: Some(reply), ..Default::default() };
+    assert_cancelled(engine, metrics, vec![j], "req_between");
+}
+
+/// Disconnect while a step's events are sent (the stream receiver drops inside the step).
+#[test]
+fn a_disconnect_during_a_step_is_a_cancellation() {
+    let metrics: Arc<Mutex<Metrics>> = Default::default();
+    let (mut j, _) = job(1, 10);
+    let (send, recv) = mpsc::channel(32);
+    j.reply = Reply::Stream(EventChannel::new(send));
+    tracked(&metrics, &mut j, "req_during");
+    let recv = Arc::new(Mutex::new(Some(recv)));
+    let engine = TestEngine {
+        step_hook: Some(Box::new(move |n| {
+            if n == 2 {
+                recv.lock().unwrap().take();
+            }
+        })),
+        ..Default::default()
+    };
+    assert_cancelled(engine, metrics, vec![j], "req_during");
+}
+
+/// A stream the client stops reading for `WRITE_TIMEOUT` (about 3 s of test time).
+#[test]
+fn a_stream_not_read_for_the_write_timeout_is_a_cancellation() {
+    let metrics: Arc<Mutex<Metrics>> = Default::default();
+    let (mut j, _) = job(1, 1000);
+    let (send, recv) = mpsc::channel(1);
+    j.reply = Reply::Stream(EventChannel::new(send));
+    tracked(&metrics, &mut j, "req_stalled");
+    let started = Instant::now();
+    assert_cancelled(TestEngine::default(), metrics, vec![j], "req_stalled");
+    assert!(started.elapsed() >= WRITE_TIMEOUT);
+    drop(recv);
+}
+
+// ---- L4: constant-time key comparison ------------------------------------------------------
+
+#[test]
+fn key_compare_matches_only_the_exact_key() {
+    assert!(key_matches(Some("secret-key"), "secret-key"));
+    for wrong in ["", "secret-ke", "secret-key2", "Secret-key", "xecret-key"] {
+        assert!(!key_matches(Some(wrong), "secret-key"), "{wrong:?}");
+    }
+    assert!(!key_matches(None, "secret-key"));
+    let mut headers = HeaderMap::new();
+    headers.insert("x-api-key", HeaderValue::from_static("secret-key"));
+    assert!(allowed(&headers, "secret-key"));
+    headers.insert("authorization", HeaderValue::from_static("Bearer wrong"));
+    assert!(allowed(&headers, "secret-key"), "either header may carry the key");
+    headers.remove("x-api-key");
+    assert!(!allowed(&headers, "secret-key"));
+}
+
+/// A request whose client left before admission.
+#[test]
+fn a_disconnect_before_admission_is_a_cancellation() {
+    let metrics: Arc<Mutex<Metrics>> = Default::default();
+    let (mut j, reply) = job(1, 10);
+    tracked(&metrics, &mut j, "req_queued");
+    drop(reply);
+    assert_cancelled(TestEngine::default(), metrics, vec![j], "req_queued");
+}

@@ -186,6 +186,11 @@ pub fn restore_short(kind: &str) -> &str {
     }
 }
 
+/// A finished request row: `done`, or `cancelled` (its client went away; engines since 2026-12-13).
+pub fn finished_phase(phase: &str) -> bool {
+    matches!(phase, "done" | "cancelled")
+}
+
 /// Sum of `f` over the request rows (None when no row has it).
 pub fn sum_requests(v: &Value, f: &str, phase: Option<&str>) -> Option<f64> {
     let rows = requests(v)?;
@@ -417,6 +422,14 @@ pub fn counter_rows(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn done_and_cancelled_rows_are_finished() {
+        assert!(super::finished_phase("done") && super::finished_phase("cancelled"));
+        assert!(!super::finished_phase("decode") && !super::finished_phase("queued"));
+        assert_eq!(crate::app::phase_rank("cancelled"), crate::app::phase_rank("done"));
+        assert_eq!(crate::overview::plain_phase("cancelled"), "cancelled");
+    }
+
     use super::*;
     use serde_json::json;
 

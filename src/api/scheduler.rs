@@ -210,6 +210,16 @@ pub(super) trait BatchEngine {
     fn step(&mut self, sessions: &mut [&mut Self::Session]) -> Vec<Result<Step>>;
     fn suspend(&mut self, session: &mut Self::Session) -> Result<()>;
     fn resume(&mut self, session: &mut Self::Session) -> Result<()>;
+    /// A lasting fault that fails every later admission and step (`Model::gpu_fault`): the
+    /// scheduler marks the engine down (`liveness`, review H1).
+    fn fault(&self) -> Option<&str> {
+        None
+    }
+    /// After a failed step: a sticky CUDA error on the engine's devices (`crate::cuda_fault`,
+    /// runtime review R3), which also marks the engine down.
+    fn probe_fault(&mut self) -> Option<String> {
+        None
+    }
 }
 pub(super) struct ServingModel {
     pub model: Model,
@@ -281,15 +291,23 @@ impl BatchEngine for ServingModel {
     fn resume(&mut self, s: &mut Session) -> Result<()> {
         self.model.resume(s)
     }
+    fn fault(&self) -> Option<&str> {
+        self.model.gpu_fault()
+    }
+    fn probe_fault(&mut self) -> Option<String> {
+        crate::cuda_fault::probe()
+    }
 }
 fn admit<'t, E: BatchEngine>(
     engine: &mut E,
     tokenizer: &'t Tokenizer,
     job: Job,
     runtime: &tokio::runtime::Handle,
+    metrics: &Mutex<Metrics>,
 ) -> Option<Box<Active<'t, E::Session>>> {
     let Job { input, wire, reply, mut track, restore } = job;
     if reply.closed() {
+        cancel_job(metrics, &mut track, "-", ClientGone::Disconnected);
         return None;
     }
     // `WW_PREFIX_RESTORE_ASYNC`: how long the job waited for its read (it was
@@ -339,6 +357,10 @@ fn admit<'t, E: BatchEngine>(
             }))
         }
         Err(err) => {
+            if let Some(why) = err.downcast_ref::<ClientGone>() {
+                cancel_job(metrics, &mut track, &output.id, *why);
+                return None;
+            }
             request_errors::record_error(&output.id, ErrorPhase::Admit, &err);
             respond(reply, &output, Err(err), runtime);
             None
@@ -424,7 +446,7 @@ enum Release { Completed, Interrupted, Cancelled, TimedOut }
 
 fn release(admission: &mut Admission, reason: Release, metrics: &Mutex<Metrics>) {
     let Admission::Held { since, .. } = admission else { return };
-    let mut m = metrics.lock().unwrap();
+    let mut m = lock_metrics(metrics);
     let wait = m.prefix_wait.as_mut().unwrap();
     let elapsed = since.elapsed();
     wait.waiting -= 1;
@@ -478,7 +500,7 @@ fn next_runnable<E: BatchEngine>(
                 });
                 matches.next().filter(|(a, _)| a.prefix_donor && matches.next().is_none())
             } else { None };
-            let mut m = metrics.lock().unwrap();
+            let mut m = lock_metrics(metrics);
             let wait = m.prefix_wait.as_mut().unwrap();
             if let Some((d, rows)) = donor {
                 *admission = Admission::Held { donor: d.output.id.clone(), since: Instant::now() };
@@ -498,17 +520,38 @@ fn next_runnable<E: BatchEngine>(
 
 // Expired/closed streams release their slot or swap ticket immediately. A
 // backed-up stream can drain its buffered events even while it is off the GPU.
-fn refresh<S>(a: &mut Active<'_, S>) -> bool {
+fn refresh<S>(a: &mut Active<'_, S>) -> Result<(), ClientGone> {
     if a.reply.closed() {
-        return false;
+        return Err(ClientGone::Disconnected);
     }
     if let Some(tx) = a.reply.stream() {
-        match tx.ready() {
-            Ok(ready) => a.ready = ready,
-            Err(_) => return false,
-        }
+        a.ready = tx.ready()?;
     }
-    true
+    Ok(())
+}
+
+/// A request whose client went away (review M6): counted under `requests_cancelled` (not an
+/// error, not a completion), one log line, and its row ends `cancelled`. `m` = `metrics` locked.
+fn cancelled(m: &mut Metrics, metrics: &Mutex<Metrics>, track: &mut live::Track, id: &str, why: ClientGone) {
+    m.requests_cancelled += 1;
+    let row = track.row.as_mut().filter(|g| g.owned_by(metrics));
+    let request = row.as_ref().and_then(|g| m.live.table.get_mut(g.slot())).map(|r| r.id.clone());
+    eprintln!("request cancelled id={id} request-id={}: {why}", request.as_deref().unwrap_or("-"));
+    if let Some(guard) = row {
+        guard.cancel_in(m, live::unix_ms());
+    }
+}
+/// `cancelled` for a job that was never admitted (or failed while being admitted).
+fn cancel_job(metrics: &Mutex<Metrics>, track: &mut live::Track, id: &str, why: ClientGone) {
+    let mut m = lock_metrics(metrics);
+    cancelled(&mut m, metrics, track, id, why);
+}
+/// `cancelled` for an admitted request: its last progress is folded first (`finish_tracked`).
+fn cancel_active<E: BatchEngine>(metrics: &Mutex<Metrics>, a: &mut Active<'_, E::Session>, why: ClientGone) {
+    let mut m = lock_metrics(metrics);
+    let now_s = m.live.seconds(Instant::now());
+    fold::<E>(&mut m, metrics, a, now_s);
+    cancelled(&mut m, metrics, &mut a.track, &a.output.id, why);
 }
 
 struct Rotation {
@@ -558,7 +601,7 @@ impl Rotation {
                 a.suspend_retry = None;
                 let mut a = slots[i].take().unwrap();
                 a.track.pause_decode(Instant::now());
-                let mut m = metrics.lock().unwrap();
+                let mut m = lock_metrics(metrics);
                 m.rotations += 1;
                 set_phase(&mut m, metrics, &a.track, live::Phase::Swapped);
                 drop(m);
@@ -573,7 +616,7 @@ impl Rotation {
                     (last * 2).min(Duration::from_secs(60))
                 });
                 a.suspend_retry = Some((Instant::now() + delay, delay));
-                metrics.lock().unwrap().suspend_failures += 1;
+                lock_metrics(metrics).suspend_failures += 1;
                 eprintln!("could not suspend {}: {err:#}", a.output.id);
             }
         }
@@ -681,7 +724,7 @@ fn share_restores<E: BatchEngine>(m: &mut Metrics, a: &mut Active<'_, E::Session
 /// A request leaves the scheduler (answered or failed): last fold, the completion count, and its
 /// row moves to the finished list under the same lock.
 fn finish_tracked<E: BatchEngine>(metrics: &Mutex<Metrics>, a: &mut Active<'_, E::Session>, ok: bool) {
-    let mut m = metrics.lock().unwrap();
+    let mut m = lock_metrics(metrics);
     let now_s = m.live.seconds(Instant::now());
     fold::<E>(&mut m, metrics, a, now_s);
     m.requests_completed += u64::from(ok);
@@ -699,7 +742,7 @@ fn record<E: BatchEngine>(
     batch: bool,
     step_ms: Option<f64>,
 ) {
-    let mut sample = metrics.lock().unwrap();
+    let mut sample = lock_metrics(metrics);
     if let Some(ms) = step_ms {
         // `spec.step`: the proposals this step's folds add (below).
         sample.spec.step = Default::default();
@@ -792,13 +835,17 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         }
     }
     let _close = CloseOnExit(flags);
+    let liveness = lock_metrics(metrics).liveness.clone();
     let mut slots: Vec<Option<Box<Active<'_, E::Session>>>> =
         (0..limits.resident).map(|_| None).collect();
+    let mut waiting: VecDeque<Waiting<'_, E::Session>> = VecDeque::new();
+    // Review H1: a panic inside the loop marks the engine down and answers every request the
+    // thread holds (resident, waiting, queued) with an error before the panic continues.
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
     // The token that ends the thinking segment (the boundary cut).
     let think_close = tokenizer.token_to_id("</think>");
-    let mut waiting = VecDeque::new();
     let (observe_prefixes, wait_bound) = {
-        let m = metrics.lock().unwrap();
+        let m = lock_metrics(metrics);
         (m.prefix_overlap.is_some(), m.prefix_wait.as_ref().map(|w| Duration::from_millis(w.max_ms)))
     };
     // Leave enough logical capacity to fill all GPU slots with unrelated work.
@@ -812,11 +859,38 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
     let mut own_step: Option<(Instant, Instant)> = None;
     // Own-output round 5: requests between arrival and the queue
     // (`Preparing`); `yielding`: the current deferral was counted.
-    let preparing = metrics.lock().unwrap().preparing.clone();
+    let preparing = lock_metrics(metrics).preparing.clone();
     let mut yielding = false;
     loop {
+        // Review H1: a lasting GPU fault fails every later request: report the engine down.
+        if liveness.is_up() {
+            if let Some(fault) = engine.fault() {
+                liveness.mark_down(format!("GPU fault: {fault}"));
+            }
+        }
+        // Down (GPU fault, sticky CUDA error): every request the thread holds or receives gets a
+        // clean 503 / error event at once; nothing is admitted or stepped any more. The listener
+        // exits after WW_FAULT_EXIT_SECONDS (`liveness`).
+        if let Some(reason) = liveness.reason() {
+            refuse_all(&mut slots, &mut waiting, &mut jobs, &|| anyhow::Error::new(EngineDown(reason.clone())), runtime);
+            flags.service(false);
+            // No idle work on a broken engine: wait for the next arrival (refused at the loop top).
+            let woke = runtime.block_on(async {
+                tokio::select! {
+                    job = jobs.recv() => job.map_or(Idle::Closed, Idle::Job),
+                    () = flags.woken() => Idle::Flags,
+                }
+            });
+            match woke {
+                Idle::Job(job) => waiting.push_back(Waiting::New(job, Admission::New)),
+                Idle::Closed => break,
+                Idle::Flags | Idle::TimedOut => (),
+            }
+            continue;
+        }
         for slot in &mut slots {
-            if slot.as_mut().is_some_and(|a| !refresh(a)) {
+            if let Some(why) = slot.as_mut().and_then(|a| refresh(a).err()) {
+                cancel_active::<E>(metrics, slot.as_mut().unwrap(), why);
                 *slot = None;
             }
         }
@@ -824,10 +898,17 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             Waiting::New(job, admission) => {
                 if job.reply.closed() {
                     release(admission, Release::Cancelled, metrics);
+                    cancel_job(metrics, &mut job.track, "-", ClientGone::Disconnected);
                     false
                 } else { true }
             }
-            Waiting::Suspended(a) => refresh(a),
+            Waiting::Suspended(a) => match refresh(a) {
+                Ok(()) => true,
+                Err(why) => {
+                    cancel_active::<E>(metrics, a, why);
+                    false
+                }
+            },
         });
         let active = slots.iter().flatten().count();
         // Step boundary: adopt queued runtime flag changes.
@@ -903,7 +984,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                             if engine.idle_step_own() {
                                 own_step = Some((step_started, Instant::now()));
                             }
-                            metrics.lock().unwrap().idle_tool_prefill_tokens += rows as u64;
+                            lock_metrics(metrics).idle_tool_prefill_tokens += rows as u64;
                             continue;
                         }
                         Err(e) => eprintln!("idle tool prefill skipped: {e:#}"),
@@ -926,9 +1007,11 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         // A fixed intake budget prevents a stream of disconnected arrivals
         // from consuming the model thread. FIFO includes both new and saved work.
         for _ in active + waiting.len()..limits.live {
-            let Ok(job) = jobs.try_recv() else { break };
+            let Ok(mut job) = jobs.try_recv() else { break };
             if !job.reply.closed() {
                 enqueue(engine, &mut waiting, job);
+            } else {
+                cancel_job(metrics, &mut job.track, "-", ClientGone::Disconnected);
             }
         }
         // `WW_PREFIX_RESTORE_ASYNC`: jobs that found every reader busy try
@@ -959,7 +1042,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     if let Some(wait) = job.track.own_output_wait {
                         crate::model::own_output::record_wait(wait);
                     }
-                    let mut admitted = admit(engine, tokenizer, job, runtime);
+                    let mut admitted = admit(engine, tokenizer, job, runtime, metrics);
                     if let Some(a) = &mut admitted {
                         // At admission the committed position is exactly the prefix
                         // restored for this prompt. Live swap restores are separate.
@@ -979,7 +1062,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                         } else {
                             None
                         };
-                        let mut m = metrics.lock().unwrap();
+                        let mut m = lock_metrics(metrics);
                         m.requests_started += 1;
                         m.prefix_reused_tokens += restored as u64;
                         // Restored rows are not prefilled: `prompt_tokens` counts from here.
@@ -1000,11 +1083,11 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     Ok(()) => {
                         a.slice_steps = 0;
                         a.track.resume_decode(Instant::now());
-                        metrics.lock().unwrap().resumes += 1;
+                        lock_metrics(metrics).resumes += 1;
                         Some(a)
                     }
                     Err(err) => {
-                        metrics.lock().unwrap().resume_failures += 1;
+                        lock_metrics(metrics).resume_failures += 1;
                         request_errors::record_error(&a.output.id, ErrorPhase::Resume, &err);
                         respond(
                             a.reply,
@@ -1064,6 +1147,8 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         // Requests that ended without an error in this step: handed to the
         // engine after the pass, when it is known who else is resident.
         let mut ended: Vec<(E::Session, bool, bool, bool)> = Vec::new();
+        // Runtime review R3: a failed step is followed by one sticky-error probe.
+        let mut step_failed = false;
         for (index, slot) in slots.iter_mut().enumerate() {
             let Some(a) = slot else { continue };
             if !a.ready {
@@ -1078,17 +1163,27 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     "inference returned a different number of results than sessions"
                 ))
             };
+            // Review M6: a client that went away inside the step is a cancellation, not an error.
+            let mut gone = None;
             let terminal = match result {
                 Ok(None) => continue,
                 Ok(Some(v)) => Ok(v),
                 Err(e) => {
-                    let phase = if prefilling[index] { ErrorPhase::Prefill } else { ErrorPhase::Decode };
-                    request_errors::record_error(&a.output.id, phase, &e);
+                    if let Some(why) = e.downcast_ref::<ClientGone>() {
+                        gone = Some(*why);
+                    } else {
+                        step_failed = true;
+                        let phase = if prefilling[index] { ErrorPhase::Prefill } else { ErrorPhase::Decode };
+                        request_errors::record_error(&a.output.id, phase, &e);
+                    }
                     Err(e)
                 }
             };
             let mut a = slot.take().unwrap();
-            finish_tracked::<E>(metrics, &mut a, terminal.is_ok());
+            match gone {
+                Some(why) => cancel_active::<E>(metrics, &mut a, why),
+                None => finish_tracked::<E>(metrics, &mut a, terminal.is_ok()),
+            }
             if wait_bound.is_some() {
                 for item in &mut waiting {
                     if let Waiting::New(job, admission @ Admission::Held { .. }) = item {
@@ -1101,11 +1196,20 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     }
                 }
             }
+            if gone.is_some() {
+                // Nobody reads an answer: drop the reply (a stalled stream just ends).
+                continue;
+            }
             let tool = terminal.is_ok() && a.output.n_calls > 0 && a.parser.stop.is_none();
             let clean = terminal.is_ok() && a.parser.stop.is_none();
             respond(a.reply, &a.output, terminal, runtime);
             if clean {
                 ended.push((a.session, tool, clean, a.parser.tools()));
+            }
+        }
+        if step_failed && liveness.is_up() {
+            if let Some(fault) = engine.probe_fault() {
+                liveness.mark_down(format!("sticky CUDA error after a failed step: {fault}"));
             }
         }
         // `others`: any session still resident or waiting, or another one
@@ -1116,6 +1220,65 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             let others = staying + count > 1;
             engine.finished(session, crate::model::Finished { tool, clean, others, tools });
         }
+    }
+    }));
+    match run {
+        // The job queue closed: the server is shutting down.
+        Ok(()) => liveness.mark_down("inference thread exited (job queue closed)"),
+        Err(panic) => {
+            let reason = format!("inference thread panicked: {}", super::panic_text(&*panic));
+            liveness.mark_down(reason.clone());
+            // Close the queue first: later arrivals then answer at intake, nothing is left behind.
+            jobs.close();
+            refuse_all(&mut slots, &mut waiting, &mut jobs, &|| anyhow!("inference worker stopped: {reason}"), runtime);
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
+/// The engine is down (`liveness`): the error every request gets from now on; the handler answers
+/// it with 503 (`post_request_with_id`).
+#[derive(Debug)]
+pub(super) struct EngineDown(pub String);
+impl std::fmt::Display for EngineDown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "engine is down: {}", self.0)
+    }
+}
+impl std::error::Error for EngineDown {}
+
+/// Engine down or worker panic (review H1): every request the thread holds (resident, waiting,
+/// queued in the channel) gets `error()` as a JSON error or the wire's error event, instead of a
+/// silently closed connection or an admission into a broken engine. Rows end through their guards.
+fn refuse_all<S>(
+    slots: &mut [Option<Box<Active<'_, S>>>],
+    waiting: &mut VecDeque<Waiting<'_, S>>,
+    jobs: &mut mpsc::Receiver<Job>,
+    error: &dyn Fn() -> anyhow::Error,
+    runtime: &tokio::runtime::Handle,
+) {
+    let fail_job = |job: Job| {
+        let output = Output::new(job.wire, &job.input);
+        if !job.reply.closed() {
+            request_errors::record_error(&output.id, ErrorPhase::Queue, &error());
+            respond(job.reply, &output, Err(error()), runtime);
+        }
+    };
+    for a in slots.iter_mut().filter_map(Option::take) {
+        request_errors::record_error(&a.output.id, ErrorPhase::Decode, &error());
+        respond(a.reply, &a.output, Err(error()), runtime);
+    }
+    for item in waiting.drain(..) {
+        match item {
+            Waiting::New(job, _) => fail_job(job),
+            Waiting::Suspended(a) => {
+                request_errors::record_error(&a.output.id, ErrorPhase::Resume, &error());
+                respond(a.reply, &a.output, Err(error()), runtime);
+            }
+        }
+    }
+    while let Ok(job) = jobs.try_recv() {
+        fail_job(job);
     }
 }
 

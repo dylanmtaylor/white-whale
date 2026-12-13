@@ -240,3 +240,17 @@ the findings and for reviewers of later operational changes. Nothing was changed
   - The sampling kernel's T<1 branch has no test (`native/sample.cu:46-57`).
 - **Dependencies:** `tokenizers` default features pull in `onig_sys` and `esaxx-rs` (C/C++ builds) and `indicatif`. `default-features = false` with only the needed features would shrink the build and the advisory surface. Not measured.
 - **Deprecated aliases:** every Rust read goes through `crate::env` and every native read through `ds_getenv_flag`, and `reads_go_through_the_alias_helpers` enforces it. The env self-test calls `set_var` while other test threads run (`src/env.rs:203-214`), a latent race under edition 2021.
+
+## Status (2026-12-13): H1 and M7 fixed
+
+Fixed on branch `fix/api-liveness` (not merged when written); details and tests in the
+[API review status](code-review-api-2026-12-13.md#status-2026-12-13-h1-m1-m6-l4-fixed).
+
+- **H1** (= API review H1): `/health` answers 503 `{"status":"down","reason":...}` after a worker panic or exit, a
+  lasting GPU fault or a sticky CUDA error; the process exits non-zero `WW_FAULT_EXIT_SECONDS` (default 30) later.
+- **M7:** `main` binds the port with `api::Startup::bind` before `Model::open`; a taken port fails the boot at once
+  with a message naming the likely holders. Until the engine serves, `/health` answers 503
+  `{"status":"starting","phase":"loading"|"warming"}` and every other route 503 (`retry-after: 5`). No signal handler
+  is installed before serving, so SIGTERM during the load stops the process as before. `tools/ww status` prints
+  `starting` (with the phase) and `down` (with the reason) apart. Tests: `api::startup::tests` (2),
+  `tests/test_ww.py` `test_status_tells_starting_from_down`.
