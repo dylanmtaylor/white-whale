@@ -30,6 +30,8 @@ serde_json = { version="1", features=["preserve_order"] }
 memmap2 = "0.9"
 half = "2"
 tokenizers = "0.22"
+# Unicode class tables of the exact fast tokenizer (src/tokenizer_fast.rs); already in the tree through tokenizers.
+regex = "1"
 rayon = "1"
 rand = "0.8"
 clap = { version = "4.6.10", features = ["derive"] }
@@ -47,4 +49,6 @@ ww-top = { path = "ww-top" }
 debug = 1
 
 [dev-dependencies]
+# The class-table test compares with Oniguruma, the regex engine HF tokenizers runs (already in the tree).
+onig = { version = "6", default-features = false }
 tower = { version = "0.5", features = ["util"] }

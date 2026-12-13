@@ -328,6 +328,7 @@ services:
       WW_STAGE_FULL:
       WW_STEP_TIMING:
       WW_SYNC_FREE:
+      WW_TOKENIZER:
       WW_TP2_HITS_FIRST:
       WW_TP2_MIN_ROWS:
       WW_TREE_LOWCONF:

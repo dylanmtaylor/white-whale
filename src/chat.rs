@@ -47,6 +47,17 @@ fn text_cache_budget_now() -> usize {
     mib << 20
 }
 
+/// How ordinary text spans are encoded (`WW_TOKENIZER`, src/tokenizer_mode.rs). Every variant gives the same ids.
+#[derive(Clone, Copy)]
+pub enum TextEncoder<'a> {
+    /// HF `tokenizers` (`plain`).
+    Hf,
+    /// The exact fast path on the calling thread.
+    Fast(&'a crate::tokenizer_fast::FastTokenizer),
+    /// The fast path; large spans cut at proven split points and encoded on this pool.
+    Parallel(&'a crate::tokenizer_fast::FastTokenizer, &'a rayon::ThreadPool),
+}
+
 /// Belongs to one serving tokenizer. Only complete ordinary-text spans enter this cache.
 /// Byte budget: `WW_AGENT_TEXT_CACHE_MIB` (text + ids, at most 64 entries). The
 /// tokenizer runs once per merged ordinary-text span (`Prompt::encode`), so a
@@ -149,6 +160,17 @@ impl Prompt {
         plain: &Tokenizer,
         cache: Option<&TextCache>,
     ) -> Result<Vec<u32>> {
+        self.encode_with(full, plain, cache, TextEncoder::Hf)
+    }
+
+    /// `encode` with ordinary text encoded by `text` (the text cache and the control tokens are unchanged).
+    pub fn encode_with(
+        &self,
+        full: &Tokenizer,
+        plain: &Tokenizer,
+        cache: Option<&TextCache>,
+        text: TextEncoder,
+    ) -> Result<Vec<u32>> {
         let mut ids = Vec::new();
         for (s, control) in &self.0 {
             if *control {
@@ -162,12 +184,17 @@ impl Prompt {
                     ids.extend_from_slice(&hit);
                     continue;
                 }
-                let encoded = plain
-                    .encode(s.as_str(), false)
-                    .map_err(|e| anyhow!("{e}"))?;
-                ids.extend_from_slice(encoded.get_ids());
+                let start = ids.len();
+                match text {
+                    TextEncoder::Hf => {
+                        let encoded = plain.encode(s.as_str(), false).map_err(|e| anyhow!("{e}"))?;
+                        ids.extend_from_slice(encoded.get_ids());
+                    }
+                    TextEncoder::Fast(fast) => ids.extend(fast.encode(s)),
+                    TextEncoder::Parallel(fast, pool) => ids.extend(pool.install(|| fast.encode_parallel(s))),
+                }
                 if let Some(m) = memo {
-                    m.insert(s, encoded.get_ids());
+                    m.insert(s, &ids[start..]);
                 }
             }
         }

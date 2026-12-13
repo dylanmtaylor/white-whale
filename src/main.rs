@@ -31,6 +31,10 @@ mod scratch_recovery;
 mod swap;
 mod think_style;
 mod thinking_temperature;
+// `pieces`, `byte_level`, `safe_split` and `corpus` serve the tests and benchmarks/micro/tokenizer-20261213.
+#[allow(dead_code)]
+mod tokenizer_fast;
+mod tokenizer_mode;
 mod weights;
 
 use anyhow::{anyhow, ensure, Result};

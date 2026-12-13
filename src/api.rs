@@ -368,6 +368,8 @@ struct ServerState {
     config: ApiConfig,
     tokenizer: Arc<Tokenizer>,
     plain: Tokenizer,
+    /// The exact fast tokenizer (`WW_TOKENIZER`), when the boot could build it.
+    fast: Option<Arc<crate::tokenizer_fast::FastTokenizer>>,
     text_cache: Option<chat::TextCache>,
     queue: mpsc::Sender<Job>,
     context: usize,
@@ -447,7 +449,14 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
             "a user message is required"
         );
     }
-    let ids = prompt.encode(&state.tokenizer, &state.plain, state.text_cache.as_ref())?;
+    let text = match (crate::tokenizer_mode::configured(), state.fast.as_deref()) {
+        (crate::tokenizer_mode::Mode::Fast, Some(fast)) => chat::TextEncoder::Fast(fast),
+        (crate::tokenizer_mode::Mode::Parallel, Some(fast)) => {
+            chat::TextEncoder::Parallel(fast, crate::tokenizer_mode::pool())
+        }
+        _ => chat::TextEncoder::Hf,
+    };
+    let ids = prompt.encode_with(&state.tokenizer, &state.plain, state.text_cache.as_ref(), text)?;
     if !count && ids.len() >= state.context {
         return Err(ContextOverflow {
             model: config.model_id.clone(),
@@ -1391,6 +1400,12 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
         );
     }
     let limits = Limits::configured()?;
+    // Built before warm_up so a WW_TOKENIZER=fast|parallel boot with an unsupported tokenizer.json fails in
+    // milliseconds, not after minutes of warm-up (review M2, docs/notes/tokenizer-fast-2026-12-13-review.md).
+    let fast = crate::tokenizer_mode::build(&tokenizer)?.map(Arc::new);
+    if let Some(line) = crate::tokenizer_mode::boot_line() {
+        eprintln!("{line}");
+    }
     model.warm_up(limits.resident)?;
     let mut plain = tokenizer.clone();
     plain.with_added_vocabulary(AddedVocabulary::new());
@@ -1418,6 +1433,7 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
         config,
         tokenizer: Arc::new(tokenizer),
         plain,
+        fast,
         text_cache: match crate::env::var("WW_AGENT_TEXT_CACHE").as_deref() {
             // `WW_AGENT_TEXT_CACHE_MIB`: a bad budget fails the boot.
             Ok("1") => {

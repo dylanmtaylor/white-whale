@@ -545,6 +545,10 @@ pub(crate) fn condition_refusal(
     if let Some(why) = prompt_order_refusal(view, &boot) {
         return Some(why);
     }
+    // The fast tokenizer exists only when the boot could build it for its tokenizer.json.
+    if let Some(why) = crate::tokenizer_mode::refusal(view("WW_TOKENIZER").as_deref()) {
+        return Some(why);
+    }
     // Decode graphs switch only between off and the boot's own mode.
     if let Some(why) = crate::decode_graph::runtime_refusal(
         view("WW_DECODE_GRAPH").as_deref(),
@@ -648,6 +652,8 @@ pub(crate) static SPEC_ACCEPT_DELTA: Override = Override::new();
 pub(crate) static THINKING_TEMPERATURE: Override = Override::new();
 /// `WW_THINK_STYLE` (src/think_style.rs): 0 none, 1 terse.
 pub(crate) static THINK_STYLE: Override = Override::new();
+/// `WW_TOKENIZER` (src/tokenizer_mode.rs): 0 hf, 1 fast, 2 parallel.
+pub(crate) static TOKENIZER: Override = Override::new();
 /// `WW_PREFIX_TURN_STEPS` / `WW_PREFIX_TURN_MIN_GAP` (src/prefix_turn.rs).
 pub(crate) static PREFIX_TURN_STEPS: Override = Override::new();
 pub(crate) static PREFIX_TURN_MIN_GAP: Override = Override::new();
@@ -871,7 +877,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 85] = [
+pub(crate) static FLAGS: [Flag; 86] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1026,6 +1032,12 @@ pub(crate) static FLAGS: [Flag; 85] = [
            valid: |v| crate::think_style::parse(Some(v)).is_ok(),
            encode: crate::think_style::encode,
            target: Target::Cell(&THINK_STYLE), idle_only: false },
+    // Prompt tokenisation (src/tokenizer_mode.rs): read once per request when its prompt is encoded; every value
+    // gives the same ids, so a change can meet live sessions.
+    Flag { name: "WW_TOKENIZER", accepts: "hf, fast or parallel (empty = hf)",
+           valid: |v| crate::tokenizer_mode::parse(Some(v)).is_ok(),
+           encode: crate::tokenizer_mode::encode,
+           target: Target::Cell(&TOKENIZER), idle_only: false },
     // Turn-boundary tail steps (src/prefix_turn.rs): the cold step schedule
     // and the snapshot namespace of newly admitted prompts. Idle engine only,
     // so no session runs, stores or restores under a mix of two schedules;

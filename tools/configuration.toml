@@ -3590,6 +3590,16 @@ source = "src/restore_timing.rs"
 doc = "Record host timing samples for KV restores (kv_restore events)."
 note = "compose.yml sets 0."
 
+[flags.WW_TOKENIZER]
+group = "server"
+kind = "enum"
+values = "hf, fast, parallel"
+default = "unset (hf)"
+status = "experimental"
+source = "src/tokenizer_mode.rs"
+doc = "Implementation that encodes a prompt's ordinary text. hf = HF tokenizers (as before). fast = the exact fast path (src/tokenizer_fast.rs: hand-written scanners for the pack's three pre-tokenizer splits plus a port of HF's BPE merge loop with a per-thread word cache). parallel = fast, and a text span of 256 KiB or more is cut at proven split points and encoded on a dedicated pool of 8 threads (created at first use). Every value gives the same token ids; the text cache (WW_AGENT_TEXT_CACHE) is unchanged."
+note = "Read at runtime, once per request when its prompt is encoded; switchable through /admin/flags on a busy engine (ids do not change). The fast path is built at boot from the served tokenizer's own serialization and refuses any tokenizer.json shape it does not reproduce; then a boot with fast or parallel fails and a runtime change to them is refused. Measured 2026-12-13 on CPU (docs/notes/tokenizer-fast-2026-12-13.md): the 1.36 MB essay prompt 337–407 ms (hf) against 7.8–9.1 ms (fast) and 1.8–2.1 ms (parallel); ids identical on every fixture, a 1.1M-string exhaustive edge set and 200,000 random samples."
+
 [flags.WW_TP2_ASYNC_PEER]
 group = "transfer"
 kind = "bool"
