@@ -1,6 +1,6 @@
 # Exact decode launch-fusion groups (`WW_DECODE_FUSE`): identity tests and held bracket (plan, 2026-12-13)
 
-**Status: built, not run** (branch `feature/decode-fuse`, [note §8](../../../docs/notes/planning-gap-round2-2026-12-13.md#8-built-the-exact-launch-fusion-groups-2026-12-13)).
+**Status: run in [session AB](../../reports/session-ab-20261213.md) (2026-12-13): `hop` promoted (−0.24 / −0.17 ms per planning step), `prep` rejected (+0.89 / +0.94 ms), `entry` flat (off); every gate and the step-1b stress passed.** Built on branch `feature/decode-fuse` ([note §8](../../../docs/notes/planning-gap-round2-2026-12-13.md#8-built-the-exact-launch-fusion-groups-2026-12-13)).
 GPU plan for step 4 of the [round-2 plan](planning-gap-round2.md) (ranked up by
 [session Z](../../reports/session-z-20261213.md)): prove the three groups bit-exact on the GPU, then measure each on one
 held engine with runtime flips. Nothing here has used a GPU.

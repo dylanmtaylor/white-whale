@@ -189,6 +189,7 @@ const ADDED_AFTER_RENAME: &[&str] = &[
     "WW_PREFIX_RESTORE_ASYNC",
     "WW_TOKENIZER",
     "WW_SPEC_VERIFY_PREFETCH",
+    "WW_DECODE_FUSE",
 ];
 
 /// The rewritten production env boots with the identical effective configuration.

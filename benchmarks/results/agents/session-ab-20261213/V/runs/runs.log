@@ -1,0 +1,170 @@
+2026-12-13T09:13:29-08:00 live groups: [prep hop entry] all=prep,hop,entry
+2026-12-13T09:31:19-08:00 holding; /home free  139G
+2026-12-13T09:31:19-08:00 flip g0: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T09:31:19-08:00 start g0-g1
+2026-12-13T09:35:48-08:00 end g0-g1 rc=0
+2026-12-13T09:35:48-08:00 g0-g1 tok/s 183.73 steps 15433 hashes {'plan-configurator-state': 'd270793ab7a6', 'plan-fastapi-review': '0599cd31d267'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0}
+2026-12-13T09:35:48-08:00 start g0-g2
+2026-12-13T09:40:11-08:00 end g0-g2 rc=0
+2026-12-13T09:40:11-08:00 g0-g2 tok/s 192.37 steps 13894 hashes {'plan-rust-async': '458c6f3c5ae2', 'plan-dashboard-spec': 'ff26ebf2dfeb'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0}
+2026-12-13T09:40:11-08:00 flip s1000-0-W: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T09:40:11-08:00 start t1-A-s1000-0-W
+2026-12-13T09:42:46-08:00 end t1-A-s1000-0-W rc=0
+2026-12-13T09:42:46-08:00 t1-A-s1000-0-W tok/s 177.6 steps 8292 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864}
+2026-12-13T09:42:46-08:00 start t1-B-s1000-0-W
+2026-12-13T09:46:47-08:00 end t1-B-s1000-0-W rc=0
+2026-12-13T09:46:47-08:00 t1-B-s1000-0-W tok/s 159.89 steps 13506 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927}
+2026-12-13T09:46:48-08:00 flip s1000-1-C: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T09:46:48-08:00 start t1-A-s1000-1-C
+2026-12-13T09:49:18-08:00 end t1-A-s1000-1-C rc=0
+2026-12-13T09:49:18-08:00 t1-A-s1000-1-C tok/s 177.8 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864}
+2026-12-13T09:49:18-08:00 start t1-B-s1000-1-C
+2026-12-13T09:53:13-08:00 end t1-B-s1000-1-C rc=0
+2026-12-13T09:53:13-08:00 t1-B-s1000-1-C tok/s 160.23 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927}
+2026-12-13T09:53:14-08:00 flip s1000-2-prep: {'WW_DECODE_FUSE': 'prep', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T09:53:14-08:00 start t1-A-s1000-2-prep
+2026-12-13T09:55:49-08:00 end t1-A-s1000-2-prep rc=0
+2026-12-13T09:55:49-08:00 t1-A-s1000-2-prep tok/s 170.94 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} per-step prep/hop/entry [414.0, 0.0, 0.0] fuse {'decode_fuse_steps': 8256, 'decode_fuse_prep_launches': 3417984, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864}
+2026-12-13T09:55:49-08:00 start t1-B-s1000-2-prep
+2026-12-13T09:59:54-08:00 end t1-B-s1000-2-prep rc=0
+2026-12-13T09:59:54-08:00 t1-B-s1000-2-prep tok/s 153.19 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} per-step prep/hop/entry [414.0, 0.0, 0.0] fuse {'decode_fuse_steps': 13475, 'decode_fuse_prep_launches': 5578650, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927}
+2026-12-13T09:59:55-08:00 flip s1000-3-hop: {'WW_DECODE_FUSE': 'hop', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T09:59:55-08:00 start t1-A-s1000-3-hop
+2026-12-13T10:02:20-08:00 end t1-A-s1000-3-hop rc=0
+2026-12-13T10:02:20-08:00 t1-A-s1000-3-hop tok/s 182.97 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} per-step prep/hop/entry [0.0, 283.6, 0.0] fuse {'decode_fuse_steps': 8256, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 2341347, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 19172, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864}
+2026-12-13T10:02:20-08:00 start t1-B-s1000-3-hop
+2026-12-13T10:06:09-08:00 end t1-B-s1000-3-hop rc=0
+2026-12-13T10:06:09-08:00 t1-B-s1000-3-hop tok/s 164.59 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} per-step prep/hop/entry [0.0, 284.2, 0.0] fuse {'decode_fuse_steps': 13475, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 3829560, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 23466, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927}
+2026-12-13T10:06:10-08:00 flip s1000-4-entry: {'WW_DECODE_FUSE': 'entry', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T10:06:10-08:00 start t1-A-s1000-4-entry
+2026-12-13T10:08:37-08:00 end t1-A-s1000-4-entry rc=0
+2026-12-13T10:08:37-08:00 t1-A-s1000-4-entry tok/s 180.88 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} per-step prep/hop/entry [0.0, 0.0, 154.5] fuse {'decode_fuse_steps': 8256, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 1275460, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 12476} timeouts 0 violations 0 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864}
+2026-12-13T10:08:37-08:00 start t1-B-s1000-4-entry
+2026-12-13T10:12:29-08:00 end t1-B-s1000-4-entry rc=0
+2026-12-13T10:12:29-08:00 t1-B-s1000-4-entry tok/s 162.31 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} per-step prep/hop/entry [0.0, 0.0, 154.9] fuse {'decode_fuse_steps': 13475, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 2086884, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 15216} timeouts 0 violations 0 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927}
+2026-12-13T10:12:30-08:00 flip s1000-5-all: {'WW_DECODE_FUSE': 'prep,hop,entry', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T10:12:30-08:00 start t1-A-s1000-5-all
+2026-12-13T10:15:05-08:00 end t1-A-s1000-5-all rc=0
+2026-12-13T10:15:05-08:00 t1-A-s1000-5-all tok/s 171.01 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} per-step prep/hop/entry [414.0, 283.6, 154.5] fuse {'decode_fuse_steps': 8256, 'decode_fuse_prep_launches': 3417984, 'decode_fuse_hop_launches': 2341419, 'decode_fuse_entry_launches': 1275460, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 19100, 'decode_fuse_declined_path': 12476} timeouts 0 violations 0 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864}
+2026-12-13T10:15:05-08:00 start t1-B-s1000-5-all
+2026-12-13T10:19:09-08:00 end t1-B-s1000-5-all rc=0
+2026-12-13T10:19:09-08:00 t1-B-s1000-5-all tok/s 153.84 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} per-step prep/hop/entry [414.0, 284.2, 154.9] fuse {'decode_fuse_steps': 13475, 'decode_fuse_prep_launches': 5578650, 'decode_fuse_hop_launches': 3829702, 'decode_fuse_entry_launches': 2086884, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 23324, 'decode_fuse_declined_path': 15216} timeouts 0 violations 0 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927}
+2026-12-13T10:19:10-08:00 flip s1000-6-C: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T10:19:10-08:00 start t1-A-s1000-6-C
+2026-12-13T10:21:36-08:00 end t1-A-s1000-6-C rc=0
+2026-12-13T10:21:36-08:00 t1-A-s1000-6-C tok/s 182.32 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864}
+2026-12-13T10:21:36-08:00 start t1-B-s1000-6-C
+2026-12-13T10:25:25-08:00 end t1-B-s1000-6-C rc=0
+2026-12-13T10:25:25-08:00 t1-B-s1000-6-C tok/s 164.12 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927}
+2026-12-13T10:25:25-08:00 identity ok: plan-configurator-state=a00d51ba1188 plan-rust-async=23101452df48
+2026-12-13T10:25:26-08:00 identity ok: plan-dashboard-spec=ad56ecebb841 plan-fastapi-review=583255b1e98f
+2026-12-13T10:25:26-08:00 flip s20261210-0-W: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T10:25:26-08:00 start t1-A-s20261210-0-W
+2026-12-13T10:29:17-08:00 end t1-A-s20261210-0-W rc=0
+2026-12-13T10:29:17-08:00 t1-A-s20261210-0-W tok/s 163.0 steps 12826 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590}
+2026-12-13T10:29:17-08:00 start t1-B-s20261210-0-W
+2026-12-13T10:34:59-08:00 end t1-B-s20261210-0-W rc=0
+2026-12-13T10:34:59-08:00 t1-B-s20261210-0-W tok/s 163.88 steps 19627 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941}
+2026-12-13T10:34:59-08:00 flip s20261210-1-C: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T10:34:59-08:00 start t1-A-s20261210-1-C
+2026-12-13T10:38:43-08:00 end t1-A-s20261210-1-C rc=0
+2026-12-13T10:38:43-08:00 t1-A-s20261210-1-C tok/s 163.15 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590}
+2026-12-13T10:38:43-08:00 start t1-B-s20261210-1-C
+2026-12-13T10:44:08-08:00 end t1-B-s20261210-1-C rc=0
+2026-12-13T10:44:08-08:00 t1-B-s20261210-1-C tok/s 168.2 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941}
+2026-12-13T10:44:08-08:00 flip s20261210-2-all: {'WW_DECODE_FUSE': 'prep,hop,entry', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T10:44:08-08:00 start t1-A-s20261210-2-all
+2026-12-13T10:47:59-08:00 end t1-A-s20261210-2-all rc=0
+2026-12-13T10:47:59-08:00 t1-A-s20261210-2-all tok/s 157.65 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} per-step prep/hop/entry [414.0, 283.7, 154.7] fuse {'decode_fuse_steps': 12802, 'decode_fuse_prep_launches': 5300028, 'decode_fuse_hop_launches': 3632208, 'decode_fuse_entry_launches': 1980048, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 28665, 'decode_fuse_declined_path': 17064} timeouts 0 violations 0 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590}
+2026-12-13T10:47:59-08:00 start t1-B-s20261210-2-all
+2026-12-13T10:53:44-08:00 end t1-B-s20261210-2-all rc=0
+2026-12-13T10:53:44-08:00 t1-B-s20261210-2-all tok/s 157.86 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} per-step prep/hop/entry [414.0, 284.2, 154.9] fuse {'decode_fuse_steps': 19600, 'decode_fuse_prep_launches': 8114400, 'decode_fuse_hop_launches': 5569596, 'decode_fuse_entry_launches': 3035176, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 35063, 'decode_fuse_declined_path': 22424} timeouts 0 violations 0 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941}
+2026-12-13T10:53:45-08:00 flip s20261210-3-entry: {'WW_DECODE_FUSE': 'entry', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T10:53:45-08:00 start t1-A-s20261210-3-entry
+2026-12-13T10:57:24-08:00 end t1-A-s20261210-3-entry rc=0
+2026-12-13T10:57:24-08:00 t1-A-s20261210-3-entry tok/s 166.38 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} per-step prep/hop/entry [0.0, 0.0, 154.7] fuse {'decode_fuse_steps': 12802, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 1980048, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 17064} timeouts 0 violations 0 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590}
+2026-12-13T10:57:24-08:00 start t1-B-s20261210-3-entry
+2026-12-13T11:02:50-08:00 end t1-B-s20261210-3-entry rc=0
+2026-12-13T11:02:50-08:00 t1-B-s20261210-3-entry tok/s 166.89 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} per-step prep/hop/entry [0.0, 0.0, 154.9] fuse {'decode_fuse_steps': 19600, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 3035176, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 22424} timeouts 0 violations 0 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941}
+2026-12-13T11:02:51-08:00 flip s20261210-4-hop: {'WW_DECODE_FUSE': 'hop', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:02:51-08:00 start t1-A-s20261210-4-hop
+2026-12-13T11:06:27-08:00 end t1-A-s20261210-4-hop rc=0
+2026-12-13T11:06:27-08:00 t1-A-s20261210-4-hop tok/s 168.7 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} per-step prep/hop/entry [0.0, 283.7, 0.0] fuse {'decode_fuse_steps': 12802, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 3632044, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 28829, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590}
+2026-12-13T11:06:27-08:00 start t1-B-s20261210-4-hop
+2026-12-13T11:11:50-08:00 end t1-B-s20261210-4-hop rc=0
+2026-12-13T11:11:50-08:00 t1-B-s20261210-4-hop tok/s 169.13 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} per-step prep/hop/entry [0.0, 284.1, 0.0] fuse {'decode_fuse_steps': 19600, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 5569302, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 35357, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941}
+2026-12-13T11:11:50-08:00 flip s20261210-5-prep: {'WW_DECODE_FUSE': 'prep', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:11:50-08:00 start t1-A-s20261210-5-prep
+2026-12-13T11:15:41-08:00 end t1-A-s20261210-5-prep rc=0
+2026-12-13T11:15:41-08:00 t1-A-s20261210-5-prep tok/s 158.0 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} per-step prep/hop/entry [414.0, 0.0, 0.0] fuse {'decode_fuse_steps': 12802, 'decode_fuse_prep_launches': 5300028, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590}
+2026-12-13T11:15:41-08:00 start t1-B-s20261210-5-prep
+2026-12-13T11:21:25-08:00 end t1-B-s20261210-5-prep rc=0
+2026-12-13T11:21:25-08:00 t1-B-s20261210-5-prep tok/s 158.18 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} per-step prep/hop/entry [414.0, 0.0, 0.0] fuse {'decode_fuse_steps': 19600, 'decode_fuse_prep_launches': 8114400, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941}
+2026-12-13T11:21:26-08:00 flip s20261210-6-C: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:21:26-08:00 start t1-A-s20261210-6-C
+2026-12-13T11:25:03-08:00 end t1-A-s20261210-6-C rc=0
+2026-12-13T11:25:03-08:00 t1-A-s20261210-6-C tok/s 168.06 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590}
+2026-12-13T11:25:03-08:00 start t1-B-s20261210-6-C
+2026-12-13T11:30:26-08:00 end t1-B-s20261210-6-C rc=0
+2026-12-13T11:30:26-08:00 t1-B-s20261210-6-C tok/s 168.39 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941}
+2026-12-13T11:30:26-08:00 identity ok: plan-configurator-state=d7830b52e464 plan-rust-async=d8386ce87f1e
+2026-12-13T11:30:27-08:00 identity ok: plan-dashboard-spec=b5664005cd11 plan-fastapi-review=c4a358ce880c
+2026-12-13T11:30:27-08:00 edit arm spec: [H:WW_DECODE_FUSE=hop]
+2026-12-13T11:30:27-08:00 flip ed-0-C: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:30:27-08:00 start ed-0-C
+2026-12-13T11:30:40-08:00 end ed-0-C rc=0
+2026-12-13T11:30:40-08:00 ed-0-C tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} [(0, 406.48, 248.52), (1, 466.78, 459.38), (2, 427.5, 421.64)]
+2026-12-13T11:30:41-08:00 flip ed-1-X: {'WW_DECODE_FUSE': 'hop', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:30:41-08:00 start ed-1-X
+2026-12-13T11:30:51-08:00 end ed-1-X rc=0
+2026-12-13T11:30:51-08:00 ed-1-X tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 259.9, 0.0] fuse {'decode_fuse_steps': 516, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 134118, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 4876, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} [(0, 438.95, 432.9), (1, 485.45, 478.42), (2, 450.42, 444.33)]
+2026-12-13T11:30:52-08:00 flip ed-2-C: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:30:52-08:00 start ed-2-C
+2026-12-13T11:31:02-08:00 end ed-2-C rc=0
+2026-12-13T11:31:02-08:00 ed-2-C tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} [(0, 437.57, 431.71), (1, 483.89, 477.29), (2, 449.75, 444.02)]
+2026-12-13T11:31:02-08:00 flip p6-0-C: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:31:02-08:00 start p6-0-C
+2026-12-13T11:32:18-08:00 end p6-0-C rc=0
+2026-12-13T11:32:18-08:00 p6-0-C tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "prompts": [{"agent": 0, "original_ids_sha256": "da29165eae759d56d03aedef9ba5c6f92a53398264f1a1df4f01b343bf
+2026-12-13T11:32:19-08:00 flip p6-1-prep: {'WW_DECODE_FUSE': 'prep', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:32:19-08:00 start p6-1-prep
+2026-12-13T11:33:34-08:00 end p6-1-prep rc=0
+2026-12-13T11:33:34-08:00 p6-1-prep tok/s None steps None hashes {} per-step prep/hop/entry [443.3, 0.0, 0.0] fuse {'decode_fuse_steps': 1345, 'decode_fuse_prep_launches': 596198, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "prompts": [{"agent": 0, "original_ids_sha256": "da29165eae759d56d03aedef9ba5c6f92a53398264f1a1df4f01b343bf
+2026-12-13T11:33:35-08:00 flip p6-2-hop: {'WW_DECODE_FUSE': 'hop', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:33:35-08:00 start p6-2-hop
+2026-12-13T11:34:48-08:00 end p6-2-hop rc=0
+2026-12-13T11:34:48-08:00 p6-2-hop tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 177.7, 0.0] fuse {'decode_fuse_steps': 1344, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 238868, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 139510, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "prompts": [{"agent": 0, "original_ids_sha256": "da29165eae759d56d03aedef9ba5c6f92a53398264f1a1df4f01b343bf
+2026-12-13T11:34:49-08:00 flip p6-3-entry: {'WW_DECODE_FUSE': 'entry', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:34:49-08:00 start p6-3-entry
+2026-12-13T11:36:01-08:00 end p6-3-entry rc=0
+2026-12-13T11:36:01-08:00 p6-3-entry tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 0.0, 59.6] fuse {'decode_fuse_steps': 1344, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 80080, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 129584} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "prompts": [{"agent": 0, "original_ids_sha256": "da29165eae759d56d03aedef9ba5c6f92a53398264f1a1df4f01b343bf
+2026-12-13T11:36:01-08:00 flip p6-4-C: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:36:01-08:00 start p6-4-C
+2026-12-13T11:37:12-08:00 end p6-4-C rc=0
+2026-12-13T11:37:12-08:00 p6-4-C tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "prompts": [{"agent": 0, "original_ids_sha256": "da29165eae759d56d03aedef9ba5c6f92a53398264f1a1df4f01b343bf
+2026-12-13T11:37:12-08:00 bracket done; waiting for /home/theo/llm/white-whale/benchmarks/results/agents/session-ab-20261213/confirm.spec (30 min)
+2026-12-13T11:37:12-08:00 confirm spec: [H:WW_DECODE_FUSE=hop]
+2026-12-13T11:37:13-08:00 flip cf-0-C: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:37:13-08:00 start cf-0-C-c6
+2026-12-13T11:39:01-08:00 end cf-0-C-c6 rc=0
+2026-12-13T11:39:01-08:00 cf-0-C-c6 tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "prompts": [{"agent": 0, "original_ids_sha256": "da29165eae759d56d03aedef9ba5c6f92a53398264f1a1df4f01b343bf95f87b", "original_reply_sha256": "1aaacc0f495b7bacd470a94050c7c2e1c6e772d5911ecf0d31e1f77336c5bc7d"
+2026-12-13T11:39:01-08:00 start cf-0-C-25k
+2026-12-13T11:39:25-08:00 end cf-0-C-25k rc=0
+2026-12-13T11:39:25-08:00 cf-0-C-25k tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0}
+2026-12-13T11:39:26-08:00 flip cf-1-P: {'WW_DECODE_FUSE': 'hop', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:39:26-08:00 start cf-1-P-c6
+2026-12-13T11:41:14-08:00 end cf-1-P-c6 rc=0
+2026-12-13T11:41:14-08:00 cf-1-P-c6 tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 177.7, 0.0] fuse {'decode_fuse_steps': 2112, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 375364, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 219230, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "prompts": [{"agent": 0, "original_ids_sha256": "da29165eae759d56d03aedef9ba5c6f92a53398264f1a1df4f01b343bf95f87b", "original_reply_sha256": "1aaacc0f495b7bacd470a94050c7c2e1c6e772d5911ecf0d31e1f77336c5bc7d"
+2026-12-13T11:41:14-08:00 start cf-1-P-25k
+2026-12-13T11:41:37-08:00 end cf-1-P-25k rc=0
+2026-12-13T11:41:37-08:00 cf-1-P-25k tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 128.1, 0.0] fuse {'decode_fuse_steps': 466, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 59672, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 40142, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0}
+2026-12-13T11:41:38-08:00 flip cf-2-C: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:41:38-08:00 start cf-2-C-c6
+2026-12-13T11:43:25-08:00 end cf-2-C-c6 rc=0
+2026-12-13T11:43:26-08:00 cf-2-C-c6 tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0} {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "prompts": [{"agent": 0, "original_ids_sha256": "da29165eae759d56d03aedef9ba5c6f92a53398264f1a1df4f01b343bf95f87b", "original_reply_sha256": "1aaacc0f495b7bacd470a94050c7c2e1c6e772d5911ecf0d31e1f77336c5bc7d"
+2026-12-13T11:43:26-08:00 start cf-2-C-25k
+2026-12-13T11:43:49-08:00 end cf-2-C-25k rc=0
+2026-12-13T11:43:49-08:00 cf-2-C-25k tok/s None steps None hashes {} per-step prep/hop/entry [0.0, 0.0, 0.0] fuse {'decode_fuse_steps': 0, 'decode_fuse_prep_launches': 0, 'decode_fuse_hop_launches': 0, 'decode_fuse_entry_launches': 0, 'decode_fuse_declined_capture': 0, 'decode_fuse_declined_grid': 0, 'decode_fuse_declined_path': 0} timeouts 0 violations 0 spec {'steps': 0, 'proposed': 0, 'accepted': 0}
+2026-12-13T11:43:50-08:00 flip end: {'WW_DECODE_FUSE': '', 'WW_PDL': '1', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1'}
+2026-12-13T11:43:50-08:00 fatal-grep lines: 0; xid=519
+2026-12-13T11:43:50-08:00 release: all runs done

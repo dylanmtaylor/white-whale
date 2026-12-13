@@ -289,10 +289,11 @@ services:
       # +1.83 to +1.91 % tok/s against the control average at seeds 1000 and 20261210; C1 404k flat or better.
       # benchmarks/reports/session-u-20261213.md, docs/notes/pdl-decode-2026-12-12.md
       WW_PDL: "${WW_PDL:-1}"
-      # Pass-through, not a production setting (engine default off; built 2026-12-13, not measured): exact
-      # launch-fusion groups on the decode step (prep, hop, entry); bit-identical, runtime-switchable.
-      # benchmarks/harness/plans/decode-fuse.md
-      WW_DECODE_FUSE:
+      # Session AB (2026-12-13): exact launch-fusion group `hop` on the decode step (pollers folded into their
+      # consumers; engine default off; bit-identical, runtime-switchable). Planning C1 T = 1 step -0.24 / -0.17 ms at
+      # seeds 1000 / 20261210, identical texts, C6 / 25k flat; `prep` (+0.9 ms) and `entry` (flat) stay off.
+      # benchmarks/reports/session-ab-20261213.md, benchmarks/harness/plans/decode-fuse.md
+      WW_DECODE_FUSE: "${WW_DECODE_FUSE:-hop}"
       WW_QKV_PREP_FUSE: "${WW_QKV_PREP_FUSE:-1}"
       WW_SPLIT_ARGMAX: "${WW_SPLIT_ARGMAX:-1}"
       WW_VERIFY_MX_TILES_UPTO: "${WW_VERIFY_MX_TILES_UPTO:-48}"

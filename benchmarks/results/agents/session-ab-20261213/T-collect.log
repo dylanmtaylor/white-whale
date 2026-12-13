@@ -1,0 +1,52 @@
+warning: method `encode` is never used
+   --> src/chat.rs:157:12
+    |
+130 | impl Prompt {
+    | ----------- method in this implementation
+...
+157 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 4 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.05s
+     Running unittests src/main.rs (target/release/build/white-whale/2630db17a6b9fb2a/out/white_whale-2630db17a6b9fb2a)
+
+running 1 test
+test moe::tests::cuda_hop_fusion_collect_matches_copy ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 897 filtered out; finished in 1.50s
+
+     Running tests/engine_top.rs (target/release/build/white-whale/28f4d2578c9a04a3/out/engine_top-28f4d2578c9a04a3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/hop_fusion_stage0.rs (target/release/build/white-whale/a94507da1b7b6c99/out/hop_fusion_stage0-a94507da1b7b6c99)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+

@@ -1,0 +1,30 @@
+{
+ "answer": "101, 103, 107",
+ "usage": {
+  "prompt_tokens": 40,
+  "completion_tokens": 46,
+  "total_tokens": 86,
+  "prompt_tokens_details": {
+   "cached_tokens": 0
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 38
+  },
+  "prompt_cache_hit_tokens": 0,
+  "prompt_cache_miss_tokens": 40
+ },
+ "decode_fuse": {
+  "decode_fuse_mode": "hop",
+  "decode_fuse_steps": 41,
+  "decode_fuse_prep_launches": 0,
+  "decode_fuse_hop_launches": 10623,
+  "decode_fuse_entry_launches": 0,
+  "decode_fuse_prep_last_step": 0,
+  "decode_fuse_hop_last_step": 221,
+  "decode_fuse_entry_last_step": 0,
+  "decode_fuse_declined_capture": 0,
+  "decode_fuse_declined_grid": 238,
+  "decode_fuse_declined_path": 0
+ },
+ "hop_fusion_timeouts": 0
+}
