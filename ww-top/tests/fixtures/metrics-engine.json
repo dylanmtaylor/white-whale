@@ -477,7 +477,9 @@
     "capacity": 0,
     "cold_from_cache": 0,
     "cold_from_host": 0,
-    "cold_host_resident": 0
+    "cold_host_resident": 0,
+    "above_budget": 0,
+    "capacity_free_mib": 0
   },
   "prefix_tier": {
     "ram_bytes": 0,

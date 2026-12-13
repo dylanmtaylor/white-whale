@@ -716,6 +716,12 @@ pub(crate) static PDL: Override = Override::new();
 pub(crate) static EXPERT_BALANCE: Override = Override::new();
 pub(crate) static EXPERT_BALANCE_BIAS: Override = Override::new();
 pub(crate) static EXPERT_BALANCE_TIMING: Override = Override::new();
+/// `WW_MOE_CACHE_ADAPTIVE` (0 off, 1 on), `WW_MOE_CACHE_MAX_GIB` (GiB, 0 =
+/// no bound) and `WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB` (src/moe/adaptive_cap.rs;
+/// read at each full-slot capacity check).
+pub(crate) static MOE_CACHE_ADAPTIVE: Override = Override::new();
+pub(crate) static MOE_CACHE_MAX_GIB: Override = Override::new();
+pub(crate) static MOE_CACHE_ADAPTIVE_RESERVE_MIB: Override = Override::new();
 /// `WW_DECODE_GRAPH` (src/decode_graph.rs `active_mode`): 0 = steps run
 /// eagerly, else the boot's mode (the only other accepted value).
 pub(crate) static DECODE_GRAPH: Override = Override::new();
@@ -877,7 +883,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 86] = [
+pub(crate) static FLAGS: [Flag; 89] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1190,6 +1196,19 @@ pub(crate) static FLAGS: [Flag; 86] = [
            target: Target::Cell(&EXPERT_BALANCE_BIAS), idle_only: true },
     Flag { name: "WW_EXPERT_BALANCE_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&EXPERT_BALANCE_TIMING), idle_only: false },
+    // Adaptive expert-cache cap (src/moe/adaptive_cap.rs): read at each
+    // full-slot capacity check; residency only (which experts sit in VRAM, not
+    // how any is computed), and the next check after a change grows or evicts
+    // through the same capacity path, so sessions may be resident.
+    Flag { name: "WW_MOE_CACHE_ADAPTIVE", accepts: "0 or 1", valid: bool01,
+           encode: |v| crate::moe::adaptive_cap_parse_enabled(v).into(),
+           target: Target::Cell(&MOE_CACHE_ADAPTIVE), idle_only: false },
+    Flag { name: "WW_MOE_CACHE_MAX_GIB", accepts: "whole GiB in 1..=1024", valid: crate::moe::adaptive_cap_valid_max_gib,
+           encode: crate::moe::adaptive_cap_encode_max_gib,
+           target: Target::Cell(&MOE_CACHE_MAX_GIB), idle_only: false },
+    Flag { name: "WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB", accepts: "whole MiB in 0..=65536",
+           valid: crate::moe::adaptive_cap_valid_reserve_mib, encode: crate::moe::adaptive_cap_encode_reserve_mib,
+           target: Target::Cell(&MOE_CACHE_ADAPTIVE_RESERVE_MIB), idle_only: false },
     // Decode graphs (docs/notes/decode-graph-50k-2026-12-12.md §6): read per
     // step (`decode_graph::active_mode`); only off or the boot's mode (the
     // arena and the other features' refusals are boot decisions,

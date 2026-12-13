@@ -636,7 +636,7 @@ default = "unset (no cold plan)"
 status = "active"
 source = "src/runtime.rs"
 doc = "JSON cold-expert plan; listed experts are copied once into pinned host memory at startup, then the hot set and CPU experts are initialised."
-note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-local.json."
+note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-local.json. Boot-only: the listed experts are copied into pinned host memory and every other expert is loaded and pinned in VRAM (WW_HOT_PIN=1) at startup, so a different plan is a different boot; select it with WW_COLD_PLAN=/plans/<file> (WW_PLANS_DIR is mounted at /plans). Build plans with tools/make_plan.py from one or more WW_EXPERT_STATS files with weights; plans/cold-planning.json weights the coding stats and the planning stats equally (lever g1, docs/notes/planning-gap-round2-2026-12-13.md; tools/expert_cache_sim.py predicts the misses per step of a plan)."
 
 [flags.WW_COLD_PROMPT]
 group = "prefill"
@@ -2245,7 +2245,34 @@ default = "78 GiB"
 status = "active"
 source = "src/moe.rs"
 doc = "Per-GPU expert slot cache budget in GiB, rounded down to whole expert slots (at least one)."
-note = "Parsed as f64 (non-negative, finite); any env read error falls back to 78. Production compose sets 88, tp2-prefill profile 80. Boot-only."
+note = "Parsed as f64 (non-negative, finite); any env read error falls back to 78. Production compose sets 88, tp2-prefill profile 80. Boot-only: the budget is read once per device cache at startup; the runtime lever above it is WW_MOE_CACHE_ADAPTIVE."
+
+[flags.WW_MOE_CACHE_ADAPTIVE]
+group = "decode"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/moe/adaptive_cap.rs"
+doc = "Lets full expert slots grow above the WW_MOE_CACHE_GIB budget, up to WW_MOE_CACHE_MAX_GIB, into VRAM that stays free beyond WW_MOE_HEADROOM_MIB plus WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB (measured before any pool reclaim). The slots above the budget are ordinary LFU slots: a capacity check that finds less free VRAM evicts them back first (before reclaiming pooled transients), allocations that reserve first (KV growth, scratch, dense uploads) evict LFU slots as at long context, and TP2 prompt rank-shard checks use the plain budget. Residency only, so outputs are unchanged."
+note = "0, 1 or unset (src/moe/adaptive_cap.rs@@pub(crate) fn parse_enabled(v: Option<&str>) -> bool {@@); read at each full-slot capacity check (src/moe.rs@@let adaptive = (slot_bytes == SLOT_BYTES).then(adaptive_cap::settings);@@). Growth never leaves less than headroom + reserve free, and with less free VRAM than that the capacity rule is today's, so the six-404k floor is untouched. Runtime-switchable via /admin/flags with sessions resident; turning it off evicts down to the budget at the next miss. /metrics expert_cache.above_budget (slots above the budget) and capacity_free_mib (the room). Lever g2: docs/notes/planning-gap-round2-2026-12-13.md (section g1 and g2 built); plan benchmarks/harness/plans/planning-cold-plan.md."
+
+[flags.WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB]
+group = "decode"
+kind = "int"
+default = "2048"
+status = "experimental"
+source = "src/moe/adaptive_cap.rs"
+doc = "With WW_MOE_CACHE_ADAPTIVE=1: VRAM (MiB, 0..=65536) kept free beyond WW_MOE_HEADROOM_MIB before the expert cache grows above its budget, for allocations that do not reserve first (CUDA libraries, native scratch, graph capture, lazily created buffers)."
+note = "Invalid values fall back to 2048 at boot; /admin/flags refuses them (400) (src/moe/adaptive_cap.rs@@pub(crate) fn valid_reserve_mib(v: &str) -> bool {@@). Runtime-switchable via /admin/flags."
+
+[flags.WW_MOE_CACHE_MAX_GIB]
+group = "decode"
+kind = "int"
+default = "unset (no bound but free VRAM)"
+status = "experimental"
+source = "src/moe/adaptive_cap.rs"
+doc = "With WW_MOE_CACHE_ADAPTIVE=1: upper limit in whole GiB (1..=1024) per GPU for routed expert slots above the WW_MOE_CACHE_GIB budget. A value at or below the budget adds nothing."
+note = "Invalid values count as unset at boot; /admin/flags refuses them (400) (src/moe/adaptive_cap.rs@@pub(crate) fn valid_max_gib(v: &str) -> bool {@@). Every routed expert of one GPU's parity half (7,680 x 12.7 MiB) is ~95 GiB, so a bound above the card adds nothing. Runtime-switchable via /admin/flags."
 
 [flags.WW_MOE_CUDA_GRAPH]
 group = "decode"
