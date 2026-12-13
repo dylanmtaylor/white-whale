@@ -210,10 +210,27 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `landed`, `failed` | u64 | C | Reads that landed verified bytes; reads that failed (size, identity, checksum, I/O): their admissions read synchronously |
 | `consumed`, `unused` | u64 | C | Admissions restored from staged bytes; reads whose bytes no admission used (restored deeper from RAM, cancelled, other candidates) |
 | `full` | u64 | C | Queue-time reads refused because every slot was busy (retried when one frees) |
+| `stale` | u64 | C | Reads that ended after every request naming them was gone: their bytes are dropped, never landed in a newer read of the same snapshot ([review P2](docs/notes/code-review-prefix-2026-12-13.md)) |
+| `panicked` | u64 | C | Reads that panicked: landed as failed reads, so their admissions read synchronously ([review P10](docs/notes/code-review-prefix-2026-12-13.md)) |
 | `sync_reads`, `sync_read_ms` | u64, f64 | C | Disk restores still read on the scheduler thread while the flag was on, and their total ms |
 | `read_ms`, `waits`, `wait_ms` | f64, u64, f64 | C | Reader time of the landed reads; admissions that waited for a read and their total wait (queue to landing) |
 | `in_flight`, `peak_in_flight` | u64 | G | Reader threads running now / at most |
 | `staging_bytes`, `peak_staging_bytes` | u64 | G | Landed bytes held for their admission now / at most (bounded by `readers` images) |
+
+**`prefix_disk_io`** (present when a disk tier is configured or a persist was accepted; `WW_PREFIX_PERSIST_*` and
+`WW_PREFIX_DISK_TOUCH_S` in [CONFIGURATION.md](CONFIGURATION.md)):
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `persist_threads`, `persist_queue`, `persist_budget_bytes` | u64 | G | The persist pool bounds in effect: worker threads, writes pending at most, their image bytes at most |
+| `disk_touch_s` | u64 | G | `WW_PREFIX_DISK_TOUCH_S` in effect (0 = off) |
+| `persist_accepted`, `persist_finished` | u64 | C | Disk writes accepted; writes ended (written, failed or panicked) |
+| `persist_refused` | u64 | C | Durable stores not written because the pool was full: kept in RAM only |
+| `persist_panicked` | u64 | C | Writes that panicked (their accounting is released) |
+| `persist_pending`, `persist_pending_bytes` | u64 | G | Writes waiting or running now, and their image bytes |
+| `peak_persist_pending`, `peak_persist_pending_bytes` | u64 | G | The most at once since boot |
+| `disk_touches` | u64 | C | RAM hits that refreshed their disk file's modification time (the disk trim is by oldest time) |
+| `durable_upgrades` | u64 | C | Durable stores that found their snapshot in RAM as a RAM-only entry (share point, replay image) and wrote it to disk |
 
 **`decode_fuse_*`** (top level; present while `WW_DECODE_FUSE` is set, at boot or at runtime, or once a decode step ran with it; [CONFIGURATION.md](CONFIGURATION.md)):
 
