@@ -755,3 +755,14 @@ ms per planning step against `P`; raw: [`decode-fuse-r2/`](../../benchmarks/resu
 **Remaining for the GPU session:** the four GPU tests of the plan (`cuda_decode_fuse_kernels`, the TP-wire and collect
 hop tests with the fused arms, `cuda_decode_fuse_identity`), then the held bracket (promotion per group at −0.1 ms or
 better at both seeds with identical text).
+
+**Review correction (2026-12-13, [review](decode-fuse-2026-12-13-review.md)):**
+
+- `prep_rounding_is_bit_identical_for_every_f32` checks an emulation, one NaN rule per run. `prepare` rounds with
+  two different instructions (`F2F.BF16.F32`, then `F2FP.BF16.F32.PACK_AB`), the fused path with one `F2FP`; "both
+  NaN rules" does not cover a mix of the two. `cuda_decode_fuse_kernels` now also feeds special inputs (subnormals,
+  signed zeros, ties, infinities, NaN payloads) to both paths on the GPU.
+- Under `hop`, a poller timeout counts once per timed-out CTA (`hop_fusion_timeouts`), not once per wait; the step
+  still fails and fusion still turns off at the first one.
+- The GPU plan gained a forward-progress stress step (1b: the cold six 404k prime and ~10 min of C6 decode, all
+  groups on) before the bracket.

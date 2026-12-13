@@ -14,13 +14,15 @@ held engine with runtime flips. Nothing here has used a GPU.
 
 Modelled (replay of session Z's NT2 capture, `FUSE_LAYERS=1`, [note §8](../../../docs/notes/planning-gap-round2-2026-12-13.md#8-built-the-exact-launch-fusion-groups-2026-12-13)):
 −0.25 to −0.47 ms (`prep`), −0.21 to −0.39 (`hop`), −0.14 to −0.24 (`entry`), −0.40 to −0.79 (all) per planning step at
-`GPU_SCALE` 0.92 / 0.825. The model keeps GPU work unchanged; the fused kernels add some (the spin per CTA, the entry
-consumer's rows run serially in one CTA), so the measured gain can be smaller.
+`GPU_SCALE` 0.92 / 0.825. The model keeps GPU work unchanged; the fused kernels add some (every CTA of a spinning
+consumer polls the flag, the entry consumer waits for the whole split sum in its last CTA), so the measured gain can be
+smaller.
 
 | Step | What | GPU time |
 |---:|---|---:|
 | 0 | Image from the branch (or `main` after the merge): `deploy/build-image.sh host` | CPU, ~15 min |
 | 1 | GPU identity tests (kernels, hop wires, end to end) | ~45 min |
+| 1b | Forward-progress stress: cold six 404k prime and ~10 min of C6 coding decode, all three groups on from boot (added by the [review](../../../docs/notes/decode-fuse-2026-12-13-review.md)) | ~25 min |
 | 2 | Held bracket: harness arms `C A C` (`plan1` greedy identity), then planning C1 T = 1 at two seeds, arms `W C prep hop entry all C` and the reverse | ~2 h 15 min |
 | 3 | One code-edit fixture arm pair on the same held engine | ~15 min |
 | 4 | Read, decide, record | CPU |
@@ -37,13 +39,38 @@ launch fusion":
 
 | Test | Arms | Pass |
 |---|---|---|
-| `cuda_decode_fuse_kernels` (one GPU, no checkpoint) | prep: modes 4 and 7, 1 / 3 / 8 / 40 rows, token tiles 1–8; entry: q norm (with and without the remote copy), HC mix, router top-k (both kernels), plain and weight-stationary dots; PDL off and on; a tail of another shape | every output bit equal to the separate launches; launches saved counted; the other-shape tail not claimed |
+| `cuda_decode_fuse_kernels` (one GPU, no checkpoint) | prep: modes 4 and 7, 1 / 3 / 8 / 40 rows, token tiles 1–8, plus special inputs (subnormals, signed zeros, ties; then infinities and NaN payloads); entry: q norm (with and without the remote copy), HC mix, router top-k (both kernels), plain and weight-stationary dots; PDL off and on; a tail of another shape | every output bit equal to the separate launches; launches saved counted; the other-shape tail not claimed |
 | `cuda_hop_fusion_tp_wire_matches_copy` (two GPUs, `WW_TEST_PACK`), twice: push return, then `WW_HOP_FUSION_TP_RETURN=direct` | modes 2 / 3 / 4 / 7, both owners, 1 / 8 / 48 rows, flag and event mode, each with `WW_DECODE_FUSE` off, `hop`, `prep,hop`; peer held 20 ms, landings poisoned | output equal to the copy path; the negative control keeps the poison (72 skipped waits); no timeout or violation |
 | `cuda_hop_fusion_collect_matches_copy` (two GPUs) | copy, fused, direct, no-wait, and fused / direct / no-wait with `hop` armed; 6 tokens (folded) and 48 tokens (above the residency bound: plain poller) | `weighted` and the final output equal to the copy path; the negative controls see the poison |
 | `cuda_decode_fuse_identity` (checkpoint, both GPUs, production.env's `WW_*`) | ~2k and ~34k prompts; off / prep / hop / entry / all with PDL on, all and off with PDL off | tokens and target attention snapshot equal to the first arm; ≥ 200 decode steps; launches saved > 0 exactly for the armed groups (printed per step) |
 
 A failure stops the plan: the group is a defect until its test passes. A failure in one group does not block the
 others (they are switched separately).
+
+## Step 1b: forward-progress stress (~25 min; review 2026-12-13)
+
+The identity tests run one request at a time. The `hop` group's spinning consumers hold up to half of a device's
+thread slots while they wait for the other GPU (the one-CTA poller held one slot), so the multi-client, mixed
+prompt-and-decode load must run with it before any timing: the cold six 404k prime (prompt lanes beside decode) and
+the C6 coding phase, all three groups on from boot, two C6 arms back to back (~10 min of C6 decode).
+
+```bash
+WW_IMAGE=white-whale:<sha> STOP_PRODUCTION=1 PRIME=cold PHASES=c6 RESTORE=always \
+  BOOT_ENV="WW_DECODE_FUSE=prep,hop,entry" WW_BENCH_OUT=<out> \
+  setsid nohup env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh \
+  F1:WW_DECODE_FUSE=prep,hop,entry F2:WW_DECODE_FUSE=prep,hop,entry > <session>/S.out 2>&1 < /dev/null &
+```
+
+| Gate | Check | Pass |
+|---|---|---|
+| S1 progress | the prime and both C6 arms complete; no request error | 6/6 prime hashes and every C6 hash equal to the reference |
+| S2 no stalled spin | `/metrics` `hop_fusion_timeouts` and `hop_fusion_order_violations` before and after (a timeout now counts once per timed-out CTA); engine log | 0 and 0; no "timeout" line; fusion still on at the end |
+| S3 no slow spin | C6 step-time p99 (`/metrics` `step_time_ms`) against the production controls of session U | within the ±8 % C6 noise band |
+| S4 the groups ran | `decode_fuse_*_launches` deltas, `decode_fuse_declined_*` | prep, hop, entry all > 0; capture declines 0; grid and path declines recorded |
+| S5 faults | Xid count before and after, fatal-line grep | unchanged, none |
+
+A timeout or a stall fails `hop` (the plan continues with `prep` and `entry` only); a hash failure is a defect as in
+step 1.
 
 ## Step 2: held bracket (~2 h 15 min)
 

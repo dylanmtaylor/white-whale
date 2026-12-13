@@ -53,7 +53,11 @@ fn widen(h: u16) -> f32 {
 /// once, `__floats2bfloat162_rn(x)` (native/mxfp8.cuh, the `RoundB` B path).
 /// Exhaustive over every one of the 2^32 FP32 bit patterns, with either NaN
 /// rule: the second rounding of a BF16-exact value is the identity, so the B
-/// operand bits are the same for every input.
+/// operand bits are the same for every input. This checks an emulation with
+/// one NaN rule per run: the plain path's two instructions (`F2F.BF16.F32`,
+/// then `F2FP.BF16.F32.PACK_AB`) against the fused path's one `F2FP` are
+/// compared on the GPU by `cuda_decode_fuse_kernels` (special inputs:
+/// subnormals, ties, signed zeros, infinities, NaN payloads).
 #[test]
 fn prep_rounding_is_bit_identical_for_every_f32() {
     for canonical in [true, false] {
@@ -631,6 +635,50 @@ fn cuda_decode_fuse_kernels() -> anyhow::Result<()> {
                         anyhow::ensure!(totals(0) == before + 1, "mode {mode}: prep did not fold");
                         anyhow::ensure!(down(y0, batch * rows)? == down(y1, batch * rows)?,
                                         "prep mode {mode} batch {batch} tiles {tiles} pdl {pdl}: outputs differ");
+                    }
+                }
+                // Special inputs (review 2026-12-13): `prepare` rounds with two different instructions
+                // (`F2F.BF16.F32`, then `F2FP.BF16.F32.PACK_AB` on the BF16-exact value), the fused path with
+                // one `F2FP`; `prep_rounding_is_bit_identical_for_every_f32` checks an emulation, not these
+                // instructions. Finite specials (subnormals, signed zeros, round-to-nearest-even ties at
+                // several exponents, values one ulp off a rounding step) keep the outputs finite, so any
+                // B operand difference shows; the second vector adds infinities, quiet and signalling NaNs
+                // and values that round to infinity (Inf / NaN outputs, compared bit for bit as well).
+                const FINITE: [u32; 16] = [
+                    0x0000_0001, 0x8000_0001, 0x007f_ffff, 0x807f_8000, 0x0001_8000, 0x0000_8000,
+                    0x0000_0000, 0x8000_0000, 0x3f80_8000, 0x3f81_8000, 0xbf81_8000, 0x4000_8000,
+                    0x3f80_7fff, 0x3f80_8001, 0x0080_0000, 0x0080_8000,
+                ];
+                const NONFINITE: [u32; 6] = [0x7f80_0000, 0xff80_0000, 0x7fc0_0001, 0xffa0_0000, 0x7f7f_ffff, 0xff7f_8000];
+                for nonfinite in [false, true] {
+                    let batch = 3usize;
+                    let x: Vec<f32> = (0..batch * cols)
+                        .map(|i| match i % 4 {
+                            0 => (next() - 0.5) * 3.,
+                            1 if nonfinite && (i / 4) % 5 == 0 => f32::from_bits(NONFINITE[(i / 20) % NONFINITE.len()]),
+                            _ => f32::from_bits(FINITE[(i / 4 + i) % FINITE.len()]),
+                        })
+                        .collect();
+                    for &tiles in if mode == 7 { &[1, 8][..] } else { &[1, 4][..] } {
+                        let (xd, y0, y1) = (alloc(batch * cols)?, alloc(batch * rows)?, alloc(batch * rows)?);
+                        up(xd, &x)?;
+                        let project = |y: *mut f32| unsafe {
+                            ds_project(ctx, w, xd, y, rows as i32, cols as i32, batch as i32, 1, mode, 0, 0, tiles, rows as i32)
+                        };
+                        arm(0, pdl);
+                        ok(project(y0), "plain projection, special inputs")?;
+                        disarm();
+                        let before = totals(0);
+                        arm(PREP, pdl);
+                        ok(project(y1), "prep projection, special inputs")?;
+                        disarm();
+                        anyhow::ensure!(totals(0) == before + 1, "mode {mode}: prep did not fold (special inputs)");
+                        let (a, b) = (down(y0, batch * rows)?, down(y1, batch * rows)?);
+                        anyhow::ensure!(nonfinite || a.iter().all(|&v| f32::from_bits(v).is_finite()),
+                                        "prep mode {mode}: finite special inputs gave a non-finite plain output");
+                        anyhow::ensure!(a == b, "prep mode {mode} tiles {tiles} pdl {pdl} nonfinite {nonfinite}: \
+                                                 special-input outputs differ (first at {:?})",
+                                        a.iter().zip(&b).position(|(p, q)| p != q));
                     }
                 }
             }
