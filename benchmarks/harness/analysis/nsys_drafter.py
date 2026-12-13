@@ -21,7 +21,14 @@ K = {c: (names[s], d, a, b) for c, s, d, a, b in db.execute(
     "select correlationId,shortName,deviceId,start,end from CUPTI_ACTIVITY_KIND_KERNEL")}
 M = {c: (k, n, d, a, b) for c, k, n, d, a, b in db.execute(
     "select correlationId,copyKind,bytes,deviceId,start,end from CUPTI_ACTIVITY_KIND_MEMCPY")}
-ev = [(s, e, names[n].split("_v")[0], c) for s, e, n, g, c in rt if g == main]
+# nsys records backtraced calls (synchronous copies, event syncs) twice with one correlation id: keep the
+# longer row (counted twice before 2026-12-13, e.g. session Z's "6 cudaMemcpy" per select were 3 copies).
+best = {}
+for i, r in enumerate(rt):
+    key = r[4] if r[4] else ("nocorr", i)
+    if r[3] == main and (key not in best or r[1] - r[0] > best[key][1] - best[key][0]):
+        best[key] = r
+ev = sorted((s, e, names[n].split("_v")[0], c) for s, e, n, g, c in best.values())
 evs = [r[0] for r in ev]
 nv = sorted((s, e, t) for s, e, t, g in db.execute(
     "select start,end,coalesce(text,(select value from StringIds where id=textId)),globalTid "

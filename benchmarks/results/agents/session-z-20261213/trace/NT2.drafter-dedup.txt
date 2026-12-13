@@ -1,0 +1,74 @@
+drafter windows 219
+per window (ms): window 1.788, forward 1.194, select 0.594, busy d0 0.938, busy d0 forward 0.666, busy d0 select 0.272, busy d1 1.562, busy d1 forward 1.089, busy d1 select 0.473
+drafter-window kernels (GPU ms, launches per window):
+   mx_project                   d1   0.534    25.0
+   hop_poll_kernel              d0   0.489     6.0
+   mx_project                   d0   0.345     7.0
+   project                      d1   0.273     6.0
+   attend                       d1   0.157     3.0
+   markov_parts                 d1   0.144     9.0
+   mx_sum                       d0   0.052     7.0
+   hop_poll_kernel              d1   0.048     6.0
+   markov_rows_batch            d1   0.040     2.4
+   mx_sum                       d1   0.040    34.0
+   hop_push_kernel              d1   0.033     6.0
+   stable_dot                   d1   0.032     9.0
+   prepare_v2                   d1   0.030     6.0
+   prepare                      d1   0.028    26.0
+   normalize_rows               d1   0.027     6.0
+   gather_embed                 d1   0.021     1.0
+CUDA API in forward (ms, calls per window):
+   cudaLaunchKernel             0.448   201.2
+   cudaEventSynchronize         0.314     5.0
+   cudaMemcpy                   0.053     0.2
+   cuKernelGetName              0.017   201.2
+   cudaMemcpyAsync              0.014     5.0
+   cudaMemcpyPeerAsync          0.011     2.0
+   cudaStreamWaitEvent          0.008     7.1
+   cudaEventRecord              0.006    12.1
+   cudaMemGetInfo               0.004     0.1
+   cudaGetDevice                0.000     1.0
+CUDA API in select (ms, calls per window):
+   cudaMemcpy                   0.491     3.0
+   cudaLaunchKernel             0.058    26.2
+   cuKernelGetName              0.002    25.2
+   cudaEventRecord              0.001     1.3
+   cudaStreamWaitEvent          0.001     1.2
+   cudaEventQuery               0.000     0.1
+   cudaEventCreateWithFlags     0.000     0.1
+   cudaEventDestroy             0.000     0.1
+   cudaGetDevice                0.000     0.1
+   cudaGetLastError             0.000     0.1
+NVTX ranges inside the window (ms): router_wait 0.320, ep_groups 0.131, ep_hot 0.055, routes 0.040, ep_cold 0.001
+device 1 idle (ms): ('forward', '-') 0.069, ('forward', 'ep_cold') 0.000, ('forward', 'ep_groups') 0.013, ('forward', 'ep_hot') 0.006, ('forward', 'router_wait') 0.013, ('forward', 'routes') 0.003, ('select', '-') 0.121, forward 0.104, select 0.121
+   select   -            cudaMemcpy                 0.085
+   forward  -            cudaLaunchKernel           0.033
+   select   -            (host code)                0.031
+   forward  -            (host code)                0.029
+   forward  router_wait  cudaEventSynchronize       0.013
+   forward  ep_groups    cudaMemcpy                 0.009
+   select   -            cudaLaunchKernel           0.005
+   forward  ep_hot       cudaLaunchKernel           0.004
+   forward  routes       (host code)                0.003
+   forward  ep_groups    (host code)                0.003
+   forward  -            cudaMemcpyAsync            0.003
+   forward  -            cudaMemGetInfo             0.002
+   forward  ep_hot       (host code)                0.002
+   forward  -            cudaEventRecord            0.001
+   forward  router_wait  (host code)                0.001
+   select   -            cudaStreamWaitEvent        0.001
+forward: host time (gaps + non-launch API) before each kernel/copy (ms, count per window):
+   K:write_descriptors@1                  0.373    3.0
+   K:prepare@1                            0.054   26.0
+   K:mx_sum@1                             0.022   34.0
+   K:stable_dot@1                         0.018    9.0
+   K:mx_project@1                         0.017   25.0
+   K:slot_table_set@1                     0.014    0.2
+   K:prepare@0                            0.014    7.0
+   M:1:2304B                              0.012    1.0
+   K:prepare_v2@1                         0.011    6.0
+   M:10:184320B                           0.011    1.0
+   K:hop_push_kernel@1                    0.010    6.0
+   M:2:4608B                              0.009    3.0
+   K:markov_parts@1                       0.009    1.0
+   K:transform_heads@1                    0.009    9.0

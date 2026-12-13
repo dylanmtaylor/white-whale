@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Session AA (2026-12-13, section 8): WW_SPEC_VERIFY_PREFETCH=8 promoted (planning C1 T = 1 step -0.20 / -0.15 ms at seeds 1000 / 20261210, identical texts; hoist -0.12 / -0.10 ms, not promoted); g2 killed by the room probe (1.0-1.2 GiB free per GPU, room -1 to -2 GiB); g1 hold-out 35.1 % (screen passes, boot B pending), two-seed cold-planning.json committed. Round 2 of the planning C1 T = 1 gap after PDL and the split verify (ours 168.8 / 166.7 tok/s at 15.77 / 16.35 ms and 2.66 / 2.73 tokens per step, session U; vLLM 188 at 16.9 ms, 3.17 tokens, 6 rows). Closing it at our tokens per step needs a 14.2 ms step (-1.6 ms). Replay of the session H capture with PDL in force: host and launch floor -1.0 ms, of which the per-layer route read-back reset is -0.44; expert-miss fetches on the critical path -0.57 (not in the round-1 ledger; vLLM computes misses on the CPU instead of fetching); exact launch fusion of 1,203 launches per step only -0.21 (PDL already took the gaps; markov fusion -0.002; a fused GEMV loses above 0.55 us of serial sum per projection); the three together -1.30 (model over-predicted PDL by 1.4x on this capture). Ranked: (1) traces first: vLLM per kernel (nsys on its graph replay, <= 25 min, harness added) and our post-PDL step; (2) the split verify's normaliser (q fold hoisted off the path, loads prefetched; exact, T = 1 only, -0.1 to -0.2); (3) expert misses at planning contexts (5.6 per step: planning-aware plan, adaptive capacity; exact, -0.2 to -0.4); (4) exact launch-fusion groups (-0.15); then the drafter dense split, the shared expert on the idle card, a device-side gate; the optimistic resident dispatch (R) after the misses are down; TP decode parked.
+conclusion: Section 10 (2026-12-13, CPU, session Z trace): the drafter's 0.59 ms select is 0.31 ms of the forward's GPU tail plus a 0.28 ms device span (0.22 ms kernels, 0.043 ms round-trip idle); the device-side gate (b4) is worth at most -0.045 ms traced (-0.018 of it already in WW_DRAFT_BATCH_SELECT) and was not built; the drafter gap to vLLM is in the forward (1.50 ms on device), so b1 ranks above b4. Session AA (2026-12-13, section 8): WW_SPEC_VERIFY_PREFETCH=8 promoted (planning C1 T = 1 step -0.20 / -0.15 ms at seeds 1000 / 20261210, identical texts; hoist -0.12 / -0.10 ms, not promoted); g2 killed by the room probe (1.0-1.2 GiB free per GPU, room -1 to -2 GiB); g1 hold-out 35.1 % (screen passes, boot B pending), two-seed cold-planning.json committed. Round 2 of the planning C1 T = 1 gap after PDL and the split verify (ours 168.8 / 166.7 tok/s at 15.77 / 16.35 ms and 2.66 / 2.73 tokens per step, session U; vLLM 188 at 16.9 ms, 3.17 tokens, 6 rows). Closing it at our tokens per step needs a 14.2 ms step (-1.6 ms). Replay of the session H capture with PDL in force: host and launch floor -1.0 ms, of which the per-layer route read-back reset is -0.44; expert-miss fetches on the critical path -0.57 (not in the round-1 ledger; vLLM computes misses on the CPU instead of fetching); exact launch fusion of 1,203 launches per step only -0.21 (PDL already took the gaps; markov fusion -0.002; a fused GEMV loses above 0.55 us of serial sum per projection); the three together -1.30 (model over-predicted PDL by 1.4x on this capture). Ranked: (1) traces first: vLLM per kernel (nsys on its graph replay, <= 25 min, harness added) and our post-PDL step; (2) the split verify's normaliser (q fold hoisted off the path, loads prefetched; exact, T = 1 only, -0.1 to -0.2); (3) expert misses at planning contexts (5.6 per step: planning-aware plan, adaptive capacity; exact, -0.2 to -0.4); (4) exact launch-fusion groups (-0.15); then the drafter dense split, the shared expert on the idle card, a device-side gate; the optimistic resident dispatch (R) after the misses are down; TP decode parked.
 link: ../../benchmarks/harness/plans/planning-gap-round2.md
 -->
 # The planning-decode gap to vLLM, round 2: what is left after PDL and the split verify (2026-12-13)
@@ -797,4 +797,97 @@ Record: [session AA](../../benchmarks/reports/session-aa-20261213.md), image `wh
     step);
   - boot B (measured misses, kill below 40 % at either seed) did not fit the session;
   - the simulation overstates today's misses: 7.0–7.6 per step against 5.8–6.5 measured in the bracket's controls.
+
+## 10. Measured: the drafter's select phase; the device-side gate not built (2026-12-13)
+
+CPU only: session Z's NT2 capture (`white-whale:7e6a429`, planning C1 T = 1, traced), 219 drafter windows, through
+the new [`nsys_select_phase.py`](../../benchmarks/harness/analysis/nsys_select_phase.py). Output:
+[`NT2.select_phase.txt`](../../benchmarks/results/agents/session-z-20261213/trace/NT2.select_phase.txt). Plan step 8
+(lever b4) asked for this measurement before any build.
+
+### 10.1 What the 0.59 ms "select" is
+
+Session Z's 0.594 ms is host clock: from the host's launch of the first `markov_parts` to the last read-back. Traced
+µs per step, means (p10–p90 where given):
+
+| Part | µs |
+|---|---:|
+| **The forward's GPU tail:** device B still runs the drafter forward when the host launches `markov_parts` | **311** (292–335) |
+| **Device select span** (first `markov_parts` start → last copy end) | **279** (245–318) |
+| of which kernels: `markov_parts` 144, `finish_parts` 20, `confidence` 9, T = 1 draw 48 (2.41 rows) | 222 |
+| of which copies (3 × D2H, 36 + 36 + 126 B) | 1.5 |
+| of which idle, copy 1 → copy 2 (ids, then confidence logits: the second round trip) | 17.9 |
+| of which idle, copy 2 → first draw kernel (host gate, chain setup, draw launches) | 25.1 |
+| of which idle, other (launch gaps, confidence → copy 1, draw → copy 3) | 12.1 |
+| Copy 3 return to the host | ~4 |
+
+- **The select phase is kernel-bound, not round-trip-bound.** On device B it is 279 µs: 222 µs of kernels and 43 µs
+  of idle that the round trips cause.
+- **Three synchronous copies per select, not six.** nsys records backtraced calls twice with one correlation id.
+  `nsys_drafter.py` counted both rows until this change; it now keeps one
+  ([`NT2.drafter-dedup.txt`](../../benchmarks/results/agents/session-z-20261213/trace/NT2.drafter-dedup.txt)). The
+  same fix halves the forward's `cudaEventSynchronize` to 0.314 ms in 5 calls.
+- **Host blocked per copy:** copy 1 443 µs, of which 439 waiting for the GPU to reach it; copy 2 8.8; copy 3 38.9, of
+  which 34.6 waiting for the draw.
+- **The first Markov position is 3× the others:** `markov_parts` position 1 42.7 µs, positions 2–9 12.4–13.1 µs
+  (all 219 windows). This fits a 66 MB Markov head (129,280 × 256 BF16) read from DRAM once, then from L2.
+
+### 10.2 Correction to §7: the drafter gap is in the forward
+
+| Drafter (traced, device clock) | White Whale | vLLM (§7) |
+|---|---:|---:|
+| Forward (drafter `gather_embed` start → `markov_parts` start) | 1.50 ms | |
+| Select (device span) | 0.28 ms | |
+| Whole drafter | 1.78 ms | 1.07 ms (both cards) |
+
+- §7 read "our forward is 0.12 ms above vLLM's whole drafter; the rest is select" from host-clock spans. On the
+  device the forward is 0.43 ms above vLLM's whole drafter, and the select is 0.28 ms.
+- So the drafter levers rank b1 (dense split; `mx_project` is 0.534 ms in 25 launches on device B) above b4 again.
+
+### 10.3 What a device-side gate could remove
+
+| Item | Traced µs | Note |
+|---|---:|---|
+| Copy 1 → copy 2 | 17.9 | Already removed, exactly, by `WW_DRAFT_BATCH_SELECT=1` (one read-back of ids and logits; r68, 2026-12-05: flat on the 404k coding fixture, not promoted) |
+| Copy 2 → draw | 25.1 | b4's own part |
+| Confidence → copy 1 | 3.9 | Replaced by the gate kernel (~2 µs) |
+| **Ceiling** | **~45** | Traced. Untraced lower: the gaps hold traced API calls (`GPU_SCALE` 0.825 on this capture) |
+| Cost: the draw with L on the device | +13 to +40 (estimate) | `ds4_markov_sample_batch` launches three kernels per drawn position. With L on the device the host must enqueue all 9 positions (2.41 used on average), so ~20 empty launches; or the draw becomes one kernel with a grid barrier per position (the shape of the dropped `markov_parts` fusion, §2.6) |
+
+- **Net:** about −0.02 ms per step beyond `WW_DRAFT_BATCH_SELECT` (estimate), and at most −0.045 ms with it.
+  - The plan's step-8 gate is −0.05 ms and its kill line −0.03 ms; this lever's promotion bar was −0.08 ms.
+  - **Not built**, as the plan's measure-first rule says.
+- **The free part:** add `WW_DRAFT_BATCH_SELECT=1` as an arm in the next held planning bracket (≤ −0.018 ms traced,
+  exact). It is boot-only today; it reads its value per draft call through a `OnceLock`, so making it runtime is small.
+
+### 10.4 The design, kept for a reopen
+
+- **Fixed, depth, ramp:** `policy::as_traced` is strictly monotone in the f32 score. So `as_traced(s) < t` holds
+  exactly when `s < b(t)`, where b(t) is the smallest f32 whose traced value is ≥ t.
+  - The host computes b per position when it publishes the policy (a binary search over f32 bit patterns).
+  - The kernel compares in f32, with no decimal conversion.
+- **Survival:** needs the f64 product of `as_traced(s)` on the device, i.e. the shortest round-trip decimal of each
+  score.
+  - Two candidates per digit count k, from an exact `fma` two-product; then N / 10^k, one correctly rounded division
+    for k ≤ 22.
+  - That covers s ≥ 1e-13. A smaller factor ends the chain whenever C ≥ 1e-12; below that, decline.
+- **The sigmoid cannot be bit-identical on every host.** The host computes f32 `1 / (1 + exp(-v))` through the
+  platform libm: glibc's `expf` is not correctly rounded (≤ 0.502 ulp) and has FMA and non-FMA variants.
+- **So exactness comes by construction instead:**
+  - the one read-back after the draw also carries the confidence logits;
+  - the host recomputes L with today's code;
+  - on a mismatch it discards the device draw and draws again with the host's L (one extra round trip, counted in
+    `/metrics`).
+  - With a correctly rounded device `expf`, a mismatch needs a score within one ulp of a gate boundary.
+- **Declines:** graph recording, the budget allocators, `WW_GATE_MIN_CHAIN`, the low-confidence tree and the probes;
+  `WW_SPEC_SAMPLING=0` (no draw to fold into).
+- **Reopen trigger:** the draw becomes one launch for another reason, or a capture shows the copy 2 → draw gap above
+  0.06 ms per step.
+
+### 10.5 Next for the drafter
+
+1. **b1, the drafter dense split (plan step 7):** the forward is the gap (§10.2).
+2. **`WW_DRAFT_BATCH_SELECT=1`:** an arm in the next held bracket (§10.3).
+3. **Markov head into L2 before the select (part of b3):** position 1 costs ~30 µs more than the others. This is a
+   candidate of at most −0.03 ms, and device B is busy in the forward. Screen it with a microbenchmark first.
 
