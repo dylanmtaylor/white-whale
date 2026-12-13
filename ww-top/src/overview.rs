@@ -234,14 +234,6 @@ pub fn prompt_progress(app: &App) -> Option<(f64, f64)> {
     (any && total > 0.0).then_some((done, total))
 }
 
-/// The rate a request's prompt is being read at: new prompt tokens done (restored prefix excluded) over the
-/// time since it started, minus its preparation; `None` until something has been computed.
-fn prefill_rate(r: &Value, now: Option<f64>) -> Option<f64> {
-    let done = num(r, "prompt_tokens_done")? - num(r, "restored_prefix_tokens").unwrap_or(0.0);
-    let secs = now? - num(r, "started_at")? / 1000.0 - num(r, "prepare_ms").unwrap_or(0.0) / 1000.0;
-    (done > 0.0 && secs > 0.0).then(|| done / secs)
-}
-
 /// Seconds a request has been generating (after its first token).
 fn gen_seconds(r: &Value, now: Option<f64>) -> Option<f64> {
     let start = num(r, "started_at")? / 1000.0;
@@ -674,13 +666,9 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
             3 => n("generated_tokens")
                 .map(|v| format!("{} tok", fmt_tok(v)))
                 .unwrap_or("-".into()),
-            4 => if r.get("phase").and_then(Value::as_str) == Some("prefill") {
-                prefill_rate(r, now)
-            } else {
-                row_speed(app, r, now)
-            }
-            .map(|v| format!("{} tok/s", f_rate(Some(v))))
-            .unwrap_or("-".into()),
+            4 => row_speed(app, r, now)
+                .map(|v| format!("{} tok/s", f_rate(Some(v))))
+                .unwrap_or("-".into()),
             5 => n("ttft_ms").map(|v| f_ms(Some(v))).unwrap_or("-".into()),
             6 => match (
                 n("started_at"),

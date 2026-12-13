@@ -2730,6 +2730,20 @@ fn prompt_reading_progress() {
     assert!(t.contains("2364 tok/s"), "{t}");
     // Other rows finished big prompts, so the third row keeps the last big prompt.
     assert!(t.contains("last big "), "{t}");
+    // Page 3 shows the same read rate for that row (pages share App::request_speed).
+    let mut p3 = app_delta(v.clone(), 13_034.0, true);
+    p3.page = Page::Requests;
+    let t3 = render_checked(&p3, 170, 45);
+    let row = t3.lines().find(|l| l.contains("req_6b1c7082000718")).unwrap();
+    assert!(row.contains("2363.") || row.contains("2364."), "{row}");
+    // A one-token request (a prime) has no average speed: not tens of thousands of tok/s.
+    let mut one = v["requests"].as_array().unwrap()[1].clone();
+    one["generated_tokens"] = 1.into();
+    one["decode_ms"] = 0.036.into();
+    assert_eq!(app.request_speed(&one, None), None, "{one}");
+    one["generated_tokens"] = 14.into();
+    one["decode_ms"] = 98.5.into();
+    assert_eq!(app.request_speed(&one, None).map(|v| v.round()), Some(142.0));
     // Only the reading request: progress instead of `last n/a`.
     let only = v["requests"].as_array().unwrap()[0].clone();
     v["requests"] = Value::Array(vec![only]);

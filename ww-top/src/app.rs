@@ -730,6 +730,8 @@ impl App {
         let n = |k: &str| r.get(k).and_then(Value::as_f64);
         match r.get("phase").and_then(Value::as_str) {
             Some("decode") => n("tok_s_recent"),
+            // Reading its prompt: the prompt read rate (a prompt quantity, drawn in the prompt colour).
+            Some("prefill") => prefill_rate(r, now_s),
             Some("done") => request_avg_tok_s(r, None).or_else(|| {
                 r.get("id")
                     .and_then(Value::as_str)
@@ -1097,14 +1099,30 @@ pub fn csv_row(app: &App) -> String {
 /// a zero decode time.
 pub fn request_avg_tok_s(r: &Value, now_s: Option<f64>) -> Option<f64> {
     let n = |k: &str| r.get(k).and_then(Value::as_f64);
-    if let (Some(ms), Some(g)) = (n("decode_ms"), n("generated_tokens")) {
-        if ms > 0.0 && g > 0.0 {
+    // Fewer than two generated tokens, or less than 50 ms of decode, give no rate: a one-token request (a
+    // prime, a probe) has no decode time between its first token and its last, and the division exploded to
+    // tens of thousands of tok/s.
+    let g = n("generated_tokens").filter(|g| *g >= AVG_MIN_TOKENS)?;
+    if let Some(ms) = n("decode_ms") {
+        if ms >= AVG_MIN_SECONDS * 1000.0 {
             return Some(g / (ms / 1000.0));
         }
     }
     let start = n("started_at")? / 1000.0;
     let end = n("finished_at").map(|e| e / 1000.0).or(now_s)?;
     let decode_s = end - start - n("ttft_ms")? / 1000.0;
-    let g = n("generated_tokens")?;
-    (decode_s > 0.0 && g > 0.0).then(|| g / decode_s)
+    (decode_s >= AVG_MIN_SECONDS).then(|| g / decode_s)
+}
+
+/// Below this many generated tokens, or this much decode time, a request has no average speed.
+pub const AVG_MIN_TOKENS: f64 = 2.0;
+pub const AVG_MIN_SECONDS: f64 = 0.05;
+
+/// The rate a request's prompt is being read at: new prompt tokens done (restored prefix excluded) over the time
+/// since it started, minus its preparation; `None` until something has been computed.
+pub fn prefill_rate(r: &Value, now_s: Option<f64>) -> Option<f64> {
+    let n = |k: &str| r.get(k).and_then(Value::as_f64);
+    let done = n("prompt_tokens_done")? - n("restored_prefix_tokens").unwrap_or(0.0);
+    let secs = now_s? - n("started_at")? / 1000.0 - n("prepare_ms").unwrap_or(0.0) / 1000.0;
+    (done > 0.0 && secs > 0.0).then(|| done / secs)
 }
