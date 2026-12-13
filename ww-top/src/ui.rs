@@ -1098,7 +1098,7 @@ pub fn temp_style(t: Option<f64>, th: Theme) -> Style {
     }
 }
 
-/// The decode rate coloured by its trend: green within 10 % of the session max, yellow below 50 % of it.
+/// The decode rate coloured by its trend: green within 10 % of the best steady rate seen (`decode_max`), yellow below 50 % of it.
 pub fn decode_style(app: &App) -> Style {
     let th = app.theme;
     let max = app.decode_max;

@@ -720,8 +720,9 @@ pub fn sections(app: &App) -> Vec<Section> {
     }
     secs.push(kv_section("errors", er, th));
 
-    // Generation rate by concurrency: the aggregate rate now, the session maxima (since ww-top started or `r`)
-    // per number of generating requests, C1 to C6 always, higher counts once seen. Shown first (`ORDER`).
+    // Generation rate by concurrency: the aggregate rate now, then the session maxima (since ww-top started or
+    // `r`) per number of generating requests, C1 to C6 always, higher counts once seen; the best of them is the
+    // overview's "max seen", so no separate row. Shown first (`ORDER`).
     let gen_now = overview::generating(app);
     let mut by_n = vec![
         kv(
@@ -731,13 +732,6 @@ pub fn sections(app: &App) -> Vec<Section> {
                 None => na(),
             },
             crate::ui::decode_style(app),
-        ),
-        kv(
-            "session max",
-            (app.decode_max > 0.0)
-                .then(|| format!("{:.1}", app.decode_max))
-                .unwrap_or_else(na),
-            th.series("decode"),
         ),
     ];
     for n in 1..=app.decode_max_by_n.len().max(6) {

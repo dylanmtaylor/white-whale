@@ -435,7 +435,7 @@ pub fn speed(app: &App, width: usize) -> Vec<Line<'static>> {
                 Span::styled(" tok/s each", th.dim()),
             ],
             vec![
-                Span::styled("session max ", th.dim()),
+                Span::styled("max seen ", th.dim()),
                 Span::raw(f_rate((app.decode_max > 0.0).then_some(app.decode_max))),
                 Span::styled(" tok/s", th.dim()),
             ],
@@ -590,7 +590,7 @@ fn row_speed(app: &App, r: &Value, now: Option<f64>) -> Option<f64> {
     app.request_speed(r, now)
 }
 
-/// A speed against the session max: green from 90 %, yellow below 50 %.
+/// A speed against the best steady rate seen (the top per-concurrency maximum): green from 90 %, yellow below 50 %.
 fn speed_style(v: Option<f64>, max: f64, th: Theme) -> Style {
     match v {
         Some(v) if max > 0.0 && v >= 0.9 * max => th.ok(),
@@ -1022,29 +1022,37 @@ fn labelled_gauge(
     v
 }
 
-/// The per-concurrency session maxima in one fixed-width line (56 cells, the generation panel's narrowest inner
-/// width): the highest generation rate with exactly one request generating, and the highest with several (the
-/// count it occurred at, `2+` before any, and the rate per request).
-/// `1 request max   168.5   4 requests max   764.0, 191.0 each`.
+/// The single-request session maximum as a hero-column row (18-cell label, the rate field, the unit):
+/// `1 request max       168.5 tok/s`.
+pub fn c1_max_spans(app: &App) -> Vec<Span<'static>> {
+    let th = app.theme;
+    vec![
+        Span::styled("1 request max     ", th.dim()),
+        Span::raw(f_rate(app.decode_max_at(1))),
+        Span::styled(" tok/s", th.dim()),
+    ]
+}
+
+/// The best multi-request session maximum in one fixed-width line: the count it occurred at (`2+` before
+/// any), the aggregate rate and the rate per request. ` 4 requests max   764.0 tok/s,  191.0 each`.
 pub fn concurrency_max_spans(app: &App) -> Vec<Span<'static>> {
     let th = app.theme;
     let multi = app.decode_max_multi();
     let n = multi.map_or_else(|| "2+".to_string(), |(n, _)| format!("{n:>2}"));
     vec![
-        Span::styled("1 request max ", th.dim()),
-        Span::raw(f_rate(app.decode_max_at(1))),
-        Span::raw("  "),
         Span::raw(n),
         Span::styled(" requests max ", th.dim()),
         Span::raw(f_rate(multi.map(|m| m.1))),
-        Span::styled(",", th.dim()),
+        Span::styled(" tok/s,", th.dim()),
         Span::raw(f_rate(multi.map(|(n, v)| v / n as f64))),
         Span::styled(" each", th.dim()),
     ]
 }
 
-/// Generation panel: the hero number, per-request rate, session max, trend vs the 1-minute average, the
-/// per-concurrency maxima and the share of the session max.
+/// Generation panel: the hero number, per-request rate, trend vs the 1-minute average, the per-concurrency
+/// maxima (the single-request maximum in the hero column, the best multi-request one below) and the share of
+/// the best steady rate seen. (A separate "session max" row was dropped 2026-12-13: it equals the best of the
+/// per-concurrency maxima, so it only repeated one of them.)
 fn hero_lines(app: &App) -> Vec<Line<'static>> {
     let th = app.theme;
     let d = &app.derived;
@@ -1065,16 +1073,12 @@ fn hero_lines(app: &App) -> Vec<Line<'static>> {
             Span::styled(" tok/s", th.dim()),
         ],
         vec![
-            Span::styled("session max       ", th.dim()),
-            Span::raw(f_rate(max)),
-            Span::styled(" tok/s", th.dim()),
-        ],
-        vec![
             trend_arrow(d.decode_tok_s, avg, th),
             Span::styled(" 1-min avg       ", th.dim()),
             Span::raw(f_rate(avg)),
             Span::styled(" tok/s", th.dim()),
         ],
+        c1_max_spans(app),
     ];
     let mut out: Vec<Line<'static>> = big
         .into_iter()
@@ -1093,7 +1097,7 @@ fn hero_lines(app: &App) -> Vec<Line<'static>> {
         Some(_) => th.accent(),
         None => th.dim(),
     };
-    let mut g = vec![Span::styled("of session max ", th.dim())];
+    let mut g = vec![Span::styled("of max seen    ", th.dim())];
     g.extend(gauge_pct(share, 20, style, th));
     out.push(Line::from(g));
     out

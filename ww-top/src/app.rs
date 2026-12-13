@@ -281,7 +281,9 @@ pub struct App {
     pub derived: Derived,
     pub history: VecDeque<Derived>,
     pub mode: Mode,
-    /// Highest decode tok/s seen since start or the last baseline reset (the throughput line's trend).
+    /// Highest decode tok/s seen since start or the last baseline reset (the throughput line's trend), over
+    /// steady intervals only (same number of generating requests at both ends), so it never exceeds the best
+    /// per-concurrency maximum below.
     pub decode_max: f64,
     /// The highest prompt-processing (prefill) rate seen, on the same basis as `decode_max` (since ww-top
     /// started or `r`; `/metrics` publishes no since-boot maximum).
@@ -445,10 +447,15 @@ impl App {
                 self.derived =
                     Derived::compute(p.metrics.as_ref().unwrap(), c.metrics.as_ref().unwrap(), dt);
                 if let Some(v) = self.derived.decode_tok_s {
-                    self.decode_max = self.decode_max.max(v);
+                    // Only steady intervals count, for the session max and the per-concurrency maxima alike: an
+                    // interval across a change in the number of generating requests (a request finishing or
+                    // starting inside the sample) can carry more tokens than any steady interval, and a session
+                    // max above every Cn max reads as a contradiction (seen 2026-12-13: 740 session max over a
+                    // 699 six-request max during a burst).
                     let gen_n = |s: &Sample| s.metrics.as_ref().map_or(0, metrics::generating);
                     let n = gen_n(c);
                     if n > 0 && n == gen_n(p) && v > 0.0 {
+                        self.decode_max = self.decode_max.max(v);
                         if self.decode_max_by_n.len() < n {
                             self.decode_max_by_n.resize(n, 0.0);
                         }

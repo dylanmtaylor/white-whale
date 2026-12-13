@@ -259,9 +259,9 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
         &[
             "Generation (decode) · tok/s",
             " 1 generating, each 100.0 tok/s",
-            "session max        100.0 tok/s",
             "→ 1-min avg        100.0 tok/s",
-            "of session max [####################] 100 %",
+            "1 request max      100.0 tok/s",
+            "of max seen    [####################] 100 %",
         ],
     ),
     (
@@ -506,8 +506,9 @@ fn generation_per_request_and_colours() {
         let off = ui::render_text(&app, w, h);
         app.theme.color = true;
         assert_eq!(on, off, "{w}x{h}");
+        // The best steady rate seen: the text layout prints it, the panel layout gauges 100 of 1000 against it.
         assert!(
-            on.contains("session max") && on.contains(" 1000 tok/s"),
+            (on.contains("max seen") && on.contains(" 1000 tok/s")) || on.contains("of max seen    [##"),
             "{on}"
         );
     }
@@ -983,16 +984,15 @@ fn small_and_large() -> (App, App) {
 }
 
 /// Labels of page 1 that must not move when the numbers change.
-const FIXED_LABELS: [&str; 48] = [
+const FIXED_LABELS: [&str; 47] = [
     "DeepSeek V4.1 Flash",
     "━━",
     "Generation (decode) · tok/s",
     "generating, each",
-    "session max",
     "1-min avg",
     "1 request max",
     "requests max",
-    "of session max",
+    "of max seen",
     "First token & prompt processing",
     "first token [",
     "0-2 s",
@@ -1094,15 +1094,17 @@ fn labels_never_move_at(w: u16, h: u16) {
             .to_string()
     };
     let (ca, cb) = (cn_line(&a), cn_line(&b));
-    assert!(
-        ca.contains("1 request max    n/a  2+ requests max    n/a,   n/a each"),
-        "{ca}"
-    );
-    assert!(
-        cb.contains("1 request max  12346  12 requests max  99999,  8333 each"),
-        "{cb}"
-    );
+    assert!(ca.contains("2+ requests max    n/a tok/s,   n/a each"), "{ca}");
+    assert!(cb.contains("12 requests max  99999 tok/s,  8333 each"), "{cb}");
     assert_eq!(ca.find(" each"), cb.find(" each"), "{ca}\n{cb}");
+    let c1_line = |t: &str| -> String {
+        t.lines()
+            .find(|l| l.contains("1 request max"))
+            .unwrap()
+            .to_string()
+    };
+    assert!(c1_line(&a).contains("1 request max        n/a tok/s"), "{a}");
+    assert!(c1_line(&b).contains("1 request max      12346 tok/s"), "{b}");
     // A third snapshot reading a prompt at 13,034 tok/s: prompt processing becomes the big number; the idle
     // text lines of that panel give way, everything else stays put.
     let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
@@ -1948,7 +1950,7 @@ fn top_panels_fit_from_100_content_columns() {
         let t = render_checked(&app, w, 40);
         for s in [
             " 1 generating, each 100.0 tok/s",
-            "session max        100.0 tok/s",
+            "1 request max      100.0 tok/s",
             "] 0-2 s",
             " tok/s now",
             "last big prompt   8964 tok/s",
@@ -2646,15 +2648,15 @@ fn concurrency_session_maxima() {
     );
     let t0 = Instant::now();
     // (generating, generated_tokens) one second apart: rates 150 (1->1), 450 (1->3, skipped), 600 and 500
-    // (3->3), 600 (3->1, skipped: it would inflate C1), 170 (1->1).
+    // (3->3), 900 (3->1, skipped: it would inflate C1 and the session max), 170 (1->1).
     let seq = [
         (1, 0.0),
         (1, 150.0),
         (3, 600.0),
         (3, 1200.0),
         (3, 1700.0),
-        (1, 2300.0),
-        (1, 2470.0),
+        (1, 2600.0),
+        (1, 2770.0),
     ];
     for (i, (n, tok)) in seq.iter().enumerate() {
         let mut m = base.clone();
@@ -2667,21 +2669,17 @@ fn concurrency_session_maxima() {
             true,
         ));
     }
+    // The session max is the best steady interval, never the 900 measured across the 3 -> 1 change.
     assert_eq!(app.decode_max, 600.0);
     assert_eq!(app.decode_max_at(1), Some(170.0));
     assert_eq!(app.decode_max_at(2), None);
     assert_eq!(app.decode_max_at(3), Some(600.0));
     assert_eq!(app.decode_max_multi(), Some((3, 600.0)));
     let t = render_checked(&app, term_w(120), 40);
-    assert!(
-        t.contains("1 request max  170.0   3 requests max  600.0, 200.0 each"),
-        "{t}"
-    );
+    assert!(t.contains("1 request max      170.0 tok/s"), "{t}");
+    assert!(t.contains(" 3 requests max  600.0 tok/s, 200.0 each"), "{t}");
     let t = render_checked(&app, term_w(100), 40);
-    assert!(
-        t.contains("│ 1 request max  170.0   3 requests max  600.0, 200.0 each │"),
-        "{t}"
-    );
+    assert!(t.contains("│  3 requests max  600.0 tok/s, 200.0 each"), "{t}");
     app.page = Page::Engine;
     let t = render_checked(&app, 170, 45);
     for want in ["decode by concurrency", "C1 max", "C6 max", "200.0 each"] {
@@ -2702,8 +2700,6 @@ fn concurrency_session_maxima() {
     assert_eq!(app.decode_max_multi(), None);
     app.page = Page::Overview;
     let t = render_checked(&app, 120, 40);
-    assert!(
-        t.contains("1 request max    n/a  2+ requests max    n/a,   n/a each"),
-        "{t}"
-    );
+    assert!(t.contains("1 request max        n/a tok/s"), "{t}");
+    assert!(t.contains("2+ requests max    n/a tok/s,   n/a each"), "{t}");
 }

@@ -193,7 +193,7 @@ Pages 4 and 6 are split into subsections, the children of their page in the [tre
 | # | Page | Shows | Source |
 |---|---|---|---|
 | 1 | Overview (user, the default) | Six blocks: header, speed right now, trends, requests, efficiency, hardware ([Overview](#overview-page-1)) | [Overview](#overview-page-1) |
-| 2 | Engine (tuner summary) | In [priority order](#what-comes-first): decode by concurrency (rate now, session max, C1 to C6 maxima), step time (p50 / p95 / max as gauges against the max) and its split, prefill, speculation per round (acceptance gauge), prefix restores by kind, expert cache (hit ratio and cold-from-cache gauges for interval values; `(boot)` fallbacks plain), GPUs (busy gauges, both-busy share), hop waits, changed flags, session totals, identity and API key source, errors ([Engine page](#engine-page-2)) | [Engine page](#engine-page-2) |
+| 2 | Engine (tuner summary) | In [priority order](#what-comes-first): decode by concurrency (rate now, C1 to C6 maxima), step time (p50 / p95 / max as gauges against the max) and its split, prefill, speculation per round (acceptance gauge), prefix restores by kind, expert cache (hit ratio and cold-from-cache gauges for interval values; `(boot)` fallbacks plain), GPUs (busy gauges, both-busy share), hop waits, changed flags, session totals, identity and API key source, errors ([Engine page](#engine-page-2)) | [Engine page](#engine-page-2) |
 | 3 | Requests | All `requests[]` rows: id, wire, phase, context, generated, TTFT ms, tok/s, accepted %, prefix rows and kind ([prefix kind](#notes-on-the-data)), age, tag, think style. Live rows (generating, reading a prompt, queued) stay on top in every sort; `o` sorts, `↑` / `↓` move the selection, `Enter` opens the details over the content area (`Esc` closes). A details pane shows every field of the selected row (`restore_kind`, `restore_label`, `restore_rows` included), draft accepted/proposed and age | `/metrics` `requests[]` |
 | 4 | Steps & speculation (4a speculation, 4b timing) | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; learned vs lookup since boot and in the last step; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec`, `spec_sampling`, `queue` |
 | 5 | GPUs | Per GPU: utilisation, VRAM, power, SM and memory clocks, temperature, PCIe link, uuid; sparklines of utilisation, VRAM and power. Without `nvidia-smi`: a note and the engine's own VRAM view | `nvidia-smi` (query in the notes below); `/metrics` `gpu[]` |
@@ -230,10 +230,10 @@ free), then the request table grows up to 8 rows, then the sparklines grow up to
 |---|---|---|---|
 | Header (3 rows from 20 terminal rows; text only below) | Which engine and model; is it up and healthy | The swimming blue whale in a fixed field (a Braille silhouette, `--whale ascii` for fonts without Braille; bold white body, cyan eye cell, light-blue spout, on the default background; 20 cells x 3 rows, then one gap cell, in every layout from 20 terminal rows; below 20 rows no whale, since a 1-row whale is not recognisable): the tail flukes flap up and down every frame, the spout goes small, tall, none (one step every 2 frames), the whale bobs 0–2 cells (every 4 frames), at ~4 frames per second on its own timer (not the sampling interval). The whale replaces the title text (the engine name heads the sidebar from 120 columns and leads the footer tab row below 100, `White Whale · 1 overview …`, so it appears once on page 1 and in `--screen` text; with the numbers sidebar, 100–119 columns, page 1 shows only the whale). Then the image label @ short revision, the model name (no `model` label), up time, healthy or not; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `health` (else `GET /health`) |
 | Status strip (beside the whale on the header's third row, else its own row) | Is anything wrong right now, and why | `━━ OK` (green), `DEGRADED · <reason>` (yellow) or `DOWN     · <reason>` (red); the state word and the reason sit in fixed fields (8 and 28 cells) ([strip rules](#status-strip-rules)) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `health` (else `GET /health`) |
-| Generation (decode) · tok/s (5 rows) | How fast does it generate now | The rate in 3-row block digits (accent colour; same field as every tok/s value, `-` when unknown); generating requests and tok/s each; session max; trend arrow against the 1-minute average (`↑` green above +5 %, `↓` red below −5 %, `→` grey); one fixed-width line of per-concurrency maxima, `1 request max  170.0   3 requests max  600.0, 200.0 each` (`2+ requests max    n/a` before any); gauge of the rate as a share of the session max | See [speed fields](#speed-fields) |
+| Generation (decode) · tok/s (5 rows) | How fast does it generate now | The rate in 3-row block digits (accent colour; same field as every tok/s value, `-` when unknown); generating requests and tok/s each; trend arrow against the 1-minute average (`↑` green above +5 %, `↓` red below −5 %, `→` grey); one fixed-width line of per-concurrency maxima, `1 request max  170.0   3 requests max  600.0, 200.0 each` (`2+ requests max    n/a` before any); gauge of the rate as a share of the max seen | See [speed fields](#speed-fields) |
 | First token & prompt processing (5 rows) | How long until the first token; how fast are prompts read | First-token gauge on a 0–2 s scale filled to the last request, `\|` at the median of the last 20; the two values. Then 3 reserved rows: while any request is reading a prompt, prompt processing tok/s in block digits (cyan) with the number of prompts being read and the last big prompt rate; when idle, prompt processing tok/s now, the last big prompt (rate, new tokens, seconds) and the prompt session max as text (while reading, the session max sits beside the big number) | See [speed fields](#speed-fields) |
 | Generation / First token · last 5 min (5 or 3 rows each) | Was it faster or slower recently | Filled sparklines (generation green, first token magenta), the window maximum bar in cyan / yellow; current value in the title; min, avg, max under each (max in the marker colour) | The history of the speed fields, bucketed to the width |
-| Active requests (5–10 rows) | What is running now | Title `Active requests · N generating · N reading prompt · N waiting` (fixed-width counts; shorter wording below 68 columns). Always the variant's 3–8 rows (in flight first, then the newest done; blank rows when fewer, "no requests yet" when none): request, phase as a coloured badge, prompt and generated tokens, speed (green from 90 % of the session max, yellow below 50 %), first token (first-token thresholds), running for; the newest request bold, done rows dim; "N more on page 3" | `requests[]`; title: `decoding` (else `decode` rows), `prefill` rows, `waiting` |
+| Active requests (5–10 rows) | What is running now | Title `Active requests · N generating · N reading prompt · N waiting` (fixed-width counts; shorter wording below 68 columns). Always the variant's 3–8 rows (in flight first, then the newest done; blank rows when fewer, "no requests yet" when none): request, phase as a coloured badge, prompt and generated tokens, speed (green from 90 % of the max seen, yellow below 50 %), first token (first-token thresholds), running for; the newest request bold, done rows dim; "N more on page 3" | `requests[]`; title: `decoding` (else `decode` rows), `prefill` rows, `waiting` |
 | Efficiency (2 or 1 rows) | How much do caching and speculation save; how full is it | Gauges: drafted tokens accepted since start, prompt cache share of the last 20 requests, request slots in use / capacity; tokens saved since start, acceptance now, peak slots, conversations held | `draft_accepted` / `draft_proposed`, `restored_prefix_tokens` / `prompt_tokens` of `requests[]` (not `restore_rows`: that counts the rows a restore saved over the previous checkpoint, 0 for exact restores), `active` / `max_seqs`, `prefix_reused_tokens`, `peak_active`, `logical_active` / `max_live_seqs` |
 | Hardware (4 or 2 rows) | Are the GPUs and cache tiers near their limits | Per GPU: busy, memory and power gauges (memory also as used / total GiB) and the temperature (2 GPU rows reserved, also while sampling is off); prompt (prefix) cache and paused-conversation swap: RAM and disk gauges with used / capacity | `nvidia-smi`; `prefix_tier.*`, `swap.*` |
 
@@ -272,7 +272,7 @@ Moved off page 1 on 2026-12-12, to make it calmer:
 | Field | Formula |
 |---|---|
 | Generation | Rate of `generated_tokens` (else the sum of `requests[].tok_s_recent` over decode rows); per request: divided by `decoding` (else the decode rows) |
-| Session max | The highest generation rate ww-top saw since it started or since `r` ("session" = while this dashboard is watching; `/metrics` publishes no since-boot maximum) |
+| Max seen | The best steady generation rate ww-top saw since it started or since `r` ("session" = while this dashboard is watching; `/metrics` publishes no since-boot maximum): the top of the per-concurrency maxima, counted over samples with the same number of requests generating at both ends (a sample across a request starting or finishing is skipped). Not shown as its own row since 2026-12-13, because it repeated one of the `1 request max` / `N requests max` values; it drives the `of max seen` gauge and the generation colour |
 | Prompt session max | The highest prompt-processing rate (rate of `prompt_tokens`) on the same basis; `r` resets both |
 | 1 request max (C1 max) | The highest generation rate on the same basis over a sample interval with exactly one request generating at both ends (`decoding`, else the `decode` rows of `requests[]`); an interval across a change (3 → 1) counts for no concurrency, so it cannot inflate C1; `r` resets it |
 | N requests max (Cn max) | The same per count n > 1: page 1 shows the highest of them with its n (the smaller n on a tie) and the rate per request (aggregate ÷ n); page 2 lists C1 to C6 (higher counts once seen) |
@@ -282,7 +282,7 @@ Moved off page 1 on 2026-12-12, to make it calmer:
 | Drafts accepted now (efficiency) | Δ`draft_accepted` / Δ`draft_proposed` |
 | Trends | Per sample: the generation rate; time to first token = Δ`ttft_ms_sum` / Δ`ttft_count` (only samples where a request got its first token) |
 
-Colours: generation green within 10 % of the session max, yellow below 50 % of it; time to first token green below
+Colours: generation green within 10 % of the max seen, yellow below 50 % of it; time to first token green below
 500 ms, yellow below 1,500 ms, red above; GPU memory yellow above 90 %.
 
 ### Engine (page 2)
@@ -293,7 +293,7 @@ does not publish yet.
 
 | Section | Shows | Source |
 |---|---|---|
-| decode by concurrency | The aggregate generation rate now and the number of requests generating; generation session max; C1 to C6 max (higher counts once seen): the highest aggregate generation tok/s with exactly n requests generating, and per request (aggregate ÷ n); `n/a` until sampled. First on the page (top-left), so the decode rates never need a scroll | Rate of `generated_tokens`; `decoding` (else `decode` rows) at both ends of the interval ([speed fields](#speed-fields)) |
+| decode by concurrency | The aggregate generation rate now and the number of requests generating; C1 to C6 max (higher counts once seen): the highest aggregate generation tok/s with exactly n requests generating, and per request (aggregate ÷ n); `n/a` until sampled. First on the page (top-left), so the decode rates never need a scroll | Rate of `generated_tokens`; `decoding` (else `decode` rows) at both ends of the interval ([speed fields](#speed-fields)) |
 | decode step | p50, p95, max; forward, draft, finish, rows and sessions per step; tokens per step; steps/s; spec k multi / solo | `step_time_ms.*`; `step_timing.*` (`WW_STEP_TIMING=1`, multi-session steps only); `generated_tokens`; `batch_steps`; `spec_k`, `spec_k_solo` |
 | prefill | Prompt tok/s now, context tok/s (estimate, as in [Derived series](#derived-series)), last big prompt rate and size, prefilling, idle tool prefill, prompt chunk | `prompt_tokens`, `processed_tokens`, `requests[]`, `prefilling`, `idle_tool_prefill_tokens`; runtime flags with `CHUNK` in the name (none yet) |
 | speculation | Proposed and accepted per round, acceptance; learned and lookup accepted / proposed since boot with an acceptance gauge each, and the last step's split; confidence-gate truncations | `draft_proposed`, `draft_accepted`; `spec.learned`, `spec.lookup`, `spec.step` (older engines: counters whose path contains `lookup` / `learned`); counters with `gate` / `trunc` (none yet) |
@@ -390,8 +390,8 @@ reverse video stay and the text is identical. `--screen` prints text only.
 |---|---|
 | Cyan (bold) | Panel titles, section headings, table headers, the active tab (black on cyan), the overview's hero number |
 | Cyan (dim) | The overview's rounded panel borders |
-| Green | Healthy or within budget: `CONNECTED`, `healthy`, `/health` 200, bars below their threshold, the decode phase, generation within 10 % of the session max, first token below 500 ms |
-| Yellow | Warning: VRAM, prefix tier or sequence slots above 90 %, requests waiting, step ms above p95, a flag whose live value differs from its boot (or first-seen) value, queued or draining requests, generation below 50 % of the session max, first token 500–1,500 ms |
+| Green | Healthy or within budget: `CONNECTED`, `healthy`, `/health` 200, bars below their threshold, the decode phase, generation within 10 % of the max seen, first token below 500 ms |
+| Yellow | Warning: VRAM, prefix tier or sequence slots above 90 %, requests waiting, step ms above p95, a flag whose live value differs from its boot (or first-seen) value, queued or draining requests, generation below 50 % of the max seen, first token 500–1,500 ms |
 | Red (bold) | Error: disconnected or unauthorized, `/health` down, a non-zero error or failure counter, swap tier above 98 %, first token above 1,500 ms |
 | Dark grey | Idle, done requests, zero rates, unset flags, labels |
 | Light cyan | Counters that moved in the last interval |
@@ -428,7 +428,7 @@ full; in colour the filled cells are solid blocks of the gauge colour and the em
 | Gauge (page 1) | Scale | Green | Yellow | Red |
 |---|---|---|---|---|
 | First token | 0–2,000 ms (fill: last request; `\|`: median of the last 20) | below 500 ms | 500–1,500 ms | from 1,500 ms |
-| Of session max (generation) | 0–100 % of the session max | from 90 % | below 50 % | never (cyan between) |
+| Of max seen (generation) | 0–100 % of the best steady rate seen | from 90 % | below 50 % | never (cyan between) |
 | Drafts accepted, prompt cache | 0–100 % | from 50 % | 20–50 % | below 20 % |
 | Request slots | active / `max_seqs` | up to 90 % | above 90 % | never |
 | GPU busy | 0–100 % utilisation | always | never | never |
@@ -888,9 +888,9 @@ light-blue spout, the gauge fills are solid, the phase is a badge and the strip 
  ⠙⠿⣿⡿⠟⠻⠿⠿⠿⠿⠿⠿⠿⠛⠛⠛⠂⠀⠀⠀ ━━ OK       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ╭ Generation (decode) · tok/s ─────────────────────────────╮╭ First token & prompt processing ─────────────────────────╮
 │               █▀█   █▀█  0 generating, each   n/a tok/s  ││ first token [####|.........................] 0-2 s       │
-│               █ █   █ █ session max          n/a tok/s   ││   256 ms last request     251 ms median of last 16       │
-│               ▀▀▀ ▀ ▀▀▀ → 1-min avg          n/a tok/s   ││ prompt processing    0.0 tok/s now                       │
-│ of session max [....................] n/a %              ││ last big prompt   2379 tok/s (   1.1k new in   0.47 s)   │
+│               █ █   █ █ → 1-min avg          n/a tok/s   ││   256 ms last request     251 ms median of last 16       │
+│               ▀▀▀ ▀ ▀▀▀ 1 request max        n/a tok/s   ││ prompt processing    0.0 tok/s now                       │
+│ of max seen    [....................] n/a %              ││ last big prompt   2379 tok/s (   1.1k new in   0.47 s)   │
 │                                                          ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
 ╭ Generation · last 5 min ·    0.0 tok/s ──────────────────╮╭ First token · last 5 min ·   256 ms ─────────────────────╮
@@ -941,7 +941,7 @@ so each trend has one column.
  http://127.0.0.1:8001   every 1.0s
 
 ── Speed right now ─────────────────────────────────────────────────────────────────────────────────────────────────────
- generation (decode)           173.7 tok/s    1 generating ×   173.7 tok/s each   session max   173.7 tok/s
+ generation (decode)           173.7 tok/s    1 generating ×   173.7 tok/s each   max seen   173.7 tok/s
  prompt processing (prefill)     0.0 tok/s now   last big prompt  1959.6 tok/s (   1.4k new tokens in   0.72 s)
  time to first token           122 ms last request     207 ms median of last 15
 
@@ -1034,7 +1034,7 @@ samples, so each trend has one column.
  White Whale   rev 70dfce5   model DeepSeek V4.1 Flash   up 13m44s   healthy   1 active · 0 waiting
  http://127.0.0.1:8001   key: LITELLM_MASTER_KEY from /home/theo/llm/models/.env   every 1.0s
 ── Speed right now ─────────────────────────────────────────────────────────────────────────────────────────────────────
- generation (decode)         204.6 tok/s   1 request   session max 205.0 tok/s
+ generation (decode)         204.6 tok/s   1 request   max seen 205.0 tok/s
  prompt processing (prefill) 0 tok/s now   last big prompt 4679 tok/s (1.6k new tokens in 0.35 s)
  time to first token         64 ms last request   297 ms median of last 17
  tokens per step             3.5   (speculative decoding: ~3.5 tokens accepted per model pass)   acceptance 67 %
