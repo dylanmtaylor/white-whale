@@ -29,6 +29,7 @@ fn fixture() -> (Arc<ServerState>, mpsc::Receiver<Job>) {
         Arc::new(ServerState {
             tokenizer: Arc::new(tokenizer),
             plain,
+            fast: None,
             text_cache: None,
             context: WINDOW,
             queue,

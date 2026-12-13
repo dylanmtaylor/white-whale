@@ -34,6 +34,17 @@
 | M1, M2 | `WW_TIMING_RESTORES=1 WW_PREFIX_RAM_MIB=16384` | 6 / 6 from RAM; ~1.2 s (E3's ceiling) |
 | H (optional, one sample) | `WW_TIMING_RESTORES=1`, image with `feature/burst-evict-r2` merged; runtime flip `WW_PREFIX_EVICT=chain,WW_PREFIX_PROTECT_LAST=1` before pass 1 | 0 / 6 from RAM; ~3.9 s (the `chain` hazard, note §5). Only if that branch is merged before this session |
 
+**Tokeniser flip (added 2026-12-13; only with an image that contains `feature/tokenizer-fast`):** in C2 and M2, right
+after the warm-up (step 2), `POST /admin/flags {"set": {"WW_TOKENIZER": "fast"}}`; C1 and M1 stay `hf`. Ids are
+identical by construction ([tokenizer note](../../../docs/notes/tokenizer-fast-2026-12-13.md)), so the RAM-tier
+state and the restores do not change.
+
+- Read-out: pass-2 prime `prepare_ms` (`/metrics` `requests[]`): `hf` 0.49–0.52 s, `fast` ~0.09–0.18 s (estimate,
+  note §5.1); and the pass-2 last TTFT, C2 against C1 and M2 against M1.
+- Gate: every request's `usage.prompt_tokens` equal between the `hf` and `fast` arms; wave hashes equal within each
+  boot as for every arm.
+- Without such an image, skip the flip (the flag is unknown there: `/admin/flags` answers 400).
+
 `WW_TIMING_RESTORES=1` is observability only:
 
 - it adds no fence (`src/restore_timing.rs`);

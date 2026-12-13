@@ -91,6 +91,7 @@ pub(super) fn state_with(
         Arc::new(ServerState {
             tokenizer: Arc::new(tokenizer.clone()),
             plain,
+            fast: None,
             text_cache: None,
             context: window,
             queue,

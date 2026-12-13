@@ -281,6 +281,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_SPEC_ACCEPT_DELTA", &["0.3", "0.2", "1"]),
         ("WW_THINKING_TEMPERATURE", &["0", "0.3", "1", "1.5", "2"]),
         ("WW_THINK_STYLE", &["none", "terse"]),
+        ("WW_TOKENIZER", &["hf", "fast", "parallel"]),
         ("WW_PREFIX_TURN_MIN_GAP", &["128", "1024", "4097", "16384"]),
         ("WW_CONFIDENCE_POLICY", &["none", "cap:5", "fixed:0.4+survival:0.2/fixed:0.5+survival:0.2"]),
         ("WW_CONFIDENCE_POLICY_SOLO", &["none", "cap:3", "fixed:0.4+survival:0.2"]),
@@ -384,6 +385,10 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_THINK_STYLE", None), 0);
     assert_eq!(code("WW_THINK_STYLE", Some("none")), 0);
     assert_eq!(code("WW_THINK_STYLE", Some("terse")), 1);
+    assert_eq!(code("WW_TOKENIZER", None), 0);
+    assert_eq!(code("WW_TOKENIZER", Some("hf")), 0);
+    assert_eq!(code("WW_TOKENIZER", Some("fast")), 1);
+    assert_eq!(code("WW_TOKENIZER", Some("parallel")), 2);
     assert_eq!(code("WW_PREFIX_TURN_STEPS", None), 0);
     assert_eq!(code("WW_PREFIX_TURN_STEPS", Some("1")), 1);
     assert_eq!(code("WW_PREFIX_TURN_MIN_GAP", None), 1024);
@@ -504,7 +509,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY, &SPEC_SAMPLING, &SPEC_SAMPLING_DRAFT_TEMP,
         &SPEC_SAMPLING_DEVICE, &SPEC_VERIFY_SPLIT,
         &SPEC_ACCEPT, &SPEC_ACCEPT_EPS, &SPEC_ACCEPT_DELTA,
-        &THINKING_TEMPERATURE, &THINK_STYLE, &CONFIDENCE_POLICY, &CONFIDENCE_POLICY_SOLO, &CONFIDENCE_TRACE,
+        &THINKING_TEMPERATURE, &THINK_STYLE, &TOKENIZER, &CONFIDENCE_POLICY, &CONFIDENCE_POLICY_SOLO, &CONFIDENCE_TRACE,
         &IDLE_TOOL_PREFILL_MAX_TOKENS, &PROMPT_LOOKUP, &LOOKUP_K, &ADAPTIVE_LOOKUP, &OUTPUT_LOOKUP,
         &C1_OUTPUT_CONSENSUS, &EXTEND_REPETITION, &HEAD_PARALLEL_PREFILL, &HEAD_PARALLEL_MIXED, &PREFIX_SHARE,
         &PREFIX_SHARE_WINDOW_MS, &PREFIX_SHARE_MIN_TOKENS,
@@ -1342,4 +1347,35 @@ fn eviction_and_share_extent_flags_switch_at_runtime_and_reset() {
     for cell in [&PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_SHARE_EXTENT, &PREFIX_PROTECT_LAST] {
         assert_eq!(cell.get(), None);
     }
+}
+
+/// `WW_TOKENIZER`: a runtime value reaches the per-request reader (`tokenizer_mode::configured`) as the boot parse
+/// would; empty and a reset return to the boot value; `fast` / `parallel` are refused while the boot has no fast
+/// path (its tokenizer.json is not the supported shape).
+#[test]
+fn tokenizer_switches_at_runtime_and_is_refused_without_the_fast_path() {
+    use crate::tokenizer_mode::{configured, parse, set_available_for_test, Mode};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let s = global();
+    let boot = configured();
+    assert_eq!(boot, parse(crate::env::var("WW_TOKENIZER").ok().as_deref()).unwrap());
+    set_available_for_test(true);
+    assert!(matches!(adopt_global(&[("WW_TOKENIZER", "fast")], true), Outcome::Applied { .. }));
+    assert_eq!(configured(), Mode::Fast);
+    assert!(matches!(adopt_global(&[("WW_TOKENIZER", "parallel")], true), Outcome::Applied { .. }));
+    assert_eq!(configured(), Mode::Parallel);
+    assert!(matches!(adopt_global(&[("WW_TOKENIZER", "hf")], true), Outcome::Applied { .. }));
+    assert_eq!(configured(), Mode::Hf);
+    assert!(matches!(adopt_global(&[("WW_TOKENIZER", "")], true), Outcome::Applied { .. }));
+    assert_eq!(configured(), boot, "empty = the boot value");
+    for bad in ["Fast", "onig", "1", " hf"] {
+        assert!(s.parse(&set(&[("WW_TOKENIZER", bad)])).unwrap_err().contains("invalid"), "{bad}");
+    }
+    set_available_for_test(false);
+    let e = s.parse(&set(&[("WW_TOKENIZER", "fast")])).unwrap_err();
+    assert!(e.contains("needs the fast tokenizer path"), "{e}");
+    assert!(s.parse(&set(&[("WW_TOKENIZER", "hf")])).is_ok());
+    assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(configured(), boot);
+    assert_eq!(TOKENIZER.get(), None);
 }
