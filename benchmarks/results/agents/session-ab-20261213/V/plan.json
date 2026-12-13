@@ -1,0 +1,32 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  },
+  {
+   "name": "A",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_DECODE_FUSE": "prep,hop,entry"
+   },
+   "phases": null
+  },
+  {
+   "name": "C2",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  }
+ ],
+ "phases": [
+  "c1",
+  "plan1"
+ ],
+ "warnings": []
+}

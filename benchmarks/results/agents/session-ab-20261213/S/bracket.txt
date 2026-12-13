@@ -1,0 +1,4 @@
+warm bracket S: image white-whale:6d2b492 prime cold (401.1 s, restored=False) boot 74 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1        -    38.01    40.76        -        -      6.4     7433      ok    0  control
+F2            3        -    38.02    40.73        -        -      6.4     7005      ok    0  no-bracket

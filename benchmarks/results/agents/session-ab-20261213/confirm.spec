@@ -1,0 +1,1 @@
+H:WW_DECODE_FUSE=hop

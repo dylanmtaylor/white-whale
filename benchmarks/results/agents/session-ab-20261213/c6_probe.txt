@@ -1,0 +1,8 @@
+p6-0-C.jsonl 6 agg mean 512.8 median 516.3 hashes 330a1176/a11f7946/8d7f5dee/1ac08116/3081156e/a1b8808e fused 0 to 0
+p6-1-prep.jsonl 6 agg mean 489.4 median 479.8 hashes 330a1176/a11f7946/8d7f5dee/1ac08116/3081156e/a1b8808e fused 1345 to 0
+p6-2-hop.jsonl 6 agg mean 529.6 median 529.0 hashes 330a1176/a11f7946/8d7f5dee/1ac08116/3081156e/a1b8808e fused 1344 to 0
+p6-3-entry.jsonl 6 agg mean 541.2 median 541.0 hashes 330a1176/a11f7946/8d7f5dee/1ac08116/3081156e/a1b8808e fused 1344 to 0
+p6-4-C.jsonl 6 agg mean 548.3 median 548.1 hashes 330a1176/a11f7946/8d7f5dee/1ac08116/3081156e/a1b8808e fused 0 to 0
+cf-0-C-c6.jsonl 10 agg mean 548.7 median 552.4 hashes 330a1176/a11f7946/8d7f5dee/1ac08116/3081156e/a1b8808e fused 0 to 0
+cf-1-P-c6.jsonl 10 agg mean 550.8 median 551.1 hashes 330a1176/a11f7946/8d7f5dee/1ac08116/3081156e/a1b8808e fused 2112 to 0
+cf-2-C-c6.jsonl 10 agg mean 550.2 median 553.7 hashes 330a1176/a11f7946/8d7f5dee/1ac08116/3081156e/a1b8808e fused 0 to 0

@@ -1,0 +1,4 @@
+RDH-400k prime=182.03236585506238s decode=307.2 331.1  request_errors=0 xids=0
+RDH-400k2 prime=47.59242780797649s decode=342.4 338.8  request_errors=0 xids=0
+RDH-p3a prime=1.1228316790657118s decode= request_errors=0 xids=0
+RDH-p3b prime=0.7479726399760693s decode= request_errors=0 xids=0

@@ -1,0 +1,1 @@
+Terminated                 env -u SHELLOPTS bash "$S/hold_s.sh" "$S/S" > "$S/S.hold.out" 2>&1

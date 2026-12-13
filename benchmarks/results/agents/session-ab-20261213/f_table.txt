@@ -1,0 +1,114 @@
+
+### seed 1000 (control average 15.786 ms, 168.63 tok/s; controls 15.979 / 15.594)
+
+| # | Arm | tok/s | Tokens/step | Step ms | Δ ms vs control avg | Δ tok/s | fused steps | saved/step prep / hop / entry | declined capture / grid / path | timeouts / violations | spec steps / proposed / accepted | Text |
+|---:|---|---:|---:|---:|---:|---:|---:|---|---|---|---|---|
+| 0 | W | 166.28 | 2.658 | 15.984 | +0.197 | -1.39 % | 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 21001 / 59482 / 35791 | = |
+| 1 | C | 166.57 | 2.662 | 15.979 | +0.193 | -1.22 % | 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 21001 / 59482 / 35791 | = |
+| 2 | prep | 159.58 | 2.662 | 16.680 | +0.893 | -5.37 % | 21731 | 414.0 / 0.0 / 0.0 | 0 / 0 / 0 | 0 / 0 | 21001 / 59482 / 35791 | = |
+| 3 | hop | 171.22 | 2.662 | 15.546 | -0.241 | +1.53 % | 21731 | 0.0 / 284.0 / 0.0 | 0 / 42638 / 0 | 0 / 0 | 21001 / 59482 / 35791 | = |
+| 4 | entry | 169.00 | 2.662 | 15.750 | -0.037 | +0.22 % | 21731 | 0.0 / 0.0 / 154.7 | 0 / 0 / 27692 | 0 / 0 | 21001 / 59482 / 35791 | = |
+| 5 | all | 160.03 | 2.662 | 16.632 | +0.846 | -5.10 % | 21731 | 414.0 / 284.0 / 154.7 | 0 / 42424 / 27692 | 0 / 0 | 21001 / 59482 / 35791 | = |
+| 6 | C | 170.69 | 2.662 | 15.594 | -0.193 | +1.22 % | 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 21001 / 59482 / 35791 | = |
+
+text (1000): a00d51ba1188 ad56ecebb841 583255b1e98f 23101452df48
+
+### seed 20261210 (control average 16.300 ms, 167.19 tok/s; controls 16.404 / 16.197)
+
+| # | Arm | tok/s | Tokens/step | Step ms | Δ ms vs control avg | Δ tok/s | fused steps | saved/step prep / hop / entry | declined capture / grid / path | timeouts / violations | spec steps / proposed / accepted | Text |
+|---:|---|---:|---:|---:|---:|---:|---:|---|---|---|---|---|
+| 0 | W | 163.52 | 2.723 | 16.652 | +0.352 | -2.19 % | 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 31362 / 91223 / 55531 | = |
+| 1 | C | 166.13 | 2.725 | 16.404 | +0.104 | -0.64 % | 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 31362 / 91223 / 55531 | = |
+| 2 | all | 157.78 | 2.725 | 17.273 | +0.972 | -5.63 % | 32402 | 414.0 / 284.0 / 154.8 | 0 / 63728 / 39488 | 0 / 0 | 31362 / 91223 / 55531 | = |
+| 3 | entry | 166.68 | 2.725 | 16.349 | +0.049 | -0.30 % | 32402 | 0.0 / 0.0 / 154.8 | 0 / 0 / 39488 | 0 / 0 | 31362 / 91223 / 55531 | = |
+| 4 | hop | 168.96 | 2.725 | 16.130 | -0.171 | +1.05 % | 32402 | 0.0 / 284.0 / 0.0 | 0 / 64186 / 0 | 0 / 0 | 31362 / 91223 / 55531 | = |
+| 5 | prep | 158.11 | 2.725 | 17.236 | +0.936 | -5.43 % | 32402 | 414.0 / 0.0 / 0.0 | 0 / 0 / 0 | 0 / 0 | 31362 / 91223 / 55531 | = |
+| 6 | C | 168.26 | 2.725 | 16.197 | -0.104 | +0.64 % | 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 31362 / 91223 / 55531 | = |
+
+text (20261210): d7830b52e464 b5664005cd11 c4a358ce880c d8386ce87f1e
+
+### code-edit fixture (edit_scaling --clients 1 --waves 3 --vary 7)
+
+ed-0-C: measured waves upstream tok/s [466.78, 427.5] mean 447.14; fused steps 0; timeouts 0; outputs (content, reasoning) per wave [('ef32e79fe075', 'f6a63c3bffbe'), ('52a3e96023ee', 'e009479ebbd1'), ('21307e4a4b50', 'bb3453df2fbf')]
+ed-1-X: measured waves upstream tok/s [485.45, 450.42] mean 467.94; fused steps 516; timeouts 0; outputs (content, reasoning) per wave [('ef32e79fe075', 'f6a63c3bffbe'), ('52a3e96023ee', 'e009479ebbd1'), ('21307e4a4b50', 'bb3453df2fbf')]
+ed-2-C: measured waves upstream tok/s [483.89, 449.75] mean 466.82; fused steps 0; timeouts 0; outputs (content, reasoning) per wave [('ef32e79fe075', 'f6a63c3bffbe'), ('52a3e96023ee', 'e009479ebbd1'), ('21307e4a4b50', 'bb3453df2fbf')]
+
+### confirmation (C6 --rounds 10, 25k six-edit burst)
+
+cf-0-C-25k: measured waves upstream tok/s [725.18] mean 725.18; fused steps 0; timeouts 0; outputs (content, reasoning) per wave [('ef32e79fe075', 'f6a63c3bffbe'), ('84a2d8c99a48', '97e30a0a05ab'), ('780e7eceaef9', '8b16d4385358'), ('8c521acc6f43', '3ab082167ac8'), ('807d203e03c7', '4ad672c1c5b4'), ('aeaae55a6bdc', 'a57b81378d77'), ('52a3e96023ee', 'e009479ebbd1'), ('14dd0c9007fb', 'e14052c8bed1'), ('afbabb684551', '45b392b388c5'), ('e84abfb10258', '3c29d0468f1e'), ('e97106cb4026', 'e8bbadf1c7af'), ('18b5835ec178', 'cd7881d3d04c')]
+cf-0-C-c6: C6 measured waves aggregate tok/s mean 548.7 (10 waves); fused steps 0; timeouts 0; summary {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "expected_reused_tokens": 2424704, "chunk_size": 64, "measured_waves": 10, "median_decode_tok_s": 552.37187883623, "median_wall_tok_s": 506.45224966635806}
+cf-1-P-25k: measured waves upstream tok/s [746.49] mean 746.49; fused steps 466; timeouts 0; outputs (content, reasoning) per wave [('ef32e79fe075', 'f6a63c3bffbe'), ('84a2d8c99a48', '97e30a0a05ab'), ('780e7eceaef9', '8b16d4385358'), ('8c521acc6f43', '3ab082167ac8'), ('807d203e03c7', '4ad672c1c5b4'), ('aeaae55a6bdc', 'a57b81378d77'), ('52a3e96023ee', 'e009479ebbd1'), ('14dd0c9007fb', 'e14052c8bed1'), ('afbabb684551', '45b392b388c5'), ('e84abfb10258', '3c29d0468f1e'), ('e97106cb4026', 'e8bbadf1c7af'), ('18b5835ec178', 'cd7881d3d04c')]
+cf-1-P-c6: C6 measured waves aggregate tok/s mean 550.8 (10 waves); fused steps 2112; timeouts 0; summary {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "expected_reused_tokens": 2424704, "chunk_size": 64, "measured_waves": 10, "median_decode_tok_s": 551.0619200285421, "median_wall_tok_s": 504.9253865506443}
+cf-2-C-25k: measured waves upstream tok/s [744.99] mean 744.99; fused steps 0; timeouts 0; outputs (content, reasoning) per wave [('ef32e79fe075', 'f6a63c3bffbe'), ('84a2d8c99a48', '97e30a0a05ab'), ('780e7eceaef9', '8b16d4385358'), ('8c521acc6f43', '3ab082167ac8'), ('807d203e03c7', '4ad672c1c5b4'), ('aeaae55a6bdc', 'a57b81378d77'), ('52a3e96023ee', 'e009479ebbd1'), ('14dd0c9007fb', 'e14052c8bed1'), ('afbabb684551', '45b392b388c5'), ('e84abfb10258', '3c29d0468f1e'), ('e97106cb4026', 'e8bbadf1c7af'), ('18b5835ec178', 'cd7881d3d04c')]
+cf-2-C-c6: C6 measured waves aggregate tok/s mean 550.2 (10 waves); fused steps 0; timeouts 0; summary {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "expected_reused_tokens": 2424704, "chunk_size": 64, "measured_waves": 10, "median_decode_tok_s": 553.6864343698899, "median_wall_tok_s": 506.95247877337374}
+
+{
+ "1000": {
+  "prep": {
+   "dms": 0.8932,
+   "pct": -5.37,
+   "vs_each_ms": [
+    0.7007,
+    1.0857
+   ]
+  },
+  "hop": {
+   "dms": -0.241,
+   "pct": 1.53,
+   "vs_each_ms": [
+    -0.4335,
+    -0.0485
+   ]
+  },
+  "entry": {
+   "dms": -0.0366,
+   "pct": 0.22,
+   "vs_each_ms": [
+    -0.2291,
+    0.1559
+   ]
+  },
+  "all": {
+   "dms": 0.8457,
+   "pct": -5.1,
+   "vs_each_ms": [
+    0.6531,
+    1.0382
+   ]
+  }
+ },
+ "20261210": {
+  "all": {
+   "dms": 0.9723,
+   "pct": -5.63,
+   "vs_each_ms": [
+    0.8686,
+    1.076
+   ]
+  },
+  "entry": {
+   "dms": 0.0491,
+   "pct": -0.3,
+   "vs_each_ms": [
+    -0.0545,
+    0.1528
+   ]
+  },
+  "hop": {
+   "dms": -0.1707,
+   "pct": 1.05,
+   "vs_each_ms": [
+    -0.2744,
+    -0.0671
+   ]
+  },
+  "prep": {
+   "dms": 0.936,
+   "pct": -5.43,
+   "vs_each_ms": [
+    0.8324,
+    1.0397
+   ]
+  }
+ }
+}
