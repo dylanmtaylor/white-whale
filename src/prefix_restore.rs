@@ -444,7 +444,8 @@ pub(crate) mod stats {
     pub(crate) fn queue_pin_capped() {
         QPIN_CAPPED.fetch_add(1, Relaxed);
     }
-    /// `WW_PREFIX_QUEUE_PIN`: an eviction scan passed over a queue-pinned entry.
+    /// `WW_PREFIX_QUEUE_PIN`: an insert into a full RAM tier found a
+    /// queue-pinned entry there (which it may not evict).
     pub(crate) fn queue_pin_kept() {
         QPIN_KEPT_OUT.fetch_add(1, Relaxed);
     }
@@ -458,7 +459,7 @@ pub(crate) mod stats {
         pub released: u64,
         /// Pins refused at the cap (3/4 of the RAM tier held by queue pins).
         pub capped: u64,
-        /// Eviction scans that passed over a queue-pinned entry.
+        /// Inserts into a full RAM tier that found queue-pinned entries (not victims).
         pub evictions_refused: u64,
         /// Jobs holding a pin now, and the most at once.
         pub held: u64,

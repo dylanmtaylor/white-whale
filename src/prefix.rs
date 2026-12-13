@@ -1116,6 +1116,12 @@ impl PrefixCache {
             // Evict unpinned entries in the mode's order. When only pinned
             // entries are left the new one stays out of RAM (the disk tier,
             // if any, already has it).
+            if self.ram_bytes + data.len() > self.ram_limit
+                && !self.queue_pins.is_empty()
+                && self.ram.iter().any(|(k, _)| self.queue_pins.contains(k))
+            {
+                restore_pool::stats::queue_pin_kept();
+            }
             while self.ram_bytes + data.len() > self.ram_limit {
                 let victim = match mode {
                     evict::Mode::Oldest => {
@@ -1359,16 +1365,7 @@ impl PrefixCache {
     fn pinned(&self, key: &Key) -> bool {
         self.pins.iter().any(|(k, _, _)| k == key)
             || self.share_pins.iter().any(|(k, _)| k == key)
-            || self.queue_pinned(key)
-    }
-
-    /// `WW_PREFIX_QUEUE_PIN`: a queued job restores `key` at its admission.
-    fn queue_pinned(&self, key: &Key) -> bool {
-        let held = self.queue_pins.contains(key);
-        if held {
-            restore_pool::stats::queue_pin_kept();
-        }
-        held
+            || self.queue_pins.contains(key)
     }
 
     fn publish_pins(&self) {

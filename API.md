@@ -231,7 +231,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `enabled` | bool | G | The flag in effect |
 | `taken`, `released` | u64 | C | Queued requests that pinned their admission's RAM snapshot; pins released (admitted, cancelled) |
 | `capped` | u64 | C | Pins refused because the queue pins would hold more than 3/4 of the RAM tier |
-| `evictions_refused` | u64 | C | Eviction scans that passed over a queue-pinned entry |
+| `evictions_refused` | u64 | C | Inserts into a full RAM tier that found queue-pinned entries there (not victims) |
 | `held`, `peak_held` | u64 | G | Requests holding a pin now / at most |
 
 **`queue`**: `depth` (u64, G: the waiting list as of the scheduler's last `record()` plus the intake channel read now; a job moving between the two in that gap is counted 0 or 2 times, a transient +-1), `wait_ms_p50`, `wait_ms_max` (f64 or null: arrival to admission over the last 256 admissions).
