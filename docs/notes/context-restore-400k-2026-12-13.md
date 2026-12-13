@@ -825,4 +825,7 @@ Code: `QueuePins` / `QueuePin` (`src/prefix_restore.rs`), `PrefixCache::prefetch
     dropped with its client).
   - `direct_restore_and_queue_pin_flags_switch_at_runtime_and_reset` (`src/runtime_flags/tests.rs`) and the flags'
     values in the store's parse and encode tests.
-- Totals: see the ledger entry (engine `cargo test` under the host lock).
+- Totals (2026-12-13, this branch):
+  - `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 769 passed, 0 failed, 122 ignored
+    (unit), plus 6 and 14 passed (integration);
+  - Python (`python3 -m unittest discover -s tests -p 'test_*.py'`): 371 tests OK, 5 skipped.
