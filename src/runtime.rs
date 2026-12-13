@@ -151,6 +151,8 @@ extern "C" {
         seed: u64,
         out: *mut f32,
     ) -> i32;
+    // The plain split (`ds4_spec_verify_split_ex` without the levers); the GPU tests call it.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn ds4_spec_verify_split(
         device: i32,
         p: *const f32,
