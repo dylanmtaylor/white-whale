@@ -365,3 +365,379 @@ fn every_route_is_documented() {
         Err(_) => eprintln!("every_route_is_documented: API.md absent, skipping its route check (CONFIGURATION.md checked)"),
     }
 }
+
+// ---- Boot validation (docs/notes/code-review-ops-2026-12-13.md, H3, M5, M14) ----
+
+extern "C" {
+    fn ds_env_native_check_in(
+        names: *const *const std::ffi::c_char,
+        values: *const *const std::ffi::c_char,
+        n: i32,
+        out: *mut std::ffi::c_char,
+        cap: i32,
+    ) -> i32;
+    fn ds_env_native_table(out: *mut std::ffi::c_char, cap: i32) -> i32;
+}
+
+/// The native table: (name, kind, lo, hi, choices).
+fn native_table() -> Vec<(String, char, u64, u64, String)> {
+    let mut buf = vec![0u8; 8192];
+    let n = unsafe { ds_env_native_table(buf.as_mut_ptr().cast(), buf.len() as i32) };
+    let text = std::ffi::CStr::from_bytes_until_nul(&buf).unwrap().to_str().unwrap().to_string();
+    let rows: Vec<_> = text
+        .lines()
+        .map(|l| {
+            let p: Vec<&str> = l.splitn(4, ':').collect();
+            let kind = p[1].chars().next().unwrap();
+            match kind {
+                'i' => (p[0].to_string(), kind, p[2].parse().unwrap(), p[3].parse().unwrap(), String::new()),
+                'c' => (p[0].to_string(), kind, 0, 0, p[2].to_string()),
+                _ => (p[0].to_string(), kind, 0, 0, String::new()),
+            }
+        })
+        .collect();
+    assert_eq!(rows.len(), n as usize, "native table truncated");
+    rows
+}
+
+/// The native check over given pairs: its refusal lines.
+fn native_refusals_in(pairs: &[(&str, &str)]) -> Vec<String> {
+    let names: Vec<std::ffi::CString> = pairs.iter().map(|(k, _)| std::ffi::CString::new(*k).unwrap()).collect();
+    let values: Vec<std::ffi::CString> = pairs.iter().map(|(_, v)| std::ffi::CString::new(*v).unwrap()).collect();
+    let np: Vec<_> = names.iter().map(|c| c.as_ptr()).collect();
+    let vp: Vec<_> = values.iter().map(|c| c.as_ptr()).collect();
+    let mut buf = vec![0u8; 16 << 10];
+    let n = unsafe {
+        ds_env_native_check_in(np.as_ptr(), vp.as_ptr(), pairs.len() as i32, buf.as_mut_ptr().cast(), buf.len() as i32)
+    };
+    let text = std::ffi::CStr::from_bytes_until_nul(&buf).unwrap().to_str().unwrap().to_string();
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    assert_eq!(lines.len(), n as usize);
+    lines
+}
+
+fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
+    v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+/// H3, the review's failing scenarios: none of them boots any more.
+#[test]
+fn garbage_values_fail_the_boot() {
+    for (name, value) in [
+        ("WW_MOE_HEADROOM_MIB", "4G"),         // used to boot with 512 MiB
+        ("WW_PINNED_H2D", "false"),            // native `v[0] != '0'`: used to read as on
+        ("WW_STABLE_DOT_WS", "10"),            // native `v[0] == '1'`: used to read as on
+        ("WW_WOB_SLICES", "4x"),               // native atoi: used to read as 4
+        ("WW_OWNER_DIV", "32"),                // out of range: used to fall back to 2
+        ("WW_DECODE_GRAPH", "true"),           // runtime flag: GET /admin/flags reported "true"
+        ("WW_Y_BF16", "yes"),                  // exact-"1" reader: used to read as off
+        ("WW_HOP_FUSION_TP_RETURN", "Direct"), // native choice: used to read as push
+    ] {
+        let err = verdict(&pairs(&[(name, value)]), &native_refusals_in(&[(name, value)]), false).unwrap_err();
+        assert!(err.contains(&format!("{name}={value:?} is invalid: accepted ")), "{name}: {err}");
+    }
+    // Every refusal is reported at once, each name once.
+    let env = [("WW_MOE_HEADROOM_MIB", "4G"), ("WW_PINNED_H2D", "false"), ("WW_COLLECT_SLICES", "9")];
+    let err = verdict(&pairs(&env), &native_refusals_in(&env), false).unwrap_err();
+    assert!(err.starts_with("invalid environment (3 setting(s)):"), "{err}");
+    for (name, _) in env {
+        assert_eq!(err.matches(&format!("{name}=")).count(), 1, "{err}");
+    }
+    // Unset and empty mean the default everywhere.
+    for name in ["WW_MOE_HEADROOM_MIB", "WW_PINNED_H2D", "WW_DECODE_GRAPH", "WW_HOP_FUSION_TP_RETURN"] {
+        assert_eq!(verdict(&pairs(&[(name, "")]), &native_refusals_in(&[(name, "")]), false), Ok(vec![]));
+    }
+}
+
+/// H3 (b): the boot runs the `/admin/flags` validator of every switchable flag. Each refuses
+/// "garbage" with the 400 text, and accepts every listed word and both ends of a listed range.
+#[test]
+fn switchable_flags_use_their_strict_validator_at_boot() {
+    use crate::runtime_flags::FLAGS as SWITCHABLE;
+    for f in SWITCHABLE.iter() {
+        assert_eq!(
+            refusal(f.name, "garbage"),
+            Some(format!("{}=\"garbage\" is invalid: accepted {} or \"\" (unset)", f.name, f.accepts)),
+            "{}: the boot must refuse what POST /admin/flags refuses",
+            f.name
+        );
+        let accepts = f.accepts.split(" (").next().unwrap().replace(" or ", ", ");
+        for token in accepts.split(", ").map(str::trim) {
+            if let Some((lo, hi)) = token.split_once("..=") {
+                let (Ok(lo), Ok(hi)) = (lo.parse::<i64>(), hi.parse::<i64>()) else { continue };
+                for v in [lo, hi] {
+                    assert_eq!(refusal(f.name, &v.to_string()), None, "{} = {v} ({})", f.name, f.accepts);
+                }
+                assert!(refusal(f.name, &(hi + 1).to_string()).is_some(), "{} = {} ({})", f.name, hi + 1, f.accepts);
+            } else if !token.is_empty()
+                && token != "empty"
+                && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                assert_eq!(refusal(f.name, token), None, "{} = {token} ({})", f.name, f.accepts);
+            }
+        }
+    }
+}
+
+/// The 0/1 switches are exactly the `kind = "bool"` flags of tools/configuration.toml; a switch
+/// that is also runtime-switchable has a validator that accepts exactly 0 and 1. Every integer
+/// of env::INTS is a registered `kind = "int"` flag.
+#[test]
+fn bool01_and_ints_match_the_configuration_kinds() {
+    assert!(BOOL01.windows(2).all(|w| w[0] < w[1]), "BOOL01 must stay sorted and unique");
+    let text = configuration_toml();
+    let bools: BTreeSet<String> = table_keys(&text, "flags")
+        .into_iter()
+        .filter(|n| table_field(&text, "flags", n, "kind").as_deref() == Some("bool"))
+        .collect();
+    let have: BTreeSet<String> = BOOL01.iter().map(|s| s.to_string()).collect();
+    assert_eq!(have, bools, "src/env_registry.rs BOOL01 differs from the kind = \"bool\" flags of tools/configuration.toml");
+    for f in crate::runtime_flags::FLAGS.iter().filter(|f| BOOL01.contains(&f.name)) {
+        for v in ["0", "1"] {
+            assert!((f.valid)(v), "{} refuses {v}", f.name);
+        }
+        for v in ["2", "true", "false", "on", "10", " 1"] {
+            assert!(!(f.valid)(v), "{} accepts {v:?}: not a 0/1 switch", f.name);
+        }
+    }
+    for s in crate::env::INTS {
+        assert!(FLAGS.binary_search(&s.name).is_ok(), "env::INTS {} is not a registered flag", s.name);
+        assert_eq!(table_field(&text, "flags", s.name, "kind").as_deref(), Some("int"), "{}", s.name);
+        assert!(!BOOL01.contains(&s.name), "{} is both an integer and a switch", s.name);
+    }
+}
+
+/// The review's source lint: every typed-getter call names a registered integer; no Rust reader
+/// falls back silently (`.parse().ok()` on a `WW_*` read); no native code reads the environment
+/// around the strict readers or with atoi.
+#[test]
+fn reads_are_strict() {
+    let getter = ["crate::env::int_", ""].concat();
+    let mut bad = Vec::new();
+    let mut named = BTreeSet::new();
+    for p in sources() {
+        let r = rel(&p);
+        if exempt(&r) || r == "native/env_check.cu" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&p).unwrap();
+        if r.ends_with(".rs") {
+            // Statements, joined over line breaks.
+            let flat: String = text.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+            for (i, _) in flat.match_indices(&getter) {
+                let rest = &flat[i + getter.len()..];
+                let Some(name) = rest.split('"').nth(1).filter(|n| n.starts_with(PREFIX) && rest.find('"') < rest.find(')')) else {
+                    continue;
+                };
+                named.insert(name.to_string());
+                if crate::env::int_spec(name).is_none() {
+                    bad.push(format!("{r}: {name} read through env::int_* but missing from env::INTS"));
+                }
+            }
+            for stmt in flat.split(';') {
+                let compact: String = stmt.split_whitespace().collect();
+                let reads_flag = compact.contains("env::var(\"WW_") || compact.contains("env::var_os(\"WW_");
+                let parse_ok = compact.contains(".parse().ok()") || (compact.contains(".parse::<") && compact.contains(">().ok()"));
+                let defaults = [".unwrap_or(", ".map_or(", ".unwrap_or_default("].iter().any(|d| compact.contains(d));
+                let reports = [".context(", ".ok_or", "bail!", ".with_context("].iter().any(|d| compact.contains(d));
+                if reads_flag && parse_ok && defaults && !reports {
+                    bad.push(format!("{r}: silent fallback on a garbage value: {}", &stmt[..stmt.len().min(160)]));
+                }
+            }
+        } else {
+            let raw = ["ds_getenv", "_flag("].concat();
+            let shared = ["ds_hc_v2_parse(", "ds4_attn_fast_v2_mode(", "ds4_attn_fast_v3_mode(", "ds4_attn_fast_v3_min_rows_parse("];
+            for (i, line) in text.lines().enumerate() {
+                let l = line.trim();
+                if l.starts_with("//") {
+                    continue;
+                }
+                if l.contains(&raw) && !shared.iter().any(|s| l.contains(s)) {
+                    bad.push(format!("{r}:{}: raw native read, use ww_env_bool01 / ww_env_int / ww_env_choice: {l}", i + 1));
+                }
+                if l.contains("atoi(") {
+                    bad.push(format!("{r}:{}: atoi reads `4x` as 4: {l}", i + 1));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    // Every INTS entry is read: by name through a getter, through a name-taking helper
+    // (attention_cp_index env_usize, the lanes test's env_n), by the native table, or by a reader
+    // that clamps (attention_prompt_index parse_budget: boot-validated only).
+    let native: BTreeSet<String> = native_table().into_iter().map(|t| t.0).collect();
+    let indirect = ["WW_CP_INDEX_BACKOFF", "WW_CP_INDEX_BLOCK", "WW_CP_INDEX_MIN_ROWS", "WW_LANES_TEST_CHUNK", "WW_LANES_TEST_CHUNKS", "WW_PROMPT_INDEX_V2_MIB"];
+    for s in crate::env::INTS {
+        let read = named.contains(s.name) || native.contains(s.name) || indirect.contains(&s.name);
+        assert!(read, "env::INTS {} is read by no typed getter", s.name);
+    }
+}
+
+/// The native table mirrors the native read sites and the Rust registry, and its parsers agree
+/// with the Rust ones on every probe value.
+#[test]
+fn native_table_mirrors_the_registry() {
+    let table = native_table();
+    assert!(table.windows(2).all(|w| w[0].0 < w[1].0), "native/env_check.cu NATIVE_ENV must stay sorted");
+    let mut sites = BTreeSet::new();
+    for p in sources() {
+        let r = rel(&p);
+        if !r.starts_with("native/") || r == "native/env_flag.cuh" || r == "native/env_check.cu" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&p).unwrap();
+        for reader in ["ww_env_bool01(\"", "ww_env_int(\"", "ww_env_choice(\""] {
+            for (i, _) in text.match_indices(reader) {
+                let rest = &text[i + reader.len()..];
+                sites.insert(rest[..rest.find('"').unwrap()].to_string());
+            }
+        }
+    }
+    let names: BTreeSet<String> = table.iter().map(|t| t.0.clone()).collect();
+    assert_eq!(names, sites, "native/env_check.cu NATIVE_ENV differs from the native read sites");
+    for (name, kind, lo, hi, choices) in &table {
+        match kind {
+            'b' => assert!(BOOL01.contains(&name.as_str()), "{name}: native switch missing from BOOL01"),
+            'i' => {
+                let s = crate::env::int_spec(name).unwrap_or_else(|| panic!("{name}: native integer missing from env::INTS"));
+                assert_eq!((s.min, s.max), (*lo, *hi), "{name}: native range differs from env::INTS");
+            }
+            _ => assert!(!choices.is_empty(), "{name}"),
+        }
+    }
+    // Parser parity: on switches and integers the native check refuses exactly what Rust refuses.
+    let probes = ["", "0", "1", "2", "8", "9", "10", "01", "true", "false", "on", " 1", "1 ", "4x", "-1", "99999999999999999999"];
+    for (name, kind, ..) in table.iter().filter(|t| t.1 != 'c') {
+        for v in probes {
+            let native = !native_refusals_in(&[(name.as_str(), v)]).is_empty();
+            let rust = refusal(name, v).is_some();
+            assert_eq!(native, rust, "{name}={v:?} ({kind}): native refuses {native}, Rust {rust}");
+        }
+    }
+    for (name, v, ok) in [
+        ("WW_HOP_FUSION_TP_RETURN", "push", true),
+        ("WW_HOP_FUSION_TP_RETURN", "direct", true),
+        ("WW_HOP_FUSION_TP_RETURN", "pus", false),
+        ("WW_HOP_FUSION_TP_RETURN", "direct,", false),
+        ("WW_POOL_SLACK_FREE", "1", true),
+        ("WW_POOL_SLACK_FREE", "10", false),
+        ("WW_POOL_SLACK_FREE", "00", false),
+    ] {
+        assert_eq!(native_refusals_in(&[(name, v)]).is_empty(), ok, "{name}={v:?}");
+    }
+}
+
+/// Every value the deploy files give the engine passes the boot check, with no unknown name:
+/// production.env, compose.yml defaults, every deploy profile and the generated harness override.
+#[test]
+fn deploy_values_pass_the_boot_check() {
+    let mut files: Vec<String> = vec!["compose.yml".into(), "benchmarks/harness/override.yml".into()];
+    for e in std::fs::read_dir(root().join("deploy/profiles")).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_some_and(|x| x == "yml") {
+            files.push(rel(&p));
+        }
+    }
+    let mut checked = 0;
+    for f in &files {
+        let text = std::fs::read_to_string(root().join(f)).unwrap();
+        let mut vars = Vec::new();
+        for line in text.lines() {
+            let Some((k, v)) = line.trim().split_once(':') else { continue };
+            if !k.starts_with(PREFIX) || !k.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') {
+                continue;
+            }
+            let v = v.split(" #").next().unwrap().trim().trim_matches('"');
+            // `${WW_X:-default}` / `${WW_X-default}`: the default is what an unset setting gives.
+            let v = match v.strip_prefix("${").and_then(|x| x.strip_suffix('}')) {
+                Some(inner) => inner.split_once(":-").or_else(|| inner.split_once('-')).map_or("", |(_, d)| d),
+                None => v,
+            };
+            vars.push((k.to_string(), v.to_string()));
+        }
+        let native: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(verdict(&vars, &native_refusals_in(&native), false), Ok(vec![]), "{f}");
+        checked += vars.len();
+    }
+    let prod: Vec<(String, String)> = parse_env_file("benchmarks/harness/production.env")
+        .into_iter()
+        .filter(|(k, _)| k.starts_with(PREFIX))
+        .map(|(k, v)| (k, v.into_string().unwrap()))
+        .collect();
+    let native: Vec<(&str, &str)> = prod.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(verdict(&prod, &native_refusals_in(&native), false), Ok(vec![]), "production.env");
+    assert!(checked > 200 && prod.len() > 150, "deploy scan broke: {checked} compose values, {} production", prod.len());
+}
+
+/// M5: a typo is reported; registered, unread, setup, retired and harness names are not.
+#[test]
+fn unknown_names_are_reported() {
+    let text = configuration_toml();
+    let setup = table_keys(&text, "setup");
+    let names: Vec<&str> = FLAGS
+        .iter()
+        .chain(UNREAD)
+        .copied()
+        .chain(setup.iter().map(String::as_str))
+        .chain(["WW_BENCH_OUT", "WW_MOCK_SPEED", "WW_IMAGE", "WW_GPU_LOCK", "CUDA_VISIBLE_DEVICES", "HOME"])
+        .collect();
+    assert_eq!(unknown_names(names.iter().copied()), Vec::<String>::new());
+    assert_eq!(unknown_names(["WW_DECODE_FUZE", "WW_DECODE_FUSE", "WW_DECODE_FUZE"]), vec!["WW_DECODE_FUZE"]);
+    // A warning by default, fatal with WW_STRICT_ENV=1. Legacy names are mapped before
+    // (env::normalize_process_env), so a legacy-prefix typo shows under its WW_ name.
+    let env = pairs(&[("WW_DECODE_FUZE", "hop"), ("WW_DECODE_FUSE", "hop")]);
+    let warn = verdict(&env, &[], false).unwrap();
+    assert_eq!(warn.len(), 1);
+    assert!(warn[0].contains("WW_DECODE_FUZE") && warn[0].contains("WW_STRICT_ENV=1"), "{warn:?}");
+    assert!(verdict(&env, &[], true).unwrap_err().contains("unknown WW_* names (WW_STRICT_ENV=1): WW_DECODE_FUZE"));
+    assert!(verdict(&pairs(&[("WW_STRICT_ENV", "yes")]), &[], false).is_err(), "WW_STRICT_ENV is a 0/1 switch");
+    // Every name the harness and the tools use is known or external.
+    let mut unknown = BTreeSet::new();
+    for dir in ["benchmarks/harness", "tools"] {
+        for e in std::fs::read_dir(root().join(dir)).unwrap() {
+            let p = e.unwrap().path();
+            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("");
+            if !matches!(ext, "sh" | "py" | "md") && p.file_name().unwrap() != "ww" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&p).unwrap_or_default();
+            for w in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                let name_like = w.len() > PREFIX.len()
+                    && w.starts_with(PREFIX)
+                    && !w.ends_with('_')
+                    && w.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+                if name_like {
+                    for u in unknown_names([w]) {
+                        unknown.insert(format!("{}: {u}", rel(&p)));
+                    }
+                }
+            }
+        }
+    }
+    // Placeholders of the env tools' docs and tests, and a rejected design (never built).
+    unknown.retain(|u| !["WW_FOO", "WW_X", "WW_Y", "WW_DRAFT_BLEND"].iter().any(|f| u.ends_with(&format!(": {f}"))));
+    assert!(unknown.is_empty(), "harness/tool names missing from env_registry EXTERNAL: {unknown:?}");
+}
+
+/// M14: the per-layer and per-draft-step code of batch.rs, prompt_lanes_forward.rs and draft.rs
+/// reads no environment variable outside a OnceLock initialiser and builds no stage text eagerly.
+#[test]
+fn hot_paths_read_no_environment() {
+    for f in ["src/batch.rs", "src/prompt_lanes_forward.rs", "src/draft.rs"] {
+        let text = std::fs::read_to_string(root().join(f)).unwrap();
+        let body = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let lines: Vec<&str> = body.lines().collect();
+        let mut bad = Vec::new();
+        for (i, l) in lines.iter().enumerate() {
+            if l.contains("crate::env::") && !lines[i.saturating_sub(1)..=i].join(" ").contains("get_or_init") {
+                bad.push(format!("{f}:{}: {}", i + 1, l.trim()));
+            }
+        }
+        for eager in [".debug_sync(&format!", ".trace_act(&format!"] {
+            if body.contains(eager) {
+                bad.push(format!("{f}: eager stage text {eager}: use debug_sync_with / trace_act_with"));
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+}

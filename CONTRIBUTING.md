@@ -30,6 +30,29 @@ primed engine (~3 min per arm) instead of booting cold per arm (~10–45 min).
   value lists; warm-bracket usage: [benchmarks/harness/README.md](benchmarks/harness/README.md), "Runtime arm vs boot
   arm".
 
+## Reading the environment
+
+Rule (2026-12-13, [code review H3, M5, M14](docs/notes/code-review-ops-2026-12-13.md)): **a bad value fails the
+boot; it is never read as the default.**
+
+| Value kind | Rust reader | Native reader | Registered in |
+|---|---|---|---|
+| Integer | `env::int_or(name, default)` / `env::int_opt(name)` | `ww_env_int(name, default, lo, hi)` | `env::INTS` (range, unit) |
+| 0/1 switch | exact `"1"` / `"0"` test, or `env::bool01_or` | `ww_env_bool01(name, default)` | `env_registry::BOOL01` (= `kind = "bool"` in the toml) |
+| Word list | the module's own strict parser | `ww_env_choice(name, "a,b", default)` | the native table `native/env_check.cu` |
+| Runtime flag | the flag's `encode` | the force cell | `runtime_flags::FLAGS` (its `valid` runs at boot too) |
+
+- **No raw parse fallbacks.** Never `var(..).ok().and_then(|v| v.parse().ok()).unwrap_or(d)`, `atoi`,
+  `v[0] == '1'` or `v[0] != '0'`. Sizes are plain integers in the unit of the name (`_MIB`: `4096`, never `4G`).
+- **The boot check.** `env_registry::check_boot` validates every set `WW_*` value before the model opens, including
+  the native table (`ds_env_native_check`), and lists unknown names (`WW_STRICT_ENV=1` makes them fatal). Add a
+  new name to `FLAGS` and its kind to the table above; the registry tests fail until both agree with
+  `tools/configuration.toml`.
+- **No environment reads in hot paths.** Code that runs per layer, per step or per draft call reads a boot-only
+  value through a `OnceLock` (as `runtime::debug_sync_on`) and a runtime flag through its `Override` cell. Stage
+  text for diagnostics is built lazily (`debug_sync_with(|| format!(..))`). `env_registry` tests lint `batch.rs`,
+  `prompt_lanes_forward.rs` and `draft.rs`.
+
 ## Kernel variants chosen at launch (`WW_PDL`)
 
 Rule (2026-12-12): **a launch-time lever must not cost the default path a single instruction.** Programmatic

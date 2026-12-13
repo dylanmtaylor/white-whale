@@ -463,7 +463,7 @@ default = "unset (off); only \"1\" enables the trace"
 status = "active"
 source = "src/runtime.rs"
 doc = "Prints a checksum (sum, abs sum, hash) of activation tensors after MoE layers and per-group MoE launch details, copying each tensor to the host."
-note = "trace_act (src/runtime.rs@@if !*ON.get_or_init(|| crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\")) {@@) and the moe-group line (src/moe.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") {@@) need \"1\"; src/batch.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ and src/prompt_lanes_forward.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ flush the deferred MoE finish only when the variable is \"1\" (until 2026-12-11 any value, including compose.yml's default \"0\", flushed after every MoE layer: every compose/harness boot ran the flush while production started by the workstation's rotation tool did not; ww-cli review)."
+note = "trace_act and the moe-group line (src/runtime.rs@@*ON.get_or_init(|| crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\"))@@) need \"1\"; the per-layer sites of src/batch.rs and src/prompt_lanes_forward.rs flush the deferred MoE finish only when the variable is \"1\" (until 2026-12-11 any value, including compose.yml's default \"0\", flushed after every MoE layer: every compose/harness boot ran the flush while production started by the workstation's rotation tool did not; ww-cli review). Read once and cached since 2026-12-13."
 ambiguous = true
 
 [flags.WW_ADAPTIVE_DRAFT_BUDGET]
@@ -473,7 +473,7 @@ default = "0 (off)"
 status = "active"
 source = "src/model.rs"
 doc = "Shares one draft-token budget across the grouped draft batch, choosing proposal lengths from confidence curves and measured draft and verify step costs."
-note = "Accepts only 0 or 1; requires WW_BATCH_DRAFT=1 (src/model.rs@@ensure!( ⏎ !adaptive_budget || batch_drafter,@@) and a draft batch > 1 (src/confidence.rs@@let adaptive_budget = switch(\"WW_ADAPTIVE_DRAFT_BUDGET\", false)? && draft_batch_size > 1;@@). Cannot be combined with WW_BATCH_DRAFT_BUDGET_PER_REQUEST or WW_CONFIDENCE_POLICY(_SOLO). Ledger: opt-in, rejected."
+note = "Accepts only 0 or 1; requires WW_BATCH_DRAFT=1 (src/model.rs@@ensure!( ⏎ !adaptive_budget || batch_drafter,@@) and a draft batch > 1 (src/confidence.rs@@let adaptive_budget = env.adaptive_budget.clone().map_err(anyhow::Error::msg)? && draft_batch_size > 1;@@). Cannot be combined with WW_BATCH_DRAFT_BUDGET_PER_REQUEST or WW_CONFIDENCE_POLICY(_SOLO). Ledger: opt-in, rejected."
 
 [flags.WW_ADAPTIVE_DRAFT_BUDGET_TRACE]
 group = "observability"
@@ -482,7 +482,7 @@ default = "unset (off); only \"1\" enables"
 status = "active"
 source = "src/draft.rs"
 doc = "Logs the adaptive/fixed draft-budget selection (selected rows, cost curve) every 32nd batched draft step."
-note = "see src/draft.rs@@if crate::env::var(\"WW_ADAPTIVE_DRAFT_BUDGET_TRACE\").as_deref() != Ok(\"1\") {@@"
+note = "Read once (src/draft.rs@@if !*TRACE.get_or_init(|| crate::env::var(\"WW_ADAPTIVE_DRAFT_BUDGET_TRACE\").as_deref() == Ok(\"1\")) {@@); it was read on every draft call until 2026-12-13."
 
 [flags.WW_ADAPTIVE_LOOKUP]
 group = "draft"
@@ -545,7 +545,7 @@ default = "unset (off); \"1\" enables"
 status = "experimental"
 source = "src/runtime.rs"
 doc = "Allocates transient scratch stream-ordered from the CUDA default pool and frees it asynchronously instead of through the engine's transient pool."
-note = "Rust (src/runtime.rs@@*ON.get_or_init(|| crate::env::var(\"WW_ASYNC_TRANSIENTS\").as_deref() == Ok(\"1\"))@@) and native (native/pool_lifetime.cuh@@const char *v = ds_getenv_flag(\"WW_ASYNC_TRANSIENTS\");@@) need exactly \"1\"; meminfo refusal treats any value starting with '1' as on; hop/upload-stream refusals reject any value other than empty or 0. Turns off decode arenas v1/v2. Ledger: rejected (CUDA 700)."
+note = "Rust (src/runtime.rs@@*ON.get_or_init(|| crate::env::var(\"WW_ASYNC_TRANSIENTS\").as_deref() == Ok(\"1\"))@@) and native (native/pool_lifetime.cuh@@return ww_env_bool01(\"WW_ASYNC_TRANSIENTS\", false);@@) read it as a 0/1 switch; other values fail the boot. Turns off decode arenas v1/v2. Ledger: rejected (CUDA 700)."
 
 [flags.WW_BALANCE_PLAN]
 group = "decode"
@@ -627,7 +627,7 @@ default = "0 (no cap)"
 status = "active"
 source = "src/moe.rs"
 doc = "CTA cap for the cold experts' S8B GEMMs on the side stream."
-note = "Unparseable values read as 0. compose.yml sets 0; ledger: a cap of 128 was rejected."
+note = "Accepted 0..=2147483647. Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). compose.yml sets 0; ledger: a cap of 128 was rejected."
 
 [flags.WW_COLD_PLAN]
 group = "decode"
@@ -663,7 +663,7 @@ default = "256"
 status = "active"
 source = "src/moe.rs"
 doc = "Number of VRAM staging slots per device for cold experts."
-note = "Non-positive or unparseable values read as 256."
+note = "Accepted 1..=2147483647. Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently)."
 
 [flags.WW_COLD_UPLOAD_PINNED]
 group = "decode"
@@ -681,7 +681,7 @@ default = "1"
 status = "active"
 source = "native/moe.cu"
 doc = "Number of token slices for the peer's FP16 collect; each slice is reduced, copied and finished as it lands."
-note = "Clamped to 1..8 (atoi). Only used with WW_HALF_COLLECT=1 and >= 1024 tokens; see native/moe.cu@@const int n = collect_slices();@@. Profile sets 4."
+note = "Accepted 1..=8 (ww_env_int); other values fail the boot (before 2026-12-13: atoi, clamped to 1..8). Only used with WW_HALF_COLLECT=1 and >= 1024 tokens; see native/moe.cu@@const int n = collect_slices();@@. Profile sets 4."
 
 [flags.WW_CONFIDENCE_BATCH_DELTA]
 group = "draft"
@@ -726,7 +726,7 @@ default = "unset (off); only \"1\" enables"
 status = "active"
 source = "src/round_trace.rs"
 doc = "Prints a draft-confidence line per verified decode round and keeps confidence curves for tracing."
-note = "Also read at src/confidence.rs@@.unwrap_or_else(|| crate::env::var_os(\"WW_CONFIDENCE_TRACE\").is_some_and(|v| v == \"1\"));@@. A runtime change needs an idle engine (409 otherwise): trace ids are given at admission, so every session admitted after the change is traced whole."
+note = "Also read at src/confidence.rs@@trace: crate::env::var_os(\"WW_CONFIDENCE_TRACE\").is_some_and(|v| v == \"1\"),@@. A runtime change needs an idle engine (409 otherwise): trace ids are given at admission, so every session admitted after the change is traced whole."
 
 [flags.WW_CPU_EXPERTS]
 group = "decode"
@@ -761,7 +761,7 @@ default = "128"
 status = "experimental"
 source = "src/moe.rs"
 doc = "Largest batch (tokens per CPU job) for which decode routes may go to the CPU expert pool."
-note = "Unparseable values read as 128; init fails outside 1..=128 (native/cpuexp.cu@@if (max_T < 1 || max_T > MAX_T) return -4;@@)."
+note = "Accepted 1..=128 (the init check native/cpuexp.cu@@if (max_T < 1 || max_T > MAX_T) return -4;@@). Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently)."
 
 [flags.WW_CPU_EXPERTS_PREC]
 group = "decode"
@@ -770,7 +770,7 @@ default = "2"
 status = "experimental"
 source = "src/moe.rs"
 doc = "Precision mode code passed to the CPU expert runtime at init; its meaning is defined by the dlopened library."
-note = "Unparseable values read as 2; passed through as cfg.prec (native/cpuexp.cu@@c.H = H; c.I = I; c.max_T = max_T; c.max_rows = MAX_ROWS; c.prec = prec; c.rank = 0;@@)."
+note = "Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). Passed through as cfg.prec (native/cpuexp.cu@@c.H = H; c.I = I; c.max_T = max_T; c.max_rows = MAX_ROWS; c.prec = prec; c.rank = 0;@@)."
 ambiguous = true
 
 [flags.WW_CPU_PROMOTE]
@@ -798,7 +798,7 @@ default = "64"
 status = "experimental"
 source = "src/attention_cp_index.rs"
 doc = "Selections a key history skips the split after its peer shard could not be allocated."
-note = "Unparseable values read as 64."
+note = "Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently)."
 
 [flags.WW_CP_INDEX_BLOCK]
 group = "attention"
@@ -844,7 +844,7 @@ default = "unset (off); only \"1\" enables the syncs"
 status = "active"
 source = "src/runtime.rs"
 doc = "Synchronizes every device and checks for CUDA errors after each stage (e.g. every MoE layer) to localize faults."
-note = "debug_sync (src/runtime.rs@@if !*ON.get_or_init(|| crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\")) {@@) needs \"1\"; src/batch.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ and src/prompt_lanes_forward.rs@@if crate::env::var(\"WW_ACT_TRACE\").as_deref() == Ok(\"1\") || crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\") {@@ flush the deferred MoE finish only for \"1\" as well (before white-whale:70dfce5 any set value flushed, so production's 0 ran the flush). compose.yml sets 0."
+note = "debug_sync (src/runtime.rs@@*ON.get_or_init(|| crate::env::var(\"WW_DEBUG_SYNC\").as_deref() == Ok(\"1\"))@@) needs \"1\"; the per-layer sites of src/batch.rs and src/prompt_lanes_forward.rs flush the deferred MoE finish only for \"1\" as well (before white-whale:70dfce5 any set value flushed, so production's 0 ran the flush). Read once and cached since 2026-12-13 (the layer loops built the stage text and read the variable per layer). compose.yml sets 0."
 ambiguous = true
 
 [flags.WW_DECODE_ARENA]
@@ -947,12 +947,12 @@ default = "2048"
 status = "experimental"
 source = "src/decode_graph.rs"
 doc = "Maximum number of executable decode graphs held at once; at the limit the least recently launched graph is evicted to record a new shape."
-note = "Unparseable values read as 2048. 0 keeps every shape eager (nothing to evict, counted graph_limit). Evictions: /metrics decode_graph graph_evictions (src/decode_graph.rs@@fn evict_lru(rt: &mut Runtime) -> bool {@@)."
+note = "Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). 0 keeps every shape eager (nothing to evict, counted graph_limit). Evictions: /metrics decode_graph graph_evictions (src/decode_graph.rs@@fn evict_lru(rt: &mut Runtime) -> bool {@@)."
 
 [flags.WW_DECODE_GRAPH_STRICT]
 group = "observability"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on"
 status = "experimental"
 source = "native/decode_graph.cu"
 doc = "Creates the decode graph capture stream as blocking so stray legacy-stream launches invalidate the capture; 0 uses a non-blocking stream."
@@ -1002,7 +1002,7 @@ default = "0 (off)"
 status = "active"
 source = "src/runtime.rs"
 doc = "Print the accumulated phase-timing split every N decode steps so decode-only waves also report."
-note = "Unparsable values count as 0. Only takes effect when phase timing is on (WW_PREFILL_TIMING=1, src/runtime.rs@@pub(crate) fn start() -> Option<Instant> {@@); see src/runtime.rs@@pub(crate) fn decode_step_done() {@@."
+note = "Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). Only takes effect when phase timing is on (WW_PREFILL_TIMING=1, src/runtime.rs@@pub(crate) fn start() -> Option<Instant> {@@); see src/runtime.rs@@pub(crate) fn decode_step_done() {@@."
 
 [flags.WW_DECODE_PIPELINE]
 group = "decode"
@@ -1058,7 +1058,7 @@ default = "off"
 status = "experimental"
 source = "native/dense.cu"
 doc = "stable_dot mode 5/6 projections use 8 tokens per block at batch >= 12 and 16 at batch >= 32 instead of always 4."
-note = "Native reads v[0]=='1' (native/dense.cu@@static const bool adaptive = [] { const char *v = ds_getenv_flag(\"WW_DOT_TILE\"); return v && v[0] == '1'; }();@@); src/decode_graph.rs@@(crate::env::var(\"WW_DOT_TILE\").as_deref() == Ok(\"1\"), upto)@@ needs exactly \"1\" and then adds a graph tile switch at batch 12. Both default off. Ledger: rejected."
+note = "Native read native/dense.cu@@static const bool adaptive = ww_env_bool01(\"WW_DOT_TILE\", false);@@; src/decode_graph.rs@@(crate::env::var(\"WW_DOT_TILE\").as_deref() == Ok(\"1\"), upto)@@ then adds a graph tile switch at batch 12. Both default off. Before 2026-12-13 the native read took any value starting with \"1\". Ledger: rejected."
 
 [flags.WW_DRAFTER]
 group = "draft"
@@ -1086,7 +1086,7 @@ default = "off; only exactly \"1\" enables"
 status = "experimental"
 source = "native/moe.cu"
 doc = "Drafter expert passes fold the descriptor write into the input rotation and fuse split-K epilogues into the projection kernels."
-note = "Native read requires the exact string \"1\" (native/moe.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_DRAFT_EXPERT_GROUP\"); return v && v[0] == '1' && !v[1]; }();@@). Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_DRAFT_EXPERT_GROUP\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@. Not in production; docs/engine.md records it as measured and rejected."
+note = "Native read native/moe.cu@@static const bool on = ww_env_bool01(\"WW_DRAFT_EXPERT_GROUP\", false);@@. Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_DRAFT_EXPERT_GROUP\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@. Not in production; docs/engine.md records it as measured and rejected."
 
 [flags.WW_DRAFT_SKIP]
 group = "draft"
@@ -1178,7 +1178,7 @@ default = "4"
 status = "active"
 source = "src/prompt_rebalance.rs"
 doc = "Number of token slices (1–8) for the sliced Engram return of WW_ENGRAM_RETURN_SLICED=1."
-note = "Out-of-range or unparsable values fall back to 4 (src/prompt_rebalance.rs@@fn parse_slices(value: Option<&str>) -> usize {@@); also clamped to the token count (src/prompt_rebalance.rs@@pub(crate) fn engram_bounds(tokens: usize, slices: usize) -> Vec<i32> {@@)."
+note = "Accepted 1..=8; other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). Also clamped to the token count (src/prompt_rebalance.rs@@pub(crate) fn engram_bounds(tokens: usize, slices: usize) -> Vec<i32> {@@)."
 
 [flags.WW_EVICT_RANK_FIRST]
 group = "decode"
@@ -1214,7 +1214,7 @@ default = "1"
 status = "experimental"
 source = "src/moe/balance.rs"
 doc = "Jobs the primary GPU (the layer owner, whose expert chain starts first) may carry above the peer when WW_EXPERT_BALANCE places the replicated experts; -8..=8. The default 1 matches session O's ~11 us later start of the peer chain (about one job)."
-note = "Invalid values fall back to 1 at boot; /admin/flags refuses them (400). Runtime-switchable via /admin/flags on an idle engine only (it moves a balanced pass's experts like WW_EXPERT_BALANCE) (src/moe/balance.rs@@pub(crate) fn valid_bias(v: &str) -> bool {@@)."
+note = "The boot and /admin/flags run the same validator (src/moe/balance.rs@@pub(crate) fn valid_bias(v: &str) -> bool {@@): an invalid value fails the boot (before 2026-12-13 it fell back to 1) and is refused by /admin/flags (400). Runtime-switchable via /admin/flags on an idle engine only (it moves a balanced pass's experts like WW_EXPERT_BALANCE)."
 
 [flags.WW_EXPERT_BALANCE_TIMING]
 group = "observability"
@@ -1232,7 +1232,7 @@ default = "off; only exactly \"1\" enables"
 status = "experimental"
 source = "native/moe.cu"
 doc = "Target expert passes run the split-K reduce and epilogue kernels inside the projection kernel, and the peer collect is gathered by the finish."
-note = "Native read requires exactly \"1\" (native/moe.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_EXPERT_EPILOGUE_FUSE\"); return v && v[0] == '1' && !v[1]; }();@@); see native/moe.cu@@// --------------------------------------------------------------------------- ⏎ // Fused expert epilogues (`WW_EXPERT_EPILOGUE_FUSE=1` for the target's@@. Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_EXPERT_EPILOGUE_FUSE\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@. docs/engine.md records it as rejected."
+note = "Native read native/moe.cu@@static const bool on = ww_env_bool01(\"WW_EXPERT_EPILOGUE_FUSE\", false);@@; see native/moe.cu@@// --------------------------------------------------------------------------- ⏎ // Fused expert epilogues (`WW_EXPERT_EPILOGUE_FUSE=1` for the target's@@. Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_EXPERT_EPILOGUE_FUSE\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@. docs/engine.md records it as rejected."
 
 [flags.WW_EXPERT_EVICTION]
 group = "decode"
@@ -1251,7 +1251,7 @@ default = "off; only exactly \"1\" enables"
 status = "experimental"
 source = "native/moe.cu"
 doc = "Resident decode expert passes of the target run their two projection kernels (paired gate/up, down) as a flat grid: CTAs loop over the same (column tile, job, K split) work items project launches as blocks, in the same order. When the items exceed the co-resident CTAs (2,256 on an RTX PRO 6000: 188 SMs x 12), each CTA runs ceil(items / capacity) items on the fewest CTAs that hold them, so no wave of a few CTAs follows the full ones (the wave-tail step every ~4 gate/up jobs of docs/notes/verify-row-cost-2026-12-11.md, section 1); at or below the capacity project itself is launched with its grid (the flag-off launch). Every partial is computed by the same device function (project_tile_at) with the same split-K boundaries and partial layout, so outputs are bit-identical."
-note = "Native read requires exactly \"1\" (native/moe.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_EXPERT_FLAT\"); return v && v[0] == '1' && !v[1]; }();@@), read per pass. Applies to the standalone (non-fused-epilogue) passes of ds_moe_run_resident_grid, i.e. the waiting and no-wait resident decode paths including fetch-split first and late passes; the drafter's MCG passes, the fused epilogues (WW_EXPERT_EPILOGUE_FUSE), prompt groups and captured graphs keep their grids. Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_EXPERT_FLAT\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@). /metrics decode_moe: expert_flat, expert_flat_launches. Model-free microbench: benchmarks/micro/verify-row-expert-micro.cu; GPU identity test: cuda_expert_flat_matches. Design and gates: docs/notes/verify-row-cost-2026-12-11.md (O1), benchmarks/harness/plans/verify-row-kernel-bracket.md Parts B and C. Rejected in session M (benchmarks/reports/session-m-20261212.md, 2026-12-11): bit-identical, but the microbench fails the bar on both cards (11.0 / 11.5 us per job against 9.5 / 9.6 stock; bar 8.05), the flat grid is slower at every verify-row size; stays default off."
+note = "Native read requires exactly \"1\" (native/moe.cu@@static const bool on = ww_env_bool01(\"WW_EXPERT_FLAT\", false);@@), read per pass. Applies to the standalone (non-fused-epilogue) passes of ds_moe_run_resident_grid, i.e. the waiting and no-wait resident decode paths including fetch-split first and late passes; the drafter's MCG passes, the fused epilogues (WW_EXPERT_EPILOGUE_FUSE), prompt groups and captured graphs keep their grids. Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_EXPERT_FLAT\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@). /metrics decode_moe: expert_flat, expert_flat_launches. Model-free microbench: benchmarks/micro/verify-row-expert-micro.cu; GPU identity test: cuda_expert_flat_matches. Design and gates: docs/notes/verify-row-cost-2026-12-11.md (O1), benchmarks/harness/plans/verify-row-kernel-bracket.md Parts B and C. Rejected in session M (benchmarks/reports/session-m-20261212.md, 2026-12-11): bit-identical, but the microbench fails the bar on both cards (11.0 / 11.5 us per job against 9.5 / 9.6 stock; bar 8.05), the flat grid is slower at every verify-row size; stays default off."
 
 [flags.WW_EXPERT_GRID_FIT]
 group = "decode"
@@ -1359,7 +1359,7 @@ default = "off"
 status = "active"
 source = "native/moe.cu"
 doc = "Use the fast decode descriptor builder kernel for 384-expert top-6 layers when batch * 6 <= 4096 routes."
-note = "Enabled when the value starts with '1' (native/moe.cu@@const char *v = ds_getenv_flag(\"WW_FAST_BUILD\");@@); selection at native/moe.cu@@if (experts == 384 && top_k == 6 && fast_build() && batch * 6 <= FAST_ROUTES)@@. Production profile sets 1."
+note = "Native 0/1 switch (native/moe.cu@@return ww_env_bool01(\"WW_FAST_BUILD\", false);@@; before 2026-12-13 any value starting with \"1\" enabled it); selection at native/moe.cu@@if (experts == 384 && top_k == 6 && fast_build() && batch * 6 <= FAST_ROUTES)@@. Production profile sets 1."
 
 [flags.WW_FAST_RMS]
 group = "decode"
@@ -1431,7 +1431,7 @@ default = "off"
 status = "active"
 source = "native/dense.cu"
 doc = "Deferred frees of plain CUDA memory fence the streams of both GPUs, and cross-device stream lifetime tracking is enabled."
-note = "All sites enable on a value starting with '1' (native/dense.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_FREE_ALL_DEVICES\"); return v && v[0] == '1'; }();@@, native/pool_lifetime.cuh@@const char *v = ds_getenv_flag(\"WW_FREE_ALL_DEVICES\");@@, src/runtime.rs@@fn free_all_devices_tracking(value: &str) -> bool {@@). Required by WW_FREE_BATCH batching (native/dense.cu@@const bool batched = count > 1 && !ds_async_transients() && free_all_devices() &&@@), prompt buffer release (src/prompt_release.rs@@(\"WW_FREE_ALL_DEVICES\", \"1\", \"deferred frees must fence both GPUs' streams\"),@@) and WW_PROMPT_LANES=2 (src/prompt_lanes.rs@@assert!(kv.iter().any(|(k, v)| k == \"WW_FREE_ALL_DEVICES\" && v == \"1\"), \"lanes need stream tracking\");@@)."
+note = "A 0/1 switch at every site (native/dense.cu@@static const bool on = ww_env_bool01(\"WW_FREE_ALL_DEVICES\", false);@@, native/pool_lifetime.cuh@@return ds_async_transients() || ww_env_bool01(\"WW_FREE_ALL_DEVICES\", false);@@, src/runtime.rs@@fn free_all_devices_tracking(value: &str) -> bool {@@); before 2026-12-13 the native sites took any value starting with \"1\". Required by WW_FREE_BATCH batching (native/dense.cu@@const bool batched = count > 1 && !ds_async_transients() && free_all_devices() &&@@), prompt buffer release (src/prompt_release.rs@@(\"WW_FREE_ALL_DEVICES\", \"1\", \"deferred frees must fence both GPUs' streams\"),@@) and WW_PROMPT_LANES=2 (src/prompt_lanes.rs@@assert!(kv.iter().any(|(k, v)| k == \"WW_FREE_ALL_DEVICES\" && v == \"1\"), \"lanes need stream tracking\");@@)."
 
 [flags.WW_FREE_BATCH]
 group = "memory"
@@ -1449,7 +1449,7 @@ default = "15 (microseconds)"
 status = "active"
 source = "native/dense.cu"
 doc = "Microseconds per waited buffer that a batched free polls its fence before leaving the buffers to the deferred collector."
-note = "Parsed with atoi; negative values become 0 (no spin). See native/dense.cu@@// `wait`: how many of these buffers the caller re-measures free memory for@@-514."
+note = "Accepted 0..=2147483647 (ww_env_int); other values fail the boot (before 2026-12-13: atoi, negative = 0). See native/dense.cu@@// `wait`: how many of these buffers the caller re-measures free memory for@@-514."
 
 [flags.WW_FULL_PREAD]
 group = "prefill"
@@ -1476,7 +1476,7 @@ default = "8192"
 status = "active"
 source = "src/moe.rs"
 doc = "Prompts with fewer new tokens than this run their expert layers on full-format (decode) slots instead of TP2 rank shards."
-note = "Unparsable values fall back to 8192; 0 disables the full-slot prompt path. With TP2 prefill off the full path is always used (src/moe.rs@@pub(crate) fn prompt_full_path(new_tokens: usize) -> bool {@@). compose.yml sets 24576, production.env 524288."
+note = "Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). 0 disables the full-slot prompt path. With TP2 prefill off the full path is always used (src/moe.rs@@pub(crate) fn prompt_full_path(new_tokens: usize) -> bool {@@). compose.yml sets 24576, production.env 524288."
 
 [flags.WW_FUSED_FINISH]
 group = "prefill"
@@ -1494,7 +1494,7 @@ default = "off"
 status = "experimental"
 source = "native/dense.cu"
 doc = "MXFP8 projections round the input and sum split partials in the same launch (last CTA per tile) instead of separate prepare and mx_sum launches."
-note = "Enabled when the value starts with '1' (native/dense.cu@@static bool fused_gemv_on() {@@); disables grouped dense launches (native/dense.cu@@if (n < 1 || n > kDenseGroupJobs || !jobs || (mode != 4 && mode != 5 && mode != 6) || fused_gemv_on())@@). Ledger: rejected twice."
+note = "Native 0/1 switch (native/dense.cu@@static bool fused_gemv_on() {@@; before 2026-12-13 any value starting with \"1\" enabled it); disables grouped dense launches (native/dense.cu@@if (n < 1 || n > kDenseGroupJobs || !jobs || (mode != 4 && mode != 5 && mode != 6) || fused_gemv_on())@@). Ledger: rejected twice."
 
 [flags.WW_FUSE_RESIDUAL]
 group = "decode"
@@ -1634,11 +1634,11 @@ note = "Rides on WW_GROUP_ATTN=1 and WW_GROUP_ROT=1."
 [flags.WW_HALF_COLLECT]
 group = "transfer"
 kind = "bool"
-default = "unset (off); any value starting with \"1\" enables"
+default = "unset (off)"
 status = "active"
 source = "native/moe.cu"
 doc = "The peer's per-token reduced expert sums cross the link as FP16 (saturated) and widen back on the primary."
-note = "Native read checks only v[0]=='1'. Separate output class. With WW_COLLECT_SLICES>1 and >=1024 tokens the reduce is sliced (native/moe.cu@@if (half_collect() && n > 1 && tokens >= 1024) {@@)."
+note = "Native 0/1 switch (before 2026-12-13 any value starting with \"1\" enabled it). Separate output class. With WW_COLLECT_SLICES>1 and >=1024 tokens the reduce is sliced (native/moe.cu@@if (half_collect() && n > 1 && tokens >= 1024) {@@)."
 
 [flags.WW_HALF_STAGE]
 group = "transfer"
@@ -1652,11 +1652,11 @@ note = "Only for target prefill, batch >= 128, backbone layers, recipe prefill, 
 [flags.WW_HALVES_CONCURRENT]
 group = "transfer"
 kind = "bool"
-default = "unset (off); any value starting with \"1\" enables"
+default = "unset (off)"
 status = "active"
 source = "native/parallel_dense.cu"
 doc = "The two packed parallel-dense input halves cross the link at the same time on each side's transfer stream instead of serially."
-note = "Native read checks only v[0]=='1'. WW_WOB_SLICES slices concurrent calls of >= 2048 tokens (native/parallel_dense.cu@@// `WW_WOB_SLICES` (1..8): token slices of a concurrent halves call of at@@)."
+note = "Native 0/1 switch (before 2026-12-13 any value starting with \"1\" enabled it). WW_WOB_SLICES slices concurrent calls of >= 2048 tokens (native/parallel_dense.cu@@// `WW_WOB_SLICES` (1..8): token slices of a concurrent halves call of at@@)."
 
 [flags.WW_HC_SIDE_STREAM]
 group = "decode"
@@ -1835,7 +1835,7 @@ default = "push"
 status = "active"
 source = "native/parallel_dense.cu"
 doc = "With direct, the fused TP return of dense modes 3/4/7 is stored straight into the owner's landing by the projection kernel and published by a signal kernel."
-note = "Native read: only the exact string \"direct\" changes anything, any other value means push, no validation (native/parallel_dense.cu@@static const bool direct_on = [] {@@)."
+note = "Native read (native/parallel_dense.cu@@static const bool direct_on = [] {@@, ww_env_choice): \"push\" or \"direct\"; other values fail the boot (before 2026-12-13 any value but the exact \"direct\" meant push, unvalidated)."
 
 [flags.WW_HOP_STAGE0_BATCHES]
 group = "test"
@@ -1925,7 +1925,7 @@ default = "0 (off)"
 status = "active"
 source = "src/moe.rs"
 doc = "Re-uploads every Nth hot-set expert loaded at startup and compares bytes, logging mismatches."
-note = "Non-integer = 0. Only read when WW_HOT_PIN is 1 or 2 (src/moe.rs@@let verify_stride = crate::env::var(\"WW_HOT_VERIFY\")@@)."
+note = "Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). Only read when WW_HOT_PIN is 1 or 2 (src/moe.rs@@let verify_stride = crate::env::int_or(\"WW_HOT_VERIFY\", 0) as usize;@@)."
 
 [flags.WW_H_BF16]
 group = "prefill"
@@ -1934,7 +1934,7 @@ default = "unset (off); only \"1\" enables"
 status = "active"
 source = "src/residual.rs"
 doc = "Prompt chunks keep the four residual streams in BF16 and run the hyper-connection projection with a custom FP32-accumulating kernel."
-note = "Separate output class. Also read at src/runtime.rs@@let rows_bf16 = crate::env::var(\"WW_H_BF16\").as_deref() == Ok(\"1\") && self.target_prefill;@@ (same parse) so BF16-stored streams skip WW_MOVE_BF16's conversion."
+note = "Separate output class. Also read at src/runtime.rs@@let rows_bf16 = h_bf16_env() && self.target_prefill;@@ (same parse, cached once since 2026-12-13) so BF16-stored streams skip WW_MOVE_BF16's conversion."
 
 [flags.WW_IDLE_OWN_OUTPUT]
 group = "prefix"
@@ -2025,7 +2025,7 @@ default = "64 MiB"
 status = "active"
 source = "src/attention_index_batch.rs"
 doc = "Workspace bound in MiB of one batched index-selection group."
-note = "Env: non-integer or 0 falls back to 64 (src/attention_index_batch.rs@@pub(crate) fn parse_budget(value: Option<&str>) -> usize {@@); admin endpoint accepts 1..=512. Only with WW_INDEX_SELECT_BATCH=1."
+note = "Accepted 1..=512 at boot and by the admin endpoint (the boot runs the runtime flag validator since 2026-12-13; before, a non-integer or 0 fell back to 64: src/attention_index_batch.rs@@pub(crate) fn parse_budget(value: Option<&str>) -> usize {@@). Only with WW_INDEX_SELECT_BATCH=1."
 
 [flags.WW_INDEX_SELECT_RADIX]
 group = "attention"
@@ -2043,7 +2043,7 @@ default = "12288"
 status = "test"
 source = "src/prompt_lanes_forward.rs"
 doc = "Prompt chunk size of the ignored CUDA prompt-lanes-vs-serial test."
-note = "Non-integer = default. Inside #[cfg(test)] cuda_prompt_lanes_matches_serial."
+note = "A non-integer stops the test. Inside #[cfg(test)] cuda_prompt_lanes_matches_serial."
 
 [flags.WW_LANES_TEST_CHUNKS]
 group = "test"
@@ -2052,7 +2052,7 @@ default = "4"
 status = "test"
 source = "src/prompt_lanes_forward.rs"
 doc = "Number of chunks per prompt in the ignored CUDA prompt-lanes-vs-serial test."
-note = "Non-integer = default."
+note = "A non-integer stops the test."
 
 [flags.WW_LANES_TEST_DECODE]
 group = "test"
@@ -2061,7 +2061,7 @@ default = "0"
 status = "test"
 source = "src/prompt_lanes_forward.rs"
 doc = "Tokens to decode per session after the prompt in the prompt-lanes test, so slot-table verification sees decode steps."
-note = "Non-integer = 0."
+note = "A non-integer stops the test."
 
 [flags.WW_LANES_TEST_WARM]
 group = "test"
@@ -2263,7 +2263,7 @@ default = "2048"
 status = "experimental"
 source = "src/moe/adaptive_cap.rs"
 doc = "With WW_MOE_CACHE_ADAPTIVE=1: VRAM (MiB, 0..=65536) kept free beyond WW_MOE_HEADROOM_MIB before the expert cache grows above its budget, for allocations that do not reserve first (CUDA libraries, native scratch, graph capture, lazily created buffers)."
-note = "Invalid values fall back to 2048 at boot; /admin/flags refuses them (400) (src/moe/adaptive_cap.rs@@pub(crate) fn valid_reserve_mib(v: &str) -> bool {@@). Runtime-switchable via /admin/flags."
+note = "The boot and /admin/flags run the same validator (src/moe/adaptive_cap.rs@@pub(crate) fn valid_reserve_mib(v: &str) -> bool {@@): an invalid value fails the boot (before 2026-12-13 it fell back to 2048) and is refused by /admin/flags (400). Runtime-switchable via /admin/flags."
 
 [flags.WW_MOE_CACHE_MAX_GIB]
 group = "decode"
@@ -2290,7 +2290,7 @@ default = "off; only exactly \"1\" enables"
 status = "experimental"
 source = "native/moe.cu"
 doc = "Logs MoE CUDA graph capture/replay diagnostics to stderr when WW_MOE_CUDA_GRAPH is on."
-note = "Native read via ds_getenv_flag; value must be exactly \"1\"."
+note = "Native 0/1 switch (ww_env_bool01)."
 
 [flags.WW_MOE_FUSED]
 group = "decode"
@@ -2308,7 +2308,7 @@ default = "512 MiB"
 status = "active"
 source = "src/moe.rs"
 doc = "Free VRAM the expert cache leaves untouched when sizing itself and deciding evictions."
-note = "Unparseable values silently fall back to 512. Production compose sets 4096, tp2-prefill profile 1024. Also used by src/moe/tp2.rs@@&& free >= expert_headroom() + RANK_SLOT_BYTES@@ for rank slots."
+note = "An integer count of MiB, no unit suffix (`4G` fails the boot; before 2026-12-13 it booted with 512). Production compose sets 4096, tp2-prefill profile 1024. Also used by src/moe/tp2.rs@@&& free >= expert_headroom() + RANK_SLOT_BYTES@@ for rank slots."
 
 [flags.WW_MOE_INLINE_METADATA]
 group = "decode"
@@ -2322,11 +2322,11 @@ note = "moe::switch (0/1 only). Native rule: inline when rows <= 64, or <= 256 w
 [flags.WW_MOE_INLINE_WIDE]
 group = "decode"
 kind = "bool"
-default = "on; any value not starting with '0'"
+default = "on"
 status = "active"
 source = "native/moe.cu"
 doc = "Extends inline expert descriptors to groups of up to 256 rows (concurrent verification) instead of 64."
-note = "Native read via ds_getenv_flag; off only when the value starts with '0'. Needs WW_MOE_INLINE_METADATA on."
+note = "Native 0/1 switch; \"0\" turns it off (before 2026-12-13 any value starting with \"0\" did, and `false` read as on). Needs WW_MOE_INLINE_METADATA on."
 
 [flags.WW_MOE_OVERLAP_ROUTER]
 group = "decode"
@@ -2407,7 +2407,7 @@ default = "2"
 status = "experimental"
 source = "src/moe.rs"
 doc = "Owner/peer expert split divisor: the owner GPU keeps experts with expert % div == 0, the peer the rest."
-note = "Accepted 2..=16; anything else silently falls back to 2. Hot pin, prompt/decode partitions and device builders follow it. Ledger: div 3/4 rejected."
+note = "Accepted 2..=16. Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). Hot pin, prompt/decode partitions and device builders follow it. Ledger: div 3/4 rejected."
 
 [flags.WW_OWNER_INVERT]
 group = "decode"
@@ -2517,7 +2517,7 @@ default = "4096 MiB"
 status = "active"
 source = "src/attention.rs"
 doc = "Budget for the peer's retained compressed flash pages (WW_PEER_PAGES); sessions beyond it are not given retained pages."
-note = "Unparseable values silently fall back to 4096. See src/attention.rs@@if PEER_PAGES_BYTES.fetch_add(bytes, Relaxed) + bytes <= peer_pages_budget() {@@."
+note = "An integer count of MiB, no unit suffix. Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). See src/attention.rs@@if PEER_PAGES_BYTES.fetch_add(bytes, Relaxed) + bytes <= peer_pages_budget() {@@."
 
 [flags.WW_PEER_REDUCE]
 group = "transfer"
@@ -2531,11 +2531,11 @@ note = "Deterministic, but the K-way sum order differs from the serial finish (n
 [flags.WW_PINNED_H2D]
 group = "transfer"
 kind = "bool"
-default = "on; any value not starting with '0'"
+default = "on"
 status = "active"
 source = "native/dense.cu"
 doc = "Small host-to-device copies (up to 256 KiB) go through a per-device pinned ring and cudaMemcpyAsync instead of a synchronous copy."
-note = "Native read via ds_getenv_flag. Callers: native/dense.cu@@if (to_host == 0 && ds_pinned_h2d(device, dst, src, n * sizeof(float)) == 0) return 0;@@, native/attention.cu@@if (n && ds_pinned_h2d(dev, at<uint8_t>(b, old), bytes, n) != 0)@@; returns -1 (caller falls back) when off or the copy is too large."
+note = "Native 0/1 switch (ww_env_bool01; before 2026-12-13 any value not starting with \"0\", `false` included, kept it on). Callers: native/dense.cu@@if (to_host == 0 && ds_pinned_h2d(device, dst, src, n * sizeof(float)) == 0) return 0;@@, native/attention.cu@@if (n && ds_pinned_h2d(dev, at<uint8_t>(b, old), bytes, n) != 0)@@; returns -1 (caller falls back) when off or the copy is too large."
 
 [flags.WW_PIN_DRAFTS]
 group = "decode"
@@ -2583,7 +2583,7 @@ default = "unset (automatic: slack counted only with async transients and async 
 status = "active"
 source = "native/moe.cu"
 doc = "Whether reserved-but-unused CUDA mempool bytes count as free VRAM in expert-cache capacity checks: 1 forces on, 0 forces off."
-note = "Native tri-state (native/pool_pressure.h@@constexpr PoolSlack pool_slack_setting(const char *value) {@@): exactly \"0\" = off, starting with '1' = on, else default rule in count_slot_slack. A value starting with '1' disables WW_MEMINFO_CACHE (src/moe/meminfo.rs@@pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {@@)."
+note = "Native tri-state (native/pool_pressure.h@@constexpr PoolSlack pool_slack_choice(int choice) {@@, read by ww_env_choice): unset or \"\" = the automatic rule in count_slot_slack, \"0\" = off, \"1\" = on; other values fail the boot (before 2026-12-13 any value starting with \"1\" was on and other values the automatic rule). \"1\" disables WW_MEMINFO_CACHE (src/moe/meminfo.rs@@pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {@@)."
 
 [flags.WW_POOL_TRIM]
 group = "memory"
@@ -2610,7 +2610,7 @@ default = "2"
 status = "experimental"
 source = "src/moe.rs"
 doc = "Maximum predicted expert copies per device and layer for WW_PREFETCH."
-note = "Unparseable values silently fall back to 2."
+note = "Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently)."
 
 [flags.WW_PREFILL_BATCHED_MQA]
 group = "attention"
@@ -2628,7 +2628,7 @@ default = "off; only exactly \"1\" enables"
 status = "active"
 source = "native/dense.cu"
 doc = "Prompt GEMMs on packed FP32/BF16 dense matrices with more than 128 rows run through cuBLAS instead of the engine's kernels."
-note = "Native read at dense context creation (native/dense.cu@@const char *wide_blas = ds_getenv_flag(\"WW_PREFILL_BLAS\");@@, used at :978). Also hashed into the prefix namespace (src/prefix.rs@@if crate::env::var_os(\"WW_PREFILL_BLAS\").is_some_and(|v| v == \"1\") {@@). Production sets 1."
+note = "Native read at dense context creation (native/dense.cu@@c->wide_blas = ww_env_bool01(\"WW_PREFILL_BLAS\", false);@@). Also hashed into the prefix namespace (src/prefix.rs@@if crate::env::var_os(\"WW_PREFILL_BLAS\").is_some_and(|v| v == \"1\") {@@). Production sets 1."
 
 [flags.WW_PREFILL_BOUNDED_REPLAY]
 group = "prefill"
@@ -2655,7 +2655,7 @@ default = "8"
 status = "experimental"
 source = "src/copy_hide.rs"
 doc = "Number of row slices for the WW_PREFILL_COPY_HIDE x staging and layer-20 hand-off copies."
-note = "Accepted 1..=16; anything else silently falls back to 8."
+note = "Accepted 1..=16. Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently)."
 
 [flags.WW_PREFILL_DECODER_PRUNE]
 group = "prefill"
@@ -2700,7 +2700,7 @@ default = "off; only \"1\" enables"
 status = "active"
 source = "native/dense.cu"
 doc = "Prompt dense projections in MXFP8 mode with more than 128 rows run through the wide cuBLASLt MXFP8 backend."
-note = "Read in native/dense.cu@@const char *wide = ds_getenv_flag(\"WW_PREFILL_LT\");@@ (wide_mx, used when mode 4, prefill, batch > 128) and in src/runtime.rs@@let wide = *WIDE.get_or_init(|| crate::env::var(\"WW_PREFILL_LT\").as_deref() == Ok(\"1\"));@@, where head-parallel prompt attention (head_parallel_ready) also requires it. Changes the prefix-cache key (src/prefix.rs@@if crate::env::var_os(\"WW_PREFILL_LT\").is_some_and(|v| v == \"1\") {@@). All sites accept only \"1\"."
+note = "Read in native/dense.cu@@c->wide_mx = ww_env_bool01(\"WW_PREFILL_LT\", false);@@ (wide_mx, used when mode 4, prefill, batch > 128) and in src/runtime.rs@@let wide = *WIDE.get_or_init(|| crate::env::var(\"WW_PREFILL_LT\").as_deref() == Ok(\"1\"));@@, where head-parallel prompt attention (head_parallel_ready) also requires it. Changes the prefix-cache key (src/prefix.rs@@if crate::env::var_os(\"WW_PREFILL_LT\").is_some_and(|v| v == \"1\") {@@). All sites accept only \"1\"."
 
 [flags.WW_PREFILL_MX_TILES]
 group = "prefill"
@@ -2719,7 +2719,7 @@ default = "off; only \"1\" enables"
 status = "active"
 source = "src/moe.rs"
 doc = "Enables pruning in the parallel CPU router for prompt batches of at least 128 rows."
-note = "Applies only when routing runs in parallel and batch >= 128 (src/moe.rs@@let prune = parallel@@); the prune itself is in route_rows. Production compose and profile pin it to 0."
+note = "Applies only when routing runs in parallel and batch >= 128 (src/moe.rs@@let prune = parallel@@; read once since 2026-12-13); the prune itself is in route_rows. Production compose and profile pin it to 0."
 
 [flags.WW_PREFILL_SAMPLED_TOPK]
 group = "attention"
@@ -3019,7 +3019,7 @@ default = "1"
 status = "active"
 source = "src/moe.rs"
 doc = "Number of slices per device per layer for prompt expert work on the static layout; 1 is one whole-layer group."
-note = "Values outside 1..=64 or non-numeric silently fall back to 1. Production profile sets 4."
+note = "Accepted 1..=64. Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). Production profile sets 4."
 
 [flags.WW_PROMPT_INDEX_V2]
 group = "attention"
@@ -3038,7 +3038,7 @@ default = "48 MiB"
 status = "active"
 source = "src/attention_prompt_index.rs"
 doc = "Workspace budget per prompt index v2 tile in MiB."
-note = "Clamped to 8..=128; non-numeric falls back to 48. Only read when WW_PROMPT_INDEX_V2 is on. Also read by a GPU test (src/attention_prompt_index.rs@@let budget = parse_budget(crate::env::var(\"WW_PROMPT_INDEX_V2_MIB\").ok().as_deref()); ⏎ let mut compared_picks = 0usize;@@)."
+note = "An integer count of MiB (a non-integer fails the boot since 2026-12-13; before, it fell back to 48), clamped to 8..=128. Only read when WW_PROMPT_INDEX_V2 is on. Also read by a GPU test (src/attention_prompt_index.rs@@let budget = parse_budget(crate::env::var(\"WW_PROMPT_INDEX_V2_MIB\").ok().as_deref()); ⏎ let mut compared_picks = 0usize;@@)."
 
 [flags.WW_PROMPT_LANES]
 group = "prefill"
@@ -3125,11 +3125,11 @@ note = "recipe-prefill build only (src/moe.rs@@let reclaim = if slot_bytes == RA
 [flags.WW_RECIPE_ASYNC_META]
 group = "prefill"
 kind = "bool"
-default = "on; any value not starting with \"0\""
+default = "on"
 status = "active"
 source = "native/recipe_prefill.cu"
 doc = "Recipe prefill descriptor uploads use per-device pinned staging asynchronously; when off they use pageable copies and drain before returning."
-note = "Value starting with '0' disables (empty string stays on). tests/moe_pressure.cu@@const char *async_meta = ds_getenv_flag(\"WW_RECIPE_ASYNC_META\");@@ reads it with the same rule."
+note = "\"0\" disables; other values fail the boot (before 2026-12-13 any value starting with \"0\" disabled it and every other value, \"\" included, kept it on). tests/moe_pressure.cu@@check_pageable_copies = !ww_env_bool01(\"WW_RECIPE_ASYNC_META\", true);@@ reads it with the same rule."
 
 [flags.WW_RECIPE_DIR]
 group = "build"
@@ -3165,16 +3165,16 @@ default = "0 (no floor)"
 status = "experimental"
 source = "src/runtime.rs"
 doc = "Transient pool reclaim never frees idle buffers smaller than this many MiB, and frees largest first."
-note = "Non-numeric silently becomes 0. Stored as f32 elements (<< 18). Ledger: no gain."
+note = "An integer count of MiB. Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). Stored as f32 elements (<< 18). Ledger: no gain."
 
 [flags.WW_RELEASE_TRACE]
 group = "observability"
 kind = "bool"
-default = "off; any value starting with \"1\" enables"
+default = "off"
 status = "active"
 source = "native/release_trace.cuh"
 doc = "Records every native CUDA/pinned-host allocation, free and pool trim in a 65,536-entry ring for diagnosing use-after-free faults."
-note = "Checks only the first character (v[0] == '1')."
+note = "Native 0/1 switch (before 2026-12-13 it checked only the first character)."
 
 [flags.WW_RENDER_IN]
 group = "test"
@@ -3267,11 +3267,11 @@ doc = "Also runs the CPU router and logs how the GPU routes differ."
 [flags.WW_ROUTE_TOPK_V2]
 group = "decode"
 kind = "bool"
-default = "off; any value starting with \"1\" enables"
+default = "off"
 status = "active"
 source = "native/moe.cu"
 doc = "Router top-k for 384 experts / top-6 uses the register-state v2 kernel instead of the baseline kernel."
-note = "Native check is v[0] == '1'. Also a runtime flag (src/runtime_flags.rs@@Flag { name: \"WW_ROUTE_TOPK_V2\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@, accepts 0 or 1) that overrides the env value via ds_route_topk_v2_force. Set to 1 in deploy/profiles/tp2-prefill.yml."
+note = "Native 0/1 switch (before 2026-12-13: v[0] == '1'). Also a runtime flag (src/runtime_flags.rs@@Flag { name: \"WW_ROUTE_TOPK_V2\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@, accepts 0 or 1) that overrides the env value via ds_route_topk_v2_force. Set to 1 in deploy/profiles/tp2-prefill.yml."
 
 [flags.WW_SCRATCH_PREFLIGHT]
 group = "memory"
@@ -3307,12 +3307,12 @@ default = "0 (off)"
 status = "active"
 source = "src/moe/tp2.rs"
 doc = "Compares the first N GPU-built rank shards byte for byte with host-built references and logs mismatches."
-note = "Non-numeric silently becomes 0."
+note = "Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). Read once."
 
 [flags.WW_SLOT_ASYNC_ALLOC]
 group = "memory"
 kind = "bool"
-default = "unset (off); only a value starting with \"1\" enables"
+default = "unset (off)"
 status = "active"
 source = "native/moe.cu"
 doc = "Allocate and free expert-cache slots with the stream-ordered allocator (cudaMallocAsync/cudaFreeAsync pool) instead of synchronous allocation."
@@ -3321,7 +3321,7 @@ note = "Read once (static). ds_slot_free routes through ds_pool_free with WW_ASY
 [flags.WW_SLOT_FREE_ALL]
 group = "memory"
 kind = "bool"
-default = "unset (off); only a value starting with \"1\" enables"
+default = "unset (off)"
 status = "experimental"
 source = "native/moe.cu"
 doc = "With WW_SLOT_ASYNC_ALLOC=1, free an evicted expert slot on a side stream ordered after both devices' queued work instead of the owner's stream."
@@ -3330,11 +3330,11 @@ note = "Only reached on the plain async-slot path (not with WW_ASYNC_TRANSIENTS=
 [flags.WW_SLOT_POOL_INTERNAL_DEPS]
 group = "memory"
 kind = "bool"
-default = "on; any value but one starting with \"0\""
+default = "on"
 status = "active"
 source = "native/moe.cu"
 doc = "With 0, the expert-slot memory pool disables cudaMemPoolReuseAllowInternalDependencies, so a retired block is reused only after its retirement completes."
-note = "Applies to the stream-ordered slot pool (WW_SLOT_ASYNC_ALLOC=1); see native/moe.cu@@// Diagnostic for reader-joined retirement through ds_pool_free (on this line@@-1040."
+note = "Native 0/1 switch; \"0\" turns it off (before 2026-12-13 any value starting with \"0\" did). Applies to the stream-ordered slot pool (WW_SLOT_ASYNC_ALLOC=1); see native/moe.cu@@// Diagnostic for reader-joined retirement through ds_pool_free (on this line@@-1040."
 
 [flags.WW_SLOT_TABLE_BATCH]
 group = "decode"
@@ -3485,7 +3485,7 @@ note = "Empty = off; any other value is a boot error. Runtime-switchable via POS
 [flags.WW_STABLE_DOT_WS]
 group = "decode"
 kind = "bool"
-default = "unset (off); only a value starting with \"1\" enables"
+default = "unset (off)"
 status = "active"
 source = "native/dense.cu"
 doc = "Mode 5/6 dense projections run the weight-stationary stable_dot kernel (bit-identical) instead of the plain stable_dot."
@@ -3523,7 +3523,7 @@ note = "Ledger: rejected (flat), flag kept off."
 [flags.WW_STAGE_STREAM]
 group = "transfer"
 kind = "bool"
-default = "unset (off); only a value starting with \"1\" enables"
+default = "unset (off)"
 status = "active"
 source = "native/moe.cu"
 doc = "Early x staging to the peer (ds_moe_peer_stage_early) runs on its own non-blocking peer stream, event-ordered, instead of the peer's null stream."
@@ -3537,6 +3537,15 @@ status = "active"
 source = "src/model.rs"
 doc = "Record per-step host wall-clock timing of decode phases (and hop-fusion device wait timing) for the metrics."
 note = "Host timers runtime-switchable via POST /admin/flags; the hop-fusion device timing (src/hop.rs@@let timing = env(\"WW_STEP_TIMING\").as_deref() == Some(\"1\");@@) is read once at boot and only in flag mode. Also read in src/moe.rs@@*ON.get_or_init(|| crate::env::var(\"WW_STEP_TIMING\").as_deref() == Ok(\"1\"))@@."
+
+[flags.WW_STRICT_ENV]
+group = "server"
+kind = "bool"
+default = "unset (0: unknown WW_* names only warn)"
+status = "active"
+source = "src/main.rs"
+doc = "1 = an unknown WW_* name in the engine's environment (a typo such as WW_DECODE_FUZE) fails the boot instead of logging one warning line."
+note = "Boot-only: checked once before the model opens (src/env_registry.rs@@pub(crate) fn check_boot(strict: bool) -> Result<Vec<String>, String> {@@). Known = every engine flag, the setup and retired names, and the harness and tool names that never configure the engine (env_registry EXTERNAL: WW_BENCH_*, WW_MOCK_*, WW_BASE, ...). Compose passes only the names its files list, so a typo in an env file never reaches the container; the check sees what reaches the engine (docker run -e, a direct run, a compose file entry)."
 
 [flags.WW_SWAP_DIR]
 group = "prefix"
@@ -3643,7 +3652,7 @@ default = "1200 (4 with WW_TEST_PDL_RACECHECK=1)"
 status = "test"
 source = "src/model.rs"
 doc = "max_tokens of each cuda_pdl_decode_identity request (the test needs at least 200 decode steps per arm)."
-note = "Read at src/model.rs@@let max_tokens = crate::env::var(\"WW_TEST_PDL_TOKENS\")@@."
+note = "Read at src/model.rs@@let max_tokens = crate::env::int_or(\"WW_TEST_PDL_TOKENS\", if racecheck { 4 } else { 1200 }) as usize;@@; a non-integer stops the test."
 
 [flags.WW_TEST_PEER]
 group = "test"
@@ -3717,7 +3726,7 @@ default = "2048"
 status = "active"
 source = "src/moe/tp2.rs"
 doc = "Routed rows per S8B expert group in TP2 prompt layers; larger means fewer launches and more scratch per GPU."
-note = "Values outside 128..=65535 or unparsable silently fall back to 2048."
+note = "Accepted 128..=65535. Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently)."
 
 [flags.WW_TP2_HITS_FIRST]
 group = "prefill"
@@ -3744,7 +3753,7 @@ default = "128"
 status = "active"
 source = "src/moe/tp2.rs"
 doc = "Prompt chunks with fewer rows take the full-format expert path instead of TP2 rank shards."
-note = "Values outside 1..=65536 or unparsable silently fall back to 128."
+note = "Accepted 1..=65536. Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently)."
 
 [flags.WW_TP2_PACKED_INPUT]
 group = "transfer"
@@ -3899,7 +3908,7 @@ default = "unset (off); only \"1\" enables"
 status = "experimental"
 source = "src/draft.rs"
 doc = "Drafter records the runner-up token at the first draft position (markov_probe) and skips batched selection, for a tree-speculation upside probe."
-note = "Ledger: probe experiment."
+note = "Read once (it was read on every draft call until 2026-12-13). Ledger: probe experiment."
 
 [flags.WW_UPLOAD_STREAM]
 group = "transfer"
@@ -3982,12 +3991,12 @@ default = "1 (no slicing)"
 status = "active"
 source = "native/parallel_dense.cu"
 doc = "Token slices for a concurrent halves tensor-parallel projection call of at least 2048 tokens, pipelining exchange and GEMMs."
-note = "Parsed with atoi and clamped to 1..8. Production profile sets 4."
+note = "Accepted 1..=8 (ww_env_int); other values fail the boot (before 2026-12-13: atoi, clamped to 1..8). Production profile sets 4."
 
 [flags.WW_XFER_COLLECT]
 group = "transfer"
 kind = "bool"
-default = "on; any value but one starting with \"0\""
+default = "on"
 status = "active"
 source = "native/moe.cu"
 doc = "The peer's reduced MoE output is copied back on a non-blocking transfer stream after the compact buffer is marked, overlapping the owner's expert kernels."
@@ -3998,6 +4007,6 @@ group = "decode"
 kind = "bool"
 default = "unset (off); only \"1\" enables"
 status = "active"
-source = "src/batch.rs"
+source = "src/runtime.rs"
 doc = "The MoE forward returns its output as BF16 for the following fused residual expand, when that fusion and BF16 residual storage are active."
-note = "Also read in src/prompt_lanes_forward.rs@@&& crate::env::var(\"WW_Y_BF16\").as_deref() == Ok(\"1\");@@. Production profile sets 1."
+note = "Read once (src/runtime.rs@@pub(crate) fn y_bf16() -> bool {@@) by src/batch.rs and src/prompt_lanes_forward.rs; it was read on every fused MoE layer until 2026-12-13. Production profile sets 1."

@@ -355,8 +355,8 @@ impl Model {
             let t = phase::start();
             residual::hc_join()?;
             engram.apply(&mut self.rt, h)?;
-            self.rt.debug_sync(&format!("engram layer {layer}"))?;
-            self.rt.trace_act(&format!("{}engram layer {layer}", c.label), h)?;
+            self.rt.debug_sync_with(|| format!("engram layer {layer}"))?;
+            self.rt.trace_act_with(|| format!("{}engram layer {layer}", c.label), h)?;
             phase::add(phase::ENGRAM_APPLY, t);
         }
         let t = phase::start();
@@ -397,8 +397,8 @@ impl Model {
         moe::prefetch_issue(&mut self.rt, layer)?;
         phase::add(phase::ATTENTION, t);
         self.rt
-            .debug_sync(&format!("attention layer {layer} rows {rows}"))?;
-        self.rt.trace_act(&format!("{}attention layer {layer}", c.label), &y)?;
+            .debug_sync_with(|| format!("attention layer {layer} rows {rows}"))?;
+        self.rt.trace_act_with(|| format!("{}attention layer {layer}", c.label), &y)?;
         let t = phase::start();
         let mut fused_ffn = None;
         let mut ffn_remote = false;
@@ -453,7 +453,7 @@ impl Model {
         let t = phase::start();
         self.rt.moe_y_b16 = fuse_next
             && residual::h_bf16(&self.rt)
-            && crate::env::var("WW_Y_BF16").as_deref() == Ok("1");
+            && crate::runtime::y_bf16();
         let result = {
             let _r = phase::range(c"moe");
             self.rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Moe, |rt| {
@@ -463,12 +463,12 @@ impl Model {
         self.rt.moe_y_b16 = false;
         let y = result?;
         phase::add(phase::MOE, t);
-        if crate::env::var("WW_ACT_TRACE").as_deref() == Ok("1") || crate::env::var("WW_DEBUG_SYNC").as_deref() == Ok("1") {
+        if crate::runtime::act_trace_on() || crate::runtime::debug_sync_on() {
             moe::flush_deferred_finish(&self.rt)?;
         }
         self.rt
-            .debug_sync(&format!("moe layer {layer} rows {rows}"))?;
-        self.rt.trace_act(&format!("{}moe layer {layer}", c.label), &y)?;
+            .debug_sync_with(|| format!("moe layer {layer} rows {rows}"))?;
+        self.rt.trace_act_with(|| format!("{}moe layer {layer}", c.label), &y)?;
         let t = phase::start();
         let h = c.h.as_mut().context("lane residual stream")?;
         let mix = c.mix.as_mut().context("lane mix")?;
@@ -486,7 +486,7 @@ impl Model {
             residual::expand(&self.rt, h, &y, mix, rows)?;
         }
         phase::add(phase::EXPAND, t);
-        self.rt.trace_act(&format!("{}residual layer {layer}", c.label), h)?;
+        self.rt.trace_act_with(|| format!("{}residual layer {layer}", c.label), h)?;
         drop((x, y));
         if next == 40 {
             c.done = true;
@@ -571,7 +571,7 @@ mod tests {
         let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
         // `WW_LANES_TEST_CHUNK` / `WW_LANES_TEST_CHUNKS` (r80, sanitizer
         // runs): a smaller pair (default 4 x 12288 + 77).
-        let env_n = |k: &str, d: usize| crate::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let env_n = |k: &str, d: usize| crate::env::int_or(k, d as u64) as usize;
         let chunk = env_n("WW_LANES_TEST_CHUNK", 12288);
         let chunks = env_n("WW_LANES_TEST_CHUNKS", 4);
         let mut model = Model::open(&pack, &tok, [0, 1], 65536, chunk)?;
@@ -593,7 +593,7 @@ mod tests {
         // `WW_LANES_TEST_DECODE=N` (r80, slot-table race check): also decode N
         // tokens per session after the prompt, so `WW_SLOT_TABLE_VERIFY=1`
         // (checked in decode steps) sees the table the pairs left behind.
-        let decode: usize = crate::env::var("WW_LANES_TEST_DECODE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let decode = crate::env::int_or("WW_LANES_TEST_DECODE", 0) as usize;
         // One arm: both prompts admitted together, stepped to completion;
         // the KV snapshot of each session after each chunk, the first token.
         let mut arm = |pairs: bool| -> Result<Vec<(Vec<(usize, Vec<u8>)>, Vec<u32>)>> {

@@ -689,10 +689,7 @@ fn full_reclaim() -> bool {
 pub(crate) fn expert_headroom() -> usize {
     static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *BYTES.get_or_init(|| {
-        crate::env::var("WW_MOE_HEADROOM_MIB")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .map_or(512 << 20, |mib| mib << 20)
+        (crate::env::int_or("WW_MOE_HEADROOM_MIB", 512) as usize) << 20
     })
 }
 
@@ -3177,9 +3174,11 @@ fn routes<const E: usize, const K: usize>(
     batch: usize,
     parallel: bool,
 ) -> Result<Vec<Route>> {
+    // `WW_PREFILL_ROUTER_BOUNDS` (boot-only), read once: this runs per prompt layer.
+    static BOUNDS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let prune = parallel
         && batch >= 128
-        && crate::env::var_os("WW_PREFILL_ROUTER_BOUNDS").is_some_and(|v| v == "1");
+        && *BOUNDS.get_or_init(|| crate::env::var_os("WW_PREFILL_ROUTER_BOUNDS").is_some_and(|v| v == "1"));
     route_rows::<E, K>(logits, bias, batch, parallel, prune)
 }
 
@@ -3308,10 +3307,7 @@ pub(crate) fn prompt_full_path(new_tokens: usize) -> bool {
 pub(crate) fn full_tail_rows() -> usize {
     static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *ROWS.get_or_init(|| {
-        crate::env::var("WW_FULL_TAIL_ROWS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(8192)
+        crate::env::int_or("WW_FULL_TAIL_ROWS", 8192) as usize
     })
 }
 
@@ -3581,10 +3577,7 @@ fn peer_reduce() -> bool {
 fn cold_ctas() -> i32 {
     static N: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        crate::env::var("WW_COLD_CTAS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
+        crate::env::int_or("WW_COLD_CTAS", 0) as i32
     })
 }
 
@@ -3593,11 +3586,7 @@ fn cold_ctas() -> i32 {
 fn cold_ring() -> i32 {
     static N: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        crate::env::var("WW_COLD_RING")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|&n: &i32| n > 0)
-            .unwrap_or(256)
+        crate::env::int_or("WW_COLD_RING", 256) as i32
     })
 }
 
@@ -3620,10 +3609,7 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
         }
     };
     // `WW_HOT_VERIFY=N`: re-upload every Nth loaded expert and compare bytes.
-    let verify_stride = crate::env::var("WW_HOT_VERIFY")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0);
+    let verify_stride = crate::env::int_or("WW_HOT_VERIFY", 0) as usize;
     #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_mut))]
     let (mut verified, mut mismatched) = (0usize, 0usize);
     ensure!(
@@ -4250,11 +4236,7 @@ fn half_stage() -> bool {
 fn prompt_groups() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        crate::env::var("WW_PROMPT_GROUPS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|&n: &usize| (1..=64).contains(&n))
-            .unwrap_or(1)
+        crate::env::int_or("WW_PROMPT_GROUPS", 1) as usize
     })
 }
 
@@ -4268,11 +4250,7 @@ fn prompt_groups() -> usize {
 fn owner_div() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        crate::env::var("WW_OWNER_DIV")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|&n: &usize| (2..=16).contains(&n))
-            .unwrap_or(2)
+        crate::env::int_or("WW_OWNER_DIV", 2) as usize
     })
 }
 fn on_primary(expert: usize) -> bool {
@@ -4710,10 +4688,7 @@ static CPU_EXPERTS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 fn promote_limit() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        crate::env::var("WW_CPU_PROMOTE")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(4)
+        crate::env::int_or("WW_CPU_PROMOTE", 4) as usize
     })
 }
 
@@ -4792,14 +4767,8 @@ pub(crate) fn init_cpu_experts() -> Result<()> {
             pool
         }
     };
-    let max_t: i32 = crate::env::var("WW_CPU_EXPERTS_MAX_T")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(128);
-    let prec: i32 = crate::env::var("WW_CPU_EXPERTS_PREC")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(2);
+    let max_t = crate::env::int_or("WW_CPU_EXPERTS_MAX_T", 128) as i32;
+    let prec = crate::env::int_or("WW_CPU_EXPERTS_PREC", 2) as i32;
     let path = std::ffi::CString::new(lib.clone())?;
     let status =
         unsafe { ds_cpuexp_init(path.as_ptr(), cpus.as_ptr(), cpus.len() as i32, max_t, prec) };
@@ -8312,7 +8281,7 @@ impl Dispatch<'_> {
             }
             device.ensure_scratch(bytes, group_start)?;
             let _hot_range = crate::runtime::phase::range(c"ep_hot");
-            if crate::env::var("WW_ACT_TRACE").as_deref() == Ok("1") {
+            if crate::runtime::act_trace_on() {
                 eprintln!(
                     "moe-group {} device {} jobs {} rows {} splits {splits} job_size {job_size} recipe {recipe} fused {} packed {} mcg {} inline {} graph {} staged {} capacity {capacity}",
                     match self.layer {
@@ -8564,7 +8533,7 @@ fn prefetch() -> bool {
 }
 fn prefetch_max() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| crate::env::var("WW_PREFETCH_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(2))
+    *N.get_or_init(|| crate::env::int_or("WW_PREFETCH_MAX", 2) as usize)
 }
 pub fn prefetch_start(rt: &mut Runtime, layer: usize, x: &Dev, batch: usize) -> Result<()> {
     if !prefetch() || rt.target_prefill || batch * TOP_K * 2 > 8192 {
@@ -13274,7 +13243,7 @@ mod tests {
         let _restore = Restore;
         const H2D: i32 = 1;
         const D2H: i32 = 2;
-        let dev: i32 = crate::env::var("WW_TEST_DEVICE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let dev = crate::env::int_or("WW_TEST_DEVICE", 0) as i32;
         cuda(unsafe { cudaSetDevice(dev) })?;
         let mut state = 0xbb67_ae85_84ca_a73bu64;
         let mut next = move || {

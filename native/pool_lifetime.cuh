@@ -10,15 +10,13 @@
 
 bool ds_async_transients() {
     static const bool on = [] {
-        const char *v = ds_getenv_flag("WW_ASYNC_TRANSIENTS");
-        return v && std::strcmp(v, "1") == 0;
+        return ww_env_bool01("WW_ASYNC_TRANSIENTS", false);
     }();
     return on;
 }
 bool ds_track_streams() {
     static const bool on = [] {
-        const char *v = ds_getenv_flag("WW_FREE_ALL_DEVICES");
-        return ds_async_transients() || (v && v[0] == '1');
+        return ds_async_transients() || ww_env_bool01("WW_FREE_ALL_DEVICES", false);
     }();
     return on;
 }

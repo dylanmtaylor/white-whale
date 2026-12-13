@@ -44,8 +44,7 @@ struct CaptureState {
 thread_local CaptureState capture_state;
 bool strict() {
     static const bool on = [] {
-        const char *v = ds_getenv_flag("WW_DECODE_GRAPH_STRICT");
-        return !v || v[0] != '0';
+        return ww_env_bool01("WW_DECODE_GRAPH_STRICT", true);
     }();
     return on;
 }

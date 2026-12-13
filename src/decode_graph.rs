@@ -1162,10 +1162,7 @@ fn trace() -> bool {
 fn graph_limit() -> u64 {
     static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        crate::env::var("WW_DECODE_GRAPH_MAX")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(2048)
+        crate::env::int_or("WW_DECODE_GRAPH_MAX", 2048)
     })
 }
 

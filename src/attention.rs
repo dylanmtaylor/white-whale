@@ -1208,7 +1208,7 @@ static PEER_PAGES_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::Ato
 fn peer_pages_budget() -> usize {
     static B: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *B.get_or_init(|| {
-        crate::env::var("WW_PEER_PAGES_MIB").ok().and_then(|v| v.parse().ok()).unwrap_or(4096usize) << 20
+        (crate::env::int_or("WW_PEER_PAGES_MIB", 4096) as usize) << 20
     })
 }
 impl Drop for PeerPages {

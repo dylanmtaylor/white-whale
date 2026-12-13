@@ -252,7 +252,7 @@ fn propose_greedy(
         .filter(|_| requests.len() > 1)
         .and_then(confidence::Gate::batch_budget_per_request)
         .map(|n| n.saturating_mul(requests.len()));
-    let probe = crate::env::var("WW_TREE_PROBE").as_deref() == Ok("1");
+    let probe = tree_probe();
     if !probe && batch_select() {
         let mut proposals = select_batched(rt, requests, gate.as_ref(), &logits, &h, &mix, rows)?;
         if let ([r], [proposal]) = (&mut *requests, proposals.as_mut_slice()) {
@@ -575,7 +575,8 @@ fn trace_budget(
     fallback: Option<usize>,
     cost: Option<&confidence::CostCurve>,
 ) {
-    if crate::env::var("WW_ADAPTIVE_DRAFT_BUDGET_TRACE").as_deref() != Ok("1") {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*TRACE.get_or_init(|| crate::env::var("WW_ADAPTIVE_DRAFT_BUDGET_TRACE").as_deref() == Ok("1")) {
         return;
     }
     static STEPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -624,6 +625,13 @@ const VOCAB: usize = 129280;
 /// same bits, so a flip between rounds changes no output.
 pub(crate) fn batch_select() -> bool {
     crate::runtime_flags::DRAFT_BATCH_SELECT.flag().unwrap_or_else(batch_select_boot)
+}
+
+/// `WW_TREE_PROBE=1` (boot-only diagnostic): the Markov probe replaces the draft selection; read once
+/// (it was read on every draft call: code-review-ops-2026-12-13 M14).
+fn tree_probe() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::env::var("WW_TREE_PROBE").as_deref() == Ok("1"))
 }
 
 /// The boot reader: `WW_DRAFT_BATCH_SELECT`, only "1" enables.

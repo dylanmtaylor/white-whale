@@ -102,6 +102,60 @@ the findings and for reviewers of later operational changes. Nothing was changed
 - **Test to add:**
   - A table test: every switchable flag refuses `"garbage"` at boot and accepts each value in `accepts`.
   - A source lint in `src/env_registry/tests.rs` that refuses `.parse().ok()` after a `WW_` read, `.is_some()` on a `WW_` read, and native `v[0] ==` / `!=` comparisons.
+- **Status (2026-12-13): fixed** on branch `fix/env-parsing` (not merged). A bad value now fails the boot with one line per
+  setting, `WW_X="<value>" is invalid: accepted <form> or "" (unset)`; unset and empty still mean the default.
+  - **Boot check:** `env_registry::check_boot` runs in `src/main.rs` before the model opens, after the CLI exports
+    (`--drafter`, `--spec-k`). It validates every set `WW_*` value against, in order:
+    - the runtime flag's own `valid` (the `/admin/flags` validator; part b);
+    - the integer table `env::INTS` (33 names, range and unit);
+    - the 0/1 switches `env_registry::BOOL01` (the 217 `kind = "bool"` flags of the toml);
+    - the native table (`ds_env_native_check`, part c).
+  - **Typed getters:** `env::int_or` / `env::int_opt` (ASCII digits in range, no unit suffix: `4G` is refused) and
+    `env::bool01_or`. 29 Rust read sites migrated: 22 engine sites of 23 names (`attention_cp_index` `env_usize`
+    serves the three `WW_CP_INDEX_*` integers; the list includes `WW_ENGRAM_RETURN_SLICES` and
+    `WW_PREFILL_COPY_HIDE_SLICES`, whose parsers also fell back) and 7 GPU-test sites. `WW_PROMPT_INDEX_V2_MIB` keeps
+    its clamping reader and is validated at boot only. Out-of-range values that used to fall back (`WW_OWNER_DIV=32`)
+    fail.
+  - **Native:** one parser set in `native/env_flag.cuh` (`ww_env_bool01`, `ww_env_int`, `ww_env_choice`); a value
+    outside the form stops the process with the same message. `native/env_check.cu` lists every native read; the Rust
+    boot check calls it, and the registry tests keep it equal to the read sites, `BOOL01` and `INTS`, with parser parity
+    on 16 probe values.
+  - **Tests:** `garbage_values_fail_the_boot` (the scenarios above), `switchable_flags_use_their_strict_validator_at_boot`
+    (all 98 refuse `garbage` with the 400 text; listed words and range ends accepted), `reads_are_strict` (the source
+    lint: no `.parse().ok()` default after a `WW_` read, no raw native read, no `atoi`),
+    `native_table_mirrors_the_registry`, `bool01_and_ints_match_the_configuration_kinds`,
+    `deploy_values_pass_the_boot_check` (compose.yml, every profile, override.yml, production.env), and in `src/env.rs`
+    `integers_are_strict`, `switches_accept_only_zero_and_one`, `getters_never_fall_back_on_garbage`.
+    The `.is_some()` presence checks stay: all gate `/metrics` blocks or tests (the "clean" list above).
+
+Native environment reads, before and after: 37 reads in `native/` (33 converted, of 32 names; 4 unchanged) and 4 in
+test programs. A value outside the "After" form now fails the boot.
+
+| Variable | Site | Before | After |
+|---|---|---|---|
+| `WW_PINNED_H2D` | `native/dense.cu` | on unless `v[0] == '0'`: `false` read as on | `ww_env_bool01(.., true)` |
+| `WW_RECIPE_ASYNC_META` | `native/recipe_prefill.cu`, `tests/moe_pressure.cu` | on unless `v[0] == '0'` | `ww_env_bool01(.., true)` |
+| `WW_DECODE_GRAPH_STRICT` | `native/decode_graph.cu` | on unless `v[0] == '0'` | `ww_env_bool01(.., true)` |
+| `WW_SLOT_POOL_INTERNAL_DEPS` | `native/moe.cu` | on unless `v[0] == '0'` | `ww_env_bool01(.., true)` |
+| `WW_MOE_INLINE_WIDE` | `native/moe.cu` | on unless `v[0] == '0'` | `ww_env_bool01(.., true)` |
+| `WW_XFER_COLLECT` | `native/moe.cu` | on unless `v[0] == '0'` | `ww_env_bool01(.., true)` |
+| `WW_FREE_ALL_DEVICES` | `native/dense.cu`, `native/pool_lifetime.cuh`, `tests/pooled_lifetime.cu` | `v[0] == '1'`: `10` read as on | `ww_env_bool01(.., false)` |
+| `WW_RELEASE_TRACE` | `native/release_trace.cuh` | `v[0] == '1'` | `ww_env_bool01(.., false)` |
+| `WW_HALVES_CONCURRENT` | `native/parallel_dense.cu` | `v[0] == '1'` | `ww_env_bool01(.., false)` |
+| `WW_FUSED_GEMV`, `WW_STABLE_DOT_WS`, `WW_DOT_TILE` | `native/dense.cu` | `v[0] == '1'` | `ww_env_bool01(.., false)` |
+| `WW_SLOT_ASYNC_ALLOC` | `native/moe.cu`, `tests/pooled_lifetime.cu` | `v[0] == '1'` | `ww_env_bool01(.., false)` |
+| `WW_SLOT_FREE_ALL`, `WW_FAST_BUILD`, `WW_ROUTE_TOPK_V2`, `WW_HALF_COLLECT`, `WW_STAGE_STREAM` | `native/moe.cu` | `v[0] == '1'` | `ww_env_bool01(.., false)` |
+| `WW_ASYNC_TRANSIENTS` | `native/pool_lifetime.cuh`, `tests/pooled_lifetime.cu` | exactly `"1"` (test: `v[0] == '1'`) | `ww_env_bool01(.., false)` |
+| `WW_BATCH_TOPK`, `WW_PREFILL_SAMPLED_TOPK` | `native/attention_index.cuh` | exactly `"1"` | `ww_env_bool01(.., false)` |
+| `WW_PREFILL_LT`, `WW_PREFILL_BLAS` | `native/dense.cu` | exactly `"1"` | `ww_env_bool01(.., false)` |
+| `WW_EXPERT_EPILOGUE_FUSE`, `WW_DRAFT_EXPERT_GROUP`, `WW_EXPERT_FLAT`, `WW_MOE_CUDA_GRAPH_TRACE` | `native/moe.cu` | exactly `"1"` | `ww_env_bool01(.., false)` |
+| `WW_WOB_SLICES` | `native/parallel_dense.cu` | `atoi`, clamped to 1..8: `4x` read as 4 | `ww_env_int(.., 1, 1, 8)`, outside → refused |
+| `WW_COLLECT_SLICES` | `native/moe.cu` | `atoi`, clamped to 1..8 | `ww_env_int(.., 1, 1, 8)` |
+| `WW_FREE_BATCH_SPIN_US` | `native/dense.cu` | `atoi`, negative = 0 | `ww_env_int(.., 15, 0, 2^31-1)` |
+| `WW_HOP_FUSION_TP_RETURN` | `native/parallel_dense.cu` | exactly `"direct"`, anything else push, unvalidated | `ww_env_choice("push,direct")` |
+| `WW_POOL_SLACK_FREE` | `native/moe.cu` | `"0"` off, `1…` on, anything else automatic | `ww_env_choice("0,1")` → `pool_slack_choice` |
+| `WW_EXPAND_PREPARE_V2`, `WW_FAST_ATTN_V2`, `WW_FAST_ATTN_V3` | `native/residual.cu`, `native/attention.cu` | exactly `"1"` (parser shared with the runtime flag's `encode`) | unchanged; validated at boot by the runtime flag validator |
+| `WW_FAST_ATTN_V3_MIN_ROWS` | `native/attention.cu` | digits up to 4096, else 0 (shared parser) | unchanged; validated at boot (`0..=4096`) |
 
 ### H4. A stop sequence inside a tool call fails the request
 
@@ -122,6 +176,21 @@ the findings and for reviewers of later operational changes. Nothing was changed
 - **Failing scenario:** `WW_DECODE_FUZE=hop` in `models/.env` boots on the default without a log line.
 - **Bounded fix:** after `normalize_process_env`, warn once for each `WW_*` name that `is_known` rejects. Fail the boot when `WW_STRICT_ENV=1`, and set that in the harness.
 - **Test to add:** a pure `unknown_names(iter)` helper test: a typo is reported; FLAGS, UNREAD and setup names are not.
+- **Status (2026-12-13): fixed in the engine** on branch `fix/env-parsing` (not merged).
+  - The boot check (H3) logs one line listing every unknown `WW_*` name in the engine's environment:
+    `env: warning: unknown WW_* names, ignored (a typo? WW_STRICT_ENV=1 makes this fatal): WW_DECODE_FUZE`.
+  - `WW_STRICT_ENV=1` (new boot-only 0/1 flag) makes it a boot error.
+  - Known = `FLAGS`, `UNREAD` and `env_registry::EXTERNAL`: the `[setup]` names only Compose and the tools read, and
+    the harness and tool names (`WW_BENCH_*`, `WW_MOCK_*`, `WW_BASE`, `WW_IMAGE`, ...).
+  - The legacy prefix keeps working: `normalize_process_env` maps it first, so a legacy-prefix typo is reported under
+    its `WW_` name.
+  - Tests: `unknown_names_are_reported` (typo found; every registered, unread, setup and harness name accepted; strict
+    mode; a scan of `benchmarks/harness/` and `tools/` for names missing from `EXTERNAL`).
+- **Correction (2026-12-13):** the failing scenario does not reach the engine. Compose passes only the names its files
+  list, so a typo in `models/.env` (or an unknown `ENV=VAL` harness argument) never enters the container. The engine
+  check covers `docker run -e`, direct runs and compose file entries. `WW_STRICT_ENV=1` was therefore not added to the
+  harness: it would catch nothing the harness can produce. Open: a host-side check of env-file names against
+  `tools/configuration.toml` in `tools/ww` and the harness `apply_env`.
 
 ### M6. Base compose enables the Xid 31 setting
 
@@ -219,6 +288,38 @@ the findings and for reviewers of later operational changes. Nothing was changed
   - Cache the env part of `Gate`.
   - Skip the legacy lookup in `env::var_os` once normalisation has run.
 - **Test to add:** a source lint that refuses `crate::env::` reads outside `get_or_init` in `batch.rs`, `prompt_lanes_forward.rs` and `draft.rs`.
+- **Status (2026-12-13): fixed** on branch `fix/env-parsing` (not merged). Every moved value is boot-only, or the boot
+  side of a runtime flag whose `Override` cell is still read at the same point, and the process environment does not
+  change after the boot check. The values in effect, and so the identity, are unchanged.
+
+  | Call site | Before | After |
+  |---|---|---|
+  | `src/batch.rs`, `src/prompt_lanes_forward.rs` layer loops | `WW_ACT_TRACE`, `WW_DEBUG_SYNC`, `WW_Y_BF16` read per layer | `runtime::act_trace_on`, `debug_sync_on`, `y_bf16` (`OnceLock`) |
+  | the same, plus two prompt sites in `src/model.rs` | 26 eager `format!` stage texts for `debug_sync` / `trace_act` | `debug_sync_with` / `trace_act_with`: text built only when the switch is on |
+  | `src/confidence.rs` `Gate::configured_with` (per draft step) | `WW_CONFIDENCE_THRESHOLD`, `_BATCH_DELTA`, `_TRACE`, `WW_BATCH_DRAFT_BUDGET_PER_REQUEST`, `WW_ADAPTIVE_DRAFT_BUDGET` | `env_part()` read once; the threshold, delta and trace cells are still consulted per step |
+  | `src/draft.rs` | `WW_TREE_PROBE` per draft call, `WW_ADAPTIVE_DRAFT_BUDGET_TRACE` per budget trace | `OnceLock` |
+  | `src/runtime.rs` `move_activation_bf16` | `WW_H_BF16` per call | `h_bf16_env()` (`OnceLock`) |
+  | `src/moe.rs` `run_group`, `routes` | `WW_ACT_TRACE` per expert group, `WW_PREFILL_ROUTER_BOUNDS` per prompt layer | `act_trace_on`, `OnceLock` |
+  | `src/moe/tp2.rs` `verify_shard` | `WW_SHARD_VERIFY` re-read per verified shard | `shard_verify_budget()` (`OnceLock`) |
+  | `src/env.rs` `var_os` (every remaining read) | two `getenv` and two `format!` | one `getenv` once `normalize_process_env` has run |
+
+  Measured with [`benchmarks/micro/env-read-cost-20261213.rs`](../../benchmarks/micro/env-read-cost-20261213.rs), two
+  runs on the workstation's CPU with the production environment (285 variables) loaded
+  ([raw](../../benchmarks/results/agents/env-parsing-20261213/env-read-cost.txt); a GPU session was running):
+
+  | Item | Run 1 | Run 2 |
+  |---|---|---|
+  | One read before (unset / set name) | 506 / 531 ns | 517 / 538 ns |
+  | One read after normalisation (unset / set) | 336 / 370 ns | 311 / 357 ns |
+  | `OnceLock` switch | 0.2 ns | 0.2 ns |
+  | Eager stage `format!` / lazy, switch off | 24.7 / 0.5 ns | 24.9 / 0.5 ns |
+  | Decode layer loop per step (80 reads, 200 strings) before → after | 45.4 → 0.11 µs | 46.4 → 0.11 µs |
+  | Draft step (6 reads) before → after | 3.0 → 0.001 µs | 3.1 → 0.001 µs |
+
+  The per-step counts come from the code (40 layers × 2 reads and × 5 stage strings), not a trace. The expert-group
+  read adds one more read per group; that count was not measured. The saving is host time on the inference thread;
+  whether it shortens a GPU step depends on the idle ledger (not measured, no GPU session).
+  Test: `hot_paths_read_no_environment` (the lint above, plus no eager stage text in those files).
 
 ## 5. Low finding
 

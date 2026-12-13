@@ -10,11 +10,7 @@ const GROUP_ROWS: usize = 2048;
 fn group_rows() -> usize {
     static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *ROWS.get_or_init(|| {
-        crate::env::var("WW_TP2_GROUP_ROWS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|&n: &usize| (128..=65535).contains(&n))
-            .unwrap_or(GROUP_ROWS)
+        crate::env::int_or("WW_TP2_GROUP_ROWS", GROUP_ROWS as u64) as usize
     })
 }
 const COPY_FLOATS: usize = (2 << 20) / size_of::<f32>();
@@ -289,11 +285,7 @@ pub(super) fn eligible(
 pub(super) fn min_rows() -> usize {
     static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *ROWS.get_or_init(|| {
-        crate::env::var("WW_TP2_MIN_ROWS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|&n: &usize| (1..=65536).contains(&n))
-            .unwrap_or(128)
+        crate::env::int_or("WW_TP2_MIN_ROWS", 128) as usize
     })
 }
 
@@ -760,6 +752,12 @@ pub(super) fn verify_full(weights: &Weights, key: Key, slot: usize, device: i32)
     result
 }
 
+/// `WW_SHARD_VERIFY` (default 0 = off), read once.
+fn shard_verify_budget() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| crate::env::int_or("WW_SHARD_VERIFY", 0) as usize)
+}
+
 /// `WW_SHARD_VERIFY=N`: compare the first N GPU-built shards with host-built ones.
 pub(super) fn verify_shard(
     weights: &Weights,
@@ -771,11 +769,7 @@ pub(super) fn verify_shard(
     static MISMATCHED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     use std::sync::atomic::Ordering::Relaxed;
     if BUDGET.load(Relaxed) == usize::MAX {
-        let n = crate::env::var("WW_SHARD_VERIFY")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        BUDGET.store(n, Relaxed);
+        BUDGET.store(shard_verify_budget(), Relaxed);
     }
     let remaining = BUDGET.load(Relaxed);
     if remaining == 0
@@ -800,10 +794,7 @@ pub(super) fn verify_shard(
         if mismatch != 0 {
             MISMATCHED.fetch_add(1, Relaxed);
         }
-        let checked = crate::env::var("WW_SHARD_VERIFY")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(0)
+        let checked = shard_verify_budget()
             - remaining
             + 1;
         if remaining == 1 || mismatch != 0 {

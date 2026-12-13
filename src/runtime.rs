@@ -1036,7 +1036,7 @@ pub(crate) mod phase {
     pub(crate) fn decode_step_done() {
         static WINDOW: OnceLock<usize> = OnceLock::new();
         let window = *WINDOW.get_or_init(|| {
-            crate::env::var("WW_DECODE_PHASE_WINDOW").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+            crate::env::int_or("WW_DECODE_PHASE_WINDOW", 0) as usize
         });
         if window == 0 {
             return;
@@ -1474,10 +1474,33 @@ pub(crate) fn pool_classes_decode() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::env::var("WW_POOL_CLASSES").as_deref() == Ok("2"))
 }
+// Boot-only switches read on every layer or step, cached once (code-review-ops-2026-12-13 M14:
+// a `crate::env::var` is a `getenv` under the process environment lock plus a `String`).
+
+/// `WW_DEBUG_SYNC=1`: synchronize and check both GPUs after each stage (diagnostic).
+pub(crate) fn debug_sync_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::env::var("WW_DEBUG_SYNC").as_deref() == Ok("1"))
+}
+/// `WW_ACT_TRACE=1`: print activation checksums (diagnostic).
+pub(crate) fn act_trace_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::env::var("WW_ACT_TRACE").as_deref() == Ok("1"))
+}
+/// `WW_Y_BF16=1`: the MoE output of a fused layer is stored as BF16.
+pub(crate) fn y_bf16() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::env::var("WW_Y_BF16").as_deref() == Ok("1"))
+}
+/// `WW_H_BF16=1` as read by `move_activation_bf16` (`residual::h_bf16` adds the target-prefill test).
+fn h_bf16_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::env::var("WW_H_BF16").as_deref() == Ok("1"))
+}
 pub(crate) fn reclaim_min_elements() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        crate::env::var("WW_RECLAIM_MIN_MIB").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) << 18
+        (crate::env::int_or("WW_RECLAIM_MIN_MIB", 0) as usize) << 18
     })
 }
 pub(crate) fn reclaim_large_first() -> bool {
@@ -2110,10 +2133,25 @@ impl Runtime {
         Ok(())
     }
 
+    /// [`Self::trace_act`] with the label built only when the trace is on (per-layer call sites).
+    pub(crate) fn trace_act_with(&self, label: impl FnOnce() -> String, t: &Dev) -> Result<()> {
+        if !act_trace_on() {
+            return Ok(());
+        }
+        self.trace_act(&label(), t)
+    }
+
+    /// [`Self::debug_sync`] with the stage text built only when the check is on.
+    pub(crate) fn debug_sync_with(&self, stage: impl FnOnce() -> String) -> Result<()> {
+        if !debug_sync_on() {
+            return Ok(());
+        }
+        self.debug_sync(&stage())
+    }
+
     /// `WW_ACT_TRACE=1` (diagnostic): print a checksum of a device tensor.
     pub(crate) fn trace_act(&self, label: &str, t: &Dev) -> Result<()> {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| crate::env::var("WW_ACT_TRACE").as_deref() == Ok("1")) {
+        if !act_trace_on() {
             return Ok(());
         }
         let host = self.to_host(t)?;
@@ -2131,8 +2169,7 @@ impl Runtime {
     }
 
     pub(crate) fn debug_sync(&self, stage: &str) -> Result<()> {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| crate::env::var("WW_DEBUG_SYNC").as_deref() == Ok("1")) {
+        if !debug_sync_on() {
             return Ok(());
         }
         unsafe extern "C" {
@@ -2733,7 +2770,7 @@ impl Runtime {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let on = *ON.get_or_init(|| crate::env::var("WW_MOVE_BF16").as_deref() == Ok("1"));
         // BF16-stored streams (`WW_H_BF16`) are already half size: plain move.
-        let rows_bf16 = crate::env::var("WW_H_BF16").as_deref() == Ok("1") && self.target_prefill;
+        let rows_bf16 = h_bf16_env() && self.target_prefill;
         if !(on && self.target_prefill && self.peer_prefill_boundary)
             || input.device() == self.device
             || rows_bf16
@@ -7636,7 +7673,7 @@ mod tests {
             fn ds_spec_feed_fence(dst_device: i32, fence: i32) -> i32;
         }
         let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
-        let peer: Option<i32> = crate::env::var("WW_TEST_PEER").ok().and_then(|p| p.parse().ok());
+        let peer = crate::env::int_opt("WW_TEST_PEER").map(|p| p as i32);
         let alloc = |device: i32, data: &[f32]| -> Result<*mut f32> {
             let mut p = ptr::null_mut();
             checked(unsafe { ds_alloc_f32(device, &mut p, data.len()) })?;

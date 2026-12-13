@@ -340,7 +340,7 @@ impl Model {
                 let t = crate::runtime::phase::start();
                 let y = attend(&mut self.rt, lane.items, &mut lane.errors, layer, &x)?;
                 crate::runtime::phase::add(crate::runtime::phase::ATTENTION, t);
-                self.rt.debug_sync(&format!(
+                self.rt.debug_sync_with(|| format!(
                     "lane attention layer {layer} rows {} items {}",
                     lane.rows,
                     lane.items.len()
@@ -423,9 +423,9 @@ impl Model {
                 let y = moe::forward_dev(&mut self.rt, layer, &x, lane.rows)?;
                 crate::runtime::phase::add(crate::runtime::phase::MOE, t);
                 self.rt
-                    .debug_sync(&format!("lane moe layer {layer} rows {}", lane.rows))?;
+                    .debug_sync_with(|| format!("lane moe layer {layer} rows {}", lane.rows))?;
                 residual::expand(&self.rt, &mut lane.h, &y, &lane.mix, lane.rows)?;
-                self.rt.debug_sync(&format!("lane expand layer {layer}"))?;
+                self.rt.debug_sync_with(|| format!("lane expand layer {layer}"))?;
             }
             if lanes.iter().all(|l| l.dead) {
                 break;
@@ -590,7 +590,7 @@ impl Model {
                     ga.apply(&mut self.rt, h)?;
                 }
                 gb.apply(&mut self.rt, &mut h_b)?;
-                self.rt.debug_sync(&format!("engram layer {layer}"))?;
+                self.rt.debug_sync_with(|| format!("engram layer {layer}"))?;
             }
             // Attention of A (if still running), then A's router launched, then
             // B's attention: the host's wait for A's routes overlaps B's
@@ -619,7 +619,7 @@ impl Model {
                     };
                     crate::runtime::phase::add(crate::runtime::phase::ATTENTION, t);
                     self.rt
-                        .trace_act(&format!("A attention layer {layer}"), &y_a)?;
+                        .trace_act_with(|| format!("A attention layer {layer}"), &y_a)?;
                     residual::expand(
                         &self.rt,
                         h_a.as_mut().unwrap(),
@@ -668,9 +668,9 @@ impl Model {
             };
             crate::runtime::phase::add(crate::runtime::phase::ATTENTION, t);
             self.rt
-                .debug_sync(&format!("attention layer {layer} rows {rows_b}"))?;
+                .debug_sync_with(|| format!("attention layer {layer} rows {rows_b}"))?;
             self.rt
-                .trace_act(&format!("B attention layer {layer}"), &y_b)?;
+                .trace_act_with(|| format!("B attention layer {layer}"), &y_b)?;
             residual::expand(&self.rt, &mut h_b, &y_b, &mix_b, rows_b)?;
             drop((x_b, y_b));
             // MoE of A then B.
@@ -680,7 +680,7 @@ impl Model {
                     let _r = crate::runtime::phase::range(c"moe");
                     moe::forward_dev(&mut self.rt, layer, &x_a, na)?
                 };
-                self.rt.trace_act(&format!("A moe layer {layer}"), &y_a)?;
+                self.rt.trace_act_with(|| format!("A moe layer {layer}"), &y_a)?;
                 residual::expand(&self.rt, h, &y_a, m, na)?;
             }
             let x_b = residual::prepare(&mut self.rt, &stem, "ffn", &h_b, &mut mix_b, rows_b)?;
@@ -690,8 +690,8 @@ impl Model {
             };
             crate::runtime::phase::add(crate::runtime::phase::MOE, t);
             self.rt
-                .debug_sync(&format!("moe layer {layer} rows {rows_b}"))?;
-            self.rt.trace_act(&format!("B moe layer {layer}"), &y_b)?;
+                .debug_sync_with(|| format!("moe layer {layer} rows {rows_b}"))?;
+            self.rt.trace_act_with(|| format!("B moe layer {layer}"), &y_b)?;
             residual::expand(&self.rt, &mut h_b, &y_b, &mix_b, rows_b)?;
         }
         let mut logits = None;
@@ -844,8 +844,8 @@ impl Model {
                 // Writes h (no-op unless a side tail is pending).
                 residual::hc_join()?;
                 engram.apply(&mut self.rt, &mut h)?;
-                self.rt.debug_sync(&format!("engram layer {layer}"))?;
-                self.rt.trace_act(&format!("engram layer {layer}"), &h)?;
+                self.rt.debug_sync_with(|| format!("engram layer {layer}"))?;
+                self.rt.trace_act_with(|| format!("engram layer {layer}"), &h)?;
                 crate::runtime::phase::add(crate::runtime::phase::ENGRAM_APPLY, t);
             }
             if capture && layer >= 37 {
@@ -922,9 +922,9 @@ impl Model {
             moe::prefetch_issue(&mut self.rt, layer)?;
             crate::runtime::phase::add(crate::runtime::phase::ATTENTION, t);
             self.rt
-                .debug_sync(&format!("attention layer {layer} rows {rows}"))?;
+                .debug_sync_with(|| format!("attention layer {layer} rows {rows}"))?;
             if let Some(y) = &y {
-                self.rt.trace_act(&format!("attention layer {layer}"), y)?;
+                self.rt.trace_act_with(|| format!("attention layer {layer}"), y)?;
             }
             if errors.iter().all(Option::is_some) {
                 return Ok(errors.into_iter().map(|e| Err(e.unwrap())).collect());
@@ -1032,7 +1032,7 @@ impl Model {
             let finish = defer.then(|| moe::DeferredFinishGuard::arm(self.rt.device));
             self.rt.moe_y_b16 = fuse_next
                 && residual::h_bf16(&self.rt)
-                && crate::env::var("WW_Y_BF16").as_deref() == Ok("1");
+                && crate::runtime::y_bf16();
             let result = {
                 let _r = crate::runtime::phase::range(c"moe");
                 self.rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Moe, |rt| {
@@ -1045,12 +1045,12 @@ impl Model {
             self.rt.moe_y_b16 = false;
             y = result?;
             crate::runtime::phase::add(crate::runtime::phase::MOE, t);
-            if crate::env::var("WW_ACT_TRACE").as_deref() == Ok("1") || crate::env::var("WW_DEBUG_SYNC").as_deref() == Ok("1") {
+            if crate::runtime::act_trace_on() || crate::runtime::debug_sync_on() {
                 moe::flush_deferred_finish(&self.rt)?;
             }
             self.rt
-                .debug_sync(&format!("moe layer {layer} rows {rows}"))?;
-            self.rt.trace_act(&format!("moe layer {layer}"), &y)?;
+                .debug_sync_with(|| format!("moe layer {layer} rows {rows}"))?;
+            self.rt.trace_act_with(|| format!("moe layer {layer}"), &y)?;
             let t = crate::runtime::phase::start();
             if fuse_next {
                 prepared = Some(residual::expand_prepare(
@@ -1069,7 +1069,7 @@ impl Model {
                 residual::expand(&self.rt, &mut h, &y, &mix, rows)?;
             }
             crate::runtime::phase::add(crate::runtime::phase::EXPAND, t);
-            self.rt.trace_act(&format!("residual layer {layer}"), &h)?;
+            self.rt.trace_act_with(|| format!("residual layer {layer}"), &h)?;
         }
         let tail_timer = crate::runtime::phase::start();
 
