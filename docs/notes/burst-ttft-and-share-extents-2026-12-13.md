@@ -309,3 +309,72 @@ followers fall back (`done`), become prompt-order candidates and recompute the s
 - GPU: [burst-order-bracket.md](../../benchmarks/harness/plans/burst-order-bracket.md).
 - Not covered: bursts of unequal prompt sizes (the short bypass decides those), and the interaction with
   `WW_IDLE_OWN_OUTPUT` replays (they run only when idle, so never inside a burst).
+
+## 7. Built (2026-12-13, branch `feature/burst-order`)
+
+Appended after the build; §1–6 are unchanged. CPU: `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` 741 passed (16 new tests), Python suite 348 OK. GPU: not run ([plan](../../benchmarks/harness/plans/burst-order-bracket.md)).
+
+**Names as built** (two differ from §2.5 / §4.2):
+
+| Proposed | Built | Values (default first) | Runtime |
+|---|---|---|---|
+| `WW_PREFIX_EVICT=lru\|burst` | `WW_PREFIX_EVICT` | `oldest`, `burst` | any time (read at every eviction) |
+| `WW_PREFIX_EVICT_BURST_S` | same | 300, 10–3600 | any time (read at every burst tick) |
+| `WW_PREFIX_SHARE_ENDS=0\|1` | `WW_PREFIX_SHARE_EXTENT` | `chunk`, `step` | any time (step-end keys taken at admission under `step`; the planner reads it per step) |
+| `WW_PROMPT_ORDER` runtime | same grammar | `rr`, `arrival[...]` | any time, refused in two cases (below) |
+| masked-step window | no flag | – | always on; a no-op under rr |
+
+**A1, burst-aware eviction** (`src/prefix_evict.rs`, `PrefixCache::remember`):
+
+- *Burst*: opens at the admission of a foreground prompt while none is open (warm-up and idle replays excluded); closes
+  at the end of the first scheduler step after which no prompt is left prefilling; after `WW_PREFIX_EVICT_BURST_S` it
+  closes and the next one opens at once if prompts still prefill.
+- *Membership*: an entry belongs to the burst open when it was stored at its store point, restored or read (RAM or
+  disk) at its position. Own-output images carry no position and count as earlier.
+- *Shallowest*: the smallest prompt position of the snapshot (a DSpark sidecar carries its target's position).
+- *Order under `burst`*: unpinned entries not of the open burst first, oldest first; then the open burst's
+  shallowest, oldest first on equal positions. A new durable entry (disk copy or just-restored bytes) shallower than
+  the burst's shallowest evictable entry stays out of RAM (`kept_out`); RAM-only entries (share points) are always
+  inserted. Without an open burst `burst` is the LRU.
+- CPU model of the r82 prime (scaled 1/64: 42 stores of 2 x the tier): `oldest` + FCFS keeps `last_prefix` of prompts
+  4–6 only (the measured V3a pattern); `burst` + FCFS keeps all six and the same positions rr keeps (2 x 6,144 +
+  6 x 6,312 scaled); `burst` + rr equals `oldest` + rr after every store.
+- `/metrics` `prefix_evict` (when the flag is set): victims by class and by position, `kept_out`, and the last 8 bursts
+  with `restores_ram` / `restores_disk` / `restore_misses` (the first warm wave is one burst).
+
+**A1, runtime `WW_PROMPT_ORDER`.** Why it was boot-only: `prompt_order::configured` is a `OnceLock`, the `Scheduler`
+was built once in `Model::open`, and the defaults of `WW_HEAD_PARALLEL_MIXED` and `WW_PREFIX_PENDING_PIN` follow the
+boot order. Built: the value is an interned text cell; `Model::step_batch` calls `Scheduler::sync(current())` once per
+step before the selection. Semantics:
+
+- A flip applies from the next step boundary to every prompt still prefilling (admitted before or after it): the order
+  is a per-step choice over `Session::arrival`, which every admission gets whatever the order, so there is no
+  per-prompt state to migrate. The task's "prompts admitted after the flip" is the subset that matters for a bracket
+  arm; nothing restricts earlier ones.
+- A flip resets the `arrival:N` streak and the short-burst count (the new order starts as at boot).
+- Mid-burst flips are allowed: outputs do not depend on the order (the r81/r82 gate; CPU test: rr→arrival and
+  arrival→rr at step 10 of a burst give the rr outputs).
+- Refused (400, `condition_refusal`) when the order differs from the boot's while `WW_HEAD_PARALLEL_MIXED` is unset
+  in the merged view or `WW_PREFIX_PENDING_PIN` was unset at boot (their defaults follow the boot order), and for a
+  `short=` order beside `WW_PROMPT_LANES=2`. §2.5 said 409; the audit path answers 400.
+
+**B1, common-step-end rule** (`prefix_share::shared_extent`, `share_valid_at`). With `step`, the shared extent of F and
+L is the largest X such that (1) F and L have the same last full chunk and equal keys at every chunk multiple up to it,
+(2) X is a cold step end of both above it (a turn clip or `last_prefix`) with equal keys, and (3) their step ends
+between the last full chunk and X are equal (compared in order, position and key). F restores at X only if X is
+`last_prefix` or a turn clip that keeps the cold expert path. Proof for the six edits: every prompt is 25,625 tokens,
+so `checkpoints` = 12,288 / 24,576 / 25,600 and the cold steps are [0, 12,288), [12,288, 24,576), [24,576, 25,600),
+[25,600, 25,625) for all six, with no clips (single-turn). The first differing token is 25,603, so the keys at
+12,288, 24,576 and 25,600 are equal. The steps below 25,600 have the same rows, horizons and tokens in both prompts, so
+L's state (and DSpark window) at 25,600 is F's cold state there, and 25,600 is F's own `last_prefix` checkpoint, which L
+already stores: no new store and no schedule change. CPU simulation: followers restore at 25,600 (5 restores), prefill
+25 rows each instead of 1,049, all first tokens in the leader's step, state, window and first token equal to cold; a
+fixture diverging at 25,560 falls back to 24,576.
+
+**B2, window ageing.** `Member::masked` records that the prompt order passed over a prefilling candidate in the last
+step; in the next plan a leader with that flag restarts its followers' clock like a moved position
+(`prefix_share.window_masked_restarts`). The clock therefore counts only steps in which the leader was offered a chunk
+(the plan sees the mask one step late, so the first offered step restarts it once more). CPU test: a masked leader for
+ten 500 ms windows keeps both followers waiting; when it runs they restore at the extent, no fallback; the same stall
+without the mask still falls back.
+

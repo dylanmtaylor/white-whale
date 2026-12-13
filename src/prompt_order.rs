@@ -13,6 +13,15 @@
 //! after `N` consecutive chunks of one session, the next session in arrival
 //! order runs one chunk.
 //!
+//! Runtime-switchable (`POST /admin/flags`, docs/notes/burst-ttft-and-share-extents-2026-12-13.md
+//! §2.5): the scheduler reads the order once per step (`current`), so a flip
+//! applies from the next step boundary to every prompt still prefilling and
+//! resets the `arrival:N` streak and the short-burst count. Outputs do not
+//! depend on the order (the r81/r82 identity gate), so a flip in the middle of
+//! a burst is safe; it is refused only where it would change the meaning of
+//! another flag whose default follows the boot order
+//! (`runtime_flags::condition_refusal`).
+//!
 //! `WW_HEAD_PARALLEL_MIXED=0|1` (unset = on with `arrival`, off with `rr`):
 //! keep head-parallel prompt attention on for a prompt chunk whose step also
 //! decodes (`attention.rs`, the head-parallel gate). Outputs are unchanged
@@ -193,6 +202,27 @@ pub(crate) fn configured() -> Result<Config> {
         .map_err(anyhow::Error::msg)
 }
 
+/// `/admin/flags` validator for `WW_PROMPT_ORDER`: exactly the boot grammar
+/// (`Order::parse`), without surrounding whitespace.
+pub(crate) fn valid_order(v: &str) -> bool {
+    v == v.trim() && Order::parse(Some(v)).is_ok()
+}
+
+/// The order a runtime value names (`None` = unset = rr, as at boot).
+pub(crate) fn order_of(value: Option<&str>) -> Option<Order> {
+    Order::parse(value).ok()
+}
+
+/// The prompt order in effect now: a runtime override of `WW_PROMPT_ORDER`
+/// (an interned text, `runtime_flags::PROMPT_ORDER`; unset = rr) wins over the
+/// boot configuration. Read once per step by `Model::step_batch`.
+pub(crate) fn current() -> Order {
+    match crate::runtime_flags::PROMPT_ORDER.get() {
+        Some(code) => order_of(crate::runtime_flags::text(code).as_deref()).unwrap_or(Order::RoundRobin),
+        None => configured().map_or(Order::RoundRobin, |c| c.order),
+    }
+}
+
 /// Whether head-parallel prompt attention may run in a step that also
 /// decodes. Read by the attention gate on every prompt layer: one cached load.
 ///
@@ -238,6 +268,28 @@ impl Scheduler {
             streak: 0,
             short_run: 0,
         }
+    }
+
+    /// The order in effect (`select_candidates` follows it).
+    #[cfg(test)]
+    pub(crate) fn order(&self) -> Order {
+        self.order
+    }
+
+    /// Adopt the order in effect at a step boundary (`current`). A change
+    /// starts the new order fresh: no streak (`arrival:N`), no short burst
+    /// (`short=`), as at boot. Returns whether it changed.
+    pub(crate) fn sync(&mut self, order: Order) -> bool {
+        if order == self.order {
+            return false;
+        }
+        eprintln!("prompt order: {} -> {} (runtime)", self.order.label(), order.label());
+        *self = Self::new(order);
+        stats::FLIPS.fetch_add(1, Relaxed);
+        if matches!(order, Order::Arrival { .. }) {
+            stats::enable();
+        }
+        true
     }
 
     fn note(&mut self, key: u64) {
@@ -446,11 +498,15 @@ pub(crate) mod stats {
     pub(super) static FIRST_TOKENS: AtomicU64 = AtomicU64::new(0);
     pub(super) static FIRST_TOKEN_MS_SUM: AtomicU64 = AtomicU64::new(0);
     pub(super) static FIRST_TOKEN_MS_MAX: AtomicU64 = AtomicU64::new(0);
+    pub(super) static FLIPS: AtomicU64 = AtomicU64::new(0);
 
     #[derive(Clone, Debug, serde::Serialize)]
     pub(crate) struct Stats {
-        /// `rr`, `arrival` or `arrival:N`.
+        /// `rr`, `arrival` or `arrival:N` (the order in effect, a runtime
+        /// change included).
         pub mode: String,
+        /// Runtime order changes adopted at a step boundary.
+        pub order_flips: u64,
         /// Head-parallel prompt attention allowed in steps that also decode.
         pub head_parallel_mixed: bool,
         /// Prompt chunks run by scheduler steps.
@@ -510,7 +566,8 @@ pub(crate) mod stats {
         }
         let config = configured().ok()?;
         Some(Stats {
-            mode: config.order.label(),
+            mode: current().label(),
+            order_flips: FLIPS.load(Relaxed),
             // The value in effect (a runtime override included).
             head_parallel_mixed: crate::model::prompt_order::head_parallel_mixed(),
             chunks: CHUNKS.load(Relaxed),
@@ -655,6 +712,17 @@ mod tests {
     /// Run `arrivals` (step at which each request arrives, its prompt length
     /// and output limit) to completion; slots are filled in `slot_order`.
     fn run(order: Order, arrivals: &[(usize, usize, usize)], slot_order: &[usize]) -> (Vec<MockSession>, Vec<(usize, bool, Vec<u64>)>) {
+        run_with(order, None, arrivals, slot_order)
+    }
+
+    /// `run` with a runtime order change adopted at the start of step `flip.0`
+    /// (`Scheduler::sync`, as `Model::step_batch` does at a step boundary).
+    fn run_with(
+        order: Order,
+        flip: Option<(usize, Order)>,
+        arrivals: &[(usize, usize, usize)],
+        slot_order: &[usize],
+    ) -> (Vec<MockSession>, Vec<(usize, bool, Vec<u64>)>) {
         let mut sched = Scheduler::new(order);
         let mut mock = Mock { chunk: 4, cache: HashMap::new(), uploads: 0 };
         let mut all: Vec<MockSession> = arrivals
@@ -685,6 +753,10 @@ mod tests {
             let done = |s: &MockSession| s.out.len() >= s.limit;
             if all.iter().all(done) {
                 break;
+            }
+            if let Some((at, to)) = flip.filter(|(at, _)| *at == step) {
+                let _ = at;
+                sched.sync(to);
             }
             let live: Vec<usize> = slots.iter().copied().filter(|&i| !done(&all[i])).collect();
             let prefilling: Vec<Option<Candidate>> = live
@@ -1241,5 +1313,62 @@ mod tests {
         assert!(check_lanes(Order::arrival(Some(2)), 2).is_ok());
         assert!(check_lanes(Order::RoundRobin, 2).is_ok());
         Ok(())
+    }
+
+    /// Runtime `WW_PROMPT_ORDER` (docs/notes/burst-ttft-and-share-extents-2026-12-13.md §2.5):
+    /// a flip is adopted at a step boundary, starts the new order fresh
+    /// (no `arrival:N` streak, no short burst carried over) and applies to
+    /// every prompt still prefilling; outputs are those of either order.
+    #[test]
+    fn a_runtime_order_flip_applies_at_the_next_step_and_keeps_every_output() {
+        let short = Order::parse(Some("arrival:short=8")).unwrap();
+        // Six equal prompts and a short one, as in the identity test above.
+        let mut arrivals = vec![(0, 34 * 4, 8); 6];
+        arrivals.push((2, 6, 3));
+        let identity: Vec<usize> = (0..arrivals.len()).collect();
+        let (rr, rr_trace) = run(Order::RoundRobin, &arrivals, &identity);
+        // rr -> arrival in the middle of the burst, and back.
+        let (to_fifo, to_fifo_trace) = run_with(Order::RoundRobin, Some((10, short)), &arrivals, &identity);
+        let (to_rr, to_rr_trace) = run_with(short, Some((10, Order::RoundRobin)), &arrivals, &identity);
+        assert_eq!(outputs(&to_fifo), outputs(&rr), "rr -> arrival changes no output");
+        assert_eq!(outputs(&to_rr), outputs(&rr), "arrival -> rr changes no output");
+        // Before the flip each run follows its boot order, from the flip on the new one.
+        for (step, _, ran) in &to_fifo_trace {
+            if *step < 10 {
+                assert_eq!(ran, &rr_trace[*step].2, "step {step}: rr before the flip");
+            } else {
+                assert!(ran.len() <= 1, "step {step}: one chunk per step after the flip ({ran:?})");
+            }
+        }
+        assert!(to_rr_trace.iter().any(|(step, _, ran)| *step >= 10 && ran.len() > 1), "rr runs several chunks after the flip");
+        assert!(to_rr_trace.iter().all(|(step, _, ran)| *step >= 10 || ran.len() <= 1));
+        // The flip starts the new order fresh and is idempotent.
+        let mut s = Scheduler::new(Order::arrival(Some(2)));
+        let step = [Some(1), Some(2)];
+        s.select(&step);
+        s.select(&step);
+        assert_eq!((s.last, s.streak), (Some(1), 2));
+        assert!(!s.sync(Order::arrival(Some(2))), "the same order is no change");
+        assert_eq!(s.streak, 2);
+        assert!(s.sync(Order::arrival(Some(3))));
+        assert_eq!((s.order(), s.last, s.streak, s.short_run), (Order::arrival(Some(3)), None, 0, 0));
+        // Without the reset `arrival:3` would yield after one more chunk of 1;
+        // fresh, session 1 runs three in a row.
+        let picks: Vec<usize> = (0..4).map(|_| s.select(&step).unwrap().iter().position(|&b| b).unwrap()).collect();
+        assert_eq!(picks, [0, 0, 0, 1]);
+        assert!(s.sync(Order::RoundRobin));
+        assert_eq!(s.select(&step), None, "rr: every prefilling session runs");
+    }
+
+    #[test]
+    fn runtime_order_values_use_the_boot_grammar() {
+        for good in ["rr", "arrival", "arrival:3", "arrival:short", "arrival:short=32768", "arrival:2:short=32768:burst=3"] {
+            assert!(valid_order(good), "{good}");
+            assert_eq!(order_of(Some(good)), Order::parse(Some(good)).ok());
+        }
+        for bad in [" rr", "arrival ", "fifo", "arrival:0", "arrival:burst=2", "1", "0", "RR"] {
+            assert!(!valid_order(bad), "{bad} accepted");
+        }
+        assert_eq!(order_of(None), Some(Order::RoundRobin), "unset = rr, as at boot");
     }
 }

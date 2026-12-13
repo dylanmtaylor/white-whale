@@ -541,12 +541,54 @@ pub(crate) fn condition_refusal(
             return Some(format!("WW_PREFIX_SHARE=1 would be inert on this boot: {why}"));
         }
     }
+    // A prompt order other than the boot's (`prompt_order_refusal`).
+    if let Some(why) = prompt_order_refusal(view, &boot) {
+        return Some(why);
+    }
     // Decode graphs switch only between off and the boot's own mode.
     if let Some(why) = crate::decode_graph::runtime_refusal(
         view("WW_DECODE_GRAPH").as_deref(),
         boot("WW_DECODE_GRAPH").as_deref(),
     ) {
         return Some(why);
+    }
+    None
+}
+
+/// `WW_PROMPT_ORDER` at runtime (docs/notes/burst-ttft-and-share-extents-2026-12-13.md §2.5): an order
+/// other than the boot's is refused while the default of `WW_HEAD_PARALLEL_MIXED` (effective value
+/// unset) or of `WW_PREFIX_PENDING_PIN` (boot-only, unset at boot) would follow the boot order, so a
+/// flip never changes what those flags mean; and a short bypass with two prompt lanes (the boot's
+/// `prompt_order::check_lanes`).
+fn prompt_order_refusal(view: &dyn Fn(&str) -> Option<String>, boot: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    use crate::model::prompt_order::{order_of, Order};
+    let set = |v: Option<String>| v.is_some_and(|v| !v.trim().is_empty());
+    let boot_order = order_of(boot("WW_PROMPT_ORDER").as_deref())?;
+    let order = order_of(view("WW_PROMPT_ORDER").as_deref())?;
+    if order != boot_order {
+        if !set(view("WW_HEAD_PARALLEL_MIXED")) {
+            return Some(format!(
+                "WW_PROMPT_ORDER={} differs from the boot order {} while WW_HEAD_PARALLEL_MIXED is unset \
+                 (its default follows the boot order); set it explicitly first",
+                order.label(),
+                boot_order.label()
+            ));
+        }
+        if !set(boot("WW_PREFIX_PENDING_PIN")) {
+            return Some(format!(
+                "WW_PROMPT_ORDER={} differs from the boot order {} on a boot without WW_PREFIX_PENDING_PIN \
+                 (boot-only; its default follows the boot order): boot with it set explicitly",
+                order.label(),
+                boot_order.label()
+            ));
+        }
+    }
+    let lanes = boot("WW_PROMPT_LANES").and_then(|v| crate::model::prompt_lanes::parse(Some(v.as_str())).ok()).unwrap_or(1);
+    if let (Order::Arrival { short: Some(_), .. }, true) = (order, lanes >= 2) {
+        return Some(format!(
+            "WW_PROMPT_ORDER={} is not supported with WW_PROMPT_LANES={lanes} (the two-lane selection has no burst bound)",
+            order.label()
+        ));
     }
     None
 }
@@ -645,6 +687,10 @@ pub(crate) static HEAD_PARALLEL_MIXED: Override = Override::new();
 pub(crate) static PREFIX_SHARE: Override = Override::new();
 pub(crate) static PREFIX_SHARE_WINDOW_MS: Override = Override::new();
 pub(crate) static PREFIX_SHARE_MIN_TOKENS: Override = Override::new();
+pub(crate) static PREFIX_SHARE_EXTENT: Override = Override::new();
+pub(crate) static PROMPT_ORDER: Override = Override::new();
+pub(crate) static PREFIX_EVICT: Override = Override::new();
+pub(crate) static PREFIX_EVICT_BURST_S: Override = Override::new();
 /// `WW_COLD_RESIDENT_FIRST`: 0 off, 1 on, 2 probe (src/moe.rs).
 pub(crate) static COLD_RESIDENT_FIRST: Override = Override::new();
 /// `WW_PDL`: 0 off, 1 on, 2 check (`pdl-check` builds only; src/pdl.rs; read once per decode step).
@@ -815,7 +861,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 76] = [
+pub(crate) static FLAGS: [Flag; 80] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1055,6 +1101,27 @@ pub(crate) static FLAGS: [Flag; 76] = [
     Flag { name: "WW_PREFIX_SHARE_MIN_TOKENS", accepts: "1..=524288", valid: share_min_tokens,
            encode: |v| v.and_then(|s| s.parse().ok()).unwrap_or(0),
            target: Target::Cell(&PREFIX_SHARE_MIN_TOKENS), idle_only: false },
+    // Share extents at common cold step ends (docs/notes/burst-ttft-and-share-extents-2026-12-13.md §4):
+    // the step-end keys are taken at admission (only while `step` is in effect)
+    // and the planner reads the value once per step; a session admitted under
+    // `chunk` has no step-end keys and shares at chunk multiples as before.
+    Flag { name: "WW_PREFIX_SHARE_EXTENT", accepts: "chunk or step",
+           valid: crate::model::prefix_share::valid_extent, encode: crate::model::prefix_share::encode_extent,
+           target: Target::Cell(&PREFIX_SHARE_EXTENT), idle_only: false },
+    // Prompt order (src/prompt_order.rs): read once per step by the scheduler
+    // (`prompt_order::current`); a flip resets the scheduler's streaks. Refused
+    // where the defaults of WW_HEAD_PARALLEL_MIXED / WW_PREFIX_PENDING_PIN would
+    // follow another order than the boot's, and with two prompt lanes plus a
+    // short bypass (`condition_refusal`).
+    Flag { name: "WW_PROMPT_ORDER", accepts: "rr, arrival, arrival:N or arrival[:N]:short[=T][:burst=K]",
+           valid: crate::model::prompt_order::valid_order, encode: intern,
+           target: Target::Cell(&PROMPT_ORDER), idle_only: false },
+    // RAM prefix tier eviction order (src/prefix.rs `evict`): read at every
+    // eviction; restored bytes are the same from RAM and disk.
+    Flag { name: "WW_PREFIX_EVICT", accepts: "oldest or burst", valid: crate::prefix::evict::valid_mode,
+           encode: crate::prefix::evict::encode_mode, target: Target::Cell(&PREFIX_EVICT), idle_only: false },
+    Flag { name: "WW_PREFIX_EVICT_BURST_S", accepts: "10..=3600", valid: crate::prefix::evict::valid_burst_s,
+           encode: crate::prefix::evict::encode_burst_s, target: Target::Cell(&PREFIX_EVICT_BURST_S), idle_only: false },
     // Resident-first cold experts (src/moe.rs `cold_resident_first`): read
     // once per wide prompt group, so a prompt step sees one value. Pure
     // dispatch (no state whose layout depends on it), but idle only until the
