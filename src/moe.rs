@@ -4335,7 +4335,6 @@ pub(crate) fn balance_counters() -> (u64, u64, u64, bool) {
 #[cfg(test)]
 pub(crate) const BALANCE_BIAS_DEFAULT: i64 = balance::BIAS_DEFAULT;
 
-/// `WW_EXPERT_BALANCE_BIAS` (src/moe/balance.rs) for the runtime registry.
 /// `WW_MOE_CACHE_ADAPTIVE*` parsers for the runtime-flag registry (src/moe/adaptive_cap.rs).
 pub(crate) fn adaptive_cap_parse_enabled(v: Option<&str>) -> bool {
     adaptive_cap::parse_enabled(v)
@@ -4358,6 +4357,7 @@ pub(crate) fn adaptive_cap_now() -> (bool, usize, usize) {
     let s = adaptive_cap::settings();
     (s.enabled, s.max_bytes, s.reserve_bytes)
 }
+/// `WW_EXPERT_BALANCE_BIAS` (src/moe/balance.rs) for the runtime registry.
 pub(crate) fn valid_balance_bias(v: &str) -> bool {
     balance::valid_bias(v)
 }

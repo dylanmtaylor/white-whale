@@ -21,7 +21,16 @@
 //! - an allocation that reserves first (KV growth, scratch, dense uploads)
 //!   evicts LFU slots before it allocates, as it does today at long context;
 //! - prompt rank-shard checks (TP2 prompts) use the plain budget, so a long
-//!   prompt's first MoE layer returns the cache to `WW_MOE_CACHE_GIB`.
+//!   prompt's first MoE layer returns the cache to `WW_MOE_CACHE_GIB`. Only
+//!   prompts of at least `WW_FULL_TAIL_ROWS` new tokens take that path; the
+//!   production profile sets 524288, so there every prompt runs on full slots
+//!   and this retreat does not happen (review 2026-12-13): the KV, scratch
+//!   and pressure-pass paths above are what makes room for a long prompt.
+//!
+//! Evicted slots go back to the stream-ordered slot pool (`WW_SLOT_ASYNC_ALLOC=1`):
+//! a plain `cudaMalloc` sees those bytes only after a synchronize or the
+//! pressure pass's pool trim, so `reserve` alone does not make physical room;
+//! the allocations with an OOM retry (pressure pass) do.
 //!
 //! Safety argument: growth above the budget never leaves less than headroom +
 //! reserve free, so every allocation that does not reserve first (CUDA

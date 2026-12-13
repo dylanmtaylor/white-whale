@@ -54,6 +54,15 @@ class MakePlan(unittest.TestCase):
         self.assertEqual(mp.parse_input("dir:x.json"), ("dir:x.json", 1.0))
         with self.assertRaises(ValueError):
             mp.parse_input("x.json:-1")
+        # inf * 0 would make NaN scores, and NaN breaks the sort (review 2026-12-13).
+        for bad in ("x.json:inf", "x.json:nan"):
+            with self.assertRaises(ValueError):
+                mp.parse_input(bad)
+
+    def test_all_zero_weights_are_refused(self):
+        stats = {"decode": [[1] * mp.EXPERTS] * mp.LAYERS, "prompt": [[1] * mp.EXPERTS] * mp.LAYERS}
+        with self.assertRaises(ValueError):
+            mp.scores([(stats, 0.0), (stats, 0.0)], 50.0)
 
     def test_wrong_shape_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

@@ -21,6 +21,7 @@ the shape the engine loads, {"cold": {"<layer>": [expert ids]}}, plus "source", 
 """
 import argparse
 import json
+import math
 import sys
 
 LAYERS = 40
@@ -54,8 +55,8 @@ def parse_input(text):
             w = float(weight)
         except ValueError:
             return text, 1.0
-        if not w >= 0:
-            raise ValueError(f"{text}: the weight must be >= 0")
+        if not (w >= 0 and math.isfinite(w)):
+            raise ValueError(f"{text}: the weight must be finite and >= 0")
         return path, w
     return text, 1.0
 
@@ -63,6 +64,8 @@ def parse_input(text):
 def scores(inputs, decode_weight):
     """inputs: [(stats, weight)] -> {(layer, expert): score}."""
     out = {(l, e): 0.0 for l in range(LAYERS) for e in range(EXPERTS)}
+    if inputs and not any(w > 0 for _, w in inputs):
+        raise ValueError("at least one stats file needs a weight > 0")
     for stats, weight in inputs:
         raw = {(l, e): decode_weight * stats["decode"][l][e] + stats["prompt"][l][e]
                for l in range(LAYERS) for e in range(EXPERTS)}
