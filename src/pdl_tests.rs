@@ -19,6 +19,9 @@ const CONVERTED: &[&str] = &[
     "route_topk_kernel", "build_decode_descriptors", "build_decode_descriptors_fast",
     // `WW_DECODE_FUSE=hop` (native/moe.cu): the collect poller folded into the first scatter.
     "scatter_peer_spin",
+    // `WW_RESIDENT_DISPATCH` (native/moe.cu): the fast builder with the device-side residency
+    // decision (docs/notes/resident-dispatch-2026-12-13.md); the fast builder's wait placement.
+    "build_decode_descriptors_dispatch",
 ];
 
 /// The accepted first statements: the wait, or the poller's wait without the

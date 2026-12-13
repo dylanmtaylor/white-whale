@@ -177,7 +177,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `histogram.bounds_ms` | f64[] | Bucket upper bounds: 5, 10, 20, 50, 100, 200, 500 |
 | `histogram.counts` | u64[] | C: steps per bucket since boot, one more entry than `bounds_ms` (the last is `+Inf`) |
 
-**`expert_cache`**: in full-expert units throughout. Host-side lookups of full (decode-format) slots in `acquire_for_group` (a resident slot is a hit, an upload a miss; TP2 prompt rank shards and cold-plan experts served from pinned host memory count as neither). Per-device counters on their own cache lines (each TP2 rank thread writes its own), relaxed atomics, no device sync.
+**`expert_cache`**: in full-expert units throughout. Host-side lookups of full (decode-format) slots in `acquire_for_group` (a resident slot is a hit, an upload a miss; TP2 prompt rank shards and cold-plan experts served from pinned host memory count as neither), and in the deferred bookkeeping of `WW_RESIDENT_DISPATCH` layers (a resident slot is a hit, an expert the device read from its pinned copy a miss). Per-device counters on their own cache lines (each TP2 rank thread writes its own), relaxed atomics, no device sync.
 
 | Field | Type | Kind | Meaning |
 |---|---|---|---|
@@ -224,6 +224,20 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `decode_fuse_prep_launches`, `decode_fuse_hop_launches`, `decode_fuse_entry_launches` | u64 | C | Launches saved per group (one per joined pair). Per step: divide by `decode_fuse_steps` |
 | `decode_fuse_prep_last_step`, `decode_fuse_hop_last_step`, `decode_fuse_entry_last_step` | u64 | G | The same in the last armed step |
 | `decode_fuse_declined_capture`, `decode_fuse_declined_grid`, `decode_fuse_declined_path` | u64 | C | Launches left unfused: inside a decode-graph recording; a spin consumer above the residency bound; a path without the fused kernel (or an entry tail not claimed) |
+
+**`decode_moe.resident_dispatch_*`** (always present in the `decode_moe` block; `WW_RESIDENT_DISPATCH`,
+[CONFIGURATION.md](CONFIGURATION.md), [note](docs/notes/resident-dispatch-2026-12-13.md)):
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `resident_dispatch` | bool | G | The flag in effect |
+| `resident_dispatch_ready` | bool | G | The boot prepared the path (cold plan loaded, cold-copy tables, report rings, kernels); false: every layer declines as `path` |
+| `resident_dispatch_layers` | u64 | C | Decode layers run without a route read-back (40 per target step) |
+| `resident_dispatch_miss_layers`, `resident_dispatch_miss_routes` | u64 | C | Of those, layers with a routed expert read from its pinned host copy (no VRAM slot on its device), and those routes; counted when the host reads the layer's report |
+| `resident_dispatch_promotions` | u64 | C | Copies into a slot started for host-served experts (up to `WW_CPU_PROMOTE` in flight per device) |
+| `resident_dispatch_unserved_routes` | u64 | C | Routes with neither a slot nor a pinned copy; must stay 0 (the step fails) |
+| `resident_dispatch_blocking_drains` | u64 | C | Times the host waited for a report because 63 were unread |
+| `resident_dispatch_declined_graph`, `_path`, `_rows`, `_coverage` | u64 | C | Layers not dispatched while the flag was on: a decode-graph recording or entry; a draft layer, an unprepared boot or a path that needs the routes on the host; more than 384 routes; an expert neither pinned on its device nor in the cold plan |
 
 **`prefix_restore_direct`** (present when `WW_PREFIX_RESTORE_DIRECT` is set, at boot or at runtime, or a direct read ran; [CONFIGURATION.md](CONFIGURATION.md)):
 

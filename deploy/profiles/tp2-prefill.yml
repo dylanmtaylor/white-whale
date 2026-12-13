@@ -298,6 +298,11 @@ services:
       # seeds 1000 / 20261210, identical texts, C6 / 25k flat; `prep` (+0.9 ms) and `entry` (flat) stay off.
       # benchmarks/reports/session-ab-20261213.md, benchmarks/harness/plans/decode-fuse.md
       WW_DECODE_FUSE: "${WW_DECODE_FUSE:-hop}"
+      # Pass-through, not a production setting (engine default off; built 2026-12-13, not measured): decode MoE layers
+      # without the per-layer route read-back (device-side residency, misses read from pinned host memory in the same
+      # pass); bit-identical by construction, runtime-switchable on an idle engine.
+      # benchmarks/harness/plans/resident-dispatch.md
+      WW_RESIDENT_DISPATCH:
       WW_QKV_PREP_FUSE: "${WW_QKV_PREP_FUSE:-1}"
       WW_SPLIT_ARGMAX: "${WW_SPLIT_ARGMAX:-1}"
       WW_VERIFY_MX_TILES_UPTO: "${WW_VERIFY_MX_TILES_UPTO:-48}"

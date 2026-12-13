@@ -1034,3 +1034,24 @@ Record: [session AB](../../benchmarks/reports/session-ab-20261213.md), image `wh
   the best group, and C6 / 25k are flat with it (+0.25 % / +1.0 %).
 - Production: `WW_DECODE_FUSE=hop`. Reopen `prep` with a projection that rounds the activation once per tile column
   plus a trace showing `prepare` on the critical path; `entry` with step 9 (optimistic dispatch), as the plan says.
+
+## 13. Built: the resident dispatch, step 9 (2026-12-13)
+
+**Built, not measured.** Branch `feature/resident-dispatch` from `main` `bccab1e8`; no GPU used. Design, identity
+argument, failure modes and evidence: [resident-dispatch note](resident-dispatch-2026-12-13.md); GPU plan:
+[resident-dispatch.md](../../benchmarks/harness/plans/resident-dispatch.md).
+
+- **Changed from §3(c):** no late pass spinning on a host-written count. The builder decides residency on the
+  device and computes a missing expert from its pinned cold-plan copy in the same pass (read over PCIe), so no kernel
+  ever waits for the host and no blocking host call can deadlock against one.
+- **Round trips:** the 40 route read-backs per planning step go (~52 → ~12 blocking).
+- **Replay of NT2** (`GPU_SCALE` 0.825 / 0.92), ms per step:
+
+  | Device-side cost per expert projection | 0 | 2 µs |
+  |---|---:|---:|
+  | `PR` − `P` | −0.31 / −0.48 | −0.25 / −0.40 |
+  | `PGR` − `PG` (on top of the fusion groups) | −0.70 / −0.83 | −0.59 / −0.69 |
+
+- **Costs not in the replay:** the upper-bound grid's empty CTAs (the 2 µs column is a guess; a GPU test measures
+  it) and PCIe-read misses, +0 to +95 µs per miss layer against today's copy (estimate).
+

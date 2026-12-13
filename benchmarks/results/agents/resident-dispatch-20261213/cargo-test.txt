@@ -1,0 +1,22 @@
+     Running unittests src/main.rs (target/release/build/white-whale/2630db17a6b9fb2a/out/white_whale-2630db17a6b9fb2a)
+test moe::dispatch::tests::cuda_resident_dispatch_kernels ... ignored, requires one or two RTX PRO 6000 (tools/test_gpu.sh, resident dispatch section)
+test moe::dispatch::tests::cuda_resident_dispatch_padding_cost ... ignored, requires an RTX PRO 6000 (tools/test_gpu.sh, resident dispatch section)
+test moe::dispatch::tests::decision_declines_in_order ... ok
+test moe::dispatch::tests::dispatch_builder_is_the_fast_builder_plus_marked_lines ... ok
+test moe::dispatch::tests::report_layout_matches_the_native_one ... ok
+test moe::dispatch::tests::sequence_numbers_skip_zero_and_reports_need_their_word ... ok
+test moe::dispatch::tests::side_experts_are_unique_and_ascending_per_side ... ok
+test moe::dispatch::tests::bookkeeping_matches_the_waiting_touches ... ok
+test moe::dispatch::tests::promotions_never_evict_the_layer_they_serve ... ok
+test pdl::tests::pdl_wait_placement_static_check ... ok
+test moe::dispatch::tests::dispatch_builder_decides_residency_like_the_waiting_path ... ok
+test runtime::decode_arena_v2::tests::enabled_only_with_every_allow_listed_flag_at_its_audited_value ... ok
+test runtime_flags::tests::class_b_flags_are_refused ... ok
+test runtime_flags::tests::every_flag_accepts_unset_and_its_documented_values_only ... ok
+test runtime_flags::tests::resident_dispatch_switches_at_runtime_on_an_idle_engine ... ok
+test result: ok. 790 passed; 0 failed; 127 ignored; 0 measured; 0 filtered out; finished in 5.71s
+     Running tests/engine_top.rs (target/release/build/white-whale/28f4d2578c9a04a3/out/engine_top-28f4d2578c9a04a3)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+     Running tests/hop_fusion_stage0.rs (target/release/build/white-whale/a94507da1b7b6c99/out/hop_fusion_stage0-a94507da1b7b6c99)
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.08s
+rc=0

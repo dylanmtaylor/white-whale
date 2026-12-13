@@ -2077,6 +2077,10 @@ impl Runtime {
         // counters and the fused kernels loaded on both devices, before any
         // decode step (warm-up included).
         crate::decode_fuse::init(devices)?;
+        // `WW_RESIDENT_DISPATCH` (runtime-switchable, so always with a cold
+        // plan): the cold-copy tables, report rings and kernels, before any
+        // decode step. A failure only leaves the path unprepared.
+        crate::moe::resident_dispatch_init(&mut rt)?;
         // `WW_UPLOAD_STREAM` (docs/notes/upload-stream-2026-12-07.md): the copy
         // stream and the per-device upload ring, once. Off: nothing happens.
         crate::upload_stream::init(devices)?;

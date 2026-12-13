@@ -3220,6 +3220,15 @@ source = "src/moe/tp2.rs"
 doc = "At layer 0 of each prompt chunk, logs how much of the routed-expert checkpoint is in the host page cache, split by GPU residency."
 note = "Scans pages with mincore on every chunk; slows prompts (ledger measurement trap)."
 
+[flags.WW_RESIDENT_DISPATCH]
+group = "decode"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/moe/dispatch.rs"
+doc = "Decode MoE layers without the per-layer route read-back: the host enqueues the router, both devices' descriptor builders, the expert passes, the peer gather and the finish without waiting. The builders decide residency on the device from the slot table; a routed expert without a slot is computed from its pinned cold-plan copy over PCIe in the same pass, so every route is computed from the same bytes by the same kernels and outputs are bit-identical to the waiting path. The host reads each layer's report later (mapped memory, no CUDA call) for the LFU touches and starts a background copy (promotion, up to WW_CPU_PROMOTE in flight per device) for each expert served from host memory. /metrics decode_moe.resident_dispatch_* (layers, miss layers and routes, promotions, declines)."
+note = "0, 1 or unset (src/moe/dispatch.rs@@pub(crate) fn parse(value: Option<&str>) -> bool {@@); read per decode layer (src/moe.rs@@let dispatched = dispatch::decide(rt, layer, batch, parallel, peer_id, graph_entry.is_some())?;@@). Declined and counted: a decode-graph recording or entry; a draft layer, an unprepared boot, WW_EXPERT_STATS, WW_MOE_STATS, WW_GPU_DISPATCH_VERIFY, WW_PREFETCH, WW_LOOKAHEAD_PROBE, WW_CPU_EXPERTS, WW_EXPERT_BALANCE with a plan, a prompt lane, WW_HOMES_THREADS=1 or WW_DECODE_PIPELINE=1 (one issuing thread per device); more than 384 routes (64 rows); a layer with an expert neither pinned on its device nor in the cold plan (WW_HOT_PIN=1 with WW_COLD_PLAN covers every layer). The boot prepares the path whenever a cold plan is loaded (cold-copy tables, mapped report rings, kernels, peer access). Runtime-switchable via /admin/flags on an idle engine (src/runtime_flags.rs@@Flag { name: \"WW_RESIDENT_DISPATCH\", accepts: \"0 or 1\", valid: bool01,@@). Built 2026-12-13, not measured: plan benchmarks/harness/plans/resident-dispatch.md; design and exactness argument docs/notes/resident-dispatch-2026-12-13.md."
+
 [flags.WW_RESIDENT_NOWAIT]
 group = "decode"
 kind = "bool"

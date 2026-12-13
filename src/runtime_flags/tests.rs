@@ -546,7 +546,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST, &FETCH_EARLY, &FETCH_LATE_ONE,
         &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
         &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK, &PDL, &DECODE_FUSE,
-        &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING, &DECODE_GRAPH,
+        &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING, &DECODE_GRAPH, &RESIDENT_DISPATCH,
         &MOE_CACHE_ADAPTIVE, &MOE_CACHE_MAX_GIB, &MOE_CACHE_ADAPTIVE_RESERVE_MIB,
         &PREFIX_SHARE_EXTENT, &PROMPT_ORDER, &PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_PROTECT_LAST,
         &PREFIX_RESTORE_ASYNC, &PREFIX_RESTORE_READERS, &PREFIX_CHECKSUM, &AGENT_TEXT_CACHE_MIB,
@@ -1383,6 +1383,32 @@ fn expert_balance_flags_switch_at_runtime() {
     assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!(now(), boot);
     assert_eq!((EXPERT_BALANCE.get(), EXPERT_BALANCE_BIAS.get(), EXPERT_BALANCE_TIMING.get()), (None, None, None));
+}
+
+/// `WW_RESIDENT_DISPATCH` (src/moe/dispatch.rs): idle engine only; the
+/// per-layer reader (`dispatch::enabled`) sees the boot parse of the value;
+/// unset is off; a reset returns to the boot value; anything but 0 / 1 is
+/// refused with the store's 400 text.
+#[test]
+fn resident_dispatch_switches_at_runtime_on_an_idle_engine() {
+    use crate::moe::{resident_dispatch_enabled as now, resident_dispatch_parse as parse};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = now();
+    assert_eq!(boot, parse(crate::env::var("WW_RESIDENT_DISPATCH").ok().as_deref()));
+    let out = adopt_global(&[("WW_RESIDENT_DISPATCH", "1")], true);
+    assert!(matches!(&out, Outcome::Busy(m) if m.starts_with("WW_RESIDENT_DISPATCH")), "{out:?}");
+    assert_eq!(now(), boot);
+    for (v, want) in [("1", true), ("0", false), ("", false), ("1", true)] {
+        assert!(matches!(adopt_global(&[("WW_RESIDENT_DISPATCH", v)], false), Outcome::Applied { .. }), "{v:?}");
+        assert_eq!(now(), want, "{v:?}");
+        assert_eq!(now(), parse(Some(v).filter(|v| !v.is_empty())), "{v:?}: runtime value = boot parse");
+    }
+    for bad in ["2", "on", "true", " 1", "+1"] {
+        let e = global().parse(&set(&[("WW_RESIDENT_DISPATCH", bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("WW_RESIDENT_DISPATCH={bad:?} is invalid")), "{e}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((RESIDENT_DISPATCH.get(), now()), (None, boot));
 }
 
 /// `WW_MOE_CACHE_ADAPTIVE`, `WW_MOE_CACHE_MAX_GIB` and

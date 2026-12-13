@@ -1953,6 +1953,235 @@ extern "C" int ds_moe_build_decode(const float *packed, int batch, int experts, 
     return int(cudaGetLastError());
 }
 
+// ---------------------------------------------------------------------------
+// `WW_RESIDENT_DISPATCH=1` (docs/notes/resident-dispatch-2026-12-13.md): the
+// decode MoE layer without the route read-back. The fast builder below with
+// the residency decision completed on the device: a routed expert without a
+// slot on this device takes its pinned host copy (`cold`, the cold plan's
+// address, which every device dereferences under unified addressing) instead
+// of being left out, so the descriptors hold every route and the expert pass
+// reads that expert's bytes over PCIe. A route with neither is left out and
+// counted (`missing`; the host fails the step on it). The block then
+// publishes the counts (and, with `report_routes`, every route's expert) to a
+// mapped host report whose sequence word is stored last, for the host's
+// deferred LFU bookkeeping and promotions. Every other statement is the fast
+// builder's: the lines marked `// dispatch` are the only additions, and the
+// test `dispatch_builder_is_the_fast_builder_plus_marked_lines` compares the
+// rest with `build_decode_descriptors_fast` as text.
+constexpr int DISPATCH_ROUTES = 384;  // routes (batch x K) a dispatched layer may have
+constexpr int DISPATCH_RING = 64;     // reports in flight per device
+struct DispatchReport {
+    unsigned seq;  // stored last
+    int missing, cold_routes, n;
+    unsigned short experts[DISPATCH_ROUTES];
+};
+template <int E, int K, bool Pdl>
+__global__ void __launch_bounds__(E) build_decode_descriptors_dispatch(const float *packed, int batch,
+        const unsigned long long *slots, int parity, int div, int staged, int job_size, Job *jobs,
+        RoutedRow *rows, int *counts, int max_jobs, int max_rows, const unsigned long long *cold, int *dest,
+        const SideMask side, DispatchReport *report, unsigned seq, int report_routes) {
+    ww_pdl_wait<Pdl>();  // PDL: before the packed routes (route_topk output) and the slot table are read
+    static_assert(E % 32 == 0 && E <= 1024, "block scan layout");
+    static_assert(E <= 32 * SIDE_WORDS, "side mask width");
+    __shared__ int ex[FAST_ROUTES];
+    __shared__ float wt[FAST_ROUTES];
+    __shared__ int warp_rows[E / 32], warp_jobs[E / 32];
+    __shared__ int missing, total_rows, total_jobs;
+    __shared__ int cold_routes;  // dispatch
+    __shared__ const char *dummy;
+    const int e = threadIdx.x, lane = e & 31, warp = e >> 5;
+    const int n = batch * K;
+    for (int i = e; i < n; i += E) {
+        ex[i] = __float_as_int(packed[size_t(i) * 2]);
+        wt[i] = packed[size_t(i) * 2 + 1];
+    }
+    if (e == 0) { missing = 0; dummy = nullptr; }
+    if (e == 0) cold_routes = 0;  // dispatch
+    __syncthreads();
+    const bool mine = parity < 0 || (side_zero(side, e, div) == (parity == 0));
+    int c = 0;
+    if (mine)
+        for (int i = 0; i < n; ++i) c += ex[i] == e;
+    const unsigned long long my_slot = slots[e];
+    const unsigned long long my_cold = c > 0 && my_slot == 0ull ? cold[e] : 0ull;  // dispatch
+    if (my_cold != 0ull) atomicAdd(&cold_routes, c);  // dispatch
+    if (c > 0 && my_slot == 0ull && my_cold == 0ull) {  // dispatch
+        atomicAdd(&missing, c);  // dispatch
+        c = 0;  // dispatch
+    }  // dispatch
+    const int nj = (c + job_size - 1) / job_size;
+    // Inclusive warp scans, then the warp totals.
+    int r_inc = c, j_inc = nj;
+#pragma unroll
+    for (int o = 1; o < 32; o <<= 1) {
+        const int r = __shfl_up_sync(0xffffffffu, r_inc, o), j = __shfl_up_sync(0xffffffffu, j_inc, o);
+        if (lane >= o) { r_inc += r; j_inc += j; }
+    }
+    if (lane == 31) { warp_rows[warp] = r_inc; warp_jobs[warp] = j_inc; }
+    __syncthreads();
+    if (warp == 0) {
+        int r = lane < E / 32 ? warp_rows[lane] : 0, j = lane < E / 32 ? warp_jobs[lane] : 0;
+#pragma unroll
+        for (int o = 1; o < 32; o <<= 1) {
+            const int r2 = __shfl_up_sync(0xffffffffu, r, o), j2 = __shfl_up_sync(0xffffffffu, j, o);
+            if (lane >= o) { r += r2; j += j2; }
+        }
+        if (lane < E / 32) { warp_rows[lane] = r; warp_jobs[lane] = j; }
+        if (lane == E / 32 - 1) { total_rows = r; total_jobs = j; }
+    }
+    __syncthreads();
+    const int row_off = r_inc - c + (warp ? warp_rows[warp - 1] : 0);
+    const int job_off = j_inc - nj + (warp ? warp_jobs[warp - 1] : 0);
+    if (e == 0) { counts[0] = total_rows; counts[1] = total_jobs; }
+    if (mine && c > 0) {
+        const char *slot = reinterpret_cast<const char *>(my_slot != 0ull ? my_slot : my_cold);  // dispatch
+        if (!slot) atomicOr(&missing, 1);
+        int r = row_off;
+        for (int i = 0; i < n; ++i) {
+            if (ex[i] != e) continue;
+            const int t = i / K;
+            int rank = 0;
+#pragma unroll
+            for (int k2 = 0; k2 < K; ++k2) rank += ex[t * K + k2] < e;
+            RoutedRow row;
+            row.expert = slot;
+            row.token = t;
+            row.output = staged ? r : t * K + rank;
+            row.weight = __half2float(__float2half(wt[i]));
+            if (dest) dest[r] = t * K + rank;
+            rows[r++] = row;
+        }
+        int j = job_off;
+        for (int start = row_off; start < row_off + c; start += job_size) {
+            Job job;
+            job.expert = slot;
+            job.begin = start;
+            job.count = min(job_size, row_off + c - start);
+            jobs[j++] = job;
+        }
+    }
+    // First resident slot for the padding (lowest expert index, as before).
+    if (max_jobs > 0 || max_rows > 0) {
+        const unsigned ballot = __ballot_sync(0xffffffffu, my_slot != 0ull);
+        __shared__ int first_warp_slot[E / 32];
+        if (lane == 0) first_warp_slot[warp] = ballot ? warp * 32 + __ffs(ballot) - 1 : -1;
+        __syncthreads();
+        if (e == 0) {
+            for (int w = 0; w < E / 32; ++w)
+                if (first_warp_slot[w] >= 0) { dummy = reinterpret_cast<const char *>(slots[first_warp_slot[w]]); break; }
+        }
+    }
+    __syncthreads();
+    if (e == 0) counts[2] = missing;
+    if (e == 0) counts[3] = cold_routes;  // dispatch
+    if (max_jobs > 0 || max_rows > 0) {
+        for (int i = total_jobs + e; i < max_jobs; i += E) {
+            Job job; job.expert = dummy; job.begin = 0; job.count = 0; jobs[i] = job;
+        }
+        for (int i = total_rows + e; i < max_rows; i += E) {
+            RoutedRow row; row.expert = dummy; row.token = 0; row.output = -1; row.weight = 0.f; rows[i] = row;
+        }
+    }
+    if (report) {  // dispatch
+        const int listed = report_routes ? min(n, DISPATCH_ROUTES) : 0;  // dispatch
+        for (int i = e; i < listed; i += E) report->experts[i] = static_cast<unsigned short>(ex[i]);  // dispatch
+        if (e == 0) { report->missing = missing; report->cold_routes = cold_routes; report->n = listed; }  // dispatch
+        __threadfence_system();  // dispatch
+        __syncthreads();  // dispatch
+        if (e == 0) *reinterpret_cast<volatile unsigned *>(&report->seq) = seq;  // dispatch
+    }  // dispatch
+}
+
+// One device's dispatch descriptors (current device). `cold`: this layer's
+// slice of the device's cold-copy table (`ds_dispatch_cold_table`); `report`:
+// the mapped report this build fills (null: none). The launch of
+// `ds_moe_build_decode`'s fast builder (one block of E threads, PDL chain).
+extern "C" int ds_moe_build_decode_dispatch(const float *packed, int batch, int experts, int top_k,
+                                            const void *slots, int parity, int div, int staged, int job_size,
+                                            void *jobs, void *rows, int *counts, int max_jobs, int max_rows,
+                                            const void *cold, int *dest, void *report, unsigned seq,
+                                            int report_routes) {
+    if (!packed || !slots || !cold || !jobs || !rows || !counts || batch <= 0 || div == 0) return int(cudaErrorInvalidValue);
+    if (experts != 384 || top_k != 6 || batch * 6 > DISPATCH_ROUTES) return int(cudaErrorInvalidValue);
+    int dev = 0;
+    CHECK(cudaGetDevice(&dev));
+    const SideMask side = dev >= 0 && dev < 16 ? side_masks[dev] : SideMask{};
+    ww_launch(WW_PDL_KERNEL(build_decode_descriptors_dispatch<384, 6, Pdl>), 1, 384, 0, ds_stream(), packed, batch,
+        static_cast<const unsigned long long *>(slots), parity, div, staged, job_size,
+        static_cast<Job *>(jobs), static_cast<RoutedRow *>(rows), counts, max_jobs, max_rows,
+        static_cast<const unsigned long long *>(cold), dest, side, static_cast<DispatchReport *>(report), seq,
+        report_routes);
+    return int(cudaGetLastError());
+}
+
+extern "C" int ds_dispatch_limits(int *routes, int *ring, int *report_bytes) {
+    if (routes) *routes = DISPATCH_ROUTES;
+    if (ring) *ring = DISPATCH_RING;
+    if (report_bytes) *report_bytes = int(sizeof(DispatchReport));
+    return 0;
+}
+
+// The device's report ring: DISPATCH_RING reports in mapped, portable pinned
+// host memory, zeroed (sequence 0 is never issued). The builders store into
+// it through the host address itself (unified addressing); refused otherwise.
+extern "C" int ds_dispatch_ring(int device, void **ring) {
+    if (!ring || device < 0 || device >= 16) return int(cudaErrorInvalidValue);
+    int old = 0;
+    CHECK(cudaGetDevice(&old));
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{old};
+    CHECK(cudaSetDevice(device));
+    void *host = nullptr;
+    const size_t bytes = size_t(DISPATCH_RING) * sizeof(DispatchReport);
+    CHECK(cudaHostAlloc(&host, bytes, cudaHostAllocMapped | cudaHostAllocPortable));
+    std::memset(host, 0, bytes);
+    void *mapped = nullptr;
+    auto rc = cudaHostGetDevicePointer(&mapped, host, 0);
+    if (rc != cudaSuccess || mapped != host) {
+        cudaGetLastError();
+        cudaFreeHost(host);
+        return int(rc != cudaSuccess ? rc : cudaErrorNotSupported);
+    }
+    *ring = host;
+    return 0;
+}
+
+// The device's cold-copy table: `entries` pointers in the slot table's
+// indexing (0 = no pinned host copy), copied from `values`.
+extern "C" int ds_dispatch_cold_table(int device, const unsigned long long *values, int entries, void **table) {
+    if (!values || !table || entries <= 0 || device < 0 || device >= 16) return int(cudaErrorInvalidValue);
+    int old = 0;
+    CHECK(cudaGetDevice(&old));
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{old};
+    CHECK(cudaSetDevice(device));
+    void *t = nullptr;
+    const size_t bytes = size_t(entries) * sizeof(unsigned long long);
+    CHECK(cudaMalloc(&t, bytes));
+    auto rc = cudaMemcpy(t, values, bytes, cudaMemcpyHostToDevice);
+    if (rc != cudaSuccess) {
+        cudaFree(t);
+        return int(rc);
+    }
+    *table = t;
+    return 0;
+}
+
+// Whether `device` dereferences the pinned host memory at `p` through `p`
+// itself (unified addressing maps every cudaHostAlloc allocation into every
+// device). 1 yes, 0 no, < 0 error.
+extern "C" int ds_dispatch_host_mapped(int device, const void *p) {
+    if (!p || device < 0 || device >= 16) return -int(cudaErrorInvalidValue);
+    int old = 0;
+    if (cudaGetDevice(&old) != cudaSuccess) return -int(cudaErrorUnknown);
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{old};
+    if (auto rc = cudaSetDevice(device); rc != cudaSuccess) return -int(rc);
+    cudaPointerAttributes a{};
+    if (cudaPointerGetAttributes(&a, p) != cudaSuccess) {
+        cudaGetLastError();
+        return 0;
+    }
+    return a.type == cudaMemoryTypeHost && a.devicePointer == p ? 1 : 0;
+}
+
 // `WW_EXPERT_BALANCE_TIMING=1` (docs/notes/expert-balance-2026-12-12.md):
 // timing-event spans on a device's stream (`ds_stream()`), opened and closed
 // by the issuing thread around a decode pass's expert chain (kind 0) or the
@@ -3964,6 +4193,52 @@ extern "C" int ds_moe_peer_collect_dev_n(PeerEvents *p, const float *peer_output
     if (int rc = peer_collect_copy(p, compact, peer_output, size_t(max_rows) * H * sizeof(float))) return rc;
     scatter_peer_dev_n<<<dim3((H + 255) / 256, max_rows), 256, 0, ds_stream()>>>(dest_dev, count_dev, compact, weighted);
     return int(cudaGetLastError());
+}
+
+// `WW_RESIDENT_DISPATCH=1`: the peer rows of a dispatched layer, read in place
+// over P2P (no copy): row r < *count (the peer builder's counts[0]) of the
+// peer's compact output goes to its rank slot dest[r] (the peer builder's
+// destinations). The same values `ds_moe_peer_collect_dev_n` copies and
+// scatters; rows past the count exit.
+__global__ void gather_peer_dev_n(const int *dest, const int *count, const float4 *peer, float4 *weighted) {
+    const int r = blockIdx.y;
+    if (r >= *count) return;
+    const size_t c = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (c < H / 4) weighted[size_t(dest[r]) * (H / 4) + c] = peer[size_t(r) * (H / 4) + c];
+}
+// After `ds_moe_peer_end` (the primary's stream waits for the peer's passes).
+// `peer_output`, `dest` and `count` live on the peer.
+extern "C" int ds_moe_peer_gather_dev_n(PeerEvents *p, const float *peer_output, const int *dest, const int *count,
+                                        int max_rows, float *weighted) {
+    if (!p || !peer_output || !dest || !count || !weighted || max_rows <= 0) return int(cudaErrorInvalidValue);
+    CHECK(cudaSetDevice(p->primary));
+    gather_peer_dev_n<<<dim3((H / 4 + 255) / 256, max_rows), 256, 0, ds_stream()>>>(
+        dest, count, reinterpret_cast<const float4 *>(peer_output), reinterpret_cast<float4 *>(weighted));
+    return int(cudaGetLastError());
+}
+
+// Boot (`WW_RESIDENT_DISPATCH` is runtime-switchable, so always with a cold
+// plan): the dispatch kernels loaded on `device` (no lazy module load inside
+// a decode step) and peer access from `device` to `peer` (the gather reads
+// the peer's rows in place).
+extern "C" int ds_dispatch_preload(int device, int peer) {
+    int old = 0;
+    CHECK(cudaGetDevice(&old));
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{old};
+    CHECK(cudaSetDevice(device));
+    cudaFuncAttributes attr;
+    CHECK(cudaFuncGetAttributes(&attr, build_decode_descriptors_dispatch<384, 6, false>));
+    CHECK(cudaFuncGetAttributes(&attr, build_decode_descriptors_dispatch<384, 6, true>));
+    CHECK(cudaFuncGetAttributes(&attr, gather_peer_dev_n));
+    if (peer >= 0 && peer != device) {
+        int supported = 0;
+        CHECK(cudaDeviceCanAccessPeer(&supported, device, peer));
+        if (!supported) return int(cudaErrorPeerAccessUnsupported);
+        auto enabled = cudaDeviceEnablePeerAccess(peer, 0);
+        if (enabled == cudaErrorPeerAccessAlreadyEnabled) cudaGetLastError();
+        else CHECK(enabled);
+    }
+    return 0;
 }
 
 // ---------------------------------------------------------------------------

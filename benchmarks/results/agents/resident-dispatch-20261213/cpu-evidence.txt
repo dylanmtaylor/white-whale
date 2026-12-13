@@ -1,0 +1,22 @@
+WW_RESIDENT_DISPATCH, CPU evidence (2026-12-13, no GPU)
+
+1. SASS identity: tools/sass_diff.py --base origin/main (bccab1e8), nvcc 13 with build.rs flags:
+   438 existing functions of attention.cu, dense.cu, dense_grouped.cu, hop.cu, moe.cu, residual.cu byte-identical;
+   3 new (build_decode_descriptors_dispatch<384,6,false/true>, gather_peer_dev_n). rc=0. -> sass_diff.txt
+   Instruction counts (sass_counts.py on the head moe.o): fast builder 1,224, dispatch builder 1,416
+   (61 vs 60 global loads, 136 vs 102 global stores, 1 MEMBAR.SYS), gather 40. -> sass_counts.txt
+
+2. Builder model (dispatch_builder_decides_residency_like_the_waiting_path), run standalone while the engine
+   cargo test waited for the host build lock: standalone_model.py generates a crate from the test's own source
+   text (model, waiting plan, case generator, assertions; half 2.7.1 for the f16 rounding).
+   Result: ok (4,500 cases). Mutation check: counting one cold route per expert instead of its routes
+   (cold_routes += 1) fails the test (panic at the counts assertion).
+
+3. Source identity (dispatch_builder_is_the_fast_builder_plus_marked_lines), checked with the same rule in
+   Python before the cargo run: the dispatch body minus its 18 "// dispatch" lines equals the fast builder's
+   body minus its 5 replaced lines (94 lines each).
+
+4. Engine cargo test (host lock, 12:47-12:49 PST): 790 passed, 127 ignored; integration 6 + 14 passed.
+   The 8 CPU tests of moe::dispatch::tests and the runtime-flag test pass. -> cargo-test.txt
+
+5. Replay (run_replay.sh): NT2.replay-dispatch-r{0,1,2,4}-g{0.825,0.92}.txt; deltas in the note's section 0.

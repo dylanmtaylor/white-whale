@@ -271,6 +271,18 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // step-long mix, the persistent packed routes) on the same stream; its
     // counters are boot allocations. No new slice, stream, copy or peer access.
     ("WW_DECODE_FUSE", Audited::DecodeFuse, "only prep, hop and entry are audited"),
+    // docs/notes/resident-dispatch-2026-12-13.md, arena audit: with `1` a
+    // decode layer's MoE runs the no-wait path's launches on the same
+    // streams (router, shared expert, staging, both builders, both expert
+    // passes, the finish), minus the host waits, which order nothing in the
+    // arena (it relies on stream order alone). The arena slices it touches
+    // (`x`, `weighted`, the shared expert's output) are read and written only
+    // on the owner's legacy stream, as there. The one new kernel, the peer
+    // gather, runs on the owner's legacy stream: it writes `weighted` and
+    // reads the peer's persistent staging output and descriptor storage (P2P),
+    // neither an arena slice. The builders also write mapped host memory (the
+    // report ring, a boot allocation). No new slice, side stream or copy.
+    ("WW_RESIDENT_DISPATCH", Audited::Either, "only 0 and 1 are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
