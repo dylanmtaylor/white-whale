@@ -83,7 +83,9 @@ def sass_functions(obj):
         elif name is not None:
             if not line.lstrip().startswith("/*"):  # instructions and their encodings only
                 continue
-            body.append(line.rstrip())
+            # Runs of whitespace collapsed: cuobjdump pads the operand column to the widest instruction of
+            # the whole object, so a new kernel elsewhere in the unit re-aligns every other one (2026-12-13).
+            body.append(" ".join(line.split()))
     if name:
         funcs[name] = "\n".join(body)
     # Resource usage (registers, stack, shared, local, constant banks) is part of the identity.

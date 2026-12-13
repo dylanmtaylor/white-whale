@@ -632,3 +632,137 @@ The text above stays as written; this section corrects §0 and §2 where the tra
   6. 7;
   7. 6;
   8. 5 (the miss ceiling of 0.40 leaves little after step 3).
+
+## 8. Built: the exact launch-fusion groups (2026-12-13)
+
+**Built, not measured.** Branch `feature/decode-fuse` from `main` `3e03ef82`; no GPU used. Lever (a) of §3, plan step 4
+(ranked up by session Z, §7). GPU plan: [decode-fuse.md](../../benchmarks/harness/plans/decode-fuse.md).
+
+`WW_DECODE_FUSE=<comma list of prep, hop, entry>` (runtime through `/admin/flags`, default off, empty = off). Read
+once per decode step in the same window as `WW_PDL` (`Model::decode_group`'s target forward: no drafter, sampling
+tail or prompt chunk); `src/decode_fuse.rs`, kernels and protocol in `native/decode_fuse.cuh`.
+
+| Group | Joins (same stream, adjacent) | New kernel (an overload; the old kernel is unchanged) | Per layer | Per step, NT2 trace |
+|---|---|---|---:|---:|
+| `prep` | `prepare -> mx_project` in every plain packed projection (modes 4, 7) | `mx_project(FuseRound, ...)`: the `Fused` B path (FP32 input rounded per element), plain partials | 10 | 413 |
+| `hop` | TP-input poller -> the peer's first projection launch; TP-return poller -> `hop_interleave_split`; collect poller -> first `scatter_peer`; `mx_sum ->` the direct TP return's `hop_signal` | `prepare(FuseSpin)`, `mx_project(FuseRound, Spin)`, `hop_interleave_split(FuseSpin)`, `scatter_peer_spin`, `mx_sum(FusePublish)` | 7 | 286 |
+| `entry` | `mx_sum ->` q norm (`normalize_rows_v2`), router top-k, the two HC mix updates | `normalize_rows_v2(FuseSum)`, `route_topk_kernel(FuseSum)`, `mix_update(FuseSum)` | 4 | 156 |
+| all | | | 21 | 855 |
+
+- **Counts:** "per layer" from the layer sequence ([`N2.layer-sequence.txt`](../../benchmarks/results/agents/planning-gap-r2-20261213/N2.layer-sequence.txt),
+  layers 5 and 25, the same pair rules as the built sites; test `counted_pairs_match_the_built_sites`). "Per step":
+  the replay's `prep`, `hopb`, `entryb` groups on session Z's NT2 capture restricted to the 40 target layers
+  (`FUSE_LAYERS=1`); over the whole step (head, drafter) the trace has 454 / 306 / 157 such pairs, which the armed
+  window does not reach.
+- **Not joined:** the hop pushes (`normalize_rows_v2 -> hop_push`, `wo_a`'s `mx_sum -> hop_push`, the collect push:
+  their producers would have to store remotely, a different data path), the staging poller (its consumer comes after
+  the route read-back, not adjacent), `mx_sum -> qkv_prep` (195 CTAs: a last-CTA consumer would serialise them), the
+  signals of the opt-in direct modes other than the TP return (TP input, staging, collect; not production).
+
+**Mechanism:**
+
+| Group | How the launch boundary moves |
+|---|---|
+| `prep` | `project_impl` (native/dense.cu) skips `prepare` and launches the `RoundB` projection when the path is the plain packed one, the input is 8-byte aligned and `cols % 16 == 0` |
+| `hop`, waits | `ds_hop_wait_take` does `ds_hop_wait`'s bookkeeping (pending check, sequence number) and hands the poller's arguments (`HopSpin`) to the consumer; every CTA's thread 0 runs the poller's loop on the same flag word (`ld.acquire.sys`, cyclic `>=`, backoff, timeout), then `__syncthreads` |
+| `hop`, signal | `ds_hop_signal_take` assigns the sequence number as `ds_hop_signal` does; the peer's last `mx_sum` publishes with `hop_push_kernel`'s last-CTA pattern (system fence per CTA, counter, system fence, `st.release.sys`) |
+| `entry` | The consumer's `*_tail` entry point registers it before the projection; `ds_project` launches the fused kernel instead of its plain `mx_sum` when the shape matches; the caller skips the consumer (`Tail::finish`) |
+
+- **Entry geometry (no serial rows):**
+  - q norm: a row is 5 whole CTAs of the sum (1280 / 256), the last of the 5 normalises it: one block per row, as before;
+  - router: the last CTA runs 8 warps, one per token, as the separate kernel's single block (registered up to 8 tokens);
+  - mix: one CTA of 64 × tokens threads, group t updates token t, as the separate kernel's block t (up to 16 tokens).
+- **Fallbacks keep the stream position:** a wait the consumer cannot take runs as the plain poller before the first
+  launch, a signal as the plain signal after the last (`ds_project_fused`), an unclaimed tail as the separate consumer.
+- **Residency bound:** a spin-folded consumer keeps half of the device's resident threads free (`ds_hop_spin_fits`); a
+  spinning consumer may wait for the other GPU, whose producer can need an SM here (the hop side-stream push). The
+  one-CTA poller never held more than one block slot. Above the bound the plain poller runs (counted).
+- **Declines** (`/metrics` `decode_fuse_declined_*`): decode-graph recording (every group: no fused launch is
+  captured), grid (the residency bound), path (cuBLAS, `WW_FUSED_GEMV`, head GEMV, an entry batch above its cap, an
+  unclaimed tail).
+- **Boot:** `decode_fuse::init` allocates the entry counters (per device: 3 sites × 2 streams × 4,096 rows) and loads
+  every fused instantiation (lazy module loading would otherwise load one inside a decode step, while a poller spins).
+
+**PDL (`ww_launch`):** every fused kernel is launched through `ww_launch` with both instantiations.
+
+| Fused kernel | Wait (first statement) | Trigger | As the parts |
+|---|---|---|---|
+| `mx_project(FuseRound)` | `ww_pdl_wait<Pdl, !Spin>` | last | `prepare` and `mx_project` both wait first and trigger last; with `Spin` the poller's `<Pdl, false>` (no check-mode early trigger) |
+| `prepare(FuseSpin)`, `hop_interleave_split(FuseSpin)`, `scatter_peer_spin` | `ww_pdl_wait<Pdl, false>` | last | the poller waits, spins, triggers; the consumer's own wait is subsumed (the fused kernel already waited) |
+| `mx_sum(FusePublish)` | `ww_pdl_wait<Pdl>` | last | `mx_sum` and `hop_signal_kernel` |
+| `normalize_rows_v2(FuseSum)`, `route_topk_kernel(FuseSum)` | `ww_pdl_wait<Pdl>` | last | `mx_sum`'s |
+| `mix_update(FuseSum)` | `ww_pdl_wait<Pdl>` | right after the wait | `mix_update`'s early trigger (`EARLY_TRIGGER`) |
+
+- The static check (`pdl_wait_placement_static_check`) covers them: `scatter_peer_spin` joined `CONVERTED`, the wait
+  list gained `ww_pdl_wait<Pdl, !Spin>();`, and a preload may name an overload through `static_cast<...>(`.
+
+**Exactness evidence (CPU, 2026-12-13).** Tests in `src/decode_fuse_tests.rs`; SASS from build.rs's flags
+(`-O3 -arch=sm_120f`), per-kernel instruction counts in
+[`sass-evidence.txt`](../../benchmarks/results/agents/decode-fuse-r2-20261213/sass-evidence.txt).
+
+- **Old kernels unchanged:**
+  - `tools/sass_diff.py --base origin/main`: all 402 functions of the six units it compiles have byte-identical SASS
+    (instructions, encodings, resource usage); 36 functions are new;
+  - `parallel_dense.cu`'s 5 kernels: identical instruction text;
+  - the tool now collapses whitespace runs: cuobjdump re-aligns every operand column when a longer instruction
+    appears elsewhere in the object.
+- **Shared bodies:** `mx_sum` and `prepare` now call `fuse_sum_elem` and `prepare_body`, which the fused kernels call
+  too (their SASS stayed identical). `route_topk_kernel` and `update_mix` stay untouched: routing their bodies through
+  a shared function changed their register allocation, so the fused kernels use verbatim copies, compared as text.
+- **`prep`:**
+  - `prep_rounding_is_bit_identical_for_every_f32`: all 2^32 FP32 inputs, both NaN rules. Rounding a BF16-exact value
+    again is the identity, so `prepare`'s two roundings and the fused path's one give the same BF16;
+  - `prep_b_operand_words_match_the_stored_copy`: the packed B words agree for every token, tile and lane;
+  - SASS: the new kernel keeps the plain `mx_project`'s 5 `HMMA.16816.F32.BF16`, 20 weight unpacks and 4 partial
+    stores; its B operand comes from 15 `LDG.E.64` and 10 `F2FP.BF16.F32.PACK_AB` (the `Fused` path's convert)
+    instead of 10 BF16 loads.
+- **`hop`:**
+  - `hop_spin_and_publish_are_the_poller_and_push_protocols`: the spin's statements are the poller's; the publish is
+    `hop_publish` token for token;
+  - SASS of `hop_interleave_split(FuseSpin)`: the poller's 2 `LDG.E.64.STRONG.SYS`, 4 `CCTL.IVALL` (the acquire's L1
+    invalidation), 2 `MEMBAR.SC.SYS` and `NANOSLEEP`, then `BAR.SYNC` and the plain kernel's 2 loads and 2 stores;
+  - SASS of `mx_sum(FusePublish)`: `mx_sum`'s 29 loads and 1 store, then `hop_push_kernel`'s publish (`ATOMG` add
+    and exchange, 2 `MEMBAR.SC.SYS`, `MEMBAR.ALL.SYS`, `STG.E.64.STRONG.SYS`);
+  - `hop_spin_model_every_thread_reads_the_published_payload`: a threaded model (one acquiring thread per CTA, then a
+    barrier), 300 rounds.
+- **`entry`:**
+  - `fused_kernels_run_the_separate_kernels_bodies`: the same `fuse_sum_elem`, `norm_row` and (copied) `update_mix`
+    bodies at the separate launches' geometry;
+  - `entry_router_rows_are_verbatim_copies_of_the_kernels`: both top-k row bodies equal the kernels' as text;
+  - `entry_last_cta_schedule_matches_the_separate_launches`: the q norm's per-row last-CTA schedule, CTAs finishing
+    in scrambled order, bit-equal to the separate launches.
+
+**Not measured:** the replay keeps GPU work unchanged, but the fused kernels add some: each spinning CTA polls (the
+poller polled once), the router and mix consumers wait for the whole sum, and `prep` moves two FP32 loads per B word
+into the projection (the `WW_FUSED_GEMV` caveat of 2026-11-30, without its serial sum).
+
+| `GPU_SCALE` | `prep` | `hop` | `entry` | all | all + `PR` |
+|---|---:|---:|---:|---:|---:|
+| 0.825 | −0.47 | −0.39 | −0.24 | −0.79 | −1.49 |
+| 0.92 | −0.25 | −0.21 | −0.14 | −0.40 | −1.23 |
+
+ms per planning step against `P`; raw: [`decode-fuse-r2/`](../../benchmarks/results/agents/decode-fuse-r2-20261213/).
+
+**Tests run (2026-12-13, no GPU):**
+
+| Suite | Result |
+|---|---|
+| Engine `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (host lock, commit `64bfa490`) | 774 passed, 124 ignored; integration 6 + 14 passed |
+| of which new | 9 in `decode_fuse::tests` (the GPU one ignored), `decode_fuse_switches_at_runtime_and_is_read_per_step`, the extended `pdl_wait_placement_static_check` and arena allow-list test |
+| `python3 -m unittest discover -s tests -p 'test_*.py'` | 371 OK (5 skipped) |
+| Docs checks (`check_links`, `check_names`, `gen_configuration --check`, `gen_notes_index --check`) | clean |
+
+**Remaining for the GPU session:** the four GPU tests of the plan (`cuda_decode_fuse_kernels`, the TP-wire and collect
+hop tests with the fused arms, `cuda_decode_fuse_identity`), then the held bracket (promotion per group at −0.1 ms or
+better at both seeds with identical text).
+
+**Review correction (2026-12-13, [review](decode-fuse-2026-12-13-review.md)):**
+
+- `prep_rounding_is_bit_identical_for_every_f32` checks an emulation, one NaN rule per run. `prepare` rounds with
+  two different instructions (`F2F.BF16.F32`, then `F2FP.BF16.F32.PACK_AB`), the fused path with one `F2FP`; "both
+  NaN rules" does not cover a mix of the two. `cuda_decode_fuse_kernels` now also feeds special inputs (subnormals,
+  signed zeros, ties, infinities, NaN payloads) to both paths on the GPU.
+- Under `hop`, a poller timeout counts once per timed-out CTA (`hop_fusion_timeouts`), not once per wait; the step
+  still fails and fusion still turns off at the first one.
+- The GPU plan gained a forward-progress stress step (1b: the cold six 404k prime and ~10 min of C6 decode, all
+  groups on) before the bracket.

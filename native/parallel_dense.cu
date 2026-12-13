@@ -11,11 +11,16 @@
 #include <vector>
 #include <algorithm>
 #include <string>
+#include "decode_fuse.cuh"
 
 struct Context;
 extern "C" int ds_project(Context *ctx, const void *w, const float *x, float *y,
                           int rows, int cols, int batch, int groups, int mode,
                           int round_output, int prefill, int mx_tiles, int full_rows);
+extern "C" int ds_project_fused(Context *ctx, const void *w, const float *x, float *y,
+                                int rows, int cols, int batch, int groups, int mode,
+                                int round_output, int prefill, int mx_tiles, int full_rows,
+                                const HopSpin *spin, const HopPublish *pub);
 namespace {
 struct Fence {
   int device = -1;
@@ -677,6 +682,10 @@ extern "C" int ds_hop_wait(int consumer, int kind);
 extern "C" void *ds_hop_landing(int consumer, int kind);
 extern "C" unsigned long long ds_hop_capacity(int consumer, int kind);
 extern "C" int ds_hop_interleave_split(const float *home, const float *peer, float *out, int half, int elements);
+extern "C" int ds_hop_wait_take(int consumer, int kind, HopSpin *out, int *taken);
+extern "C" int ds_hop_signal_take(int consumer, int kind, HopPublish *out, int *taken);
+extern "C" int ds_hop_interleave_split_spin(const HopSpin *spin, const float *home, const float *peer, float *out,
+                                            int half, int elements);
 
 // R4-9 stage 3 (`WW_HOP_FUSION=tp`): the decode form of `ds_tp_project`
 // with both wires fused (docs/notes/r4-9-hop-fusion-2026-12-06.md §2.1).
@@ -730,6 +739,12 @@ extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx
     return v && std::string(v) == "direct";
   }();
   const bool direct = direct_on && (mode == 3 || mode == 4 || mode == 7);
+  // `WW_DECODE_FUSE=hop` (native/decode_fuse.cuh): the peer's input wait is
+  // handed to its projection's first launch, the direct return's signal to
+  // its last launch, and the owner's return wait to the interleave; each runs
+  // as the plain poller / signal where the receiving launch cannot take it.
+  // Same stream positions, same flag words, sequence numbers and memory
+  // order. `*_take` hands nothing over (taken = 0) unless the group is armed.
   auto enqueue = [&]() -> int {
     TRY(cudaSetDevice(home));
     if (x_direct) {
@@ -739,12 +754,22 @@ extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx
       const unsigned long long offset[1] = {0}, bytes[1] = {x_bytes};
       if (int rc = ds_hop_push(peer, TP_IN, 0, 1, src, offset, bytes)) return rc;
     }
-    if (int rc = ds_hop_wait(peer, TP_IN)) return rc;
+    HopSpin in_spin{};
+    int in_taken = 0;
+    if (int rc = ds_hop_wait_take(peer, TP_IN, &in_spin, &in_taken)) return rc;
+    if (!in_taken)
+      if (int rc = ds_hop_wait(peer, TP_IN)) return rc;
     TRY(cudaSetDevice(peer));
-    if (ds_project(peer_ctx, w_peer, x_landing, direct ? ret_landing : out_peer, half, cols, batch, 1,
-                   mode, round_output, prefill, mx_tiles, rows)) return -1;
+    HopPublish ret_pub{};
+    int ret_taken = 0;
+    if (direct)
+      if (int rc = ds_hop_signal_take(home, TP_RET, &ret_pub, &ret_taken)) return rc;
+    if (ds_project_fused(peer_ctx, w_peer, x_landing, direct ? ret_landing : out_peer, half, cols, batch, 1,
+                         mode, round_output, prefill, mx_tiles, rows, in_taken ? &in_spin : nullptr,
+                         ret_taken ? &ret_pub : nullptr)) return -1;
     if (direct) {
-      if (int rc = ds_hop_signal(home, TP_RET)) return rc;
+      if (!ret_taken)
+        if (int rc = ds_hop_signal(home, TP_RET)) return rc;
     } else {
       const void *src[1] = {out_peer};
       const unsigned long long offset[1] = {0}, bytes[1] = {ret_bytes};
@@ -753,6 +778,10 @@ extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx
     TRY(cudaSetDevice(home));
     if (ds_project(home_ctx, w_home, x, parts_home, half, cols, batch, 1,
                    mode, round_output, prefill, mx_tiles, rows)) return -1;
+    HopSpin ret_spin{};
+    int ret_wait_taken = 0;
+    if (int rc = ds_hop_wait_take(home, TP_RET, &ret_spin, &ret_wait_taken)) return rc;
+    if (ret_wait_taken) return ds_hop_interleave_split_spin(&ret_spin, parts_home, ret_landing, out, half, n);
     if (int rc = ds_hop_wait(home, TP_RET)) return rc;
     return ds_hop_interleave_split(parts_home, ret_landing, out, half, n);
   };

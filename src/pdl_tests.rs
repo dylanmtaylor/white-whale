@@ -17,12 +17,15 @@ const CONVERTED: &[&str] = &[
     "hop_push_kernel", "hop_signal_kernel", "hop_poll_kernel", "hop_interleave_split",
     // MoE entry (native/moe.cu).
     "route_topk_kernel", "build_decode_descriptors", "build_decode_descriptors_fast",
+    // `WW_DECODE_FUSE=hop` (native/moe.cu): the collect poller folded into the first scatter.
+    "scatter_peer_spin",
 ];
 
 /// The accepted first statements: the wait, or the poller's wait without the
-/// check-mode early trigger (native/pdl.cuh). Both compile to nothing in the
-/// `Pdl = false` instantiation.
-const WAITS: &[&str] = &["ww_pdl_wait<Pdl>();", "ww_pdl_wait<Pdl, false>();"];
+/// check-mode early trigger (native/pdl.cuh; also every `WW_DECODE_FUSE=hop`
+/// consumer with the poller folded in, `!Spin` where the fold is a template
+/// parameter). All compile to nothing in the `Pdl = false` instantiation.
+const WAITS: &[&str] = &["ww_pdl_wait<Pdl>();", "ww_pdl_wait<Pdl, false>();", "ww_pdl_wait<Pdl, !Spin>();"];
 /// The accepted last statement (where a kernel triggers at all).
 const TRIGGER: &str = "ww_pdl_trigger<Pdl>();";
 /// Kernels annotated to trigger right after their wait instead of at exit
@@ -307,6 +310,24 @@ fn template_uses<'a>(text: &'a str, names: &BTreeSet<&str>) -> Vec<(usize, &'a s
     out
 }
 
+/// Whether the text before a kernel name ends a preload's argument opening:
+/// `cudaFuncGetAttributes(&attr,` directly or through one
+/// `static_cast<...>(` (an overloaded kernel, e.g. the `WW_DECODE_FUSE`
+/// overloads, is named through its function-pointer type).
+fn preload_argument(before: &str) -> bool {
+    const PRELOAD: &str = "cudaFuncGetAttributes(&attr,";
+    let before = before.trim_end();
+    if before.ends_with(PRELOAD) {
+        return true;
+    }
+    let Some(cast) = before.strip_suffix('(').map(str::trim_end).and_then(|b| b.strip_suffix('>')) else {
+        return false;
+    };
+    cast.rfind("static_cast<").is_some_and(|at| {
+        !cast[at + "static_cast<".len()..].contains(['(', ')', ';']) && cast[..at].trim_end().ends_with(PRELOAD)
+    })
+}
+
 /// Every rule of native/pdl.cuh over a set of (file, comment-stripped text)
 /// sources. Returns (launched kernels, violations).
 fn check(sources: &[(String, String)]) -> (BTreeSet<String>, Vec<String>) {
@@ -406,8 +427,8 @@ fn check_with(sources: &[(String, String)], early: &[&str]) -> (BTreeSet<String>
         for (at, name, last) in template_uses(text, &names) {
             let want: &[&str] = if inside.iter().any(|&(s, e)| s < at && at < e) {
                 &["Pdl"]
-            } else if text[..at].trim_end().ends_with("cudaFuncGetAttributes(&attr,") {
-                &["true"]
+            } else if preload_argument(&text[..at]) {
+                &["true", "false"]
             } else {
                 &["false"]
             };

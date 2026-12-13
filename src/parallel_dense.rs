@@ -1244,7 +1244,10 @@ mod tests {
     /// modes 2/3/4/7, both owners, 1/8/48 rows, flag and event mode, with the
     /// landings poisoned and the peer held by a 20 ms spin so only the
     /// waits order the reads. Negative control: skipping the owner's return
-    /// wait must leave the poison in the peer half of every row.
+    /// wait must leave the poison in the peer half of every row. Each case
+    /// runs with `WW_DECODE_FUSE` off, `hop` and `prep,hop` armed (the waits
+    /// spin inside their consumers, the direct return publishes from its
+    /// split sum, the projections round their input themselves).
     /// Run (GPU agent, `WW_TEST_PACK` as for the other TP tests):
     /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_TEST_PACK=... \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
@@ -1316,6 +1319,12 @@ mod tests {
                             let want = rt.to_host(&expected)?;
                             let link = parallel.link(&shards)?;
                             let half = rows / 2;
+                            // `WW_DECODE_FUSE` (src/decode_fuse.rs): off, hop (the waits folded into the peer's first
+                            // projection launch and the owner's interleave, the direct return's signal into the peer's
+                            // split sum), prep + hop. The negative control keeps the folded wait skipped too.
+                            use crate::decode_fuse::{HOP, PREP};
+                            for fuse in [0, HOP, PREP | HOP] {
+                            let _armed = crate::decode_fuse::arm_mask(fuse);
                             for skip in [false, true] {
                                 let mut out = rt.buffer(batch * rows)?;
                                 for (device, kind) in [(peer, crate::hop::KIND_TP_IN), (owner, crate::hop::KIND_TP_RET)] {
@@ -1342,7 +1351,7 @@ mod tests {
                                     cuda(unsafe { cudaDeviceSynchronize() })?;
                                 }
                                 checked(unsafe { ds_set_device(owner) })?;
-                                let what = format!("flag {flag_mode} mode {mode} owner {owner} batch {batch}");
+                                let what = format!("flag {flag_mode} mode {mode} owner {owner} batch {batch} fuse {fuse}");
                                 if skip {
                                     ensure!(
                                         got.chunks_exact(rows)
@@ -1362,13 +1371,14 @@ mod tests {
                                     );
                                 }
                             }
+                            }
                         }
                     }
                 }
                 let mut counters = [0u64; 5];
                 cuda(unsafe { ds_hop_counters(counters.as_mut_ptr()) })?;
                 ensure!(counters[0] == 0 && counters[1] == 0, "timeouts/violations {counters:?}");
-                ensure!(unsafe { ds_hop_test_skipped_waits() } == 24, "negative controls run");
+                ensure!(unsafe { ds_hop_test_skipped_waits() } == 72, "negative controls run (24 per fuse arm)");
                 unsafe { ds_hop_shutdown() };
                 booted = false;
             }

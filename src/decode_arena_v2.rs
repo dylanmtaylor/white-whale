@@ -108,6 +108,9 @@ pub(super) enum Audited {
     SplitArgmax,
     /// `WW_PDL`: unset, empty, `0`, `1` or `check`.
     Pdl,
+    /// `WW_DECODE_FUSE`: unset, empty, or a comma list of `prep`, `hop`,
+    /// `entry` (the values `decode_fuse::parse` accepts).
+    DecodeFuse,
 }
 
 /// Allow-list: v2 runs only when every flag the per-site audit depends on has
@@ -257,6 +260,17 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // completion order every lifetime fence observes is unchanged. No new
     // slice, stream, copy or peer access.
     ("WW_PDL", Audited::Pdl, "only 0, 1 and check are audited"),
+    // docs/notes/planning-gap-round2-2026-12-13.md §8, arena audit: every fused
+    // kernel runs on the stream, and at the stream position, of the launches it
+    // replaces, and touches the same bytes. `prep`: the projection reads the
+    // arena input itself instead of `prepare` reading it (the BF16 copy was
+    // context scratch, outside the arena). `hop`: the consumer that spins reads
+    // the persistent landing as the poller's successor did; the split sum that
+    // publishes writes the landing as before. `entry`: the split sum's output
+    // slice is written as before and the consumer reads and rewrites it (or the
+    // step-long mix, the persistent packed routes) on the same stream; its
+    // counters are boot allocations. No new slice, stream, copy or peer access.
+    ("WW_DECODE_FUSE", Audited::DecodeFuse, "only prep, hop and entry are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
@@ -271,6 +285,7 @@ fn audited(value: Option<&str>, want: Audited) -> bool {
                 || v.trim().is_empty()
         }),
         Audited::UploadStream => crate::upload_stream::parse(value).is_ok(),
+        Audited::DecodeFuse => crate::decode_fuse::parse(value).is_ok(),
     }
 }
 
@@ -1071,6 +1086,7 @@ mod tests {
                 Audited::UploadStream => &["1", "route", "attn,", "attn;route", "yes"],
                 Audited::SplitArgmax => &["2", "yes", "sampled", "Greedy"],
                 Audited::Pdl => &["2", "yes", "Check", "dense"],
+                Audited::DecodeFuse => &["1", "all", "prep;hop", "dense", "Prep"],
             };
             for value in bad {
                 let (off, reason) = effective(c, env(&[(flag, value)]));
@@ -1092,6 +1108,9 @@ mod tests {
         }
         for good in ["", "0", "1", "check"] {
             assert_eq!(effective(c, env(&[("WW_PDL", good)])), (c, None), "pdl {good:?}");
+        }
+        for good in ["", "prep", "hop", "entry", "prep,hop,entry", " entry , prep "] {
+            assert_eq!(effective(c, env(&[("WW_DECODE_FUSE", good)])), (c, None), "decode fuse {good:?}");
         }
     }
 

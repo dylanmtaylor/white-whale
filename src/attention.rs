@@ -331,6 +331,9 @@ unsafe extern "C" {
         batch: i32,
         remote: *mut f32,
     ) -> i32;
+    // `WW_DECODE_FUSE=entry` (src/decode_fuse.rs): the q norm as the tail of
+    // the coming `wq_a` split sum; 1 = registered.
+    fn ds4_attn_qnorm_tail(device: i32, gamma: *const f32, remote: *mut f32, batch: i32) -> i32;
     fn ds4_attn_qkv_prep(
         device: i32,
         q: *mut f32,
@@ -3545,9 +3548,30 @@ pub(crate) fn forward_group(
     // grouped launch here. The raw window keys are normalized where `wkv`
     // used to run (`grouped_kv` takes its place below and in the TP path).
     let has_kv = !(spans.len() == 1 && spans[0].state.replay_window.is_some());
+    let gamma = rt.vector_ptr(&format!("{prefix}.q_norm.weight"), 1280)?;
+    // `WW_HOP_FUSION_TP_INPUT=direct` (R4-9 §10.13): when the `wq_b` call
+    // below takes the fused TP path, the q norm (the last writer of `qr`)
+    // also stores it into the peer's TP-input landing and the fused call
+    // signals instead of pushing. Null (no store) otherwise.
+    let q_remote = if !rt.target_prefill {
+        rt.tp_input_target(&format!("{prefix}.wq_b.weight"), batch)
+    } else {
+        ptr::null_mut()
+    };
+    // `WW_DECODE_FUSE=entry` (src/decode_fuse.rs): the q norm runs in the
+    // last CTA of the `wq_a` projection's split sum (same rows, gamma,
+    // remote); `q_normed` then skips its own launch below.
+    let mut q_normed = false;
     let (mut qr, mut grouped_kv) = match grouped_wq_a_wkv(rt, &prefix, x, batch, has_kv)? {
         Some((qr, kv)) => (qr, Some(kv)),
-        None => (project(rt, &prefix, "wq_a", x, batch, 1280, 1)?, None),
+        None => {
+            let tail = (qkv_prep_fuse() && !rt.target_prefill).then(|| {
+                crate::decode_fuse::Tail::new(unsafe { ds4_attn_qnorm_tail(rt.device, gamma, q_remote, batch as i32) })
+            });
+            let qr = project(rt, &prefix, "wq_a", x, batch, 1280, 1)?;
+            q_normed = tail.is_some_and(crate::decode_fuse::Tail::finish);
+            (qr, None)
+        }
     };
     // `WW_REUSE_QUANT=1`: on prompts the window-key projection follows the
     // query projection directly and reuses its quantized copy of `x` (the two
@@ -3569,20 +3593,12 @@ pub(crate) fn forward_group(
     } else {
         None
     };
-    let gamma = rt.vector_ptr(&format!("{prefix}.q_norm.weight"), 1280)?;
-    // `WW_HOP_FUSION_TP_INPUT=direct` (R4-9 §10.13): when the `wq_b` call
-    // below takes the fused TP path, the q norm (the last writer of `qr`)
-    // also stores it into the peer's TP-input landing and the fused call
-    // signals instead of pushing. Null (no store) otherwise.
-    let q_remote = if !rt.target_prefill {
-        rt.tp_input_target(&format!("{prefix}.wq_b.weight"), batch)
-    } else {
-        ptr::null_mut()
-    };
-    cuda_ok(
-        unsafe { normalize_q(qkv_prep_fuse(), rt.device, qr.as_mut_ptr(), gamma, batch, q_remote) },
-        "normalizing attention query projection",
-    )?;
+    if !q_normed {
+        cuda_ok(
+            unsafe { normalize_q(qkv_prep_fuse(), rt.device, qr.as_mut_ptr(), gamma, batch, q_remote) },
+            "normalizing attention query projection",
+        )?;
+    }
     if crate::hop::tp_input_direct() {
         crate::hop::note_direct(
             crate::hop::DIRECT_TP_INPUT,

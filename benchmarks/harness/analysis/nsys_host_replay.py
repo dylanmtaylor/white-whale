@@ -87,10 +87,16 @@ SCENARIOS (host changes; combinations are named by concatenation, e.g. ABTP = A+
                  expert  rotate_input -> project -> prepare_down -> project -> rotate_output,
                          scatter_peer -> finish (model only: a fused expert pass)
                  attn    qkv_prep -> fast_* -> window_out_rot (model only: a fused attention core)
+               The groups as built (WW_DECODE_FUSE, planning-gap round-2 note section 8; `prep` above is
+               built as modelled):
+                 hopb    hop_poll -> hop_interleave_split | prepare | mx_project | scatter_peer, and
+                         mx_sum -> hop_signal (the pushes stay separate launches)
+                 entryb  mx_sum -> route_topk_kernel | mix_update | normalize_rows_v2 (not qkv_prep)
                Combine with P as PG (PDL on the surviving launches).
 
 PARAMETERS (us unless noted): LAUNCH_LAT, B2B, EVENT_LAT, WAKE, POLL_MIN, DELTA_LAUNCH, DELTA_OTHER,
-  GRAPH_US, B2B_PDL, PDL_SET (regex), DELTA_E, FUSE, GPU_SCALE (factor); see the constants below.
+  GRAPH_US, B2B_PDL, PDL_SET (regex), DELTA_E, FUSE, GPU_SCALE (factor), FUSE_LAYERS (1: scenario G joins only
+  pairs inside the 40 target layers); see the constants below.
   Other scenario names: freeP, freeS, freeSR, freeSRP, A_allBT, AP, ABTP, SA, SP, SR, SABT, SABTP,
   SRABTP.
 
@@ -129,6 +135,8 @@ GPU_SCALE = 1.0      # kernel durations x this in every scenario but base (untra
 PDL_RE = None       # PDL_SET=<regex>: scenario P applies only to kernels whose name matches
 FUSE_GROUPS = "dense,hop,entry,markov"  # scenario G: the groups joined (see SCENARIOS)
 FUSE_SUM_US = 0.0     # scenario G: extra GPU us per joined mx_project -> mx_sum pair
+FUSE_LAYERS = 0.0     # scenario G: 1 = join only pairs launched inside the 40 target layers (WW_DECODE_FUSE's
+                      # armed window without the head; no drafter, sampling or step-tail launch)
 X_CK = (1, 10)        # scenario X: copy kinds made free (X_CK=1: H2D only, X_CK=10: P2P only)
 for a in argv:
     if "=" in a and a.split("=")[0].isupper():
@@ -262,6 +270,21 @@ def layer_of(t):
             return 40
         return 39
     return n - 1
+def in_target_layers(t):
+    """Host instant t lies in one of the step's 40 target layers: after the step's first attention range
+    starts and before the 40th layer's MoE range ends (a 41st attention range would be the drafter's)."""
+    j = bisect.bisect_right(host_ge, t) - 1
+    if j < 0:
+        return False
+    lo = bisect.bisect_left(att_s, host_ge[j]); hi = bisect.bisect_right(att_s, t)
+    n = hi - lo
+    if n < 1 or n > 40:
+        return False
+    if n == 40:
+        k = bisect.bisect_right(moe_s, t) - 1
+        if k >= 0 and moe[k][1] <= t and moe[k][0] >= att_s[hi - 1]:
+            return False
+    return True
 # launches inside each attention range (to find indexer/compressor bodies)
 att_launch = collections.Counter()
 for s, e, n, c in calls:
@@ -352,6 +375,9 @@ FUSE_PAIRS = {
     "expert": [(r"^(rotate_input|project|prepare_down)$", r"^(project|prepare_down|rotate_output)$"),
                (r"^scatter_peer$", r"^finish$")],
     "attn": [(r"^(qkv_prep|fast_\w+)$", r"^(fast_\w+|window_out_rot)$")],
+    "hopb": [(r"^hop_poll_kernel$", r"^(hop_interleave_split|prepare|mx_project|scatter_peer)$"),
+             (r"^mx_sum$", r"^hop_signal_kernel$")],
+    "entryb": [(r"^mx_sum$", r"^(route_topk_kernel|mix_update|normalize_rows_v2)$")],
 }
 fuse_rules = [(re.compile(a), re.compile(b), g) for g in FUSE_GROUPS.split(",") if g for a, b in FUSE_PAIRS[g]]
 fused_away = set()      # correlation ids whose launch is joined into the previous member's launch
@@ -373,6 +399,8 @@ for st, v in _by_stream.items():
             continue
         ia, ib = corr_idx[a.corr], corr_idx[b.corr]
         if ib <= ia or bisect.bisect_right(wl, ib) - bisect.bisect_right(wl, ia) > 0:
+            continue
+        if FUSE_LAYERS and not (in_target_layers(calls[ia][0]) and in_target_layers(calls[ib][0])):
             continue
         for ra, rb, g in fuse_rules:
             if ra.search(a.name) and rb.search(b.name):

@@ -5,6 +5,7 @@
 #include <nvtx3/nvToolsExt.h>
 #include "stream.cuh"
 #include "pdl.cuh"
+#include "decode_fuse.cuh"
 #include <cuda_runtime.h>
 #include <cooperative_groups.h>
 #include <cuda_fp16.h>
@@ -2284,6 +2285,69 @@ __global__ void route_topk_kernel(const float *logits, const float *bias, int ba
         }
     }
 }
+// `WW_DECODE_FUSE=entry`: one token's top-k for the entry-fused kernel below:
+// a verbatim copy of `route_topk_kernel`'s body from `row` on (the kernel
+// itself is unchanged; src/decode_fuse_tests.rs compares the two texts).
+template <int E, int K>
+__device__ __forceinline__ void route_topk_row(const float *logits, const float *bias, int token,
+                                               float *out, float *remote) {
+    const int lane = threadIdx.x % 32;
+    const float *row = logits + size_t(token) * E;
+    float tc[K], ts[K];
+    int te[K];
+#pragma unroll
+    for (int k = 0; k < K; ++k) { tc[k] = -INFINITY; ts[k] = 0.f; te[k] = 0x7fffffff; }
+    for (int e = lane; e < E; e += 32) {
+        float l = row[e];
+        float score = sqrtf(fmaxf(l, 0.f) + log1pf(expf(-fabsf(l))));
+        float corrected = score + bias[e];
+        if (corrected > tc[K - 1]) {
+            int i = K - 1;
+            while (i != 0 && corrected > tc[i - 1]) { tc[i] = tc[i - 1]; ts[i] = ts[i - 1]; te[i] = te[i - 1]; --i; }
+            tc[i] = corrected; ts[i] = score; te[i] = e;
+        }
+    }
+    float ws[K];
+    int we[K];
+#pragma unroll
+    for (int k = 0; k < K; ++k) {
+        float c = tc[0], sc = ts[0];
+        int e = te[0];
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            float oc = __shfl_xor_sync(0xffffffffu, c, off);
+            float osc = __shfl_xor_sync(0xffffffffu, sc, off);
+            int oe = __shfl_xor_sync(0xffffffffu, e, off);
+            if (oc > c || (oc == c && oe < e)) { c = oc; sc = osc; e = oe; }
+        }
+        // The lane holding the winner pops it from its sorted list.
+        if (te[0] == e && tc[0] == c) {
+#pragma unroll
+            for (int i = 0; i < K - 1; ++i) { tc[i] = tc[i + 1]; ts[i] = ts[i + 1]; te[i] = te[i + 1]; }
+            tc[K - 1] = -INFINITY; ts[K - 1] = 0.f; te[K - 1] = 0x7fffffff;
+        }
+        ws[k] = sc; we[k] = e;
+    }
+    if (lane == 0) {
+        float norm = 0.f;
+#pragma unroll
+        for (int k = 0; k < K; ++k) norm += ws[k];
+        norm += 1e-20f;
+        float *dst = out + size_t(token) * K * 2;
+#pragma unroll
+        for (int k = 0; k < K; ++k) {
+            const float e = __int_as_float(we[k]), w = 1.5f * ws[k] / norm;
+            dst[2 * k] = e;
+            dst[2 * k + 1] = w;
+            // `WW_HOP_FUSION_STAGING=direct`: the same two words, once each,
+            // plain stores into the peer's staging landing (null: none).
+            if (remote) {
+                remote[size_t(token) * K * 2 + 2 * k] = e;
+                remote[size_t(token) * K * 2 + 2 * k + 1] = w;
+            }
+        }
+    }
+}
 
 // `WW_ROUTE_TOPK_V2=1`: `route_topk_kernel` with the per-lane top-K state
 // in registers (an overload selected by the `RegisterState` tag, so the nsys
@@ -2297,6 +2361,78 @@ __global__ void route_topk_kernel(const float *logits, const float *bias, int ba
 // stopped; `moving` carries "the scan reached slot i". Scores, the
 // cross-lane merge, the pop and the weights are the baseline's code.
 struct RegisterState {};
+// `WW_DECODE_FUSE=entry`: the register-state kernel's body from `row` on,
+// verbatim (compared with the kernel's by src/decode_fuse_tests.rs).
+template <int E, int K>
+__device__ __forceinline__ void route_topk_row_v2(const float *logits, const float *bias, int token,
+                                                  float *out, float *remote) {
+    static_assert(E % 32 == 0, "whole lanes");
+    constexpr int PER_LANE = E / 32;
+    const int lane = threadIdx.x % 32;
+    const float *row = logits + size_t(token) * E;
+    float lv[PER_LANE], bv[PER_LANE];
+#pragma unroll
+    for (int n = 0; n < PER_LANE; ++n) { lv[n] = row[lane + 32 * n]; bv[n] = bias[lane + 32 * n]; }
+    float tc[K], ts[K];
+    int te[K];
+#pragma unroll
+    for (int k = 0; k < K; ++k) { tc[k] = -INFINITY; ts[k] = 0.f; te[k] = 0x7fffffff; }
+#pragma unroll
+    for (int n = 0; n < PER_LANE; ++n) {
+        const int e = lane + 32 * n;
+        float l = lv[n];
+        float score = sqrtf(fmaxf(l, 0.f) + log1pf(expf(-fabsf(l))));
+        float corrected = score + bv[n];
+        if (corrected > tc[K - 1]) {
+            bool moving = true;
+#pragma unroll
+            for (int i = K - 1; i != 0; --i) {
+                const bool shift = moving && corrected > tc[i - 1];
+                if (shift) { tc[i] = tc[i - 1]; ts[i] = ts[i - 1]; te[i] = te[i - 1]; }
+                else if (moving) { tc[i] = corrected; ts[i] = score; te[i] = e; }
+                moving = shift;
+            }
+            if (moving) { tc[0] = corrected; ts[0] = score; te[0] = e; }
+        }
+    }
+    float ws[K];
+    int we[K];
+#pragma unroll
+    for (int k = 0; k < K; ++k) {
+        float c = tc[0], sc = ts[0];
+        int e = te[0];
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            float oc = __shfl_xor_sync(0xffffffffu, c, off);
+            float osc = __shfl_xor_sync(0xffffffffu, sc, off);
+            int oe = __shfl_xor_sync(0xffffffffu, e, off);
+            if (oc > c || (oc == c && oe < e)) { c = oc; sc = osc; e = oe; }
+        }
+        if (te[0] == e && tc[0] == c) {
+#pragma unroll
+            for (int i = 0; i < K - 1; ++i) { tc[i] = tc[i + 1]; ts[i] = ts[i + 1]; te[i] = te[i + 1]; }
+            tc[K - 1] = -INFINITY; ts[K - 1] = 0.f; te[K - 1] = 0x7fffffff;
+        }
+        ws[k] = sc; we[k] = e;
+    }
+    if (lane == 0) {
+        float norm = 0.f;
+#pragma unroll
+        for (int k = 0; k < K; ++k) norm += ws[k];
+        norm += 1e-20f;
+        float *dst = out + size_t(token) * K * 2;
+#pragma unroll
+        for (int k = 0; k < K; ++k) {
+            const float e = __int_as_float(we[k]), w = 1.5f * ws[k] / norm;
+            dst[2 * k] = e;
+            dst[2 * k + 1] = w;
+            if (remote) {
+                remote[size_t(token) * K * 2 + 2 * k] = e;
+                remote[size_t(token) * K * 2 + 2 * k + 1] = w;
+            }
+        }
+    }
+}
 template <int E, int K, bool Pdl>
 __global__ void route_topk_kernel(RegisterState, const float *logits, const float *bias, int batch, float *out, float *remote) {
     ww_pdl_wait<Pdl>();  // PDL: before the router logits (mx_sum / stable-dot output) are read
@@ -2370,6 +2506,30 @@ __global__ void route_topk_kernel(RegisterState, const float *logits, const floa
         }
     }
 }
+
+// `WW_DECODE_FUSE=entry`: the router's split sum (`mx_sum`) and its top-k in
+// one launch. Every CTA sums its logits as `mx_sum` (`fuse_sum_elem`); the
+// last CTA (`fuse_last_cta`) then runs the top-k of every token, warp w on
+// token w (the separate launch's single block for <= 8 tokens: the
+// registration caps the batch at `WW_FUSE_ROUTE_ROWS`; the loop is the
+// token -> warp map of its blocks t / 8, warp t % 8 for any batch), each with
+// the separate kernel's row body (`V2`: the register-state one). 256
+// threads, as both separate launches.
+template <int E, int K, bool V2, bool Pdl>
+__global__ void route_topk_kernel(FuseSum, const float *parts, float *logits, size_t count, int splits, bool round,
+                                  int *counter, const float *bias, int batch, float *out, float *remote) {
+    ww_pdl_wait<Pdl>();  // PDL: before the split partials are read
+    fuse_sum_elem(parts, logits, count, splits, round);
+    if (!fuse_last_cta(counter, int(gridDim.x))) return;
+    const int warps = blockDim.x / 32;
+    for (int token = threadIdx.x / 32; token < batch; token += warps) {
+        if constexpr (V2) route_topk_row_v2<E, K>(logits, bias, token, out, remote);
+        else route_topk_row<E, K>(logits, bias, token, out, remote);
+    }
+    ww_pdl_trigger<Pdl>();
+}
+using RouteSumFn = void (*)(FuseSum, const float *, float *, size_t, int, bool, int *, const float *, int, float *,
+                            float *);
 static std::atomic<int> route_topk_v2_forced{-1};
 // Tests: -1 = follow `WW_ROUTE_TOPK_V2`, 0 = baseline kernel, 1 = v2.
 extern "C" void ds_route_topk_v2_force(int v) { route_topk_v2_forced.store(v); }
@@ -2408,6 +2568,50 @@ extern "C" int ds_moe_route_topk_to(const float *logits, const float *bias, int 
 extern "C" int ds_moe_route_topk(const float *logits, const float *bias, int batch, int experts, int top_k,
                                  float *out) {
     return ds_moe_route_topk_to(logits, bias, batch, experts, top_k, out, nullptr);
+}
+
+// `WW_DECODE_FUSE=entry` (native/decode_fuse.cuh): the router logits' split
+// sum launches `route_topk_kernel(FuseSum, ...)` instead of `mx_sum` and the
+// caller skips `ds_moe_route_topk_to`. Same kernel choice (`WW_ROUTE_TOPK_V2`,
+// read at registration, i.e. in the same step), same arguments.
+static int route_tail_launch(const FuseTail &t, const float *parts, float *y, size_t count, int splits, bool round) {
+    int *counter = ds_fuse_counter(t.device, 1);
+    if (!counter) return int(cudaErrorInvalidValue);
+    const auto *bias = static_cast<const float *>(t.p[0]);
+    auto *out = const_cast<float *>(static_cast<const float *>(t.p[1]));
+    auto *remote = const_cast<float *>(static_cast<const float *>(t.p[2]));
+    const unsigned grid = unsigned((count + 255) / 256);
+    if (t.i[0]) {
+        ww_launch(WW_PDL_KERNEL(static_cast<RouteSumFn>(route_topk_kernel<384, 6, true, Pdl>)), grid, 256, 0,
+                  ds_stream(), FuseSum{}, parts, y, count, splits, round, counter, bias, t.batch, out, remote);
+        route_topk_v2_launches.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        ww_launch(WW_PDL_KERNEL(static_cast<RouteSumFn>(route_topk_kernel<384, 6, false, Pdl>)), grid, 256, 0,
+                  ds_stream(), FuseSum{}, parts, y, count, splits, round, counter, bias, t.batch, out, remote);
+    }
+    return int(cudaGetLastError());
+}
+// Register the router top-k as the entry tail of the coming logits
+// projection on `device` (`batch` rows of `experts` logits): 1 = registered
+// (call `ds_fuse_tail_finish` after the projection; when it returns 1 the
+// routes are computed and `ds_moe_route_topk_to` must not run), 0 = not.
+extern "C" int ds_moe_route_tail(int device, const float *bias, int batch, int experts, int top_k, float *out,
+                                 float *remote) {
+    if (experts != 384 || top_k != 6 || !bias || !out || batch <= 0) return 0;
+    if (batch > WW_FUSE_ROUTE_ROWS) {
+        if (ds_fuse_on(WW_FUSE_ENTRY)) ds_fuse_decline(WW_FUSE_DECLINE_PATH);
+        return 0;
+    }
+    FuseTail t;
+    t.launch = route_tail_launch;
+    t.device = device;
+    t.rows = experts;
+    t.batch = batch;
+    t.p[0] = bias;
+    t.p[1] = out;
+    t.p[2] = remote;
+    t.i[0] = route_topk_v2_on() ? 1 : 0;
+    return ds_fuse_tail_set(t);
 }
 
 // Queue the small router read before launching the shared expert branch. The
@@ -3243,6 +3447,7 @@ extern "C" int ds_moe_peer_stage_decode(PeerEvents *p, const float *packed, size
 extern "C" int ds_hop_push(int consumer, int kind, int side, int n, const void *const *src,
                            const unsigned long long *offset, const unsigned long long *bytes);
 extern "C" int ds_hop_wait(int consumer, int kind);
+extern "C" int ds_hop_wait_take(int consumer, int kind, HopSpin *out, int *taken);
 extern "C" int ds_hop_signal(int consumer, int kind);
 extern "C" void *ds_hop_landing(int consumer, int kind);
 extern "C" unsigned long long ds_hop_capacity(int consumer, int kind);
@@ -3577,6 +3782,33 @@ __global__ void scatter_peer(const __grid_constant__ Destinations rows, const fl
     size_t c = blockIdx.x * blockDim.x + threadIdx.x;
     if (c < H) weighted[size_t(rows.index[blockIdx.y]) * H + c] = compact[size_t(blockIdx.y) * H + c];
 }
+// `WW_DECODE_FUSE=hop`: the collect poller folded into the first scatter:
+// `hop_poll_kernel`'s spin at the start of every CTA (thread 0, then a CTA
+// barrier), then `scatter_peer`'s copy unchanged. Launched through
+// `ww_launch` because the poller it replaces was.
+template <bool Pdl>
+__global__ void scatter_peer_spin(const __grid_constant__ HopSpin spin, const __grid_constant__ Destinations rows,
+                                  const float *compact, float *weighted) {
+    ww_pdl_wait<Pdl, false>();  // PDL: wait first, then spin (as the poller), then the landing is read
+    fuse_spin_cta(spin);
+    size_t c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c < H) weighted[size_t(rows.index[blockIdx.y]) * H + c] = compact[size_t(blockIdx.y) * H + c];
+    ww_pdl_trigger<Pdl>();
+}
+using ScatterSpinFn = void (*)(HopSpin, Destinations, const float *, float *);
+// Load this unit's `WW_DECODE_FUSE` instantiations on the current device
+// (boot; lazy module loading would otherwise load each at its first launch,
+// inside a decode step, possibly while a hop poller spins).
+extern "C" int ds_moe_fuse_preload() {
+    cudaFuncAttributes attr;
+    CHECK(cudaFuncGetAttributes(&attr, static_cast<RouteSumFn>(route_topk_kernel<384, 6, true, false>)));
+    CHECK(cudaFuncGetAttributes(&attr, static_cast<RouteSumFn>(route_topk_kernel<384, 6, true, true>)));
+    CHECK(cudaFuncGetAttributes(&attr, static_cast<RouteSumFn>(route_topk_kernel<384, 6, false, false>)));
+    CHECK(cudaFuncGetAttributes(&attr, static_cast<RouteSumFn>(route_topk_kernel<384, 6, false, true>)));
+    CHECK(cudaFuncGetAttributes(&attr, static_cast<ScatterSpinFn>(scatter_peer_spin<false>)));
+    CHECK(cudaFuncGetAttributes(&attr, static_cast<ScatterSpinFn>(scatter_peer_spin<true>)));
+    return 0;
+}
 
 // `WW_EXPERT_EPILOGUE_FUSE=1`: the collect copy alone; `ds_moe_finish_gather`
 // reads the compact rows in place of the scattered rank slots.
@@ -3642,14 +3874,35 @@ extern "C" int ds_moe_peer_collect_fused(PeerEvents *p, const float *peer_output
         const unsigned long long offset[1] = {0}, len[1] = {bytes};
         if (int rc = ds_hop_push(p->primary, COLLECT, 0, 1, src, offset, len)) return rc;
     }
-    if (int rc = ds_hop_wait(p->primary, COLLECT)) return rc;
+    // `WW_DECODE_FUSE=hop`: the owner's wait handed to the first scatter
+    // launch (`scatter_peer_spin`), which spins on the flag before its copy.
+    HopSpin spin{};
+    int taken = 0;
+    if (int rc = ds_hop_wait_take(p->primary, COLLECT, &spin, &taken)) return rc;
+    if (!taken)
+        if (int rc = ds_hop_wait(p->primary, COLLECT)) return rc;
     CHECK(cudaSetDevice(p->primary));
     const float *compact = reinterpret_cast<const float *>(landing);
+    bool pending = taken && spin.flag;
     for (int begin = 0; begin < rows; begin += 256) {
         int count = std::min(256, rows - begin);
         Destinations targets{};
         std::memcpy(targets.index, ids + begin, count * sizeof(int));
-        scatter_peer<<<dim3((H + 255) / 256, count), 256, 0, ds_stream()>>>(targets, compact + size_t(begin) * H, weighted);
+        const dim3 grid((H + 255) / 256, count);
+        if (pending && ds_hop_spin_fits(p->primary, (unsigned long long)grid.x * grid.y, 256)) {
+            ww_launch(WW_PDL_KERNEL(scatter_peer_spin<Pdl>), grid, 256, 0, ds_stream(), spin, targets,
+                      compact + size_t(begin) * H, weighted);
+            CHECK(cudaGetLastError());
+            ds_fuse_count(WW_FUSE_HOP);
+            pending = false;
+            continue;
+        }
+        if (pending) {
+            ds_fuse_decline(WW_FUSE_DECLINE_GRID);
+            if (int rc = ds_hop_spin_launch(&spin)) return rc;
+            pending = false;
+        }
+        scatter_peer<<<grid, 256, 0, ds_stream()>>>(targets, compact + size_t(begin) * H, weighted);
         CHECK(cudaGetLastError());
     }
     return 0;

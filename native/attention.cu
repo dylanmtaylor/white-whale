@@ -2,6 +2,7 @@
 #include <cuda_runtime.h>
 #include "stream.cuh"
 #include "pdl.cuh"
+#include "decode_fuse.cuh"
 #include <cub/block/block_radix_sort.cuh>
 #include <cub/device/device_segmented_radix_sort.cuh>
 #include <cub/device/device_radix_sort.cuh>
@@ -730,6 +731,32 @@ __global__ void __launch_bounds__(Threads) normalize_rows_v2(float *x, const flo
     ww_pdl_trigger<Pdl>();
 }
 
+// `WW_DECODE_FUSE=entry`: the q projection's split sum (`mx_sum`) and the q
+// norm in one launch. Every CTA sums its 256 elements of `x` as `mx_sum`
+// (`fuse_sum_elem`, `Threads` = 256 = `mx_sum`'s block); a row is
+// `Width / Threads` whole CTAs, and the last of them to finish
+// (`fuse_last_cta` on the row's counter) normalizes that row with the
+// separate kernel's row body (`norm_row`): one block per row, all rows in
+// parallel, as the separate launch.
+template <int Width, int Threads, bool Pdl>
+__global__ void __launch_bounds__(Threads) normalize_rows_v2(FuseSum, const float *parts, float *x, size_t count,
+                                                             int splits, bool round, int *counter,
+                                                             const float *gamma, float *remote) {
+    ww_pdl_wait<Pdl>();  // PDL: before the split partials are read
+    static_assert(Width % Threads == 0, "a row is whole CTAs of the split sum");
+    fuse_sum_elem(parts, x, count, splits, round);
+    const int b = int(blockIdx.x) / (Width / Threads);
+    if (!fuse_last_cta(counter + b, Width / Threads)) return;
+    __shared__ __align__(16) float squares[Width];
+    __shared__ float inv;
+    float out[Width / Threads];
+    norm_row<true, Width, Threads>(x + size_t(b) * Width, gamma, remote ? remote + size_t(b) * Width : nullptr,
+                                   squares, &inv, out);
+    ww_pdl_trigger<Pdl>();
+}
+using QNormSumFn = void (*)(FuseSum, const float *, float *, size_t, int, bool, int *, const float *, float *);
+using QNormFn = void (*)(float *, const float *, float *);
+
 constexpr int prep_threads = 128;
 // Grouped decode q/kv preparation in one launch over rows * (1 + nheads)
 // blocks: blocks [0, rows) = the window key row (normalize_rows<true> over
@@ -797,8 +824,47 @@ extern "C" int ds4_attn_qkv_prep_plan(int rows, int nheads, int npairs, int *gri
 extern "C" int ds4_attn_normalize_to_v2(int dev, float *x, const float *gamma, int width, int batch, float *remote) {
     if (width != 1280) return ds4_attn_normalize_to(dev, x, gamma, width, batch, remote);
     TRY(cudaSetDevice(dev));
-    ww_launch(WW_PDL_KERNEL(normalize_rows_v2<1280, 256, Pdl>), batch, 256, 0, ds_stream(), x, gamma, remote);
+    ww_launch(WW_PDL_KERNEL(static_cast<QNormFn>(normalize_rows_v2<1280, 256, Pdl>)), batch, 256, 0, ds_stream(), x, gamma, remote);
     return (int)cudaGetLastError();
+}
+
+// `WW_DECODE_FUSE=entry` (native/decode_fuse.cuh): the q projection's split
+// sum launches `normalize_rows_v2(FuseSum, ...)` instead of `mx_sum`, and the
+// caller skips `ds4_attn_normalize_to_v2` (same gamma, remote and rows).
+static int qnorm_tail_launch(const FuseTail &t, const float *parts, float *y, size_t count, int splits, bool round) {
+    int *counter = ds_fuse_counter(t.device, 0);
+    if (!counter) return int(cudaErrorInvalidValue);
+    const auto *gamma = static_cast<const float *>(t.p[0]);
+    auto *remote = const_cast<float *>(static_cast<const float *>(t.p[1]));
+    ww_launch(WW_PDL_KERNEL(static_cast<QNormSumFn>(normalize_rows_v2<1280, 256, Pdl>)), unsigned((count + 255) / 256),
+              256, 0, ds_stream(), FuseSum{}, parts, y, count, splits, round, counter, gamma, remote);
+    return int(cudaGetLastError());
+}
+// Register the q norm (width 1280, the `normalize_rows_v2` path) as the entry
+// tail of the coming q projection on `dev`: 1 = registered (call
+// `ds_fuse_tail_finish` after the projection; 1 there = normalized, skip the
+// norm launch), 0 = not.
+extern "C" int ds4_attn_qnorm_tail(int dev, const float *gamma, float *remote, int batch) {
+    if (!gamma || batch <= 0) return 0;
+    if (batch > WW_FUSE_COUNTER_ROWS) {
+        if (ds_fuse_on(WW_FUSE_ENTRY)) ds_fuse_decline(WW_FUSE_DECLINE_PATH);
+        return 0;
+    }
+    FuseTail t;
+    t.launch = qnorm_tail_launch;
+    t.device = dev;
+    t.rows = 1280;
+    t.batch = batch;
+    t.p[0] = gamma;
+    t.p[1] = remote;
+    return ds_fuse_tail_set(t);
+}
+// Load this unit's `WW_DECODE_FUSE` instantiations on the current device (boot).
+extern "C" int ds4_attn_fuse_preload() {
+    cudaFuncAttributes attr;
+    TRY(cudaFuncGetAttributes(&attr, static_cast<QNormSumFn>(normalize_rows_v2<1280, 256, false>)));
+    TRY(cudaFuncGetAttributes(&attr, static_cast<QNormSumFn>(normalize_rows_v2<1280, 256, true>)));
+    return 0;
 }
 extern "C" int ds4_attn_qkv_prep(int dev, float *q, int nheads, float *kv, const float *gamma, uint16_t *window,
                                  const float *freqs, int rows) {

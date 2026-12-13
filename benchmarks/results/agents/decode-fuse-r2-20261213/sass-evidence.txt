@@ -1,0 +1,54 @@
+# WW_DECODE_FUSE SASS evidence (2026-12-13): selected instruction counts per kernel (n = all instructions).
+# Objects: tools/sass_diff.py --base origin/main --keep (head side); script: sass_mnemonics.py
+
+## prep (dense.cu): plain prepare / mx_project and the RoundB projection (tiles 1, mode 4)
+void mx_project<(bool)0, (int)1, (bool)0, (bool)0>(const uint2 *, const unsigned char *, const __nv_bfloat16 *, float *, int, int, int, int, int, cons
+   n=368 {'F2FP.BF16.E4M3.UNPACK_B': 20, 'HMMA.16816.F32.BF16': 5, 'LDG.E': 10, 'LDG.E.64': 5, 'LDG.E.U8': 5, 'STG.E': 4}
+void prepare<(bool)0>(const float *, __nv_bfloat16 *, unsigned long, bool)
+   n=232 {'F2F.BF16.F32': 1, 'F2FP.BF16.F32.PACK_AB': 1, 'F2FP.F16.E4M3.UNPACK_B': 1, 'F2FP.SATFINITE.E4M3.F32.PACK_AB_MERGE_C': 1, 'LDG.E': 1, 'SHFL.BFLY': 5, 'STG.E.U16': 1}
+void mx_project<(bool)0, (int)1, (bool)1, (bool)0>(FuseRound, HopSpin, const uint2 *, const unsigned char *, const float *, float *, int, int, int, in
+   n=480 {'ATOMG.E.ADD.64.STRONG.GPU': 1, 'BAR.SYNC.DEFER_BLOCKING': 1, 'CCTL.IVALL': 4, 'F2FP.BF16.E4M3.UNPACK_B': 20, 'F2FP.BF16.F32.PACK_AB': 10, 'HMMA.16816.F32.BF16': 5, 'LDG.E.64': 17, 'LDG.E.64.STRONG.SYS': 2, 'LDG.E.U8': 5, 'MEMBAR.SC.SYS': 2, 'NANOSLEEP': 1, 'SHFL.IDX': 2, 'STG.E': 4, 'STG.E.64': 2, 'STG.E.64.STRONG.SYS': 6}
+void mx_project<(bool)0, (int)1, (bool)0, (bool)0>(FuseRound, HopSpin, const uint2 *, const unsigned char *, const float *, float *, int, int, int, in
+   n=384 {'F2FP.BF16.E4M3.UNPACK_B': 20, 'F2FP.BF16.F32.PACK_AB': 10, 'HMMA.16816.F32.BF16': 5, 'LDG.E.64': 15, 'LDG.E.U8': 5, 'STG.E': 4}
+
+## hop (hop.cu, dense.cu, moe.cu): poller, signal, push and the spin / publish kernels
+void <unnamed>::hop_push_kernel<(bool)0>(<unnamed>::Segments, unsigned long long *, unsigned int *, unsigned long long)
+   n=112 {'ATOMG.E.ADD.STRONG.GPU': 1, 'ATOMG.E.EXCH.STRONG.GPU': 1, 'BAR.SYNC.DEFER_BLOCKING': 1, 'CCTL.IVALL': 2, 'LDG.E': 1, 'LDG.E.128': 1, 'MEMBAR.ALL.SYS': 1, 'MEMBAR.SC.SYS': 2, 'STG.E': 1, 'STG.E.128': 1, 'STG.E.64.STRONG.SYS': 1}
+void <unnamed>::hop_interleave_split<(bool)0>(FuseSpin, HopSpin, const float *, const float *, float *, int, int)
+   n=168 {'ATOMG.E.ADD.64.STRONG.GPU': 1, 'BAR.SYNC.DEFER_BLOCKING': 1, 'CCTL.IVALL': 4, 'LDG.E': 2, 'LDG.E.64': 2, 'LDG.E.64.STRONG.SYS': 2, 'MEMBAR.SC.SYS': 2, 'NANOSLEEP': 1, 'SHFL.IDX': 2, 'STG.E': 2, 'STG.E.64': 2, 'STG.E.64.STRONG.SYS': 6}
+void <unnamed>::hop_poll_kernel<(bool)0>(const unsigned long long *, unsigned long long, unsigned long long, int, unsigned long long *, <unnamed>::Sta
+   n=88 {'CCTL.IVALL': 4, 'LDG.E.64': 3, 'LDG.E.64.STRONG.SYS': 2, 'MEMBAR.SC.SYS': 2, 'NANOSLEEP': 1, 'STG.E.64': 3, 'STG.E.64.STRONG.SYS': 6}
+void <unnamed>::hop_interleave_split<(bool)0>(const float *, const float *, float *, int, int)
+   n=64 {'LDG.E': 2, 'STG.E': 2}
+void <unnamed>::hop_signal_kernel<(bool)0>(unsigned long long *, unsigned long long)
+   n=24 {'CCTL.IVALL': 1, 'MEMBAR.ALL.SYS': 1, 'MEMBAR.SC.SYS': 1, 'STG.E.64.STRONG.SYS': 1}
+void mx_sum<(bool)0>(const float *, float *, unsigned long, int, bool)
+   n=184 {'F2F.BF16.F32': 1, 'LDG.E': 29, 'STG.E': 1}
+void mx_sum<(bool)0>(FusePublish, HopPublish, const float *, float *, unsigned long, int, bool)
+   n=224 {'ATOMG.E.ADD.STRONG.GPU': 1, 'ATOMG.E.EXCH.STRONG.GPU': 1, 'BAR.SYNC.DEFER_BLOCKING': 1, 'CCTL.IVALL': 2, 'F2F.BF16.F32': 1, 'LDG.E': 29, 'MEMBAR.ALL.SYS': 1, 'MEMBAR.SC.SYS': 2, 'SHFL.IDX': 1, 'STG.E': 1, 'STG.E.64.STRONG.SYS': 1}
+void prepare<(bool)0>(FuseSpin, HopSpin, const float *, __nv_bfloat16 *, unsigned long, bool)
+   n=328 {'ATOMG.E.ADD.64.STRONG.GPU': 1, 'BAR.SYNC.DEFER_BLOCKING': 1, 'CCTL.IVALL': 4, 'F2F.BF16.F32': 1, 'F2FP.BF16.F32.PACK_AB': 1, 'F2FP.F16.E4M3.UNPACK_B': 1, 'F2FP.SATFINITE.E4M3.F32.PACK_AB_MERGE_C': 1, 'LDG.E': 1, 'LDG.E.64': 2, 'LDG.E.64.STRONG.SYS': 2, 'MEMBAR.SC.SYS': 2, 'NANOSLEEP': 1, 'SHFL.BFLY': 5, 'SHFL.IDX': 2, 'STG.E.64': 2, 'STG.E.64.STRONG.SYS': 6, 'STG.E.U16': 1}
+void scatter_peer_spin<(bool)0>(HopSpin, Destinations, const float *, float *)
+   n=136 {'ATOMG.E.ADD.64.STRONG.GPU': 1, 'BAR.SYNC.DEFER_BLOCKING': 1, 'CCTL.IVALL': 4, 'LDG.E': 1, 'LDG.E.64': 2, 'LDG.E.64.STRONG.SYS': 2, 'MEMBAR.SC.SYS': 2, 'NANOSLEEP': 1, 'SHFL.IDX': 2, 'STG.E': 1, 'STG.E.64': 2, 'STG.E.64.STRONG.SYS': 6}
+
+## entry (attention.cu, residual.cu, moe.cu): the consumers and their fused kernels
+void <unnamed>::normalize_rows_v2<(int)1280, (int)256, (bool)0>(float *, const float *, float *)
+   n=1904 {'BAR.SYNC.DEFER_BLOCKING': 2, 'F2F.BF16.F32': 15, 'LDG.E': 10, 'STG.E': 15}
+void <unnamed>::normalize_rows_v2<(int)1280, (int)256, (bool)0>(FuseSum, const float *, float *, unsigned long, int, bool, int *, const float *, float
+   n=2120 {'ATOMG.E.ADD.STRONG.GPU': 1, 'ATOMG.E.EXCH.STRONG.GPU': 1, 'BAR.SYNC.DEFER_BLOCKING': 4, 'CCTL.IVALL': 2, 'F2F.BF16.F32': 16, 'LDG.E': 39, 'MEMBAR.SC.GPU': 2, 'SHFL.IDX': 1, 'STG.E': 16}
+void <unnamed>::mix_update<(bool)0>(float *, const float *, const float *, const float *, const float *)
+   n=616 {'F2F.F32.F64': 2, 'F2F.F64.F32': 2, 'LDG.E': 7, 'SHFL.IDX': 40, 'STG.E': 2}
+void <unnamed>::mix_update<(bool)0>(FuseSum, const float *, float *, unsigned long, int, bool, int *, float *, const float *, const float *, const flo
+   n=832 {'ATOMG.E.ADD.STRONG.GPU': 1, 'ATOMG.E.EXCH.STRONG.GPU': 1, 'BAR.SYNC.DEFER_BLOCKING': 2, 'CCTL.IVALL': 2, 'F2F.BF16.F32': 1, 'F2F.F32.F64': 2, 'F2F.F64.F32': 2, 'LDG.E': 36, 'MEMBAR.SC.GPU': 2, 'SHFL.IDX': 41, 'STG.E': 3}
+void route_topk_kernel<(int)384, (int)6, (bool)0>(const float *, const float *, int, float *, float *)
+   n=2184 {'LDG.E': 24, 'SHFL.BFLY': 90, 'STG.E': 36}
+void route_topk_kernel<(int)384, (int)6, (bool)1>(const float *, const float *, int, float *, float *)
+   n=2184 {'LDG.E': 24, 'SHFL.BFLY': 90, 'STG.E': 36}
+void route_topk_kernel<(int)384, (int)6, (bool)0>(RegisterState, const float *, const float *, int, float *, float *)
+   n=1800 {'LDG.E': 24, 'SHFL.BFLY': 90, 'STG.E': 36}
+void route_topk_kernel<(int)384, (int)6, (bool)1>(RegisterState, const float *, const float *, int, float *, float *)
+   n=1800 {'LDG.E': 24, 'SHFL.BFLY': 90, 'STG.E': 36}
+void route_topk_kernel<(int)384, (int)6, (bool)0, (bool)0>(FuseSum, const float *, float *, unsigned long, int, bool, int *, const float *, int, float
+   n=4096 {'ATOMG.E.ADD.STRONG.GPU': 1, 'ATOMG.E.EXCH.STRONG.GPU': 1, 'BAR.SYNC.DEFER_BLOCKING': 2, 'CCTL.IVALL': 2, 'F2F.BF16.F32': 1, 'LDG.E': 77, 'MEMBAR.SC.GPU': 2, 'SHFL.BFLY': 180, 'SHFL.IDX': 1, 'STG.E': 25}
+void route_topk_kernel<(int)384, (int)6, (bool)1, (bool)0>(FuseSum, const float *, float *, unsigned long, int, bool, int *, const float *, int, float
+   n=2736 {'ATOMG.E.ADD.STRONG.GPU': 1, 'ATOMG.E.EXCH.STRONG.GPU': 1, 'BAR.SYNC.DEFER_BLOCKING': 2, 'CCTL.IVALL': 2, 'F2F.BF16.F32': 1, 'LDG.E': 53, 'MEMBAR.SC.GPU': 2, 'SHFL.BFLY': 180, 'SHFL.IDX': 1, 'STG.E': 37}

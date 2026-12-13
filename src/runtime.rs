@@ -1896,6 +1896,10 @@ impl Runtime {
         if let Some(line) = crate::pdl::configured()? {
             eprintln!("{line}");
         }
+        // `WW_DECODE_FUSE`: validated before any launch.
+        if let Some(line) = crate::decode_fuse::configured()? {
+            eprintln!("{line}");
+        }
         let scratch_margin = scratch_recovery_margin(crate::env::var("WW_SCRATCH_RECOVERY_MARGIN_MIB"))?;
         let scratch_trace = crate::moe::switch("WW_SCRATCH_RECOVERY_TRACE", false)?;
         let scratch_preflight = crate::moe::switch("WW_SCRATCH_PREFLIGHT", false)?;
@@ -2069,6 +2073,10 @@ impl Runtime {
         // `WW_HOP_FUSION` (R4-9): landings, flags and the boot canary, once,
         // before any decode (warm-up included). Off: nothing happens.
         crate::hop::init(devices, rt.parallel.is_some())?;
+        // `WW_DECODE_FUSE` (runtime-switchable, so always): the entry sites'
+        // counters and the fused kernels loaded on both devices, before any
+        // decode step (warm-up included).
+        crate::decode_fuse::init(devices)?;
         // `WW_UPLOAD_STREAM` (docs/notes/upload-stream-2026-12-07.md): the copy
         // stream and the per-device upload ring, once. Off: nothing happens.
         crate::upload_stream::init(devices)?;

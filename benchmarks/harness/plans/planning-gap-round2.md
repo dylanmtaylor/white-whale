@@ -116,7 +116,7 @@ session U's), `touch <out>/RELEASE` at the end.
 |---:|---|---|---:|---|---|---|
 | 2 | Split-verify normaliser: q half on a side stream after the draw (e1), loads prefetched in the fold (e2) | built as `WW_SPEC_VERIFY_HOIST_Q=1`, `WW_SPEC_VERIFY_PREFETCH=8\|16` (2026-12-13; [plan](verify-normaliser.md)) | −0.1 to −0.2 (T = 1) | 1–2 d | −0.08 ms per step | < −0.05 ms at either seed, or D3 < 0.12 ms |
 | 3 | Expert misses: planning-aware cold plan (g1) | boot-only (`WW_COLD_PLAN`): cold arms C / X / C, `PRIME=warm` on one tier | −0.1 to −0.3 | 1–2 d + stats run | −0.12 ms per step and `expert_cache.misses` per step −40 % | misses per step down < 25 %, or 25k / C6 fills up > 10 % |
-| 4 | Exact launch-fusion groups: `prepare` into `mx_project`, hop pollers into consumers and publishes into producers, the sum's consumers (a) | `WW_DECODE_FUSE=prep,hop,entry` (subsets as arms) | −0.15 to −0.21 | 4–6 d | −0.12 ms per step | < −0.07 ms; or launches per step down < 1,000 |
+| 4 | Exact launch-fusion groups: `prepare` into `mx_project`, hop pollers into consumers and publishes into producers, the sum's consumers (a) | built as `WW_DECODE_FUSE=prep,hop,entry` (2026-12-13; [plan](decode-fuse.md), whose gates replace this row's: 855 launches per step without the `dot` and `markov` groups and the pushes) | −0.15 to −0.21 | 4–6 d | −0.12 ms per step | < −0.07 ms; or launches per step down < 1,000 |
 
 **Step 2, before the bracket:** `tools/test_gpu.sh` "Split verification and device feed" with the new modes added
 to `spec_verify_split_kernel_matches_the_single_block` (every output float equal) and
