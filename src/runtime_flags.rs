@@ -724,6 +724,8 @@ pub(crate) static COLD_RESIDENT_FIRST: Override = Override::new();
 pub(crate) static PDL: Override = Override::new();
 /// `WW_DECODE_FUSE`: the group mask (1 prep, 2 hop, 4 entry; src/decode_fuse.rs; read once per decode step).
 pub(crate) static DECODE_FUSE: Override = Override::new();
+/// `WW_RESIDENT_DISPATCH`: 0 off, 1 on (src/moe/dispatch.rs; read per decode layer).
+pub(crate) static RESIDENT_DISPATCH: Override = Override::new();
 /// `WW_EXPERT_BALANCE`, `WW_EXPERT_BALANCE_BIAS` (bias + 8) and
 /// `WW_EXPERT_BALANCE_TIMING` (src/moe/balance.rs).
 pub(crate) static EXPERT_BALANCE: Override = Override::new();
@@ -896,7 +898,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 96] = [
+pub(crate) static FLAGS: [Flag; 97] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1228,6 +1230,15 @@ pub(crate) static FLAGS: [Flag; 96] = [
     Flag { name: "WW_DECODE_FUSE", accepts: "empty or a comma list of prep, hop, entry",
            valid: crate::decode_fuse::valid, encode: crate::decode_fuse::encode,
            target: Target::Cell(&DECODE_FUSE), idle_only: false },
+    // Resident dispatch (src/moe/dispatch.rs, docs/notes/resident-dispatch-2026-12-13.md):
+    // read per decode layer; its tables, rings and kernels are boot
+    // preparations made whatever the value, and a report left by a
+    // dispatched layer is read by the next layer of either path. Idle-only
+    // until the GPU identity tests have shown that every output bit equals
+    // the waiting path's, so no session mixes the two paths before that.
+    Flag { name: "WW_RESIDENT_DISPATCH", accepts: "0 or 1", valid: bool01,
+           encode: |v| crate::moe::resident_dispatch_parse(v).into(),
+           target: Target::Cell(&RESIDENT_DISPATCH), idle_only: true },
     // Decode expert balance (src/moe/balance.rs): read per waiting decode
     // layer; the replicas are loaded at boot (`WW_BALANCE_PLAN`, boot-only),
     // so the switch owns no state. Idle only until the GPU identity test and

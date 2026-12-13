@@ -65,7 +65,11 @@ SCENARIOS (host changes; combinations are named by concatenation, e.g. ABTP = A+
   S            untraced + the synchronous in-layer copies made asynchronous (Engram unpack H2D on
                layers 0/13, the layer-19 hand-off D2H; the other device's NULL stream waits for it)
   R            untraced + the per-layer route read-back wait removed (host never blocks in
-               res_wait; GPU work unchanged: the value of a sync-free resident MoE at zero GPU cost)
+               res_wait; GPU work unchanged: the value of a sync-free resident MoE at zero GPU cost).
+               R_EXPERT_US (default 0) is added to the GPU time of every expert-projection kernel
+               (`project*`) launched inside the 40 target layers: the device-side cost of a resident
+               dispatch (WW_RESIDENT_DISPATCH: upper-bound grids whose padded jobs exit at once;
+               docs/notes/resident-dispatch-2026-12-13.md), swept by the caller
   C            untraced + FUSE-to-1 kernel fusion everywhere: launch cost and same-stream
                kernel->kernel gaps / FUSE (GPU work unchanged: an upper bound for fusion)
   X            untraced + every expert fetch copy (H2D or P2P, >= 8 MiB) takes zero time (the value of a
@@ -96,7 +100,7 @@ SCENARIOS (host changes; combinations are named by concatenation, e.g. ABTP = A+
 
 PARAMETERS (us unless noted): LAUNCH_LAT, B2B, EVENT_LAT, WAKE, POLL_MIN, DELTA_LAUNCH, DELTA_OTHER,
   GRAPH_US, B2B_PDL, PDL_SET (regex), DELTA_E, FUSE, GPU_SCALE (factor), FUSE_LAYERS (1: scenario G joins only
-  pairs inside the 40 target layers); see the constants below.
+  pairs inside the 40 target layers), R_EXPERT_US (scenario R); see the constants below.
   Other scenario names: freeP, freeS, freeSR, freeSRP, A_allBT, AP, ABTP, SA, SP, SR, SABT, SABTP,
   SRABTP.
 
@@ -138,6 +142,7 @@ FUSE_SUM_US = 0.0     # scenario G: extra GPU us per joined mx_project -> mx_sum
 FUSE_LAYERS = 0.0     # scenario G: 1 = join only pairs launched inside the 40 target layers (WW_DECODE_FUSE's
                       # armed window without the head; no drafter, sampling or step-tail launch)
 X_CK = (1, 10)        # scenario X: copy kinds made free (X_CK=1: H2D only, X_CK=10: P2P only)
+R_EXPERT_US = 0.0     # scenario R: extra GPU us per expert-projection kernel in the target layers
 for a in argv:
     if "=" in a and a.split("=")[0].isupper():
         k, v = a.split("=", 1)
@@ -408,6 +413,12 @@ for st, v in _by_stream.items():
                 if a.name == "mx_project" and b.name == "mx_sum":
                     fused_sum.add(b.corr)
                 break
+# scenario R with R_EXPERT_US: the expert-projection kernels of the 40 target layers
+r_expert = set()
+if R_EXPERT_US:
+    r_expert = {o.corr for o in ops.values() if o.kind == "k" and o.name.startswith("project")
+                and o.corr in api and in_target_layers(api[o.corr][0])}
+    print(f"  R_EXPERT_US {R_EXPERT_US}: {len(r_expert)} expert-projection kernels in the target layers")
 SCENARIOS = {
     "G": {"untr", "G"}, "PG": {"untr", "P", "G"}, "SPG": {"untr", "S", "P", "G"}, "PGR": {"untr", "P", "G", "R"},
     "PX": {"untr", "P", "X"}, "PGRX": {"untr", "P", "G", "R", "X"}, "freePX": {"untr", "free", "P", "X"},
@@ -510,6 +521,8 @@ def simulate(scn):
                 dur_g = 0  # scenario X: expert fetches (H2D / P2P >= 8 MiB) free
             if joined and c in fused_sum:
                 dur_g += FUSE_SUM_US * 1000
+            if "R" in F and c in r_expert:
+                dur_g += R_EXPERT_US * 1000
             end = start + dur_g
             if o.prod is not None and o.prod.corr in newend:
                 end = max(start + POLL_MIN * 1000, newend[o.prod.corr] + o.hop)

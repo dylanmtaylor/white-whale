@@ -110,6 +110,23 @@
 #   the armed groups). Needs the production decode path, as for the PDL test:
 #     env $(grep -E '^WW_' benchmarks/harness/production.env | grep -vE '^WW_(COLD_PLAN|SWAP_DIR|PREFIX_DIR)=' | xargs) \
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_decode_fuse_identity -- --nocapture
+#
+# Resident dispatch (WW_RESIDENT_DISPATCH=1, docs/notes/resident-dispatch-2026-12-13.md):
+#   kernels (no checkpoint; one GPU, the gather part needs both): every device maps a cold-plan allocation at its host
+#   address; the expert pass over the dispatch builder's descriptors (some experts read from pinned host memory) is
+#   bit-identical to the pass over an all-VRAM table holding the same bytes (1 / 3 / 8 tokens, parity -1 / 0, plain
+#   and packed decode, PDL off / on); counts and the mapped report; an expert with neither slot nor copy is left out
+#   and counted; the peer gather equals the copy + scatter:
+#     env -u SHELLOPTS bash tools/test_gpu.sh cuda_resident_dispatch_kernels -- --nocapture
+#   the upper-bound grid's cost per expert pass (padded against fitted grid, 1-9 tokens; prints us, plan step 1):
+#     env -u SHELLOPTS bash tools/test_gpu.sh cuda_resident_dispatch_padding_cost -- --nocapture
+#   end-to-end identity (checkpoint; ~2k and ~34k prompts, arms off / on / on with forced misses / off with forced
+#   misses / on with every WW_DECODE_FUSE group / off, >= 200 decode steps per arm, tokens + target attention snapshot;
+#   a forced-miss arm evicts every unpinned backbone slot before the request and every 8 decode steps). Needs the
+#   pinned hot set, the cold plan and the production decode path, as for the PDL test but keeping WW_COLD_PLAN:
+#     env $(grep -E '^WW_' benchmarks/harness/production.env | grep -vE '^WW_(COLD_PLAN|SWAP_DIR|PREFIX_DIR)=' | xargs) \
+#     WW_COLD_PLAN=$PWD/plans/cold-local.json \
+#       env -u SHELLOPTS bash tools/test_gpu.sh cuda_resident_dispatch_identity -- --nocapture
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=ww_env.sh

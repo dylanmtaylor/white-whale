@@ -15,6 +15,7 @@ use crate::{
 
 mod adaptive_cap;
 mod balance;
+mod dispatch;
 mod meminfo;
 mod peer_ring;
 mod scratch_preflight;
@@ -4362,6 +4363,60 @@ pub(crate) fn adaptive_cap_valid_reserve_mib(v: &str) -> bool {
 pub(crate) fn adaptive_cap_encode_reserve_mib(v: Option<&str>) -> u64 {
     adaptive_cap::encode_reserve_mib(v)
 }
+/// `WW_RESIDENT_DISPATCH` (src/moe/dispatch.rs) for the runtime registry and
+/// the boot.
+pub(crate) fn resident_dispatch_parse(v: Option<&str>) -> bool {
+    dispatch::parse(v)
+}
+/// The value in effect (runtime-flag tests).
+#[cfg(test)]
+pub(crate) fn resident_dispatch_enabled() -> bool {
+    dispatch::enabled()
+}
+/// GPU identity test: (dispatched layers, routes served from host memory,
+/// promotions started, unserved routes) since boot.
+#[cfg(test)]
+pub(crate) fn resident_dispatch_counters() -> (u64, u64, u64, u64) {
+    let s = serde_json::to_value(dispatch::stats()).unwrap_or_default();
+    let n = |k: &str| s.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+    (
+        n("resident_dispatch_layers"),
+        n("resident_dispatch_miss_routes"),
+        n("resident_dispatch_promotions"),
+        n("resident_dispatch_unserved_routes"),
+    )
+}
+/// GPU identity test (forced misses): evict up to `max` unpinned full slots
+/// of backbone layers on `device` in LFU order, as a miss upload's evictions
+/// do (table entry cleared on the stream, memory freed behind the queued
+/// work). Returns how many were evicted.
+#[cfg(test)]
+pub(crate) fn evict_unpinned_for_test(rt: &mut Runtime, device: i32, max: usize) -> Result<usize> {
+    let current = rt.device;
+    cuda(unsafe { cudaSetDevice(device) })?;
+    let result = (|| -> Result<usize> {
+        let cache = rt.moe_cache.device(device)?;
+        let mut n = 0;
+        while n < max {
+            let Some(victim) = cache.eviction_candidate_matching(u64::MAX, |k| {
+                k.2 == SlotFormat::Full && matches!(k.0, Layer::Backbone(_))
+            }) else {
+                break;
+            };
+            let (old, _) = cache.remove_victim(victim)?;
+            unsafe { ds_slot_free(device, old as *mut c_void) };
+            n += 1;
+        }
+        Ok(n)
+    })();
+    cuda(unsafe { cudaSetDevice(current) })?;
+    result
+}
+/// Boot: the dispatch path's tables, report rings and kernels (always with a
+/// cold plan; the flag is runtime-switchable).
+pub(crate) fn resident_dispatch_init(rt: &mut Runtime) -> Result<()> {
+    dispatch::init(rt)
+}
 /// The adaptive-cap settings in effect (runtime-flag tests).
 #[cfg(test)]
 pub(crate) fn adaptive_cap_now() -> (bool, usize, usize) {
@@ -5051,6 +5106,14 @@ fn forward_resident<const E: usize, const K: usize>(
         return skip("plain decode batch > 1");
     }
     dispatch_sync(rt, "resident: entry")?;
+    // `WW_RESIDENT_DISPATCH=1` (src/moe/dispatch.rs): decided before the
+    // entry, whose router then starts no read-back. A waiting layer first
+    // does the bookkeeping of the dispatched layers before it (published
+    // reports only), so the LFU sees the layers in order.
+    let dispatched = dispatch::decide(rt, layer, batch, parallel, peer_id, graph_entry.is_some())?;
+    if !dispatched && dispatch::pending() {
+        dispatch::drain(rt, false)?;
+    }
     let splits = 8;
     let fused = {
         let cache = rt.moe_cache.device(primary_id)?;
@@ -5156,10 +5219,12 @@ fn forward_resident<const E: usize, const K: usize>(
                 // slice); the next writer of it, the next layer's top-k, is
                 // enqueued after this layer's host wait.
                 let decode = !rt.target_prefill;
-                rt.moe_cache
-                    .device(primary_id)?
-                    .router
-                    .start_ptr(packed, batch * K * 2, decode)?;
+                if !dispatched {
+                    rt.moe_cache
+                        .device(primary_id)?
+                        .router
+                        .start_ptr(packed, batch * K * 2, decode)?;
+                }
             }
             EntryStep::Shared => {
                 let t = crate::runtime::phase::start();
@@ -5393,6 +5458,29 @@ fn forward_resident<const E: usize, const K: usize>(
         cuda(unsafe { cudaSetDevice(primary_id) })?;
         cuda(status)
     };
+    // `WW_RESIDENT_DISPATCH=1`: no host wait at all (src/moe/dispatch.rs).
+    // Its collect reads the peer's rows in place; a fused collect is not
+    // planned (counted as a fallback, as on the no-wait path).
+    if dispatched {
+        if fuse_staging && crate::hop::channel_enabled(crate::hop::Channel::Collect) {
+            crate::hop::fallback_other(crate::hop::Channel::Collect);
+        }
+        return dispatch::layer::<E, K>(
+            rt,
+            layer,
+            x,
+            batch,
+            packed,
+            peer_work,
+            peer_desc,
+            (jobs, rows, counts),
+            (max_jobs, max_rows, splits, fused),
+            weighted,
+            shared_out,
+            peer_id,
+            parallel,
+        );
+    }
     // `WW_RESIDENT_NOWAIT=1`: build both devices' descriptors on the GPUs,
     // launch the expert kernels, and only then look at the counts (mirrored
     // right after the builders): with the pinned hot set a layer rarely has a
@@ -7139,6 +7227,9 @@ pub(crate) struct DecodeMoeStats {
     /// counters (docs/notes/expert-balance-2026-12-12.md).
     #[serde(flatten)]
     balance: balance::Stats,
+    /// `WW_RESIDENT_DISPATCH` (src/moe/dispatch.rs).
+    #[serde(flatten)]
+    dispatch: dispatch::Stats,
 }
 
 pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
@@ -7171,6 +7262,7 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
         expert_grid_blocks_launched: EXPERT_GRID_BLOCKS_LAUNCHED.load(std::sync::atomic::Ordering::Relaxed),
         expert_grid_blocks_needed: EXPERT_GRID_BLOCKS_NEEDED.load(std::sync::atomic::Ordering::Relaxed),
         balance: balance::stats(),
+        dispatch: dispatch::stats(),
     }
 }
 

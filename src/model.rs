@@ -6373,6 +6373,145 @@ mod tests {
         result
     }
 
+    /// `WW_RESIDENT_DISPATCH` end to end on the checkpoint
+    /// (docs/notes/resident-dispatch-2026-12-13.md): the PDL test's two greedy
+    /// reasoning requests (~2k and ~34k prompt tokens) on one model, arms
+    /// flipped through the runtime cells between requests as the warm bracket
+    /// does: off / on / on with forced misses / off with forced misses / on
+    /// with every `WW_DECODE_FUSE` group / off. A forced-miss arm evicts every
+    /// unpinned backbone expert slot on both devices before the request and
+    /// every 8 decode steps, so the dispatched layers read those experts from
+    /// pinned host memory (and the waiting path uploads them). Every arm must
+    /// commit the control's tokens over at least 200 decode steps and leave
+    /// the control's target attention snapshot; the "on" arms must have
+    /// dispatched layers (non-vacuity) and the "off" arms none; the forced-miss
+    /// "on" arm must have served routes from host memory and started
+    /// promotions; no arm may leave a route unserved. Needs the pinned hot set,
+    /// the cold plan and the production decode path exported (tools/test_gpu.sh,
+    /// resident dispatch section). `WW_TEST_PDL_TOKENS` sets the output budget.
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs, WW_HOT_PIN=1 + WW_COLD_PLAN and the production decode flags (tools/test_gpu.sh, resident dispatch section)"]
+    fn cuda_resident_dispatch_identity() -> Result<()> {
+        use crate::decode_fuse::{ENTRY, HOP, PREP};
+        use crate::pdl::Mode;
+        use crate::runtime_flags as rf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let prompt = |notes: usize| -> Result<Vec<u32>> {
+            let mut text = String::new();
+            for i in 0..notes {
+                text.push_str(&format!(
+                    "Note {i}: the {} train leaves platform {} at {}:{:02} and stops {} times. ",
+                    ["red", "blue", "green", "grey"][i % 4],
+                    i % 9 + 1,
+                    6 + i % 14,
+                    (i * 7) % 60,
+                    i % 5 + 2
+                ));
+            }
+            let req = serde_json::json!({
+                "messages": [{"role": "user", "content": format!(
+                    "{text}\nWhich trains stop more than four times, and which platform is busiest? Think it through step by step, then answer."
+                )}],
+                "reasoning_effort": "high"
+            });
+            let (chat, _, _) = crate::chat::render(&req)?;
+            chat.encode(&tok, &plain, None)
+        };
+        let short = prompt(160)?;
+        let long = prompt(1_550)?;
+        ensure!(
+            short.len() > 1200 && (33_500..40_000).contains(&long.len()),
+            "prompts {} / {} tokens (want > 1,200 and 33,500..40,000)",
+            short.len(),
+            long.len()
+        );
+        let max_tokens =
+            crate::env::var("WW_TEST_PDL_TOKENS").ok().and_then(|v| v.parse().ok()).unwrap_or(1200);
+        let min_steps = 200;
+        let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
+        // (dispatch on, forced misses, decode fuse mask)
+        type Arm = (bool, bool, u32);
+        let evict = |model: &mut Model| -> Result<usize> {
+            let mut n = 0;
+            for device in [0, 1] {
+                n += crate::moe::evict_unpinned_for_test(&mut model.rt, device, usize::MAX)?;
+            }
+            Ok(n)
+        };
+        let run = |model: &mut Model, ids: &[u32], (on, misses, fuse): Arm| -> Result<(Vec<u32>, Vec<u8>, usize, [u64; 4])> {
+            rf::RESIDENT_DISPATCH.set(Some(u64::from(on)));
+            rf::DECODE_FUSE.set(Some(u64::from(fuse)));
+            rf::PDL.set(Some(Mode::On.code()));
+            let before = crate::moe::resident_dispatch_counters();
+            let mut evicted = if misses { evict(model)? } else { 0 };
+            let mut s = model.start_request(ids.to_vec(), max_tokens, 0.)?;
+            let (mut out, mut steps) = (Vec::new(), 0usize);
+            while !s.finished {
+                let decoding = !s.is_prefill();
+                steps += usize::from(decoding);
+                if misses && decoding && steps % 8 == 0 {
+                    evicted += evict(model)?;
+                }
+                let step = model.step_batch(&mut [&mut s]).pop().context("missing step")??;
+                out.extend(step.tokens);
+            }
+            let pos = s.pos;
+            let target = s.cache.encode_snapshot(pos)?;
+            let after = crate::moe::resident_dispatch_counters();
+            let delta = [after.0 - before.0, after.1 - before.1, after.2 - before.2, after.3 - before.3];
+            eprintln!(
+                "resident dispatch arm on {on} misses {misses} fuse {} ({} prompt tokens): {} tokens, {steps} steps, \
+                 pos {pos}, {evicted} slots evicted; dispatched layers {} ({:.1} per step), host-served routes {}, \
+                 promotions {}, unserved {}",
+                crate::decode_fuse::names(fuse), ids.len(), out.len(), delta[0],
+                delta[0] as f64 / steps.max(1) as f64, delta[1], delta[2], delta[3]
+            );
+            Ok((out, target, steps, delta))
+        };
+        let all = PREP | HOP | ENTRY;
+        let arms: [Arm; 6] =
+            [(false, false, 0), (true, false, 0), (true, true, 0), (false, true, 0), (true, false, all), (false, false, 0)];
+        let result = (|| -> Result<()> {
+            for ids in [&short, &long] {
+                // One discarded control pass first (see cuda_pdl_decode_identity).
+                run(&mut model, ids, (false, false, 0))?;
+                let mut control = None;
+                for &arm in &arms {
+                    let (on, misses, fuse) = arm;
+                    let (out, target, steps, delta) = run(&mut model, ids, arm)?;
+                    let name = format!(
+                        "{} tokens, arm on {on} misses {misses} fuse {}",
+                        ids.len(),
+                        crate::decode_fuse::names(fuse)
+                    );
+                    ensure!(steps >= min_steps, "{name}: {steps} decode steps (want >= {min_steps}; raise WW_TEST_PDL_TOKENS)");
+                    ensure!(on == (delta[0] > 0), "{name}: {} dispatched layers", delta[0]);
+                    ensure!(delta[3] == 0, "{name}: {} unserved routes", delta[3]);
+                    if on && misses {
+                        ensure!(delta[1] > 0 && delta[2] > 0, "{name}: forced misses not served from host memory \
+                            ({} routes, {} promotions)", delta[1], delta[2]);
+                    }
+                    let (c_out, c_target) = control.get_or_insert_with(|| (out.clone(), target.clone()));
+                    ensure!(out == *c_out, "{name}: committed tokens differ (first at {:?})",
+                        out.iter().zip(c_out.iter()).position(|(a, b)| a != b));
+                    ensure!(target == *c_target, "{name}: target attention snapshot differs");
+                }
+            }
+            Ok(())
+        })();
+        rf::RESIDENT_DISPATCH.set(None);
+        rf::DECODE_FUSE.set(None);
+        rf::PDL.set(None);
+        result
+    }
+
     #[test]
     fn speculative_line_is_unchanged_without_the_solo_width() {
         let mut stats = DraftStats::default();

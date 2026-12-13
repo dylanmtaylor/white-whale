@@ -1,0 +1,5 @@
+moe.cu: gather_peer_dev_n(const int *, const int *, const float4 *, float4 *): new in head (0 -> 30 instructions)
+moe.cu: void build_decode_descriptors_dispatch<(int)384, (int)6, (bool)0>(const float *, int, const unsigned long long *, int, int, int, int, Job *, RoutedRow *, int *, int, int, const unsigned long long *, int *, SideMask, DispatchReport *, unsigned int, int): new in head (0 -> 1373 instructions)
+moe.cu: void build_decode_descriptors_dispatch<(int)384, (int)6, (bool)1>(const float *, int, const unsigned long long *, int, int, int, int, Job *, RoutedRow *, int *, int, int, const unsigned long long *, int *, SideMask, DispatchReport *, unsigned int, int): new in head (0 -> 1374 instructions)
+converted kernels: 0 definitions, 0 with every plain instantiation identical; plain instantiations identical: 0 / 0; PDL instantiations: 0; other functions compared: 438 (differences listed above)
+rc=0
