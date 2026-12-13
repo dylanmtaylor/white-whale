@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: Built 2026-12-13 (section 8, feature/restore-offthread, CPU only): E1 WW_PREFIX_RESTORE_ASYNC (off; disk reads start at queue time on WW_PREFIX_RESTORE_READERS=6 threads, a request is admitted only after its read lands, staging <= 6 images, failures fall back to the synchronous read); E2 WW_AGENT_TEXT_CACHE_MIB (default 32, arm 128); WW_PREFIX_CHECKSUM default xxh3 (file magic names the algorithm, SHA-256 files still verify; 722.8 MB in memory: SHA-256 320.8 ms, XXH3 15.5 ms; cold file end to end: SHA-256 sequential 526 ms, XXH3 pipelined 222 ms = the read alone; a native build adds nothing on this path); the live swap tier uses the same checksum; E3 design only. GPU arms: plan Round 2. Original conclusion: CPU design study of the last restore gap to vLLM (six cached ~401k contexts: 2.6 s against 1.5 s). The time is not the copy: the six snapshots are 4.34 GB (722.8 MB each), which at 50 GB/s per GPU is a ~0.05 s copy floor, and today's synchronous pageable install (11-26 GB/s) sits inside the first prompt step. Measured on five runs (12-09 N1-N3, session V N1-N2): last first token = request preparation 0.49-0.52 s (tokenizing ~1.4 MB of text; the 32 MiB text cache misses) + disk restores 0.42-0.51 s each, serial on the scheduler thread with the GPUs idle (read + SHA-256 of 722.8 MB; 3/4/3/5/5 of the six were on disk, evicted from the 6 GiB RAM tier by the waves' own last_prefix stores) + about 0.1 s per client for the one-session tail steps, run one after another (5 x 0.094-0.102 s). Recommended: (E1) disk restores off the scheduler thread, in parallel, at admission, plus (E2) a 128 MiB text cache: modelled 0.85-1.1 s (vLLM 1.45 s). (E3) letting the prefix tier borrow the idle 48 GiB live-tier budget keeps all six in RAM: modelled ~1.2 s alone, ~0.75 s with E2. Keeping KV resident in VRAM (b) saves only the install (~0.2 s over six) for 2.6 GB of expert cache on GPU 0; compression (d) is not needed. Hazard: WW_PREFIX_EVICT=chain (unmerged, feature/burst-evict-r2) marks the prime's last_prefix as superseded by the waves' deeper stores, so all six would come from disk (~3.9 s modelled). GPU plan: benchmarks/harness/plans/context-restore-bracket.md.
+<!-- status: promoted
+conclusion: Session Y (2026-12-13, section 9): WW_PREFIX_RESTORE_ASYNC=1 and WW_TOKENIZER=fast promoted on white-whale:7e6a429; the essays' second pass (six cached ~401k contexts) 2.46 / 2.95 s -> 0.82 s (vLLM 1.45 s; all-warm floor 0.69-0.71 s), disk reads 0.38-0.44 s serial (SHA-256) -> 0.13-0.18 s from queue time (XXH3), preparation 0.5 s -> 10-17 ms; every hash unchanged; WW_AGENT_TEXT_CACHE_MIB=128 not promoted (~10 ms over the fast tokenizer). Built 2026-12-13 (section 8, feature/restore-offthread, CPU only): E1 WW_PREFIX_RESTORE_ASYNC (off; disk reads start at queue time on WW_PREFIX_RESTORE_READERS=6 threads, a request is admitted only after its read lands, staging <= 6 images, failures fall back to the synchronous read); E2 WW_AGENT_TEXT_CACHE_MIB (default 32, arm 128); WW_PREFIX_CHECKSUM default xxh3 (file magic names the algorithm, SHA-256 files still verify; 722.8 MB in memory: SHA-256 320.8 ms, XXH3 15.5 ms; cold file end to end: SHA-256 sequential 526 ms, XXH3 pipelined 222 ms = the read alone; a native build adds nothing on this path); the live swap tier uses the same checksum; E3 design only. GPU arms: plan Round 2. Original conclusion: CPU design study of the last restore gap to vLLM (six cached ~401k contexts: 2.6 s against 1.5 s). The time is not the copy: the six snapshots are 4.34 GB (722.8 MB each), which at 50 GB/s per GPU is a ~0.05 s copy floor, and today's synchronous pageable install (11-26 GB/s) sits inside the first prompt step. Measured on five runs (12-09 N1-N3, session V N1-N2): last first token = request preparation 0.49-0.52 s (tokenizing ~1.4 MB of text; the 32 MiB text cache misses) + disk restores 0.42-0.51 s each, serial on the scheduler thread with the GPUs idle (read + SHA-256 of 722.8 MB; 3/4/3/5/5 of the six were on disk, evicted from the 6 GiB RAM tier by the waves' own last_prefix stores) + about 0.1 s per client for the one-session tail steps, run one after another (5 x 0.094-0.102 s). Recommended: (E1) disk restores off the scheduler thread, in parallel, at admission, plus (E2) a 128 MiB text cache: modelled 0.85-1.1 s (vLLM 1.45 s). (E3) letting the prefix tier borrow the idle 48 GiB live-tier budget keeps all six in RAM: modelled ~1.2 s alone, ~0.75 s with E2. Keeping KV resident in VRAM (b) saves only the install (~0.2 s over six) for 2.6 GB of expert cache on GPU 0; compression (d) is not needed. Hazard: WW_PREFIX_EVICT=chain (unmerged, feature/burst-evict-r2) marks the prime's last_prefix as superseded by the waves' deeper stores, so all six would come from disk (~3.9 s modelled). GPU plan: benchmarks/harness/plans/context-restore-bracket.md.
 link: ../../benchmarks/harness/plans/context-restore-bracket.md
 -->
 # Restoring six cached ~401k contexts: where the 2.6 s goes (2026-12-13)
@@ -633,3 +633,41 @@ Code: `src/prefix_restore.rs` (pool, design comment), `PrefixCache::prefetch` / 
   - `encode` 285–295 ms, `encode_fast` 279–280 ms, with the same ids. Dropping offsets saves ~2–5 %: not worth a
     change.
   - The cost is the pre-tokenizer and BPE, and the text cache is the lever (§8.2).
+
+## 9. Session Y: measured (2026-12-13)
+
+[Report](../../benchmarks/reports/session-y-20261213.md). Image `white-whale:7e6a429` (`origin/main` `7e6a4290`: this
+branch + `review/tokenizer-fast-fixes`); six held cold boots, each with the essays' two passes, P3a, P3b and C6.
+
+| Arm | Pass-2 last TTFT | From disk | Disk read + checksum | Preparation |
+|---|---:|---:|---|---|
+| C1 (sync, SHA-256, hf) | 2.46 s | 3 | 384–392 ms, serial | 490–594 ms |
+| C2f (sync, SHA-256, fast) | 2.95 s | 5 | 381–442 ms, serial | 11–17 ms |
+| A1 (async, XXH3, hf) | 1.64 s | 5 | 134–164 ms (2 of 5 synchronous) | 477–545 ms |
+| **A2f (async, XXH3, fast) = production** | **0.82 s** | 4 | 149–167 ms, from queue time | 10–11 ms |
+| T1 / T2 (async + 128 MiB text cache, hf) | 0.78 / 0.78 s | 5 / 5 | 161–183 ms, from queue time | 1–5 ms |
+
+**Against the model (§4):**
+
+- **E1 alone** with SHA-256 reads was modelled at 1.31–1.50 s. A1 measured 1.64 s with XXH3 reads, because two of
+  its five disk restores fell back to the synchronous read: their RAM entries, present at queue time, were evicted by
+  the async images before admission. A follow-up is in the ledger.
+- **E1 + E2** were modelled at 0.85–1.1 s; measured 0.78 s (T) and 0.82 s (A2f).
+- **The all-warm floor (P3b) is 0.69–0.71 s**, as modelled (0.65–0.75 s). The remaining 0.1 s is the serial tail
+  steps plus the GPU installs (`target_gpu_install_ms` median 58 ms per context, 31–89 ms).
+
+**Kill rules:**
+
+- E1's: disk reads are not < 0.15 s on today's path (0.38–0.44 s), so E1 holds.
+- E2's: P3b preparation is 1 ms, so preparation is tokenization.
+- Rank 4 (pinned asynchronous install): at the threshold, a candidate for the last ~0.1 s.
+
+**Decisions:**
+
+- **`WW_PREFIX_RESTORE_ASYNC=1` and `WW_TOKENIZER=fast` are promoted.**
+  - Identity: every essay, C6 (r82 digests), prime, C1 and `plan1` hash unchanged.
+  - Decode guards: no loss.
+- **`WW_AGENT_TEXT_CACHE_MIB` stays 32.** Over the fast tokenizer it saves ~10 ms per prompt.
+- **E3 not built.** With 0.82 s against vLLM's 1.45 s it is no longer needed for this row. Measure the M arm first if
+  it is reopened.
+

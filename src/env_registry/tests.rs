@@ -186,6 +186,8 @@ const ADDED_AFTER_RENAME: &[&str] = &[
     "WW_PDL",
     "WW_PREFIX_SHARE_EXTENT",
     "WW_PREFIX_EVICT",
+    "WW_PREFIX_RESTORE_ASYNC",
+    "WW_TOKENIZER",
 ];
 
 /// The rewritten production env boots with the identical effective configuration.

@@ -29,6 +29,7 @@ Notes on the comparison:
 - Both engines decode with their speculative drafters on, as served: White Whale with its production settings (DSpark drafter, code-tuned head, confidence gate, lookup drafting), vLLM with the recipe's DSpark k=5.
 - Agent turns on the ~40k planning fixture are not in this table: White Whale answers tool turns in 0.22–0.24 s median (since 2026-12-11, [session L](benchmarks/reports/session-l-20261211.md)) and, since 2026-12-12, user turns in 0.24–0.25 s median for clients that re-send the reasoning (own-output reuse; 1.04–1.20 s without it, [session S](benchmarks/reports/session-s-20261213.md)), against vLLM's 0.18–0.27 s ([planning set](BENCHMARKS.md#planning-set-white-whale-vs-vllm-same-drafter)).
 - Tokens per step, and so tok/s, depend on what the model writes ([throughput by content class](BENCHMARKS.md#throughput-by-content-class)); no row here is a drafter-off number.
+- Restoring six cached 400k contexts took 2.6 s against vLLM's 1.5 s in the comparison; since 2026-12-13 it takes 0.82 s (asynchronous disk restores and the fast tokenizer, [session Y](benchmarks/reports/session-y-20261213.md)), not measured back to back.
 - Both engines retrieved 5/5 needles at ~401k tokens in every run.
 - White Whale's gated outputs are bit-identical across runs and to the A1/e0–e2/r68c reference classes.
 
@@ -36,7 +37,6 @@ Where vLLM still leads:
 
 - mean and first-client TTFT of a burst (49 s first client against 180 s; arrival order reaches 31 s with identical outputs and, since `WW_PREFIX_EVICT=chain`, a first warm wave within 2 % of round robin, but is off because agent user turns got slower, [session X](benchmarks/reports/session-x-20261213.md));
 - six concurrent cold prompts sharing a prefix (2.7 s against 12.4 s in the comparison; 3.4 s since `WW_PREFIX_SHARE=1`, [session G](benchmarks/reports/session-g-20261211.md); 2.6 s since `WW_PREFIX_SHARE_EXTENT=step`, [session W](benchmarks/reports/session-w-20261213.md), below vLLM's 2.66–3.17 s but not measured back to back);
-- restoring six cached 400k contexts (1.5 s against 2.6 s; 2.5–3.7 s depending on how many of the six snapshots are still in RAM, [session X](benchmarks/reports/session-x-20261213.md));
 - its intermittent best single-prompt prefill samples;
 - the slowest client's first token in the first decode wave of the 400k essays (4.0–4.5 s against 5.4–6.0 s);
 - a slightly shorter C1 step (18.32 against 18.68 ms) and more tokens per C6 step (4.79 against 4.62);

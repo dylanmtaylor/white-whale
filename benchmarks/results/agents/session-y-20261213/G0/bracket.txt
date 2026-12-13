@@ -1,0 +1,6 @@
+warm bracket G0: image white-whale:7e6a429 prime cold (516.7 s, restored=False) boot 84 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    18.57        -        -        -     6.19        -        -      ok    0     185.9  control
+P             3    19.52        -        -        -     6.19        -        -      ok    0     186.5  not better than both  [c1_step_ms:+2.2% plan1_tok_s:+0.1%]
+C2            4    19.61        -        -        -     6.19        -        -      ok    0     186.7  control
+control spread: c1_step_ms 5.45%, plan1_tok_s 0.44%

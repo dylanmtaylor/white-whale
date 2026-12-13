@@ -1,0 +1,35 @@
+2026-12-13T02:39:06-08:00 start stages [C1 A1 T1 C2f A2f T2]; Xid 519; /home free  182G; image white-whale:7e6a429
+2026-12-13T02:39:06-08:00 boot C1 BOOT_ENV=[WW_TIMING_RESTORES=1 WW_PREFIX_CHECKSUM=sha256]; /home free  182G
+2026-12-13T02:48:52-08:00 C1: hold rc=0, harness rc=0; Xid 519
+28G	/home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53/benchmarks/results/agents/session-y-20261213/C1/prefix-scratch
+2026-12-13T02:48:53-08:00 C1: /home free  182G
+2026-12-13T02:49:08-08:00 boot A1 BOOT_ENV=[WW_TIMING_RESTORES=1 WW_PREFIX_RESTORE_ASYNC=1]; /home free  182G
+2026-12-13T02:58:38-08:00 A1: hold rc=0, harness rc=0; Xid 519
+28G	/home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53/benchmarks/results/agents/session-y-20261213/A1/prefix-scratch
+2026-12-13T02:58:39-08:00 A1: /home free  182G
+2026-12-13T02:58:59-08:00 boot T1 BOOT_ENV=[WW_TIMING_RESTORES=1 WW_PREFIX_RESTORE_ASYNC=1 WW_AGENT_TEXT_CACHE_MIB=128]; /home free  182G
+2026-12-13T03:08:28-08:00 T1: hold rc=0, harness rc=0; Xid 519
+28G	/home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53/benchmarks/results/agents/session-y-20261213/T1/prefix-scratch
+2026-12-13T03:08:28-08:00 T1: /home free  182G
+2026-12-13T03:08:28-08:00 boot C2f BOOT_ENV=[WW_TIMING_RESTORES=1 WW_PREFIX_CHECKSUM=sha256]; /home free  182G
+2026-12-13T03:18:02-08:00 C2f: hold rc=0, harness rc=0; Xid 519
+28G	/home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53/benchmarks/results/agents/session-y-20261213/C2f/prefix-scratch
+2026-12-13T03:18:03-08:00 C2f: /home free  181G
+2026-12-13T03:18:23-08:00 boot A2f BOOT_ENV=[WW_TIMING_RESTORES=1 WW_PREFIX_RESTORE_ASYNC=1]; /home free  181G
+2026-12-13T03:27:47-08:00 A2f: hold rc=0, harness rc=0; Xid 519
+28G	/home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53/benchmarks/results/agents/session-y-20261213/A2f/prefix-scratch
+2026-12-13T03:27:48-08:00 A2f: /home free  181G
+2026-12-13T03:27:48-08:00 boot T2 BOOT_ENV=[WW_TIMING_RESTORES=1 WW_PREFIX_RESTORE_ASYNC=1 WW_AGENT_TEXT_CACHE_MIB=128]; /home free  181G
+2026-12-13T03:37:25-08:00 T2: hold rc=0, harness rc=0; Xid 519
+28G	/home/theo/llm/white-whale/.claude/worktrees/agent-a2e173eeb5747cc53/benchmarks/results/agents/session-y-20261213/T2/prefix-scratch
+2026-12-13T03:37:26-08:00 T2: /home free  181G
+2026-12-13T03:37:26-08:00 stages done
+2026-12-13T03:37:26-08:00 production not up at exit: tools/ww up
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-13T03:38:48-08:00 end: Xid 519; /home free  180G; production: white-whale white-whale:latest Up About a minute (healthy)

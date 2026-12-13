@@ -1,0 +1,15 @@
+2026-12-13T03:47:09-08:00 session start: 3 warm arms, phases c1,plan1, prime cold
+2026-12-13T03:50:16-08:00 prime prime: 187.0 s, hashes ok, prefix_reused_tokens=0
+2026-12-13T03:53:52-08:00 prime prime-coding: 216.1 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-13T03:55:46-08:00 prime prime-plan1: 113.6 s, hashes ok, prefix_reused_tokens=221184
+2026-12-13T03:55:47-08:00 arm C1: generation 1, set {}
+2026-12-13T03:55:59-08:00   c1: 11.6 s, hashes 3/3, step_ms=18.57, tokens_per_step=6.19, fills=1705
+2026-12-13T03:57:40-08:00   plan1: 101.3 s, hashes 1/1, tok_s=185.91, tokens_per_step=3.071, fills=43271
+2026-12-13T03:57:41-08:00 arm P: generation 3, set {"WW_PREFIX_RESTORE_ASYNC": "1", "WW_TOKENIZER": "fast"}
+2026-12-13T03:57:53-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.52, tokens_per_step=6.19, fills=4068
+2026-12-13T03:59:34-08:00   plan1: 100.8 s, hashes 1/1, tok_s=186.51, tokens_per_step=3.071, fills=41709
+2026-12-13T03:59:35-08:00 arm C2: generation 4, set {}
+2026-12-13T03:59:47-08:00   c1: 12.2 s, hashes 3/3, step_ms=19.61, tokens_per_step=6.19, fills=4319
+2026-12-13T04:01:28-08:00   plan1: 100.7 s, hashes 1/1, tok_s=186.73, tokens_per_step=3.071, fills=40748
+2026-12-13T04:01:37-08:00 end of run: production down; restore rule in restore.log
+2026-12-13T04:02:58-08:00 production: white-whale white-whale:latest
