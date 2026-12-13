@@ -2093,7 +2093,7 @@ mod tests {
                     if ok { Ok(vec![id as u8; 64]) } else { anyhow::bail!("damaged KV payload") }
                 }),
                 None if self.pin_ids.contains(&id) => {
-                    crate::prefix::restore_pool::Prefetch::Pinned(self.queue_pins.pin(vec![[id as u8; 32]]))
+                    crate::prefix::restore_pool::Prefetch::Pinned(self.queue_pins.pin(vec![([id as u8; 32], 0)]))
                 }
                 None => crate::prefix::restore_pool::Prefetch::NotNeeded,
             }

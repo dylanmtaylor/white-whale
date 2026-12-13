@@ -1,0 +1,32 @@
+source: /home/theo/.cache/white-whale/prefix/e27ed7010f0b52e1fd25ea17f5ade13c089e4d9c65327ba3cb61eee229623095.kv (864287448 bytes, Sha256); scratch /home/theo/.cache/ww-rd-review-scratch
+path                                    min   median      max   (ms per file, cold, 3 runs)
+-- Sha256 file
+sync (today, sync restore)            555.3    580.1    627.5
+pipelined 64 MiB (today, async)       390.7    390.9    393.9
+direct 64 MiB x1                      338.5    339.0    339.2
+direct 64 MiB x2                      339.6    339.9    340.5
+direct 64 MiB x4                      357.7    404.5    411.2
+direct 64 MiB x8                      419.9    433.0    433.0
+direct 16 MiB x4                      394.0    394.7    395.0
+direct 16 MiB x8                      394.9    395.4    397.1
+-- Xxh3 file
+sync (today, sync restore)            242.7    247.0    266.7
+pipelined 64 MiB (today, async)       238.5    243.2    253.3
+direct 64 MiB x1                       82.5     82.6     84.4
+direct 64 MiB x2                       62.9     63.0     63.2
+direct 64 MiB x4                       64.9     65.5     66.2
+direct 64 MiB x8                       67.7     70.9     74.9
+direct 16 MiB x4                       61.1     61.3     62.0
+direct 16 MiB x8                       61.8     61.8     62.9
+-- Xxh3 file, warm (ms per file, 3 runs)
+sync (today, sync restore)            213.3    214.7    216.4
+pipelined 64 MiB (today, async)       211.2    212.3    213.7
+direct 64 MiB x4                       64.2     75.0     75.0
+-- Xxh3 file, dirty (ms per file, 3 runs)
+sync (today, sync restore)            210.4    210.4    213.8
+pipelined 64 MiB (today, async)       184.9    189.9    194.3
+direct 64 MiB x4                       69.1     69.2     73.1
+-- six XXH3 files at once (six readers), wall ms for all six
+pipelined 64 MiB, six                 548.9    549.8    562.3
+direct 64 MiB x4 each, six            397.6    401.1    401.4
+direct 64 MiB x2 each, six            389.8    390.5    393.5

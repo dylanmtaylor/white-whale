@@ -7,6 +7,10 @@
 //!   hashed on the calling thread as they arrive).
 //! - `direct C xN`: the engine's `prefix_direct_io::read` (O_DIRECT, C-byte pieces, N workers, in-order digest).
 //! - six at once: six files read concurrently (six async readers), pipelined vs direct.
+//! - `REGIMES=1` adds two non-cold regimes on the XXH3 file (review 2026-12-13): `warm` (the file resident in the
+//!   page cache, as for a snapshot read again soon after an earlier read) and `dirty` (rewritten buffered without
+//!   fsync right before the read, as the persist thread leaves a just-stored snapshot; `O_DIRECT` must write the
+//!   range back first). The rewrite is outside the timed region.
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -155,13 +159,20 @@ fn direct_read(path: &Path, chunk: usize, threads: usize) -> Result<usize> {
 }
 
 fn copy_as(src: &[u8], kind: Kind, path: &Path) -> Result<()> {
+    write_as(src, kind, path, true)
+}
+
+/// `copy_as`; `sync` = false leaves the pages dirty (the engine's persist path does not fsync).
+fn write_as(src: &[u8], kind: Kind, path: &Path, sync: bool) -> Result<()> {
     let payload = &src[HEADER..];
     let mut f = File::create(path)?;
     f.write_all(kind.magic())?;
     f.write_all(&src[8..40])?;
     f.write_all(&digest(kind, payload))?;
     f.write_all(payload)?;
-    f.sync_all()?;
+    if sync {
+        f.sync_all()?;
+    }
     Ok(())
 }
 
@@ -192,7 +203,8 @@ fn main() -> Result<()> {
         for p in &six {
             copy_as(&image, Kind::Xxh3, p)?;
         }
-        drop(image);
+        let regimes = std::env::var("REGIMES").is_ok_and(|v| v == "1");
+        let image = regimes.then_some(image);
         println!("{:<34} {:>8} {:>8} {:>8}   (ms per file, cold, {runs} runs)", "path", "min", "median", "max");
         for (k, p) in &files {
             let mut cases: Vec<Case> = vec![
@@ -217,6 +229,33 @@ fn main() -> Result<()> {
                 println!("{:<34} {}", name, stats(v));
             }
         }
+        if let Some(image) = &image {
+            let p = &files[1].1;
+            let cases: Vec<Case> = vec![
+                ("sync (today, sync restore)".into(), Box::new(|| sync_read(p))),
+                ("pipelined 64 MiB (today, async)".into(), Box::new(|| pipelined_read(p, 64 * MIB))),
+                ("direct 64 MiB x4".into(), Box::new(|| direct_read(p, 64 * MIB, 4))),
+            ];
+            for regime in ["warm", "dirty"] {
+                println!("-- Xxh3 file, {regime} (ms per file, {runs} runs)");
+                for (name, f) in &cases {
+                    let mut v = vec![];
+                    for _ in 0..runs {
+                        if regime == "warm" {
+                            sync_read(p)?; // resident in the page cache
+                        } else {
+                            write_as(image, Kind::Xxh3, p, false)?;
+                        }
+                        let t0 = Instant::now();
+                        f()?;
+                        v.push(t0.elapsed().as_secs_f64() * 1e3);
+                    }
+                    println!("{:<34} {}", name, stats(v));
+                }
+            }
+            copy_as(image, Kind::Xxh3, p)?;
+        }
+        drop(image);
         println!("-- six XXH3 files at once (six readers), wall ms for all six");
         for (name, t) in [("pipelined 64 MiB, six", 0usize), ("direct 64 MiB x4 each, six", 4), ("direct 64 MiB x2 each, six", 2)] {
             let mut v = vec![];

@@ -37,6 +37,20 @@ thread_local! {
     pub(crate) static FORCE_UNSUPPORTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Tests: a worker reading piece `.1` of file `.0` fails with OS error `.2`
+/// (0: the worker panics). Keyed by path: tests run in parallel.
+#[cfg(test)]
+pub(crate) static FAIL_PIECE: Mutex<Vec<(std::path::PathBuf, usize, i32)>> = Mutex::new(Vec::new());
+#[cfg(test)]
+fn injected(path: &Path, piece: usize) -> std::io::Result<()> {
+    let fail = FAIL_PIECE.lock().unwrap().iter().find(|(p, i, _)| p == path && *i == piece).map(|f| f.2);
+    match fail {
+        Some(0) => panic!("injected direct reader panic"),
+        Some(code) => Err(std::io::Error::from_raw_os_error(code)),
+        None => Ok(()),
+    }
+}
+
 /// The result of a direct read.
 pub(crate) enum Outcome<S> {
     /// The whole file (header included) and the checksum state after the
@@ -114,18 +128,28 @@ pub(crate) fn read<S>(
                 // piece looks at it only after it is marked `Done` (under the
                 // mutex, which orders the writes before the read).
                 let buf = unsafe { std::slice::from_raw_parts_mut((base + start) as *mut u8, request) };
-                let mut got = 0;
-                let outcome = loop {
-                    if got >= want {
-                        break Ok(());
+                // A panic here must still mark the piece (review 2026-12-13):
+                // otherwise the reading thread waits for it forever and the
+                // scope never joins.
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    injected(path, i)?;
+                    let mut got = 0;
+                    loop {
+                        if got >= want {
+                            break Ok(());
+                        }
+                        match file.read_at(&mut buf[got..], (start + got) as u64) {
+                            Ok(0) => {
+                                break Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "KV file truncated"))
+                            }
+                            Ok(k) => got += k,
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                            Err(e) => break Err(e),
+                        }
                     }
-                    match file.read_at(&mut buf[got..], (start + got) as u64) {
-                        Ok(0) => break Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "KV file truncated")),
-                        Ok(k) => got += k,
-                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                        Err(e) => break Err(e),
-                    }
-                };
+                }))
+                .unwrap_or_else(|_| Err(std::io::Error::other("prefix direct reader panicked")));
                 let mut st = shared.pieces.lock().unwrap();
                 match outcome {
                     Ok(()) => st.0[i] = Piece::Done,

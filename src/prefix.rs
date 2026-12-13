@@ -1846,7 +1846,7 @@ impl PrefixCache {
     /// `prefetch_with` (the same walk, plus `WW_PREFIX_QUEUE_PIN`).
     #[cfg(test)]
     pub(crate) fn prefetch(
-        &self,
+        &mut self,
         tokens: &[u32],
         positions: &[usize],
         span: usize,
@@ -1861,9 +1861,12 @@ impl PrefixCache {
     /// returned [`restore_pool::QueuePin`] drops at the job's admission or
     /// cancellation, so that no store or disk restore evicts it meanwhile.
     /// The queue pins hold at most 3/4 of the RAM tier (`pin_cap`); a pin
-    /// beyond that is refused (`capped`) and the job proceeds unpinned.
+    /// beyond that is refused (`capped`) and the job proceeds unpinned. With
+    /// `pin`, ready asynchronous stores are published first (`land(false)`,
+    /// as every lookup does), so that the cap sees their real sizes; one
+    /// still in flight counts at its bound (`queue_pin`).
     pub(crate) fn prefetch_with(
-        &self,
+        &mut self,
         tokens: &[u32],
         positions: &[usize],
         span: usize,
@@ -1874,9 +1877,12 @@ impl PrefixCache {
         if positions.is_empty() || (self.dir.is_none() && !(pin && self.ram_limit > 0)) {
             return Ok(Prefetch::NotNeeded);
         }
+        if pin {
+            self.land(false);
+        }
         for (pos, key) in self.keys_at(tokens, positions, span)?.into_iter().rev() {
             if self.ram.iter().any(|(k, _)| k == &key) || self.inflight.iter().any(|s| s.key == key) {
-                return Ok(if pin { self.queue_pin(key) } else { Prefetch::NotNeeded });
+                return Ok(if pin { self.queue_pin(key, pos) } else { Prefetch::NotNeeded });
             }
             if let Some(ticket) = self.readers.join(&key) {
                 return Ok(Prefetch::Started(ticket));
@@ -1891,18 +1897,31 @@ impl PrefixCache {
         Ok(Prefetch::NotNeeded)
     }
     /// `WW_PREFIX_QUEUE_PIN`: pin `key` (in RAM or in flight) and its DSpark
-    /// sidecar for a queued job, within the cap.
-    fn queue_pin(&self, key: Key) -> restore_pool::Prefetch {
+    /// sidecar for a queued job, within the cap. A target whose store is
+    /// still in flight has no size yet: it counts at its bound (the read
+    /// limit at `pos`, 6 MiB + 2 KiB per token), its sidecar at the
+    /// snapshotted bytes, so in-flight pins cannot pass the cap (review
+    /// 2026-12-13: they counted 0 bytes).
+    fn queue_pin(&self, key: Key, pos: usize) -> restore_pool::Prefetch {
         let draft = self.draft_key_of(&key);
-        let size = |k: &Key| self.ram.iter().find(|(r, _)| r == k).map_or(0, |(_, d)| d.len());
-        let held = self.queue_pins.keys();
-        let held_bytes: usize = held.iter().map(size).sum();
-        let new_bytes: usize = [key, draft].iter().filter(|k| !held.contains(*k)).map(size).sum();
+        let in_ram = |k: &Key| self.ram.iter().find(|(r, _)| r == k).map(|(_, d)| d.len());
+        let in_flight = |k: &Key| {
+            self.inflight.iter().find_map(|s| {
+                if s.key == *k {
+                    Some(6 * MIB + 2048 * pos)
+                } else {
+                    s.draft.as_ref().filter(|(d, _, _)| d == k).map(|(_, _, bytes)| bytes.len())
+                }
+            })
+        };
+        let size = |k: &Key| in_ram(k).or_else(|| in_flight(k)).unwrap_or(0);
+        let held_bytes = self.queue_pins.held_bytes(in_ram);
+        let new_bytes: usize = [key, draft].iter().filter(|k| !self.queue_pins.contains(k)).map(size).sum();
         if held_bytes + new_bytes > self.pin_cap() {
             restore_pool::stats::queue_pin_capped();
             return restore_pool::Prefetch::NotNeeded;
         }
-        restore_pool::Prefetch::Pinned(self.queue_pins.pin(vec![key, draft]))
+        restore_pool::Prefetch::Pinned(self.queue_pins.pin(vec![(key, size(&key)), (draft, size(&draft))]))
     }
     /// A reader slot is free under `readers`: a job refused with
     /// `Prefetch::Full` may try again.

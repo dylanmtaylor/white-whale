@@ -293,6 +293,43 @@ fn a_direct_read_equals_the_buffered_read_and_refuses_what_it_refuses() -> Resul
     Ok(())
 }
 
+/// Review 2026-12-13: a piece that fails while other pieces are in flight
+/// ends the direct read cleanly (workers joined, no hang): an I/O error
+/// (`EIO`) or a worker panic is a read error (the caller's fallback follows);
+/// `EINVAL` on a later piece is "unsupported here" (read buffered). A good
+/// read of the same file afterwards still succeeds.
+#[test]
+fn a_direct_read_piece_failure_ends_the_read_cleanly() -> Result<()> {
+    use crate::prefix::direct::Settings;
+    use crate::prefix::direct_io::FAIL_PIECE;
+    let d = tempfile::tempdir()?;
+    let payload: Vec<u8> = (0..(5 << 20) + 9u32).map(|i| (i.wrapping_mul(2_246_822_519) >> 13) as u8).collect();
+    let key = [6u8; 32];
+    let path = d.path().join("pieces.kv");
+    let mut file = MAGIC_XXH3.to_vec();
+    file.extend_from_slice(&key);
+    file.extend_from_slice(&Checksum::Xxh3.digest(&payload));
+    file.extend_from_slice(&payload);
+    std::fs::write(&path, &file)?;
+    let read = |threads| {
+        PrefixCache::read_direct(&path, &key, payload.len(), 1 << 30, Settings { on: true, chunk_mib: 1, threads })
+    };
+    for (piece, code, threads) in [(2usize, 5i32, 4usize), (0, 5, 2), (5, 5, 3), (3, 0, 4), (1, 0, 1)] {
+        FAIL_PIECE.lock().unwrap().push((path.clone(), piece, code));
+        let got = read(threads);
+        FAIL_PIECE.lock().unwrap().retain(|(p, _, _)| p != &path);
+        let e = got.err().unwrap_or_else(|| panic!("piece {piece} code {code}: expected an error"));
+        let want = if code == 0 { "panicked" } else { "Input/output error" };
+        assert!(format!("{e:#}").contains(want), "piece {piece} code {code} x{threads}: {e:#}");
+    }
+    FAIL_PIECE.lock().unwrap().push((path.clone(), 3, 22));
+    let got = read(4);
+    FAIL_PIECE.lock().unwrap().retain(|(p, _, _)| p != &path);
+    assert!(got?.is_none(), "EINVAL mid-file: unsupported, read buffered");
+    assert_eq!(&read(4)?.expect("O_DIRECT on the test file system")[..], &payload[..]);
+    Ok(())
+}
+
 /// Session Y's A1 case (`WW_PREFIX_QUEUE_PIN`), at the production key block
 /// (64 tokens) and eviction orders: six prompts' last checkpoints and four
 /// other entries were stored (disk + RAM), and the RAM tier holds eight.
@@ -371,18 +408,18 @@ fn queue_pins_are_released_shared_and_capped() -> Result<()> {
     for p in 0..4 {
         cache.store_for_tests(&prompt(p), 128, SNAP, false)?;
     }
-    let pin = |c: &PrefixCache, p| c.prefetch_with(&prompt(p), &[128], 128, None, true);
-    let a = pin(&cache, 0)?;
-    let b = pin(&cache, 0)?;
+    let pin = |c: &mut PrefixCache, p| c.prefetch_with(&prompt(p), &[128], 128, None, true);
+    let a = pin(&mut cache, 0)?;
+    let b = pin(&mut cache, 0)?;
     assert!(matches!((&a, &b), (Prefetch::Pinned(_), Prefetch::Pinned(_))));
     drop(a);
     assert_eq!(cache.queue_pins_for_tests().keys().len(), 2, "the second job still holds P0");
     drop(b);
     assert!(cache.queue_pins_for_tests().is_empty(), "released with the last job");
     // 3/4 of 4 MiB: three 1 MiB pins fit, the fourth is refused.
-    let held: Vec<_> = (0..3).map(|p| pin(&cache, p)).collect::<Result<_>>()?;
+    let held: Vec<_> = (0..3).map(|p| pin(&mut cache, p)).collect::<Result<_>>()?;
     assert!(held.iter().all(|h| matches!(h, Prefetch::Pinned(_))));
-    assert!(matches!(pin(&cache, 3)?, Prefetch::NotNeeded), "capped");
+    assert!(matches!(pin(&mut cache, 3)?, Prefetch::NotNeeded), "capped");
     // A new store evicts the one unpinned entry (P3), never a pinned one.
     cache.store_for_tests(&prompt(9), 128, SNAP, false)?;
     for p in 0..3 {
@@ -394,5 +431,40 @@ fn queue_pins_are_released_shared_and_capped() -> Result<()> {
     assert!(cache.queue_pins_for_tests().is_empty());
     // Off: nothing pinned.
     assert!(matches!(cache.prefetch_with(&prompt(0), &[128], 128, None, false)?, Prefetch::NotNeeded));
+    Ok(())
+}
+
+/// Review 2026-12-13: a queue pin on an asynchronous store still in flight
+/// (no bytes in RAM yet) counts at its bound (6 MiB + 2 KiB per token), not
+/// at 0 bytes, so in-flight pins cannot take the queue pins past 3/4 of the
+/// tier once their images land.
+#[test]
+fn queue_pins_on_in_flight_stores_count_toward_the_cap() -> Result<()> {
+    const MIB: usize = 1 << 20;
+    let prompt = |p: u32| -> Vec<u32> { (0..64 * 3).map(|i| p * 1_000 + i).collect() };
+    // 3/4 of 64 MiB = 48 MiB; each in-flight target at 128 tokens counts 6.25 MiB: seven fit.
+    let mut cache = PrefixCache::ram_only_for_tests(64 * MIB).with_key_block_for_tests(64);
+    let mut senders = vec![];
+    for p in 0..8 {
+        let key = cache.needs_encode(&prompt(p), 128, 128, true, false)?.expect("a new key");
+        let (tx, rx) = mpsc::sync_channel(1);
+        cache.push_inflight(crate::prefix::Inflight { key, ram_only: true, image: rx, draft: None });
+        senders.push(tx);
+    }
+    let pins: Vec<Prefetch> = (0..8).map(|p| cache.prefetch_with(&prompt(p), &[128], 128, None, true)).collect::<Result<_>>()?;
+    let pinned = pins.iter().filter(|p| matches!(p, Prefetch::Pinned(_))).count();
+    assert_eq!(pinned, 7, "the eighth in-flight pin passes 3/4 of the tier");
+    assert!(matches!(pins[7], Prefetch::NotNeeded), "capped, the job proceeds unpinned");
+    assert_eq!(cache.queue_pins_for_tests().held_bytes(|_| None), 7 * (6 * MIB + 2048 * 128));
+    // The oldest store's 1 MiB image is ready: the next pin publishes it first and counts its real size, so
+    // the eighth now fits (6 x 6.25 + 1 + 6.25 = 44.75 MiB <= 48).
+    senders[0].send(Ok(vec![0u8; MIB])).unwrap();
+    let eighth = cache.prefetch_with(&prompt(7), &[128], 128, None, true)?;
+    assert!(matches!(eighth, Prefetch::Pinned(_)), "the landed image counts at its size");
+    assert!(cache.in_ram_for_tests(&prompt(0), 128)?, "published by the pin's land");
+    drop(eighth);
+    drop(pins);
+    assert!(cache.queue_pins_for_tests().is_empty());
+    drop(senders);
     Ok(())
 }

@@ -180,6 +180,7 @@ Per arm: steps 1–9 of "Per arm" above, as in session Y. Read-outs and gates:
 | Essays decode waves | `*.jsonl` `aggregate_tok_s` | within ±3 % of C |
 | **`/metrics` fallback counters** | `prefix_restore_direct` after pass 2 and at the end | `fallbacks` 0, `failed` 0; `reads` = the disk restores of the arm |
 | `prefix_queue_pin` (Q) | `/metrics` at the end | `held` 0 after the run, `capped` reported; `taken` ≥ the RAM hits at queue time |
+| Pin exercised (review 2026-12-13) | C's and D's `prefix_restore_async.sync_reads` | Q's "no synchronous fallback" means something only if C or D had one; with 0 in both, report Q as "not exercised", not as a gain |
 | `prefix_restore_async` | `/metrics` after pass 2 | `failed` 0, `unused` explained, as in round 2 |
 | Host RAM | `free -g` | `MemAvailable` ≥ 34 GiB |
 

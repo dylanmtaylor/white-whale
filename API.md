@@ -221,7 +221,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 |---|---|---|---|
 | `enabled`, `chunk_mib`, `hash_threads` | bool, u64, u64 | G | The flag, `WW_PREFIX_RESTORE_CHUNK_MIB` and `WW_PREFIX_RESTORE_HASH_THREADS` in effect |
 | `reads`, `bytes`, `read_ms` | u64, u64, f64 | C | `O_DIRECT` snapshot reads that landed verified bytes, their payload bytes and wall time (read + checksum) |
-| `failed` | u64 | C | `O_DIRECT` reads that failed (size, identity, checksum, I/O); the buffered path's fallback follows |
+| `failed` | u64 | C | `O_DIRECT` reads that failed (size, identity, checksum, I/O, a reader thread panic); the caller's fallback follows, as for a failed buffered read (an asynchronous read's admission reads again; a synchronous restore discards the file after a buffered re-check fails and tries the next shallower snapshot) |
 | `fallbacks` | u64 | C | Reads that found `O_DIRECT` unsupported (`EINVAL`) and read buffered; 0 on this workstation's ext4 |
 
 **`prefix_queue_pin`** (present when `WW_PREFIX_QUEUE_PIN` is set, at boot or at runtime, or a pin was taken):
@@ -230,7 +230,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 |---|---|---|---|
 | `enabled` | bool | G | The flag in effect |
 | `taken`, `released` | u64 | C | Queued requests that pinned their admission's RAM snapshot; pins released (admitted, cancelled) |
-| `capped` | u64 | C | Pins refused because the queue pins would hold more than 3/4 of the RAM tier |
+| `capped` | u64 | C | Pins refused because the queue pins would hold more than 3/4 of the RAM tier (a snapshot whose store is still in flight counts at its bound, 6 MiB + 2 KiB per token) |
 | `evictions_refused` | u64 | C | Inserts into a full RAM tier that found queue-pinned entries there (not victims) |
 | `held`, `peak_held` | u64 | G | Requests holding a pin now / at most |
 

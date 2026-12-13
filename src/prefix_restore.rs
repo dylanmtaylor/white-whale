@@ -155,10 +155,12 @@ pub(crate) fn queue_pin_now() -> bool {
 /// admission, with the number of queued jobs naming each. `PrefixCache`
 /// never evicts a key in this set (`PrefixCache::pinned`); a [`QueuePin`]
 /// adds its keys and removes them when it drops (the job was admitted,
-/// cancelled or failed). Cloning shares the set.
+/// cancelled or failed). Cloning shares the set. Each key also keeps its
+/// size when pinned (an asynchronous store in flight: its bound), so that
+/// the cap counts pins whose bytes are not in RAM yet.
 #[derive(Clone, Default)]
 pub(crate) struct QueuePins {
-    keys: Arc<Mutex<HashMap<Key, usize>>>,
+    keys: Arc<Mutex<HashMap<Key, (usize, usize)>>>,
 }
 
 /// One queued job's hold on its admission's RAM entries (the target
@@ -175,16 +177,26 @@ impl QueuePins {
     pub(crate) fn is_empty(&self) -> bool {
         self.keys.lock().unwrap().is_empty()
     }
-    /// The pinned keys now (each once).
+    /// Tests: the pinned keys now (each once).
+    #[cfg(test)]
     pub(crate) fn keys(&self) -> Vec<Key> {
         self.keys.lock().unwrap().keys().copied().collect()
     }
-    /// Pin `keys` for one queued job.
-    pub(crate) fn pin(&self, keys: Vec<Key>) -> QueuePin {
+    /// The bytes the queue pins hold: each key once, its size in RAM now
+    /// (`in_ram`), else the size recorded when it was pinned.
+    pub(crate) fn held_bytes(&self, in_ram: impl Fn(&Key) -> Option<usize>) -> usize {
+        self.keys.lock().unwrap().iter().map(|(k, &(_, bytes))| in_ram(k).unwrap_or(bytes)).sum()
+    }
+    /// Pin `keys` (each with its size, or its bound while not in RAM) for
+    /// one queued job.
+    pub(crate) fn pin(&self, keys: Vec<(Key, usize)>) -> QueuePin {
         let mut map = self.keys.lock().unwrap();
-        for k in &keys {
-            *map.entry(*k).or_insert(0) += 1;
+        for &(k, bytes) in &keys {
+            let e = map.entry(k).or_insert((0, bytes));
+            e.0 += 1;
+            e.1 = e.1.max(bytes);
         }
+        let keys: Vec<Key> = keys.into_iter().map(|(k, _)| k).collect();
         stats::QPIN_TAKEN.fetch_add(1, Relaxed);
         stats::QPIN_HELD.fetch_add(1, Relaxed);
         stats::QPIN_PEAK.fetch_max(stats::QPIN_HELD.load(Relaxed), Relaxed);
@@ -204,7 +216,7 @@ impl Drop for QueuePin {
     fn drop(&mut self) {
         let mut map = self.pins.keys.lock().unwrap();
         for k in &self.keys {
-            if let Some(n) = map.get_mut(k) {
+            if let Some((n, _)) = map.get_mut(k) {
                 *n -= 1;
                 if *n == 0 {
                     map.remove(k);

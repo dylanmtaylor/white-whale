@@ -829,3 +829,10 @@ Code: `QueuePins` / `QueuePin` (`src/prefix_restore.rs`), `PrefixCache::prefetch
   - `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 769 passed, 0 failed, 122 ignored
     (unit), plus 6 and 14 passed (integration);
   - Python (`python3 -m unittest discover -s tests -p 'test_*.py'`): 371 tests OK, 5 skipped.
+
+### 10.5 Review (2026-12-13)
+
+MERGE-with-fixes: [review note](restore-direct-2026-12-13-review.md). Fixed on `review/restore-direct-fixes`: a queue
+pin on a store still in flight counted 0 bytes against the cap (now its bound, after publishing ready stores), and a
+direct-read worker panic could hang the read. Measured there: `O_DIRECT` also wins on page-cache-resident and
+just-written files.
