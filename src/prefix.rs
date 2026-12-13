@@ -9,7 +9,7 @@ use bytes::Bytes;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -481,8 +481,18 @@ pub struct PrefixCache {
     /// The open burst, and the bursts opened so far (the next id).
     burst: Option<evict::Burst>,
     bursts: u64,
+    /// `WW_PREFIX_EVICT=chain`: RAM or in-flight entries a deeper durable
+    /// store of the same prefix superseded (targets and DSpark sidecars).
+    superseded: HashSet<Key>,
+    /// `WW_PREFIX_PROTECT_LAST`: each prompt's last durable checkpoint store
+    /// (target and sidecar keys), oldest first, at most
+    /// `evict::PROTECT_MAX_KEYS`; a key leaves when a restore reads it or a
+    /// deeper store supersedes it.
+    protected: VecDeque<Key>,
     /// Tests: this tier's eviction mode, instead of the process flag.
     evict_mode: Option<evict::Mode>,
+    /// Tests: `WW_PREFIX_PROTECT_LAST` for this tier, instead of the flag.
+    protect_mode: Option<bool>,
 }
 
 /// An asynchronous store not yet published (`crate::prefix_store`).
@@ -570,6 +580,9 @@ impl PrefixCache {
             burst: None,
             bursts: 0,
             evict_mode: None,
+            superseded: HashSet::new(),
+            protected: VecDeque::new(),
+            protect_mode: None,
             chunk: PREFIX_BLOCK_TOKENS,
             capacity,
             ram_limit,
@@ -798,6 +811,7 @@ impl PrefixCache {
             self.ram.push_back(entry);
             self.unpin_consumed(&key);
             self.tag(key, pos);
+            self.forget_chain(&key);
             return Ok(Some((Tier::Ram, data)));
         }
         if let Some(path) = self.file(&key).filter(|p| p.exists()) {
@@ -807,6 +821,7 @@ impl PrefixCache {
             }) {
                 Ok(data) => {
                     self.tag(key, pos);
+                    self.forget_chain(&key);
                     self.remember(key, data.clone().into(), true);
                     return Ok(Some((Tier::Disk, data)));
                 }
@@ -923,7 +938,8 @@ impl PrefixCache {
     /// `WW_PREFIX_EVICT` orders (src/prefix_evict.rs). `durable`: the bytes
     /// also live elsewhere (a disk store, or a restore that just used them),
     /// so under `burst` a new entry shallower than every evictable entry of
-    /// the burst may stay out of RAM instead.
+    /// the burst may stay out of RAM instead, and under `chain` a superseded
+    /// one, or an unprotected one where the victim would be protected.
     fn remember(&mut self, key: Key, data: Bytes, durable: bool) {
         if data.len() > self.ram_limit {
             return;
@@ -934,6 +950,7 @@ impl PrefixCache {
                 if let Some((old_key, old)) = self.ram.pop_front() {
                     self.ram_bytes -= old.len();
                     evict::evicted(evict::Victim::Oldest, self.tags.get(&old_key).map(|t| t.pos));
+                    self.forget_chain(&old_key);
                 } else {
                     break;
                 }
@@ -948,12 +965,21 @@ impl PrefixCache {
                         self.ram.iter().position(|(k, _)| !self.pinned(k)).map(|i| (i, evict::Victim::Oldest))
                     }
                     evict::Mode::Burst => self.burst_victim(),
+                    evict::Mode::Chain => self.chain_victim(),
                 };
                 let Some((i, class)) = victim else {
                     self.publish_ram();
                     return;
                 };
-                if durable && class == evict::Victim::Current && !evict::awaited(&key) && self.shallower_than(&key, i) {
+                let keep_out = durable
+                    && !evict::awaited(&key)
+                    && match class {
+                        evict::Victim::Current => self.shallower_than(&key, i),
+                        evict::Victim::Final => self.superseded.contains(&key),
+                        evict::Victim::Protected => self.superseded.contains(&key) || !self.is_protected(&key),
+                        _ => false,
+                    };
+                if keep_out {
                     evict::kept_out();
                     self.publish_ram();
                     return;
@@ -961,6 +987,7 @@ impl PrefixCache {
                 let (old_key, old) = self.ram.remove(i).unwrap();
                 self.ram_bytes -= old.len();
                 evict::evicted(class, self.tags.get(&old_key).map(|t| t.pos));
+                self.forget_chain(&old_key);
             }
         }
         self.ram_bytes += data.len();
@@ -991,6 +1018,94 @@ impl PrefixCache {
         best.map(|(_, i)| (i, evict::Victim::Current))
     }
 
+    /// `WW_PREFIX_EVICT=chain`: the next victim among the unpinned entries:
+    /// the shallowest superseded one (the oldest on equal positions), else
+    /// the oldest unprotected one, else the oldest protected one.
+    fn chain_victim(&self) -> Option<(usize, evict::Victim)> {
+        let mut superseded: Option<(usize, usize)> = None;
+        let mut unprotected = None;
+        let mut protected = None;
+        for (i, (k, _)) in self.ram.iter().enumerate() {
+            if self.pinned(k) {
+                continue;
+            }
+            if self.superseded.contains(k) {
+                let pos = self.tags.get(k).map_or(0, |t| t.pos);
+                if superseded.is_none_or(|(p, _)| pos < p) {
+                    superseded = Some((pos, i));
+                }
+            } else if self.is_protected(k) {
+                protected = protected.or(Some(i));
+            } else {
+                unprotected = unprotected.or(Some(i));
+            }
+        }
+        superseded
+            .map(|(_, i)| (i, evict::Victim::Superseded))
+            .or(unprotected.map(|i| (i, evict::Victim::Final)))
+            .or(protected.map(|i| (i, evict::Victim::Protected)))
+    }
+
+    /// `WW_PREFIX_PROTECT_LAST` in effect for this tier (tests may fix it).
+    fn protect_on(&self) -> bool {
+        self.protect_mode.unwrap_or_else(evict::protect_now)
+    }
+
+    /// `key` is a protected last checkpoint while `WW_PREFIX_PROTECT_LAST`
+    /// is on (protections taken earlier count as ordinary entries while off).
+    fn is_protected(&self, key: &Key) -> bool {
+        self.protect_on() && self.protected.contains(key)
+    }
+
+    /// `key` left RAM or was read: it is no longer superseded or protected.
+    fn forget_chain(&mut self, key: &Key) {
+        self.superseded.remove(key);
+        self.protected.retain(|k| k != key);
+    }
+
+    /// `WW_PREFIX_EVICT=chain`, at a durable checkpoint store of `key` at
+    /// `pos` (`needs_encode`): every known entry (in RAM, in flight, or keyed
+    /// at a store point) whose key is `tokens`' key at a smaller tagged
+    /// position, and its DSpark sidecar, is superseded and loses its protection; with `WW_PREFIX_PROTECT_LAST` the
+    /// new target and sidecar keys are protected. One pass over the tokens,
+    /// shared with the store's own key (`keys_at`).
+    fn chain_store(&mut self, tokens: &[u32], pos: usize, span: usize) -> Result<Key> {
+        // Candidates: the positions of the tagged entries (RAM, in flight, or
+        // keyed at a store point and not yet published) below `pos`.
+        let live = self.live_keys();
+        let mut positions: Vec<usize> = self
+            .tags
+            .values()
+            .filter(|t| t.pos > 0 && t.pos < pos && t.pos.is_multiple_of(self.chunk))
+            .map(|t| t.pos)
+            .collect();
+        positions.push(pos);
+        positions.sort_unstable();
+        positions.dedup();
+        let keys = self.keys_at(tokens, &positions, span)?;
+        let key = keys.last().map(|(_, k)| *k).expect("the store position is in the list");
+        for (_, below) in &keys[..keys.len() - 1] {
+            for k in [*below, self.draft_key_of(below)] {
+                if live.contains(&k) || self.tags.contains_key(&k) {
+                    self.superseded.insert(k);
+                    self.protected.retain(|p| p != &k);
+                }
+            }
+        }
+        if self.protect_on() {
+            for k in [key, self.draft_key_of(&key)] {
+                self.superseded.remove(&k);
+                if !self.protected.contains(&k) {
+                    self.protected.push_back(k);
+                }
+            }
+            while self.protected.len() > evict::PROTECT_MAX_KEYS {
+                self.protected.pop_front();
+            }
+        }
+        Ok(key)
+    }
+
     /// The new entry `key` belongs to the open burst and lies below the RAM
     /// entry `victim` (the burst's shallowest evictable one).
     fn shallower_than(&self, key: &Key, victim: usize) -> bool {
@@ -1005,11 +1120,22 @@ impl PrefixCache {
         self.tags.insert(key, evict::Tag { burst: self.burst.map(|b| b.id), pos });
     }
 
-    /// Drop the tags of entries no longer in RAM once they outnumber them.
+    /// The keys in RAM or in flight (targets and their DSpark sidecars).
+    fn live_keys(&self) -> HashSet<Key> {
+        self.ram
+            .iter()
+            .map(|(k, _)| *k)
+            .chain(self.inflight.iter().flat_map(|e| std::iter::once(e.key).chain(e.draft.as_ref().map(|d| d.0))))
+            .collect()
+    }
+
+    /// Drop the tags (and `chain` marks) of entries no longer in RAM or in
+    /// flight once they outnumber them.
     fn prune_tags(&mut self) {
-        if self.tags.len() > 2 * self.ram.len() + 256 {
-            let live: std::collections::HashSet<Key> = self.ram.iter().map(|(k, _)| *k).collect();
+        if self.tags.len() > 2 * self.ram.len() + 256 || self.superseded.len() > 2 * self.ram.len() + 256 {
+            let live = self.live_keys();
             self.tags.retain(|k, _| live.contains(k));
+            self.superseded.retain(|k| live.contains(k));
         }
     }
 
@@ -1313,6 +1439,8 @@ impl PrefixCache {
                 let state = state?;
                 self.ram.push_back(entry);
                 self.tag(key, pos);
+                // `WW_PREFIX_EVICT=chain`: read, so no longer protected (or superseded).
+                self.forget_chain(&key);
                 evict::looked_up(evict::Lookup::Ram);
                 tier_stats::RESTORED_RAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 tier_stats::RESTORE_TOKENS.fetch_add(pos as u64, std::sync::atomic::Ordering::Relaxed);
@@ -1333,6 +1461,7 @@ impl PrefixCache {
                 match read {
                     Ok((state, data)) => {
                         self.tag(key, pos);
+                        self.forget_chain(&key);
                         self.remember(key, data, true);
                         evict::looked_up(evict::Lookup::Disk);
                         tier_stats::RESTORED_DISK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1403,6 +1532,12 @@ impl PrefixCache {
         }
         if self.inflight.iter().any(|e| e.key == key) {
             return Ok(None);
+        }
+        // `WW_PREFIX_EVICT=chain`: a durable store supersedes the shallower
+        // entries of its prefix (and is protected with `WW_PREFIX_PROTECT_LAST`).
+        if !ram_only && self.evict_mode.unwrap_or_else(evict::mode_now) == evict::Mode::Chain {
+            let chained = self.chain_store(tokens, pos, span)?;
+            debug_assert_eq!(chained, key);
         }
         // `WW_PREFIX_EVICT`: the store belongs to the burst open at its store
         // point (an asynchronous one lands later).
@@ -1703,6 +1838,9 @@ impl PrefixCache {
             burst: None,
             bursts: 0,
             evict_mode: None,
+            superseded: HashSet::new(),
+            protected: VecDeque::new(),
+            protect_mode: None,
         }
     }
 
@@ -1741,6 +1879,41 @@ impl PrefixCache {
         self.unpin_consumed(&key);
         self.ram.push_back(entry);
         Ok(true)
+    }
+
+    /// `WW_PREFIX_PROTECT_LAST` for this tier, whatever the process flag says.
+    pub(crate) fn with_protect_for_tests(mut self, on: bool) -> Self {
+        self.protect_mode = Some(on);
+        self
+    }
+
+    /// The store point of an asynchronous durable target store (keyed,
+    /// tagged and chained now); `land_for_tests` publishes it later.
+    pub(crate) fn issue_for_tests(&mut self, tokens: &[u32], pos: usize) -> Result<Option<Key>> {
+        self.needs_encode(tokens, pos, tokens.len().min(128), false, false)
+    }
+
+    /// Publish a store issued by `issue_for_tests` (as `land` does).
+    pub(crate) fn land_for_tests(&mut self, key: Key, bytes: usize) {
+        self.save(key, vec![0; bytes], false);
+    }
+
+    /// `restore_at`'s bookkeeping without decoding, for a tier with a disk
+    /// copy of everything: a RAM hit moves the entry to the newest end, a
+    /// miss inserts the "disk" bytes (`bytes`) as a durable entry. True on a
+    /// RAM hit.
+    pub(crate) fn restore_for_tests(&mut self, tokens: &[u32], pos: usize, bytes: usize) -> Result<bool> {
+        let key = self.keys_at(tokens, &[pos], tokens.len().min(128))?[0].1;
+        self.tag(key, pos);
+        self.forget_chain(&key);
+        if let Some(i) = self.ram.iter().position(|(k, _)| k == &key) {
+            let entry = self.ram.remove(i).unwrap();
+            self.unpin_consumed(&key);
+            self.ram.push_back(entry);
+            return Ok(true);
+        }
+        self.remember(key, Bytes::from(vec![0; bytes]), true);
+        Ok(false)
     }
 
     pub(crate) fn in_ram_for_tests(&self, tokens: &[u32], pos: usize) -> Result<bool> {
@@ -2007,6 +2180,9 @@ mod tests {
             burst: None,
             bursts: 0,
             evict_mode: None,
+            superseded: HashSet::new(),
+            protected: VecDeque::new(),
+            protect_mode: None,
         };
         let line = make(grid::FILE_PREFIX).boot_line();
         assert!(line.contains("(2 snapshots, 3 MiB of 16 MiB disk; 1 legacy snapshots, 3 MiB, share the LRU)"), "{line}");
@@ -2067,6 +2243,9 @@ mod tests {
             burst: None,
             bursts: 0,
             evict_mode: None,
+            superseded: HashSet::new(),
+            protected: VecDeque::new(),
+            protect_mode: None,
         };
         let mut data = vec![0u8; 16 + 40 * 512 * 2 + 3 * (2 * 512 * 4) + 584 + 132];
         data[..8].copy_from_slice(b"DS4ATT01");
@@ -2166,6 +2345,9 @@ mod tests {
             burst: None,
             bursts: 0,
             evict_mode: None,
+            superseded: HashSet::new(),
+            protected: VecDeque::new(),
+            protect_mode: None,
         };
         let mut cache = make();
         let mut capacity = make();
@@ -2259,6 +2441,9 @@ mod tests {
             burst: None,
             bursts: 0,
             evict_mode: None,
+            superseded: HashSet::new(),
+            protected: VecDeque::new(),
+            protect_mode: None,
         };
         let tokens: Vec<_> = (0..1024).map(|n| n as u32).collect();
         let all = cache.keys(&tokens, 768, 128)?;
@@ -2301,6 +2486,9 @@ mod tests {
             burst: None,
             bursts: 0,
             evict_mode: None,
+            superseded: HashSet::new(),
+            protected: VecDeque::new(),
+            protect_mode: None,
         };
         let mut cache = make();
         cache.write_draft(&[1], 1, 128, &payload(1), false)?;
@@ -2683,6 +2871,227 @@ mod tests {
         evict::set_awaited(Vec::new());
         stored?;
         assert!(c.in_ram_for_tests(&p9, 100)?, "the awaited extent is in RAM");
+        c.check_invariants();
+        Ok(())
+    }
+
+    // ---- `WW_PREFIX_EVICT=chain`: the session W replay (note §9) -----------
+
+    /// Session W's C6 prompts, scaled as the prime: `last_prefix` at 404,096
+    /// or 404,160 tokens (6,314 / 6,315 scaled), one byte per scaled token.
+    const W_LAST: [usize; 6] = [6_314, 6_315, 6_314, 6_315, 6_314, 6_315];
+    /// The stores of a wave's last prompt that land after its burst closed
+    /// (session W: 84 stores per wave, 80 inside the burst = the last
+    /// prompt's `last_compute` and `last_prefix`, target and sidecar).
+    const W_LATE: usize = 2;
+
+    fn w_prompt(p: usize) -> Vec<u32> {
+        (0..6_400u32).map(|t| (100 + p as u32) * 1_000_000 + t).collect()
+    }
+
+    fn w_points(last: usize) -> [usize; 7] {
+        let mut points = PRIME_POINTS;
+        points[6] = last;
+        points
+    }
+
+    /// One cold wave as session W's engine stored it. Arrival order: prompt
+    /// by prompt. Round robin (`Some(ahead)`): by chunk step (192 scaled),
+    /// the prompts in `ahead` one step early (they finished their prefill a
+    /// step before the others in C1 / C2). Every store is keyed at its store
+    /// point inside the burst; the last `W_LATE` land after it closed, as the
+    /// asynchronous images of the final prefill step did.
+    fn w_wave(
+        c: &mut PrefixCache,
+        prompts: &[Vec<u32>],
+        lasts: &[usize],
+        rr_ahead: Option<&[usize]>,
+        t: std::time::Instant,
+    ) -> Result<()> {
+        let mut events = Vec::new();
+        for (p, &last) in lasts.iter().enumerate() {
+            for (n, pos) in w_points(last).into_iter().enumerate() {
+                let step = match rr_ahead {
+                    None => p * 100 + n,
+                    Some(ahead) => pos.div_ceil(192) - usize::from(ahead.contains(&p)),
+                };
+                events.push((step, p, pos));
+            }
+        }
+        events.sort_unstable();
+        c.burst_tick_at(true, t);
+        let mut late = Vec::new();
+        for (i, &(_, p, pos)) in events.iter().enumerate() {
+            let Some(key) = c.issue_for_tests(&prompts[p], pos)? else { continue };
+            if i + W_LATE >= events.len() {
+                late.push((key, pos));
+            } else {
+                c.land_for_tests(key, pos);
+            }
+            c.check_invariants();
+        }
+        c.burst_tick_at(false, t + std::time::Duration::from_secs(190));
+        for (key, pos) in late {
+            c.land_for_tests(key, pos);
+        }
+        c.check_invariants();
+        Ok(())
+    }
+
+    /// The first warm wave: identical re-sends in `order`, the first one
+    /// alone (its own burst), then the other five. RAM hits per re-send.
+    fn w_warm(c: &mut PrefixCache, prompts: &[Vec<u32>], lasts: &[usize], order: &[usize]) -> Result<Vec<bool>> {
+        let t = std::time::Instant::now();
+        let mut hits = Vec::new();
+        for (j, &p) in order.iter().enumerate() {
+            if j < 2 {
+                c.burst_tick_at(false, t);
+                c.burst_tick_at(true, t);
+            }
+            hits.push(c.restore_for_tests(&prompts[p], lasts[p], lasts[p])?);
+            c.check_invariants();
+        }
+        Ok(hits)
+    }
+
+    /// The prime (six cold 404k, `last_prefix` 403,968) then the C6 wave 0,
+    /// both in the same order, as each session W boot ran them. Returns the
+    /// C6 prompts' `last_prefix` residency after wave 0.
+    fn w_boot(c: &mut PrefixCache, rr_ahead: Option<&[usize]>) -> Result<(Vec<Vec<u32>>, Vec<bool>)> {
+        let t = std::time::Instant::now();
+        let prime: Vec<Vec<u32>> = (1..=6).map(prime_prompt).collect();
+        w_wave(c, &prime, &[6_312; 6], rr_ahead.map(|_| &[0][..]), t)?;
+        let c6: Vec<Vec<u32>> = (0..6).map(w_prompt).collect();
+        w_wave(c, &c6, &W_LAST, rr_ahead, t + std::time::Duration::from_secs(200))?;
+        let resident = (0..6).map(|p| c.in_ram_for_tests(&c6[p], W_LAST[p])).collect::<Result<Vec<_>>>()?;
+        Ok((c6, resident))
+    }
+
+    /// The replay reproduces session W's wave-1 restores under the measured
+    /// rules, and `chain` keeps every `last_prefix` under both orders.
+    ///
+    /// - `oldest` + arrival order (X1a/X1b): the first three prompts' `last_prefix` are gone, 3 disk restores.
+    /// - `burst` + arrival order (X2a/X2b): the late `last_compute` / `last_prefix` of the last prompt land
+    ///   without an open burst (LRU) and push out the first two prompts' `last_prefix`: wave 1 in X2a's order
+    ///   restores D, E from RAM, B from disk, F, C from RAM, A from disk (measured: the same).
+    /// - Round robin with the first prompt a step early (C1): its `last_prefix` is older than the others'
+    ///   `last_compute` and goes (measured: 404,155 from disk); two early (C2): both go.
+    /// - `chain`, with and without `WW_PREFIX_PROTECT_LAST`: all six resident, every re-send a RAM hit.
+    #[test]
+    fn chain_eviction_keeps_every_last_prefix_of_the_session_w_replay() -> Result<()> {
+        let x2a_order = [3, 4, 1, 5, 2, 0];
+        let mut lru = tier(evict::Mode::Oldest);
+        assert_eq!(w_boot(&mut lru, None)?.1, [false, false, false, true, true, true]);
+        let mut burst = tier(evict::Mode::Burst);
+        let (c6, resident) = w_boot(&mut burst, None)?;
+        assert_eq!(resident, [false, false, true, true, true, true]);
+        assert_eq!(w_warm(&mut burst, &c6, &W_LAST, &x2a_order)?, [true, true, false, true, true, false]);
+        for (ahead, lost) in [(&[0][..], [false, true, true, true, true, true]), (&[0, 1][..], [false, false, true, true, true, true])] {
+            let mut rr = tier(evict::Mode::Oldest);
+            assert_eq!(w_boot(&mut rr, Some(ahead))?.1, lost, "round robin, {ahead:?} early");
+        }
+        for protect in [false, true] {
+            for rr_ahead in [None, Some(&[0][..]), Some(&[0, 1][..])] {
+                let mut c = tier(evict::Mode::Chain).with_protect_for_tests(protect);
+                let (c6, resident) = w_boot(&mut c, rr_ahead)?;
+                assert_eq!(resident, [true; 6], "chain, protect {protect}, rr {rr_ahead:?}");
+                assert_eq!(w_warm(&mut c, &c6, &W_LAST, &x2a_order)?, [true; 6]);
+            }
+        }
+        Ok(())
+    }
+
+    /// Lockstep round robin (no prompt early): `chain` ends with the RAM set
+    /// `oldest` ends with (six `last_prefix` and the two newest
+    /// `last_compute`), so the production order loses nothing.
+    #[test]
+    fn chain_eviction_under_lockstep_round_robin_keeps_the_lru_set() -> Result<()> {
+        let t0 = std::time::Instant::now();
+        let mut lru = tier(evict::Mode::Oldest);
+        let mut chain = tier(evict::Mode::Chain).with_protect_for_tests(true);
+        for c in [&mut lru, &mut chain] {
+            c.burst_tick_at(true, t0);
+            prime_burst(c, true)?;
+        }
+        assert_eq!(resident(&chain), resident(&lru));
+        assert_eq!(last_prefix_resident(&chain)?, [true; 6]);
+        Ok(())
+    }
+
+    /// More prompts than the tier holds (nine `last_prefix`, room for eight):
+    /// one is lost either way, but without protection each disk restore of
+    /// the warm wave pushes out the next prompt's snapshot (nine disk
+    /// restores in arrival order); with `WW_PREFIX_PROTECT_LAST=1` the
+    /// restored bytes stay out of RAM instead, and only the lost one comes
+    /// from disk.
+    #[test]
+    fn protect_last_stops_a_warm_wave_cascade() -> Result<()> {
+        let lasts = [6_314usize; 9];
+        let prompts: Vec<Vec<u32>> = (0..9).map(w_prompt).collect();
+        let order: Vec<usize> = (0..9).collect();
+        let mut out = Vec::new();
+        for protect in [false, true] {
+            let mut c = tier(evict::Mode::Chain).with_protect_for_tests(protect);
+            w_wave(&mut c, &prompts, &lasts, None, std::time::Instant::now())?;
+            let lost = (0..9).filter(|&p| !c.in_ram_for_tests(&prompts[p], lasts[p]).unwrap()).count();
+            assert_eq!(lost, 1, "nine snapshots, room for eight");
+            let misses = w_warm(&mut c, &prompts, &lasts, &order)?.iter().filter(|h| !**h).count();
+            out.push(misses);
+        }
+        assert_eq!(out, [9, 1], "misses without / with protection");
+        Ok(())
+    }
+
+    /// `chain` leaves the other holders alone: pending and share pins keep
+    /// superseded entries; RAM-only share points and own-output images are
+    /// inserted even when only protected entries are left, and neither
+    /// supersedes nor is protected; an awaited share extent is never kept out.
+    #[test]
+    fn chain_eviction_keeps_pins_share_points_and_own_output() -> Result<()> {
+        let t0 = std::time::Instant::now();
+        let mut c = tier(evict::Mode::Chain).with_protect_for_tests(true);
+        c.burst_tick_at(true, t0);
+        let p1 = prime_prompt(1);
+        let p2 = prime_prompt(2);
+        c.store_for_tests(&p1, 192, 192, false)?;
+        c.store_for_tests(&p2, 384, 384, false)?;
+        assert_eq!(c.pin_pending(&p1, 192, 128, PinKind::Final)?, 1);
+        let k384 = c.chunk_keys(&p2, &[384], 128)?[0];
+        assert_eq!(c.set_share_pins(&[k384]), 1);
+        // Both prompts store deeper: their pinned points are superseded but stay.
+        prime_burst(&mut c, false)?;
+        assert!(c.in_ram_for_tests(&p1, 192)? && c.in_ram_for_tests(&p2, 384)?, "pins hold superseded entries");
+        assert_eq!(last_prefix_resident(&c)?, [true; 6]);
+        c.release_pending();
+        c.set_share_pins(&[]);
+        // Fill the rest with protected last checkpoints of new prompts.
+        for p in 20..26 {
+            c.store_for_tests(&prime_prompt(p), 6_312, 6_312, false)?;
+        }
+        assert!(c.chain_victim().is_some_and(|(_, v)| v == evict::Victim::Protected), "only protected entries left");
+        // A durable newcomer that is unprotected (a restored snapshot) is kept
+        // out rather than evicting a protected one, unless a follower awaits it.
+        let p8 = prime_prompt(8);
+        let resident_before = resident(&c);
+        assert!(!c.restore_for_tests(&p8, 6_312, 6_312)?);
+        assert!(!c.in_ram_for_tests(&p8, 6_312)?, "kept out");
+        assert_eq!(resident(&c), resident_before, "nothing evicted for it");
+        let k8 = c.chunk_keys(&p8, &[6_312], 128)?[0];
+        evict::set_awaited(vec![k8]);
+        let restored = c.restore_for_tests(&p8, 6_312, 6_312);
+        evict::set_awaited(Vec::new());
+        assert!(!restored?);
+        assert!(c.in_ram_for_tests(&p8, 6_312)?, "an awaited extent is inserted");
+        // A RAM-only share point: inserted, not protected, supersedes nothing.
+        let p7 = prime_prompt(7);
+        c.store_for_tests(&p7, 6_144, 6_144, false)?;
+        let before = c.superseded.len();
+        c.store_for_tests(&p7, 6_312, 2_000, true)?;
+        assert!(c.in_ram_for_tests(&p7, 6_312)?);
+        let k = c.chunk_keys(&p7, &[6_312], 128)?[0];
+        assert!(!c.is_protected(&k) && c.superseded.len() == before, "share points are outside the chain");
+        // An own-output image (RAM-only): inserted.
+        assert!(c.store_own(&p7, 6_350, 128, None, vec![0; 3_000])?);
         c.check_invariants();
         Ok(())
     }

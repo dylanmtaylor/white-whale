@@ -1,6 +1,6 @@
 # Burst order, burst-aware eviction and share extents: GPU bracket (plan, 2026-12-13)
 
-**Status: run in session W (2026-12-13, [report](../../reports/session-w-20261213.md)): B1 promoted, A1 not promoted (first warm wave −3.9 %), B2 passed; §7 is the executed variant. Earlier status: not run.** The four changes of the
+**Status: round 2 (§8, `WW_PREFIX_EVICT=chain`) written 2026-12-13, not run. Round 1 run in session W (2026-12-13, [report](../../reports/session-w-20261213.md)): B1 promoted, A1 not promoted (first warm wave −3.9 %), B2 passed; §7 is the executed variant. Earlier status: not run.** The four changes of the
 [design note](../../../docs/notes/burst-ttft-and-share-extents-2026-12-13.md) §6 are built on branch
 `feature/burst-order` (note §7 "Built"; flag names as built, which differ from the note's proposals):
 runtime `WW_PROMPT_ORDER`, `WW_PREFIX_EVICT=oldest|burst` (+ `WW_PREFIX_EVICT_BURST_S`, default 300),
@@ -157,3 +157,63 @@ Written before the GPU time; drivers in `benchmarks/results/agents/session-w-202
   (`burst` under rr) is not run: the CPU model shows the rr victim sequence unchanged. Agents probe on C and X2 only.
 - **B2** on X2a/X2b after the probe: a cold ~400k prompt and, 2 s later, six fresh edits (own preambles).
 - `NO_RESTORE=1` on every harness run; the driver's `EXIT` trap restores production.
+
+## 8. Round 2: `chain` eviction (plan, 2026-12-13)
+
+Written before GPU time. Why: session W's FCFS + `burst` lost prompts 1–2's `last_prefix` to the last prompt's
+late-landing stores, and rr loses the prompts that finish a step early
+([note §9](../../../docs/notes/burst-ttft-and-share-extents-2026-12-13.md#9-round-2-what-the-ram-tier-held-and-the-chain-rule-2026-12-13-cpu)).
+Branch `feature/burst-evict-r2`: `WW_PREFIX_EVICT=chain` and `WW_PREFIX_PROTECT_LAST` (both runtime, default off).
+
+**No RAM arm.** A larger `WW_PREFIX_RAM_MIB` (8–12 GiB) was a candidate; the host budget leaves ~1.3 GiB at six
+sessions with both tiers full (note §9.6), under the 4 GiB this plan required. `chain` keeps all six at 6 GiB in the
+replay, so the arm is dropped, not deferred.
+
+### 8.1 CPU and image (~20 min, before GPU time)
+
+- `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` and the Python suite green; new tests
+  `prefix::tests::chain_eviction_*`, `protect_last_stops_a_warm_wave_cascade`, `tests/test_prefix_tier_replay.py`.
+- `python3 benchmarks/harness/analysis/prefix_tier_replay.py benchmarks/results/agents/session-w-20261213` exits 0
+  (the replay still matches session W) and `--rule chain --protect` loses nothing.
+- `env -u SHELLOPTS bash deploy/build-image.sh host white-whale:<sha>` (explicit tag; `latest` stays on production).
+- `python3 benchmarks/harness/gen_override.py` was run on the branch (`WW_PREFIX_PROTECT_LAST` passes through).
+
+### 8.2 Arms (four cold held boots, ~65 min GPU)
+
+Order **C1 Y1 C2 Y2** (two samples, controls bracketing). Per boot exactly §7's burst procedure (`hold_burst.sh`:
+emptied private tier, warm-up, prime, C6 `--rounds 2`, log lines, agents probe), harness pins (`WW_PREFIX_TURN_STEPS=0`).
+
+| Arm | `BOOT_ENV` (on top of production.env) | Role |
+|---|---|---|
+| C1, C2 | `WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=oldest` | rr controls, as in session W |
+| Y1, Y2 | `WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=chain WW_PREFIX_PROTECT_LAST=1` | candidate (FCFS + burst-r2) |
+
+After Y2's measurements, on the same held engine (runtime, ~5 min): flip `WW_PROMPT_ORDER=rr` (the refusal rules allow it:
+the boot has `WW_PREFIX_PENDING_PIN=0`), send one fresh prime with a new seed and its re-send; record the restore
+sources. This is the rr + `chain` check (replay: 0 lost), informational only.
+
+### 8.3 Gates (all on both samples)
+
+| Gate | Source | Prediction (replay) | Pass |
+|---|---|---|---|
+| Hashes: prime = `PRIME_REF`, C6 waves 0–2 = `A1` (r82 digests) | `six_streams.py`, `long_decode.py` | equal | any difference stops the session |
+| First warm C6 wave tok/s | `long_decode.py` round 1 | rr's (session W rr mean 503.2) | within ±3 % of the C1/C2 mean |
+| Wave-1 restores from RAM | `/metrics` `prefix_evict.bursts[]` (`restores_ram`, `restores_disk`), log `prefix tier=` | Y: 6 / 0; C: 4–5 / 1–2 | Y's RAM restores ≥ the same boot order's C |
+| Prime first / mean / last TTFT | `six_streams.py` | session W FCFS 30.9 / 107.0 / 183.0 s | mean ≤ −35 % vs C, last ≤ +2 % |
+| `prefix_evict` classes | `/metrics` | `victims_superseded` > 0; `victims_protected` 0 in C6 wave 0's burst | – (diagnostic) |
+| Replay check | `prefix_tier_replay.py <out> --rule chain --protect` on the new raw data | equals the measured restore sources | a mismatch is reported, not a stop |
+| Agents probe worst short turn | probe JSON | session W: 1.34 × rr | reported; the ≤ 1.3 × gate stays the open short-bypass item (ledger) |
+| Xid, fatal lines | `lib.sh` | unchanged | any change stops |
+
+**Promotion:** `chain` + `WW_PREFIX_PROTECT_LAST=1` + `arrival:short=32768` with `WW_PREFIX_PENDING_PIN=0` only when
+every gate passes on both samples and the agents-probe item has an answer; otherwise `chain` alone may be promoted
+under rr if C's wave-1 disk restores drop to 0 there (a separate rr arm, not in this plan).
+
+### 8.4 Time budget
+
+| Step | Time |
+|---|---:|
+| 8.1 CPU and image | ~20 min (CPU) |
+| 8.2 four boots × ~15 min, plus the runtime rr check | ~65 min (GPU) |
+| Production roll back and check | ~5 min |
+| Total | **~1.5 h** |

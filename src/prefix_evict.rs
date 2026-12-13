@@ -1,5 +1,6 @@
-//! `WW_PREFIX_EVICT=oldest|burst` and `WW_PREFIX_EVICT_BURST_S`: the RAM
-//! prefix tier's eviction order (docs/notes/burst-ttft-and-share-extents-2026-12-13.md §2.2).
+//! `WW_PREFIX_EVICT=oldest|burst|chain`, `WW_PREFIX_EVICT_BURST_S` and
+//! `WW_PREFIX_PROTECT_LAST`: the RAM prefix tier's eviction order
+//! (docs/notes/burst-ttft-and-share-extents-2026-12-13.md §2.2, §9).
 //!
 //! `oldest` (default): the least recently used unpinned entry goes first, as
 //! before this flag existed.
@@ -31,6 +32,28 @@
 //! robin keeps (every prompt's `last_prefix`). Without an open burst both
 //! modes are the same LRU. Pins keep their meaning: the rule only orders the
 //! unpinned victims. RAM and disk hold the same bytes, so no output changes.
+//!
+//! `chain` (note §9, from the session W replay): every unpinned entry is in
+//! exactly one of three classes, taken in this order.
+//!
+//! 1. **Superseded**: a durable checkpoint store at position P marks every
+//!    RAM or in-flight entry of the same token prefix below P (target and
+//!    DSpark sidecar) superseded, because the prompt that stored it now has a
+//!    deeper one. Shallowest first, oldest first on equal positions, in any
+//!    burst.
+//! 2. **Final**: every other unprotected entry, oldest first (the LRU).
+//! 3. **Protected** (`WW_PREFIX_PROTECT_LAST=1`): each prompt's last durable
+//!    checkpoint store (target and sidecar), from its store point until a
+//!    restore reads it, a deeper store of the same prefix supersedes it, or
+//!    [`PROTECT_MAX_KEYS`] newer protections exist. Oldest first.
+//!
+//! A durable newcomer (a disk copy exists) stays out of RAM instead of
+//! evicting a class-2 or -3 entry when it is itself superseded, or when the
+//! victim would be protected and it is not: a disk restore during a warm wave
+//! cannot push out a checkpoint whose re-send has not arrived yet. RAM-only
+//! entries (share points, own-output images) are always inserted. `chain`
+//! uses no burst state, so a store that lands after its burst closed (an
+//! asynchronous `last_prefix`) is ordered like any other.
 use anyhow::{bail, Result};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -48,6 +71,9 @@ pub(crate) enum Mode {
     Oldest,
     /// Inside a burst, the shallowest position first.
     Burst,
+    /// Superseded entries first (shallowest first), then the LRU, protected
+    /// last checkpoints after both (`WW_PREFIX_PROTECT_LAST`).
+    Chain,
 }
 
 impl Mode {
@@ -55,18 +81,35 @@ impl Mode {
         match self {
             Self::Oldest => "oldest",
             Self::Burst => "burst",
+            Self::Chain => "chain",
         }
     }
 }
 
-/// `WW_PREFIX_EVICT`: unset, empty or `oldest` = `Oldest`; `burst`.
+/// `WW_PREFIX_EVICT`: unset, empty or `oldest` = `Oldest`; `burst`; `chain`.
 pub(crate) fn parse_mode(value: Option<&str>) -> Result<Mode> {
     match value.map(str::trim) {
         None | Some("") | Some("oldest") => Ok(Mode::Oldest),
         Some("burst") => Ok(Mode::Burst),
-        Some(other) => bail!("WW_PREFIX_EVICT must be oldest or burst, got {other:?}"),
+        Some("chain") => Ok(Mode::Chain),
+        Some(other) => bail!("WW_PREFIX_EVICT must be oldest, burst or chain, got {other:?}"),
     }
 }
+
+/// `WW_PREFIX_PROTECT_LAST`: unset, empty or `0` = off; `1` = on.
+pub(crate) fn parse_protect(value: Option<&str>) -> Result<bool> {
+    match value.map(str::trim) {
+        None | Some("") | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => bail!("WW_PREFIX_PROTECT_LAST must be 0 or 1, got {other:?}"),
+    }
+}
+
+/// `WW_PREFIX_PROTECT_LAST`: the most protected keys (target and DSpark
+/// sidecar, two per checkpoint), the oldest protection dropped first. 32
+/// checkpoints, five times the six resident sessions, so an idle tier cannot
+/// hold its oldest snapshots forever.
+pub(crate) const PROTECT_MAX_KEYS: usize = 64;
 
 /// `WW_PREFIX_EVICT_BURST_S`: unset or empty = 300; an integer in 10..=3600.
 pub(crate) fn parse_burst_s(value: Option<&str>) -> Result<u64> {
@@ -84,10 +127,14 @@ pub(crate) fn parse_burst_s(value: Option<&str>) -> Result<u64> {
 
 /// `/admin/flags` validators and cell codes (src/runtime_flags.rs).
 pub(crate) fn valid_mode(v: &str) -> bool {
-    matches!(v, "oldest" | "burst")
+    matches!(v, "oldest" | "burst" | "chain")
 }
 pub(crate) fn encode_mode(v: Option<&str>) -> u64 {
-    u64::from(parse_mode(v).unwrap_or(Mode::Oldest) == Mode::Burst)
+    match parse_mode(v).unwrap_or(Mode::Oldest) {
+        Mode::Oldest => 0,
+        Mode::Burst => 1,
+        Mode::Chain => 2,
+    }
 }
 pub(crate) fn valid_burst_s(v: &str) -> bool {
     v == v.trim() && !v.starts_with('0') && parse_burst_s(Some(v)).is_ok()
@@ -96,13 +143,14 @@ pub(crate) fn encode_burst_s(v: Option<&str>) -> u64 {
     parse_burst_s(v).unwrap_or(BURST_S_DEFAULT)
 }
 
-fn boot() -> (Mode, u64) {
-    static BOOT: OnceLock<(Mode, u64)> = OnceLock::new();
+fn boot() -> (Mode, u64, bool) {
+    static BOOT: OnceLock<(Mode, u64, bool)> = OnceLock::new();
     *BOOT.get_or_init(|| {
         let var = |name| crate::env::var(name).ok();
         (
             parse_mode(var("WW_PREFIX_EVICT").as_deref()).unwrap_or(Mode::Oldest),
             parse_burst_s(var("WW_PREFIX_EVICT_BURST_S").as_deref()).unwrap_or(BURST_S_DEFAULT),
+            parse_protect(var("WW_PREFIX_PROTECT_LAST").as_deref()).unwrap_or(false),
         )
     })
 }
@@ -112,6 +160,7 @@ pub(crate) fn validate_env() -> Result<()> {
     let var = |name| crate::env::var(name).ok();
     parse_mode(var("WW_PREFIX_EVICT").as_deref())?;
     parse_burst_s(var("WW_PREFIX_EVICT_BURST_S").as_deref())?;
+    parse_protect(var("WW_PREFIX_PROTECT_LAST").as_deref())?;
     Ok(())
 }
 
@@ -120,8 +169,19 @@ pub(crate) fn validate_env() -> Result<()> {
 pub(crate) fn mode_now() -> Mode {
     match crate::runtime_flags::PREFIX_EVICT.get() {
         Some(1) => Mode::Burst,
+        Some(2) => Mode::Chain,
         Some(_) => Mode::Oldest,
         None => boot().0,
+    }
+}
+
+/// `WW_PREFIX_PROTECT_LAST` in effect now (a runtime override wins). Read at
+/// every durable store (protections begin only while it is on) and every
+/// eviction (while it is off, protected entries count as class 2).
+pub(crate) fn protect_now() -> bool {
+    match crate::runtime_flags::PREFIX_PROTECT_LAST.get() {
+        Some(v) => v == 1,
+        None => boot().2,
     }
 }
 
@@ -156,6 +216,12 @@ pub(crate) enum Victim {
     Earlier,
     /// `burst` mode, an entry of the current burst: shallowest first.
     Current,
+    /// `chain` mode: an entry a deeper store of its prefix superseded.
+    Superseded,
+    /// `chain` mode: an unprotected, not superseded entry (oldest first).
+    Final,
+    /// `chain` mode: a protected last checkpoint (oldest first).
+    Protected,
 }
 
 /// Depth classes of evicted entries (by snapshot position).
@@ -168,9 +234,9 @@ fn depth_class(pos: Option<usize>) -> usize {
     }
 }
 
-// Victims by class (oldest, earlier, current), kept out, victims by depth
-// (< 64k, < 256k, >= 256k, untagged).
-static VICTIMS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+// Victims by class (oldest, earlier, current, superseded, final, protected),
+// kept out, victims by depth (< 64k, < 256k, >= 256k, untagged).
+static VICTIMS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 static KEPT_OUT: AtomicU64 = AtomicU64::new(0);
 static DEPTH: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
@@ -190,6 +256,10 @@ pub(crate) struct Record {
     pub victims_current: u64,
     /// Victims in `oldest` mode.
     pub victims_oldest: u64,
+    /// Victims in `chain` mode, by class.
+    pub victims_superseded: u64,
+    pub victims_final: u64,
+    pub victims_protected: u64,
     pub kept_out: u64,
     /// Target restores (admission and share) from RAM / disk, and lookups
     /// that found no snapshot at any candidate.
@@ -271,6 +341,9 @@ pub(crate) fn evicted(class: Victim, pos: Option<usize>) {
         Victim::Oldest => 0,
         Victim::Earlier => 1,
         Victim::Current => 2,
+        Victim::Superseded => 3,
+        Victim::Final => 4,
+        Victim::Protected => 5,
     };
     VICTIMS[i].fetch_add(1, Relaxed);
     DEPTH[depth_class(pos)].fetch_add(1, Relaxed);
@@ -278,6 +351,9 @@ pub(crate) fn evicted(class: Victim, pos: Option<usize>) {
         Victim::Oldest => r.victims_oldest += 1,
         Victim::Earlier => r.victims_earlier += 1,
         Victim::Current => r.victims_current += 1,
+        Victim::Superseded => r.victims_superseded += 1,
+        Victim::Final => r.victims_final += 1,
+        Victim::Protected => r.victims_protected += 1,
     });
 }
 
@@ -300,17 +376,25 @@ pub(crate) fn kept_out() {
 /// `/metrics` `prefix_evict`.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub(crate) struct Stats {
-    /// `oldest` or `burst`, in effect now.
+    /// `oldest`, `burst` or `chain`, in effect now.
     pub mode: &'static str,
     /// `WW_PREFIX_EVICT_BURST_S` in effect.
     pub burst_s: u64,
+    /// `WW_PREFIX_PROTECT_LAST` in effect.
+    pub protect_last: bool,
     /// RAM-tier victims by class since boot: `oldest` mode; `burst` mode from
     /// an earlier burst (oldest first) and from the current one (shallowest first).
     pub victims_oldest: u64,
     pub victims_earlier_burst: u64,
     pub victims_current_burst: u64,
-    /// New entries kept out of RAM (shallower than every evictable entry of
-    /// the burst, a copy elsewhere).
+    /// `chain` mode victims since boot: superseded, final (unprotected, LRU)
+    /// and protected entries.
+    pub victims_superseded: u64,
+    pub victims_final: u64,
+    pub victims_protected: u64,
+    /// New entries kept out of RAM, a copy elsewhere: under `burst` shallower
+    /// than every evictable entry of the burst; under `chain` superseded, or
+    /// unprotected where the victim would be protected.
     pub kept_out: u64,
     /// Victims by snapshot position: below 64k, below 256k, from 256k
     /// tokens, and entries without a position (own-output images).
@@ -342,9 +426,13 @@ pub(crate) fn stats() -> Option<Stats> {
     Some(Stats {
         mode: mode_now().label(),
         burst_s: burst_limit_now().as_secs(),
+        protect_last: protect_now(),
         victims_oldest: v(0),
         victims_earlier_burst: v(1),
         victims_current_burst: v(2),
+        victims_superseded: v(3),
+        victims_final: v(4),
+        victims_protected: v(5),
         kept_out: KEPT_OUT.load(Relaxed),
         victims_below_64k: d(0),
         victims_below_256k: d(1),
@@ -364,7 +452,9 @@ mod tests {
         assert_eq!(parse_mode(Some("")).unwrap(), Mode::Oldest);
         assert_eq!(parse_mode(Some("oldest")).unwrap(), Mode::Oldest);
         assert_eq!(parse_mode(Some("burst")).unwrap(), Mode::Burst);
-        for bad in ["lru", "Burst", "1", "shallowest"] {
+        assert_eq!(parse_mode(Some("chain")).unwrap(), Mode::Chain);
+        assert!(valid_mode("chain"));
+        for bad in ["lru", "Burst", "1", "shallowest", "Chain"] {
             assert!(parse_mode(Some(bad)).is_err(), "{bad}");
             assert!(!valid_mode(bad), "{bad}");
         }
@@ -376,7 +466,14 @@ mod tests {
             assert!(!valid_burst_s(bad), "{bad}");
         }
         assert!(!valid_burst_s("060"), "leading zero");
-        assert_eq!((encode_mode(None), encode_mode(Some("burst"))), (0, 1));
+        assert_eq!((encode_mode(None), encode_mode(Some("burst")), encode_mode(Some("chain"))), (0, 1, 2));
+        for off in [None, Some(""), Some("0")] {
+            assert!(!parse_protect(off).unwrap(), "{off:?}");
+        }
+        assert!(parse_protect(Some("1")).unwrap());
+        for bad in ["2", "on", "true", "-1"] {
+            assert!(parse_protect(Some(bad)).is_err(), "{bad}");
+        }
         assert_eq!((encode_burst_s(None), encode_burst_s(Some("60"))), (300, 60));
         assert_eq!(depth_class(Some(24_576)), 0);
         assert_eq!(depth_class(Some(196_608)), 1);
