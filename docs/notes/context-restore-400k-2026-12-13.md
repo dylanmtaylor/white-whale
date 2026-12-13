@@ -627,8 +627,8 @@ Code: `src/prefix_restore.rs` (pool, design comment), `PrefixCache::prefetch` / 
 - Totals:
   - `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 742 passed, 0 failed, 122
     ignored (unit), plus 6 and 14 passed (integration);
-  - Python (`python3 -m unittest discover -s tests`): all pass once this section exists. The one failure before it
-    was the link from the plan to this section.
+  - the same after merging `origin/main` `b4834a92` (session X);
+  - Python (`python3 -m unittest discover -s tests`): 351 tests OK, 5 skipped.
 - **Tokenizer** (the engine test `tokenize_speed`, CPU, the pack's tokenizer, 1.21 MB of text, 350,000 ids):
   - `encode` 285–295 ms, `encode_fast` 279–280 ms, with the same ids. Dropping offsets saves ~2–5 %: not worth a
     change.
