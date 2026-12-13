@@ -67,32 +67,42 @@ Times on screen (page 9 events, last sample, last error) are local (`TZ`, else `
 
 ## Keys
 
-One key map on every page, with no focus or mode: what a key does never depends on where you are. The `?` overlay
-lists the same keys under the [navigation tree](#navigation).
+Design rule (2026-12-12): **everything works with the four arrow keys, `Enter`, `Tab`, `Esc` and plain letters /
+digits.** An iPad keyboard (and many compact ones) has no `PgUp` / `PgDn` / `Home` / `End`, so no action depends on
+them; they stay bound as optional extras that only duplicate a letter key (`tests/pages.rs`
+`optional_page_keys_only_duplicate_letter_keys` greps the key map for this).
+
+One key map on every page, with no focus or mode: `←` / `→` move between places, `↑` / `↓` move the content. The `?`
+overlay lists the same keys under the [stop sequence](#navigation).
 
 | Key | Action |
 |---|---|
-| `↑` / `↓` | Previous / next item of the [tree](#navigation), opened at once (no `Enter`); wraps from the last item to the first |
-| `Tab` / `Shift-Tab` | Same as `↓` / `↑` |
-| `←` / `→` | Previous / next page, opened at its first item (`→` from `4b Timing` opens `5 GPUs`); wraps 9 → 1 |
-| `1`–`9` | Jump to a page, at its first item (`4` opens `4a Speculation`) |
-| `PgUp` / `PgDn` | Scroll the content one screen; the selection in the tree stays |
-| `j` / `k` | Scroll the content one row; on the requests page, move the selected row |
-| `Home` / `End`, `g` / `G` | Content top / bottom |
+| `←` / `→` | Previous / next stop of the [flat sequence](#navigation): pages and their sections in sidebar order, opened at once; wraps from Errors to Overview and back |
+| `Tab` / `Shift-Tab` | Same as `→` / `←` |
+| `1`–`9` | Jump to a page, at its first stop (`4` opens `4a Speculation`) |
+| `↑` / `↓`, `j` / `k` | Scroll the content one row (hold to repeat); on the requests page, move the selected row. Never changes the stop |
+| `Shift` + `↑` / `↓`, `[` / `]` | Scroll one screen (`Shift` + arrows when the terminal reports `Shift`; `[` / `]` always work) |
+| `g` / `G` | Content top / bottom |
+| `Enter` | Requests page: open / close the selected request's details over the content area. Nothing elsewhere |
 | Mouse wheel | Scroll the content, 3 rows a notch (mouse capture is on: hold `Shift` to select text in most terminals) |
 | `/` | Counters and flags pages: filter by substring (case-insensitive); `Enter` keeps it |
-| `Esc` | Clear the filter (counters, flags); close the `?` overlay. It never quits |
+| `Esc` | Clear the filter (counters, flags); close the request details or the `?` overlay. It never quits |
 | `s`, `S` | Save the snapshot document as `ww-top-snapshot-<unix_ms>.json` in the working directory |
 | `o` | Requests page: cycle the sort (newest, context, tok/s, TTFT, phase, id) |
-| `h` / `l`, `Shift` or `Ctrl` + `←` / `→` | Requests page: scroll the columns sideways (the `id` column stays). `Ctrl` is for terminals that do not report `Shift` with the arrows |
+| `h` / `l`, `Shift` or `Ctrl` + `←` / `→` | Requests page: scroll the columns sideways (the `id` column stays). `h` / `l` work everywhere; `Ctrl` is for terminals that do not report `Shift` with the arrows |
 | `r` | Reset rate baselines: `avg/s` and the time series restart from the current sample |
 | `p`, space | Pause polling; resuming restarts the rate baseline (the gap would read as one long interval) |
 | `+` / `-` | Double / halve the refresh interval (how often `/metrics` is polled), shown as `refresh 1.0 s (+/-)` |
-| `?` | Help overlay: the tree with each item's `--page` address, then the keys (on page 2 the page's terms instead). `Esc` or `?` closes it |
+| `?` | Help overlay: the stops in walk order with each one's `--page` address, then the keys (on page 2 the page's terms instead). `Esc` or `?` closes it |
 | `q`, `Ctrl-C` | Quit |
+| `PgUp` / `PgDn`, `Home` / `End` | Optional extras: same as `[` / `]` and `g` / `G`. Never needed |
 
-Removed on 2026-12-12: the footer tab row and sub-menu with its focus toggle (`Enter`, `Tab` focus, `]` / `[`), and
-`Esc` as quit. Requests sort moved from `s` to `o`, so `s` saves a snapshot on every page.
+History:
+
+- 2026-12-12, first revamp: footer tab row and sub-menu with its focus toggle removed, `Esc` no longer quits,
+  requests sort moved from `s` to `o` (`s` saves a snapshot on every page).
+- 2026-12-12, arrows-only: `↑` / `↓` used to walk the tree and the content scrolled with `PgUp` / `PgDn`, which an
+  iPad keyboard cannot reach. Now `←` / `→` walk every stop (sections included) and `↑` / `↓` scroll.
 
 ## Two audiences
 
@@ -105,15 +115,16 @@ what changed". Each gets its own first page:
 | Engine tuner | 2 Engine ([sections](#engine-page-2)) | Internal names (`rows`, `clips`, hop waits); the `?` overlay explains each term | `--mode tuner` |
 
 - The mode sets only the start item. The [tree](#navigation) lists the pages 1–9 in numeric order in both modes,
-  and `↓` / `→` walk it in that order.
+  and `→` walks it in that order.
 - Pages 3–9 hold the detail for both audiences.
 
 ## Pages
 
 ### Navigation
 
-The pages form one tree. Pages 4 and 6 have children (subsections), always expanded; every other page is a single
-item. `↑` / `↓` walk the items in this order and open each one; a page with children opens its first child.
+The pages form one tree, read top to bottom as a flat sequence of 12 stops. Pages 4 and 6 have sections (children),
+always expanded; every other page is a single stop. `→` walks the stops in this order and `←` back, both wrapping;
+the sections are simply stops on the way, and a page with sections opens at its first one.
 
 ```
 White Whale
@@ -133,14 +144,18 @@ White Whale
 9 Errors
 ```
 
-- 12 items: 7 pages without children and the 5 children of pages 4 and 6. `--page 4b` or `--page steps/timing`
-  opens one directly; `--mode` picks the start item.
-- The open item is highlighted (the inverted accent of the theme); its parent page is bold.
-- Pages 2–9 have a one-line status bar on top. It starts with the breadcrumb of the open item (`Steps ▸ Timing`),
-  then the connection status, uptime, a "more below" hint when the page scrolls, and the decode rate
-  (`decode N tok/s`) on the right. Page 1 has the whale header instead; the sidebar names the open item.
+- The sequence: Overview → Engine → Requests → Steps/Speculation → Steps/Timing → GPUs → Memory/Tiers →
+  Memory/Prefix & restores → Memory/Expert cache → Counters → Flags → Errors → (Overview).
+- 12 stops: 7 pages without sections and the 5 sections of pages 4 and 6. Digits `1`–`9` jump to a page's first
+  stop; `--page 4b` or `--page steps/timing` opens one directly; `--mode` picks the start stop.
+- The open stop is highlighted in the sidebar (the inverted accent of the theme; its parent page is bold), so the
+  rows above and below it are where `←` and `→` go next.
+- `↑` / `↓` never change the stop: they scroll the content (or move the selected request on page 3).
+- Pages 2–9 have a one-line status bar on top. It starts with the breadcrumb of the open stop (`Steps ▸ Timing`),
+  then the connection status, uptime, a "more below: ↓" hint when the page scrolls, and the decode rate
+  (`decode N tok/s`) on the right. Page 1 has the whale header instead; the sidebar names the open stop.
 
-Where the tree shows depends on the terminal width only, so nothing shifts while you navigate:
+Where the tree shows depends on the terminal width only, so nothing shifts while you move:
 
 | Width | Tree | Footer |
 |---|---|---|
@@ -151,10 +166,10 @@ Where the tree shows depends on the terminal width only, so nothing shifts while
 The key row is the same on every page:
 
 ```
- ↑/↓ navigate  ←/→ page  PgUp/PgDn scroll  / filter  s snapshot  r reset  p pause  ? help  q quit  refresh 1.0 s (+/-)
+ ←/→ pages & sections  ↑/↓ scroll  1-9 jump  / filter  s snapshot  r reset  p pause  ? help  q quit  refresh 1.0 s (+/-)
 ```
 
-Hints that do not fit are dropped from the right; a message (snapshot path, reset) takes the room of the last ones
+It is exactly 120 columns wide. Hints that do not fit are dropped from the right; a message (snapshot path, reset) takes the room of the last ones
 for 10 s.
 
 Width rule (2026-12-12): page 1's panel layout needs 100 page columns. With the full 20-cell tree that is a
@@ -179,7 +194,7 @@ Pages 4 and 6 are split into subsections, the children of their page in the [tre
 |---|---|---|---|
 | 1 | Overview (user, the default) | Six blocks: header, speed right now, trends, requests, efficiency, hardware ([Overview](#overview-page-1)) | [Overview](#overview-page-1) |
 | 2 | Engine (tuner summary) | In [priority order](#what-comes-first): decode by concurrency (rate now, session max, C1 to C6 maxima), step time (p50 / p95 / max as gauges against the max) and its split, prefill, speculation per round (acceptance gauge), prefix restores by kind, expert cache (hit ratio and cold-from-cache gauges for interval values; `(boot)` fallbacks plain), GPUs (busy gauges, both-busy share), hop waits, changed flags, session totals, identity and API key source, errors ([Engine page](#engine-page-2)) | [Engine page](#engine-page-2) |
-| 3 | Requests | All `requests[]` rows: id, wire, phase, context, generated, TTFT ms, tok/s, accepted %, prefix rows and kind ([prefix kind](#notes-on-the-data)), age, tag, think style. Live rows (generating, reading a prompt, queued) stay on top in every sort; `o` sorts. A details pane shows every field of the selected row (`restore_kind`, `restore_label`, `restore_rows` included), draft accepted/proposed and age | `/metrics` `requests[]` |
+| 3 | Requests | All `requests[]` rows: id, wire, phase, context, generated, TTFT ms, tok/s, accepted %, prefix rows and kind ([prefix kind](#notes-on-the-data)), age, tag, think style. Live rows (generating, reading a prompt, queued) stay on top in every sort; `o` sorts, `↑` / `↓` move the selection, `Enter` opens the details over the content area (`Esc` closes). A details pane shows every field of the selected row (`restore_kind`, `restore_label`, `restore_rows` included), draft accepted/proposed and age | `/metrics` `requests[]` |
 | 4 | Steps & speculation (4a speculation, 4b timing) | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; learned vs lookup since boot and in the last step; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec`, `spec_sampling`, `queue` |
 | 5 | GPUs | Per GPU: utilisation, VRAM, power, SM and memory clocks, temperature, PCIe link, uuid; sparklines of utilisation, VRAM and power. Without `nvidia-smi`: a note and the engine's own VRAM view | `nvidia-smi` (query in the notes below); `/metrics` `gpu[]` |
 | 6 | Memory & prefix (6a tiers, 6b prefix & restores, 6c expert cache) | Prefix tier bars and counters, prefix stores, restores by kind, prefix share, own output, expert cache (hit ratio, hits, misses, evictions, cold fills), live-KV swap tier | `prefix_tier`, `prefix_store_*`, `prefix_grid`, `prefix_share`, `own_output`, `expert_cache`, `swap` |
@@ -1109,8 +1124,8 @@ Xid             n/a (dmesg)
 | `gpu::tests` | The `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name; the `PATH` lookup behind the `--no-gpu` fallback |
 | `config::tests` | Base, key and GPU resolution order (including the in-container port and GPU defaults), the legacy prefix fallbacks, env-file order, the `serve --port` parser |
 | `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving the fixtures (`metrics-sample.json`, recorded from the live engine; `metrics-proposed.json`; `metrics-engine.json`, the engine's serializer); `--screen --page N` for pages 1–9, `--page 10` rejected, `--mode tuner` starts on page 2 with the same sidebar tree as `user`, `--no-color`; 401 and connection-refused handling; the key never printed; the no-terminal fallback |
-| `tests/pages.rs`: keys | `up_down_walk_the_tree_and_open_each_item` (12 items, each opened by `↓`, wrapping, `↑` back, `Tab` = `↓`); `left_right_and_numbers_jump_to_a_page_at_its_first_item`; `scroll_keys_and_wheel_scroll_every_list_without_moving_the_selection`; `esc_clears_filters_only`; `letter_keys_do_nothing`; `--page` parsing |
-| `tests/pages.rs`: sidebar | `sidebar_full_numbers_or_hidden_by_width` (full tree at 120 and 180, numbers at 100–119, hidden at 90 with the footer tabs); `sidebar_highlights_the_item_and_bolds_its_parent`; `every_item_renders_whole_with_its_breadcrumb_colour_on_and_off` (90 to 170 columns); the key row on every item |
+| `tests/pages.rs`: keys | `left_right_arrows_visit_all_twelve_stops_in_order_and_wrap` (`→` through the 12 stops, wrapping, `←` back); `page_switching_keys` (digits, `Tab` = `→`, same sequence in both modes); `up_down_scroll_every_list_without_changing_the_stop` (`↑`/`↓`, `j`/`k`, `Shift`+`↑`/`↓`, `[`/`]`, `g`/`G`, wheel on requests, counters, flags, steps); `numbers_jump_to_a_page_at_its_first_item`; `sidebar_highlight_follows_left_right` (exactly one lit row, the open stop); `enter_opens_the_selected_request_and_esc_closes_it`; `optional_page_keys_only_duplicate_letter_keys` (grep of the key map: no `PgUp`/`PgDn`/`Home`/`End` arm without a letter twin, same effect as the twin, none in the footer); `esc_clears_filters_only`; `letter_keys_do_nothing`; `--page` parsing |
+| `tests/pages.rs`: sidebar | `sidebar_full_numbers_or_hidden_by_width` (full tree at 120 and 180, numbers at 100–119, hidden at 90 with the footer tabs); `sidebar_highlights_the_item_and_bolds_its_parent`; `every_item_renders_whole_with_its_breadcrumb_colour_on_and_off` (90 to 170 columns); `footer_and_help_name_the_arrow_keys` (the exact key row on every stop at 120 and 180 columns, the `?` overlay lists the stops in walk order) |
 | `tests/pages.rs`: pages | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole and its sidebar row; numeric page order in both modes; the narrow footer tabs at 99 and 80 columns; the `?` page list in numeric order; requests sort (`o`, live rows first), selection and sideways scroll; counters and flags filters; the help overlay; colour on and off give the same text; `engine_page_shows_decode_first_and_errors_last` (section order, `decode by concurrency` top-left at 120 and 180) |
 | `tests/pages.rs`: overview | Every panel's labels and gauges at 120 and 170 columns; three whale animation ticks move the whale but no label (`whale.rs` unit tests: every frame 14 cells wide, the animation switches; `tests/stub.rs`: `--screen` with and without `--no-animation` shows frame 0); the same text with colour on and off and no colour at all with `--no-color`; hero, gauge-fill, badge, strip and border colours; the status strip states; fixed-width gauge text and block digits; no internal terms and none of the moved fields on page 1; the collapsed overview at 100 columns; the drop order at 80, 90 and 100 columns; the generation speed at 80–200 columns and the status-bar rate on pages 2–9; per-request split and colours |
 | `tests/pages.rs`: stability | `user_overview_labels_never_move`: page 1 at 120x40 (100 page columns; the labels of the narrow variants listed) and 140x40 from a small snapshot (no requests) and a large one (five requests, 12,345.6 tok/s); every label at the same row and column in both frames; the per-concurrency line (`n/a` and `2+` vs five-digit maxima at 12 requests) ends at the same column |

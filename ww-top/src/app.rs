@@ -127,8 +127,9 @@ pub enum Mode {
     Tuner,
 }
 
-/// The navigation tree in walk order: every item ↑/↓ visit, as `(page, subpage)`. A page without subpages is one
-/// item; a page with subpages is its children only (its row in the tree is a heading; the page opens its first child).
+/// The flat sequence of stops ←/→ walk (wrapping), as `(page, subpage)`: the sidebar tree top to bottom. A page
+/// without subpages is one stop; a page with subpages is its children only (its row in the tree is a heading; the
+/// page opens its first child).
 pub fn nav_items() -> Vec<(Page, usize)> {
     Page::ALL
         .iter()
@@ -259,6 +260,8 @@ pub struct App {
     pub flag_scroll: usize,
     pub req_sort: SortKey,
     pub req_sel: usize,
+    /// Requests page: Enter opened the selected request's details over the whole content area (Enter / Esc close).
+    pub req_open: bool,
     /// Requests table: first scrollable column shown (`h`/`l`).
     pub req_hscroll: usize,
     /// Vertical scroll of the section pages (steps, GPUs, memory, errors).
@@ -319,6 +322,7 @@ impl App {
             flag_scroll: 0,
             req_sort: SortKey::Newest,
             req_sel: 0,
+            req_open: false,
             req_hscroll: 0,
             page_scroll: 0,
             viewport: Cell::new(20),
@@ -801,17 +805,21 @@ impl App {
             }
             return Action::None;
         }
-        let page_rows = self.viewport.get().max(1);
+        let page_rows = self.viewport.get().max(1) as isize;
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         let sideways = self.page == Page::Requests
             && k.modifiers
                 .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL);
-        // One modeless key map (docs/dashboard.md, "Keys"): ↑/↓ walk the navigation tree and open the item,
-        // ←/→ jump between top-level pages, the content scrolls with PgUp/PgDn, j/k, Home/End.
+        // One modeless key map (docs/dashboard.md, "Keys"). Design rule: everything works with the four arrows,
+        // Enter, Tab, Esc and plain letters / digits (an iPad keyboard has no PgUp/PgDn/Home/End). ←/→ walk the
+        // flat sequence of stops (pages and their sections), ↑/↓ scroll the content; PgUp/PgDn/Home/End are
+        // optional extras that only duplicate `[`/`]` and `g`/`G`.
         match k.code {
             KeyCode::Char('q') => return Action::Quit,
             KeyCode::Esc => match self.page {
                 Page::Counters => self.counter_filter.clear(),
                 Page::Flags => self.flag_filter.clear(),
+                Page::Requests => self.req_open = false,
                 _ => {}
             },
             KeyCode::Char('?') => self.help = true,
@@ -819,15 +827,23 @@ impl App {
                 let p = Page::from_number(c as usize - '0' as usize).unwrap();
                 self.open(p, 0);
             }
-            // Shift/Ctrl + arrows scroll the requests table sideways (before the plain arrows below).
+            // Shift/Ctrl + ←/→ scroll the requests table sideways (before the plain arrows below; h/l also do).
             KeyCode::Right if sideways => {
                 self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
             }
             KeyCode::Left if sideways => self.req_hscroll = self.req_hscroll.saturating_sub(1),
-            KeyCode::Right => self.open(self.page.next(), 0),
-            KeyCode::Left => self.open(self.page.prev(), 0),
-            KeyCode::Down | KeyCode::Tab => self.step_nav(1),
-            KeyCode::Up | KeyCode::BackTab => self.step_nav(-1),
+            KeyCode::Right | KeyCode::Tab => self.step_nav(1),
+            KeyCode::Left | KeyCode::BackTab => self.step_nav(-1),
+            // Shift + ↑/↓ (when the terminal reports it) scroll a screenful, like `[` / `]`.
+            KeyCode::Down if shift => self.scroll(page_rows),
+            KeyCode::Up if shift => self.scroll(-page_rows),
+            KeyCode::Down | KeyCode::Char('j') => self.scroll(1),
+            KeyCode::Up | KeyCode::Char('k') => self.scroll(-1),
+            KeyCode::Char(']') | KeyCode::PageDown => self.scroll(page_rows),
+            KeyCode::Char('[') | KeyCode::PageUp => self.scroll(-page_rows),
+            KeyCode::Char('g') | KeyCode::Home => self.scroll(isize::MIN),
+            KeyCode::Char('G') | KeyCode::End => self.scroll(isize::MAX),
+            KeyCode::Enter if self.page == Page::Requests => self.req_open = !self.req_open,
             KeyCode::Char('p') | KeyCode::Char(' ') => {
                 self.paused = !self.paused;
                 if !self.paused {
@@ -850,12 +866,6 @@ impl App {
             KeyCode::Char('/') if matches!(self.page, Page::Counters | Page::Flags) => {
                 self.input = true
             }
-            KeyCode::Char('j') => self.scroll(1),
-            KeyCode::Char('k') => self.scroll(-1),
-            KeyCode::PageDown => self.scroll(page_rows as isize),
-            KeyCode::PageUp => self.scroll(-(page_rows as isize)),
-            KeyCode::Char('g') | KeyCode::Home => self.scroll(isize::MIN),
-            KeyCode::Char('G') | KeyCode::End => self.scroll(isize::MAX),
             KeyCode::Char('l') if self.page == Page::Requests => {
                 self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
             }
@@ -867,7 +877,7 @@ impl App {
         Action::None
     }
 
-    /// Mouse events: the wheel scrolls the content (`WHEEL_ROWS` a notch), like `j` / `k`.
+    /// Mouse events: the wheel scrolls the content (`WHEEL_ROWS` a notch), like ↑/↓.
     pub fn handle_mouse(&mut self, kind: MouseEventKind) {
         if self.help || self.input {
             return;
@@ -885,6 +895,9 @@ impl App {
         if (p, sub) != (self.page, self.sub) {
             self.page_scroll = 0;
         }
+        if p != self.page {
+            self.req_open = false;
+        }
         self.page = p;
         self.sub = sub;
     }
@@ -897,7 +910,7 @@ impl App {
             .unwrap_or(0)
     }
 
-    /// Open the next (`d` = 1) or previous (-1) item of the navigation tree, wrapping.
+    /// Open the next (`d` = 1, →) or previous (-1, ←) stop of the flat sequence, wrapping.
     fn step_nav(&mut self, d: isize) {
         let items = nav_items();
         let i = (self.nav_index() as isize + d).rem_euclid(items.len() as isize) as usize;

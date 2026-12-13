@@ -127,6 +127,9 @@ pub fn requests(f: &mut Frame, area: Rect, app: &App) {
     let details = pairs_lines(&pairs, w, th);
     let details_h = if rows.is_empty() {
         0
+    } else if app.req_open {
+        // Enter: the details take the content area; the table keeps its title row and the selected row.
+        area.height.saturating_sub(4)
     } else {
         (details.len() as u16 + 2).min(area.height / 2)
     };
@@ -177,7 +180,7 @@ pub fn requests(f: &mut Frame, area: Rect, app: &App) {
     let title = pick(
         &[
             format!(
-                " requests {n} · sort {} (o) · row {pos}/{n} (j/k){side} ",
+                " requests {n} · sort {} (o) · row {pos}/{n} (↑/↓, Enter details){side} ",
                 app.req_sort.label()
             ),
             format!(" requests {n} · sort {} (o){side} ", app.req_sort.label()),
@@ -195,7 +198,15 @@ pub fn requests(f: &mut Frame, area: Rect, app: &App) {
             .and_then(Value::as_str)
             .unwrap_or("?");
         let title = pick(
-            &[format!(" request {id} · all fields "), " request ".into()],
+            &[
+                if app.req_open {
+                    format!(" request {id} · all fields · Esc closes ")
+                } else {
+                    format!(" request {id} · all fields · Enter opens ")
+                },
+                format!(" request {id} · all fields "),
+                " request ".into(),
+            ],
             da.width,
         )
         .unwrap_or_default();
@@ -1156,7 +1167,7 @@ pub fn counters(f: &mut Frame, area: Rect, app: &App) {
     let title = if app.counter_filter.is_empty() {
         pick(
             &[
-                format!(" counters · {range} of {total} · / filter · j/k g/G "),
+                format!(" counters · {range} of {total} · / filter · ↑/↓ g/G "),
                 format!(" counters · {range} of {total} "),
                 " counters ".into(),
             ],

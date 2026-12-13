@@ -1063,11 +1063,11 @@ fn draw_status_bar(f: &mut Frame, area: Rect, app: &App, named: bool) {
     if sections && max > 0 {
         let at = app.page_scroll.min(max);
         let hint = if at == 0 {
-            "more below: j/k"
+            "more below: ↓"
         } else if at == max {
-            "more above: k"
+            "more above: ↑"
         } else {
-            "more above and below: j/k"
+            "more above and below: ↑/↓"
         };
         items.push(vec![Span::styled(hint, th.warn())]);
     }
@@ -1166,9 +1166,9 @@ pub fn footer_height(w: u16) -> u16 {
 /// The footer key hints, the same on every page (the full list is in the `?` overlay).
 pub fn footer_keys(app: &App) -> Vec<String> {
     let mut k: Vec<String> = [
-        "↑/↓ navigate",
-        "←/→ page",
-        "PgUp/PgDn scroll",
+        "←/→ pages & sections",
+        "↑/↓ scroll",
+        "1-9 jump",
         "/ filter",
         "s snapshot",
         "r reset",
@@ -1249,21 +1249,34 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
-/// Every key, for the `?` overlay and docs/dashboard.md ("Keys").
-pub const HELP_KEYS: [(&str, &str); 18] = [
+/// Every key, for the `?` overlay and docs/dashboard.md ("Keys"). Design rule: the arrows, Enter, Tab, Esc and plain
+/// letters / digits reach everything; PgUp/PgDn/Home/End are optional extras (an iPad keyboard has none).
+pub const HELP_KEYS: [(&str, &str); 19] = [
     (
-        "↑ / ↓",
-        "previous / next item of the tree, opened at once (wraps)",
+        "← / →",
+        "previous / next stop: pages and sections in sidebar order (wraps)",
     ),
-    ("Tab / Shift-Tab", "same as ↓ / ↑"),
-    ("← / →", "previous / next page, at its first item (wraps)"),
-    ("1-9", "jump to a page, at its first item"),
-    ("PgUp / PgDn", "scroll the content one screen"),
-    ("j / k", "scroll one row; requests: move the selected row"),
-    ("Home / End, g / G", "content top / bottom"),
+    ("Tab / Shift-Tab", "same as → / ←"),
+    ("1-9", "jump to a page, at its first section"),
+    (
+        "↑ / ↓, j / k",
+        "scroll one row (hold to repeat); requests: move the selected row",
+    ),
+    (
+        "Shift + ↑ / ↓, [ / ]",
+        "scroll one screen (PgUp / PgDn also do)",
+    ),
+    ("g / G", "content top / bottom (Home / End also do)"),
     ("mouse wheel", "scroll the content"),
+    (
+        "Enter",
+        "requests: open / close the selected request's details",
+    ),
     ("/", "counters, flags: filter by substring; Enter keeps"),
-    ("Esc", "clear the filter (counters, flags); close this help"),
+    (
+        "Esc",
+        "clear the filter (counters, flags); close details or this help",
+    ),
     ("s, S", "save a JSON snapshot"),
     (
         "o",
@@ -1278,6 +1291,7 @@ pub const HELP_KEYS: [(&str, &str); 18] = [
     ("+ / -", "double / halve the refresh interval"),
     ("?", "this help (Esc or ? closes)"),
     ("q, Ctrl-C", "quit"),
+    ("PgUp/PgDn/Home/End", "optional; never needed"),
 ];
 
 fn draw_help(f: &mut Frame, area: Rect, app: &App) {
@@ -1305,7 +1319,7 @@ fn draw_help(f: &mut Frame, area: Rect, app: &App) {
         };
     let tall = rows + nav_rows_extra() <= area.height as usize;
     lines.push(Line::styled(
-        "pages · ↑/↓ walk this tree, ←/→ jump between pages",
+        "stops · ←/→ walk them in this order (wrapping), 1-9 jump to a page",
         th.header(),
     ));
     for p in Page::ALL {

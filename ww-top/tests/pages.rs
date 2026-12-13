@@ -148,37 +148,39 @@ fn page_switching_keys() {
     for p in Page::ALL {
         let c = char::from_digit(p.number() as u32, 10).unwrap();
         assert_eq!(app.handle_key(ch(c)), Action::None);
-        assert_eq!(app.page, p);
+        assert_eq!(
+            (app.page, app.sub),
+            (p, 0),
+            "digits jump to a page's first item"
+        );
     }
-    let order = |app: &mut App, start: char| {
-        app.handle_key(ch(start));
-        let mut seen = vec![app.page.number()];
-        for _ in 0..8 {
+    // The same flat sequence in both modes; the mode only picks the start page.
+    let walk = |app: &mut App| {
+        app.handle_key(ch('1'));
+        let mut seen = vec![(app.page, app.sub)];
+        for _ in 0..11 {
             app.handle_key(key(KeyCode::Right));
-            seen.push(app.page.number());
+            seen.push((app.page, app.sub));
         }
         seen
     };
-    // Numeric order in both modes; the mode only picks the start page.
-    let numeric: Vec<usize> = (1..=9).collect();
     for m in [Mode::User, Mode::Tuner] {
         app.mode = m;
-        assert_eq!(order(&mut app, '1'), numeric, "{m:?}");
+        assert_eq!(walk(&mut app), ww_top::app::nav_items(), "{m:?}");
         app.handle_key(key(KeyCode::Tab));
         assert_eq!(
             app.page,
             Page::Overview,
-            "Tab (= ↓) wraps after the last item"
+            "Tab (= →) wraps after the last stop"
         );
         app.handle_key(key(KeyCode::BackTab));
         assert_eq!(
             app.page,
             Page::Errors,
-            "Shift-Tab (= ↑) wraps before the first item"
+            "Shift-Tab (= ←) wraps before the first stop"
         );
         app.handle_key(key(KeyCode::Left));
         assert_eq!(app.page, Page::Flags, "← goes back");
-        assert_eq!(order(&mut app, '2'), [2, 3, 4, 5, 6, 7, 8, 9, 1], "{m:?}");
     }
     assert_eq!(Mode::User.start(), Page::Overview);
     assert_eq!(Mode::Tuner.start(), Page::Engine);
@@ -525,7 +527,7 @@ fn generation_per_request_and_colours() {
 fn engine_page_labels_at_120_and_170_columns() {
     let mut app = app_with(LIVE_V2, true);
     app.page = Page::Engine;
-    // Tall enough for every section (at 40 rows the bookkeeping sections at the end scroll into view with j/k).
+    // Tall enough for every section (at 40 rows the bookkeeping sections at the end scroll into view with ↑/↓).
     for (w, h) in [(120, 80), (170, 60)] {
         let t = render_checked(&app, w, h);
         for l in [
@@ -1202,59 +1204,103 @@ fn key_mod(c: KeyCode, m: KeyModifiers) -> KeyEvent {
 }
 
 #[test]
-fn left_right_arrows_switch_pages_like_tab() {
+fn left_right_arrows_visit_all_twelve_stops_in_order_and_wrap() {
     let mut app = app_with(LIVE_V2, true);
-    for p in Page::ALL.into_iter().skip(1) {
-        app.handle_key(key(KeyCode::Right));
-        assert_eq!(app.page, p, "Right = Tab");
+    let want: Vec<(Page, usize)> = vec![
+        (Page::Overview, 0),
+        (Page::Engine, 0),
+        (Page::Requests, 0),
+        (Page::Steps, 0),
+        (Page::Steps, 1),
+        (Page::Gpus, 0),
+        (Page::Memory, 0),
+        (Page::Memory, 1),
+        (Page::Memory, 2),
+        (Page::Counters, 0),
+        (Page::Flags, 0),
+        (Page::Errors, 0),
+    ];
+    assert_eq!(
+        ww_top::app::nav_items(),
+        want,
+        "the 12 stops in sidebar order"
+    );
+    for (i, it) in want.iter().enumerate().skip(1) {
+        assert_eq!(app.handle_key(key(KeyCode::Right)), Action::None);
+        assert_eq!((app.page, app.sub), *it, "→ step {i}");
+        assert_eq!(app.nav_index(), i);
+        render_checked(&app, 120, 40);
     }
     app.handle_key(key(KeyCode::Right));
-    assert_eq!(app.page, Page::Overview, "Right wraps after page 9");
+    assert_eq!(
+        (app.page, app.sub),
+        (Page::Overview, 0),
+        "→ wraps after Errors"
+    );
     app.handle_key(key(KeyCode::Left));
-    assert_eq!(app.page, Page::Errors, "Left wraps before page 1");
-    app.handle_key(key(KeyCode::Left));
-    assert_eq!(app.page, Page::Flags, "Left = Shift-Tab");
-    // On the requests page the plain arrows switch pages too (sideways scroll needs Shift or Ctrl).
+    assert_eq!(
+        (app.page, app.sub),
+        (Page::Errors, 0),
+        "← wraps before Overview"
+    );
+    for it in want.iter().rev().skip(1) {
+        app.handle_key(key(KeyCode::Left));
+        assert_eq!((app.page, app.sub), *it, "←");
+    }
+    // On the requests page the plain arrows walk too (sideways scroll needs Shift or Ctrl, or h/l).
     app.handle_key(ch('3'));
     app.handle_key(key(KeyCode::Right));
-    assert_eq!(app.page, Page::Steps);
+    assert_eq!((app.page, app.sub), (Page::Steps, 0));
     app.handle_key(key(KeyCode::Left));
     app.handle_key(key(KeyCode::Left));
     assert_eq!(app.page, Page::Engine);
-    // Shift/Ctrl + arrows outside the requests page still switch pages.
+    // Shift + ←/→ outside the requests page still walk.
     app.handle_key(key_mod(KeyCode::Right, KeyModifiers::SHIFT));
     assert_eq!(app.page, Page::Requests);
 }
 
 #[test]
-fn scroll_keys_and_wheel_scroll_every_list_without_moving_the_selection() {
+fn up_down_scroll_every_list_without_changing_the_stop() {
     use crossterm::event::MouseEventKind;
+    let shift = |c| key_mod(c, KeyModifiers::SHIFT);
     // Requests: the selection.
     let mut app = app_with(LIVE_V2, true);
     app.handle_key(ch('3'));
     render_checked(&app, 120, 40);
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.req_sel, 2, "↓");
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.req_sel, 1, "↑");
     app.handle_key(ch('j'));
-    app.handle_key(ch('j'));
-    assert_eq!(app.req_sel, 2, "j");
+    assert_eq!(app.req_sel, 2, "j = ↓");
     app.handle_key(ch('k'));
-    assert_eq!(app.req_sel, 1, "k");
-    app.handle_key(key(KeyCode::End));
-    assert_eq!(app.req_sel, 16, "End = G");
-    app.handle_key(ch('j'));
+    assert_eq!(app.req_sel, 1, "k = ↑");
+    app.handle_key(ch('G'));
+    assert_eq!(app.req_sel, 16, "G");
+    app.handle_key(key(KeyCode::Down));
     assert_eq!(app.req_sel, 16, "clamped at the last row");
-    app.handle_key(key(KeyCode::Home));
-    assert_eq!(app.req_sel, 0, "Home = g");
-    app.handle_key(ch('k'));
+    app.handle_key(ch('g'));
+    assert_eq!(app.req_sel, 0, "g");
+    app.handle_key(key(KeyCode::Up));
     assert_eq!(app.req_sel, 0, "clamped at the first row");
-    app.handle_key(key(KeyCode::PageDown));
-    assert!(app.req_sel > 1, "PgDn moves one screen");
-    app.handle_key(key(KeyCode::PageUp));
-    assert_eq!(app.req_sel, 0);
+    app.handle_key(shift(KeyCode::Down));
+    assert!(app.req_sel > 1, "Shift+↓ moves one screen");
+    app.handle_key(shift(KeyCode::Up));
+    assert_eq!(app.req_sel, 0, "Shift+↑");
+    app.handle_key(ch(']'));
+    assert!(app.req_sel > 1, "] moves one screen");
+    app.handle_key(ch('['));
+    assert_eq!(app.req_sel, 0, "[");
     app.handle_mouse(MouseEventKind::ScrollDown);
     assert_eq!(app.req_sel, ww_top::app::WHEEL_ROWS as usize, "wheel");
     app.handle_mouse(MouseEventKind::ScrollUp);
     assert_eq!(app.req_sel, 0);
-    assert_eq!((app.page, app.sub), (Page::Requests, 0), "never navigates");
+    assert_eq!(
+        (app.page, app.sub),
+        (Page::Requests, 0),
+        "never changes the stop"
+    );
 
     // Counters and flags: the scroll offset.
     for (page, n) in [(Page::Counters, '7'), (Page::Flags, '8')] {
@@ -1266,27 +1312,27 @@ fn scroll_keys_and_wheel_scroll_every_list_without_moving_the_selection() {
             Page::Counters => a.counter_scroll,
             _ => a.flag_scroll,
         };
-        app.handle_key(ch('j'));
-        assert_eq!(pos(&app), 1, "{page:?}: j");
-        app.handle_key(ch('k'));
-        assert_eq!(pos(&app), 0, "{page:?}: k");
-        app.handle_key(key(KeyCode::End));
-        let bottom = pos(&app);
-        assert!(bottom > 1, "{page:?}: End");
-        app.handle_key(ch('g'));
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(pos(&app), 1, "{page:?}: ↓");
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(pos(&app), 0, "{page:?}: ↑");
         app.handle_key(ch('G'));
-        assert_eq!(pos(&app), bottom, "{page:?}: End = G");
-        app.handle_key(key(KeyCode::Home));
-        assert_eq!(pos(&app), 0, "{page:?}: Home");
-        app.handle_key(key(KeyCode::PageDown));
-        assert_eq!(pos(&app), app.viewport.get(), "{page:?}: PgDn");
-        app.handle_key(key(KeyCode::PageUp));
-        assert_eq!(pos(&app), 0, "{page:?}: PgUp");
-        assert_eq!(app.page, page, "scrolling never navigates");
+        let bottom = pos(&app);
+        assert!(bottom > 1, "{page:?}: G");
+        app.handle_key(ch('g'));
+        assert_eq!(pos(&app), 0, "{page:?}: g");
+        app.handle_key(shift(KeyCode::Down));
+        assert_eq!(pos(&app), app.viewport.get(), "{page:?}: Shift+↓");
+        app.handle_key(shift(KeyCode::Up));
+        assert_eq!(pos(&app), 0, "{page:?}: Shift+↑");
+        app.handle_key(ch(']'));
+        assert_eq!(pos(&app), app.viewport.get(), "{page:?}: ]");
+        app.handle_key(ch('['));
+        assert_eq!(pos(&app), 0, "{page:?}: [");
+        assert_eq!(app.page, page, "scrolling never changes the stop");
     }
 
-    // Section pages (steps / timing): the page scroll, its range set while drawing; PgUp/PgDn and j/k scroll the
-    // content and leave the tree selection where it is.
+    // Section pages (steps / timing): the page scroll, its range set while drawing.
     let mut app = app_with(LIVE_V2, true);
     app.open(Page::Steps, 1);
     render_checked(&app, 120, 20);
@@ -1294,29 +1340,98 @@ fn scroll_keys_and_wheel_scroll_every_list_without_moving_the_selection() {
         app.page_scroll_max.get() > 1,
         "steps page scrolls at 120x20"
     );
-    app.handle_key(ch('j'));
+    app.handle_key(key(KeyCode::Down));
     assert_eq!(app.page_scroll, 1);
-    app.handle_key(ch('k'));
+    app.handle_key(key(KeyCode::Up));
     assert_eq!(app.page_scroll, 0);
-    app.handle_key(key(KeyCode::PageDown));
-    assert!(app.page_scroll > 1, "PgDn");
-    app.handle_key(key(KeyCode::PageUp));
-    assert_eq!(app.page_scroll, 0, "PgUp");
-    app.handle_key(key(KeyCode::End));
-    assert_eq!(app.page_scroll, app.page_scroll_max.get());
+    app.handle_key(shift(KeyCode::Down));
+    assert!(app.page_scroll > 1, "Shift+↓");
+    app.handle_key(shift(KeyCode::Up));
+    assert_eq!(app.page_scroll, 0, "Shift+↑");
+    for _ in 0..200 {
+        app.handle_key(key(KeyCode::Down));
+    }
+    assert_eq!(
+        app.page_scroll,
+        app.page_scroll_max.get(),
+        "held ↓ reaches the bottom"
+    );
     app.handle_mouse(MouseEventKind::ScrollUp);
     assert_eq!(
         app.page_scroll,
         app.page_scroll_max.get().saturating_sub(3),
         "wheel up"
     );
-    app.handle_key(key(KeyCode::Home));
+    app.handle_key(ch('g'));
     assert_eq!(app.page_scroll, 0);
-    assert_eq!((app.page, app.sub), (Page::Steps, 1), "selection unchanged");
-    // ↓ opens the next item and starts it at the top.
-    app.handle_key(key(KeyCode::End));
-    app.handle_key(key(KeyCode::Down));
+    assert_eq!((app.page, app.sub), (Page::Steps, 1), "stop unchanged");
+    // → opens the next stop and starts it at the top.
+    app.handle_key(ch('G'));
+    app.handle_key(key(KeyCode::Right));
     assert_eq!((app.page, app.sub, app.page_scroll), (Page::Gpus, 0, 0));
+}
+
+#[test]
+fn optional_page_keys_only_duplicate_letter_keys() {
+    // Grep the key map: every arm naming PgUp/PgDn/Home/End also names a plain character, so none of them is
+    // the only way to do anything (iPad keyboards have none of the four).
+    let src = include_str!("../src/app.rs");
+    let mut arms = 0;
+    for l in src.lines() {
+        if [
+            "KeyCode::PageUp",
+            "KeyCode::PageDown",
+            "KeyCode::Home",
+            "KeyCode::End",
+        ]
+        .iter()
+        .any(|k| l.contains(k))
+        {
+            arms += 1;
+            assert!(l.contains("KeyCode::Char("), "PgUp/PgDn/Home/End only: {l}");
+        }
+    }
+    assert_eq!(arms, 4, "the four optional keys are still bound");
+    // And they behave exactly like their letter twins.
+    for (extra, twin) in [
+        (KeyCode::PageDown, ']'),
+        (KeyCode::PageUp, '['),
+        (KeyCode::End, 'G'),
+        (KeyCode::Home, 'g'),
+    ] {
+        for (n, page) in [('3', Page::Requests), ('7', Page::Counters)] {
+            let mut a = app_with(LIVE_V2, true);
+            let mut b = app_with(LIVE_V2, true);
+            for x in [&mut a, &mut b] {
+                x.handle_key(ch(n));
+                render_checked(x, 120, 20);
+                x.handle_key(ch(']'));
+            }
+            a.handle_key(key(extra));
+            b.handle_key(ch(twin));
+            assert_eq!(
+                (a.req_sel, a.counter_scroll, a.page, a.sub),
+                (b.req_sel, b.counter_scroll, b.page, b.sub),
+                "{extra:?} = {twin} on {page:?}"
+            );
+        }
+    }
+    // The help overlay and the footer never need them.
+    for (k, _) in ui::HELP_KEYS {
+        if k.contains("PgUp") || k.contains("Home") {
+            assert_eq!(
+                k, "PgUp/PgDn/Home/End",
+                "only the optional-extras row names them"
+            );
+        }
+    }
+    let app = app_with(LIVE_V2, true);
+    for k in ui::footer_keys(&app) {
+        assert!(
+            !k.contains("PgUp") && !k.contains("Home") && !k.contains("End"),
+            "{k}"
+        );
+    }
 }
 
 #[test]
@@ -1347,11 +1462,11 @@ fn shift_or_ctrl_arrows_scroll_requests_sideways() {
 #[test]
 fn footer_and_help_name_the_arrow_keys() {
     let mut app = app_with(LIVE_V2, true);
-    // One key row, the same on every page, item and terminal size from 120 columns.
-    let want = " ↑/↓ navigate  ←/→ page  PgUp/PgDn scroll  / filter  s snapshot  r reset  p pause  ? help  q quit  refresh 1.0 s (+/-)";
+    // One key row, the same on every stop and terminal size from 120 columns.
+    let want = " ←/→ pages & sections  ↑/↓ scroll  1-9 jump  / filter  s snapshot  r reset  p pause  ? help  q quit  refresh 1.0 s (+/-)";
     for (p, s) in ww_top::app::nav_items() {
         app.open(p, s);
-        for (w, h) in [(120u16, 40u16), (200, 60)] {
+        for (w, h) in [(120u16, 40u16), (180, 50)] {
             let t = render_checked(&app, w, h);
             assert_eq!(t.lines().last().unwrap(), want, "{p:?}{s} {w}x{h}");
         }
@@ -1360,15 +1475,26 @@ fn footer_and_help_name_the_arrow_keys() {
     app.handle_key(ch('?'));
     let t = render_checked(&app, 120, 40);
     for s in [
-        "↑ / ↓",
         "← / →",
+        "↑ / ↓, j / k",
         "1-9",
-        "PgUp / PgDn",
+        "Shift + ↑ / ↓, [ / ]",
         "Tab / Shift-Tab",
+        "Enter",
         "mouse wheel",
         "Shift or Ctrl + ← / →",
+        "stops · ←/→ walk them in this order",
     ] {
         assert!(t.contains(s), "{s}\n{t}");
+    }
+    // The overlay lists the 12 stops in walk order (pages with their sections).
+    let mut at = 0;
+    for (p, s) in ww_top::app::nav_items() {
+        let label = p.sub_labels().get(s).copied().unwrap_or(p.label());
+        let i = t[at..]
+            .find(label)
+            .unwrap_or_else(|| panic!("{label} missing or out of order\n{t}"));
+        at += i;
     }
     // Arrows do nothing while help is open; Esc still closes it.
     app.handle_key(key(KeyCode::Right));
@@ -1377,9 +1503,37 @@ fn footer_and_help_name_the_arrow_keys() {
     app.handle_key(key(KeyCode::Esc));
     assert!(!app.help);
     assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::None);
-    // Enter does nothing (no focus to move).
+    // Enter does nothing outside the requests page.
     app.handle_key(key(KeyCode::Enter));
-    assert_eq!((app.page, app.sub, app.help), (Page::Steps, 0, false));
+    assert_eq!(
+        (app.page, app.sub, app.help, app.req_open),
+        (Page::Steps, 0, false, false)
+    );
+}
+
+#[test]
+fn enter_opens_the_selected_request_and_esc_closes_it() {
+    let mut app = app_with(LIVE_V2, true);
+    app.handle_key(ch('3'));
+    app.handle_key(key(KeyCode::Down));
+    let closed = render_checked(&app, 120, 40);
+    assert!(closed.contains("all fields · Enter opens"), "{closed}");
+    app.handle_key(key(KeyCode::Enter));
+    assert!(app.req_open);
+    let open = render_checked(&app, 120, 40);
+    assert!(open.contains("all fields · Esc closes"), "{open}");
+    // ↓ still moves the selection; the details follow it.
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!((app.req_sel, app.req_open), (2, true));
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.req_open, "Esc closes");
+    app.handle_key(key(KeyCode::Enter));
+    app.handle_key(key(KeyCode::Enter));
+    assert!(!app.req_open, "Enter toggles");
+    app.handle_key(key(KeyCode::Enter));
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(app.page, Page::Steps);
+    assert!(!app.req_open, "leaving the page closes the details");
 }
 
 /// The footer's tab row (second-to-last line of the frame).
@@ -1977,7 +2131,10 @@ fn sidebar_full_numbers_or_hidden_by_width() {
         assert_eq!(side[2..2 + tree.len()], tree, "{t}");
         // The footer is the key row only.
         assert!(
-            t.lines().last().unwrap().starts_with(" ↑/↓ navigate"),
+            t.lines()
+                .last()
+                .unwrap()
+                .starts_with(" ←/→ pages & sections"),
             "{t}"
         );
         assert!(!t.contains("1 overview"), "no tab row\n{t}");
@@ -1995,7 +2152,10 @@ fn sidebar_full_numbers_or_hidden_by_width() {
             .collect();
         assert_eq!(side[..nums.len()], nums, "{w}\n{t}");
         assert!(
-            t.lines().last().unwrap().starts_with(" ↑/↓ navigate"),
+            t.lines()
+                .last()
+                .unwrap()
+                .starts_with(" ←/→ pages & sections"),
             "{t}"
         );
     }
@@ -2008,7 +2168,7 @@ fn sidebar_full_numbers_or_hidden_by_width() {
         lines[28].starts_with(" White Whale · 1  2  3  4 steps"),
         "{t}"
     );
-    assert!(lines[29].starts_with(" ↑/↓ navigate"), "{t}");
+    assert!(lines[29].starts_with(" ←/→ pages & sections"), "{t}");
     assert!(
         lines[0].starts_with(" White Whale "),
         "status bar names the engine\n{t}"
@@ -2079,67 +2239,57 @@ fn letter_keys_do_nothing() {
 }
 
 #[test]
-fn up_down_walk_the_tree_and_open_each_item() {
+fn sidebar_highlight_follows_left_right() {
     let mut app = app_with(LIVE_V2, true);
-    let items = ww_top::app::nav_items();
-    let want: Vec<(Page, usize)> = vec![
-        (Page::Overview, 0),
-        (Page::Engine, 0),
-        (Page::Requests, 0),
-        (Page::Steps, 0),
-        (Page::Steps, 1),
-        (Page::Gpus, 0),
-        (Page::Memory, 0),
-        (Page::Memory, 1),
-        (Page::Memory, 2),
-        (Page::Counters, 0),
-        (Page::Flags, 0),
-        (Page::Errors, 0),
-    ];
-    assert_eq!(items, want, "the openable items in tree order");
-    // ↓ opens every item in turn (no Enter), then wraps; ↑ walks back.
-    app.open(Page::Overview, 0);
-    for (i, it) in items.iter().enumerate().skip(1) {
-        assert_eq!(app.handle_key(key(KeyCode::Down)), Action::None);
-        assert_eq!((app.page, app.sub), *it, "step {i}");
-        assert_eq!(app.nav_index(), i);
-        // Each item renders with itself highlighted and the breadcrumb on top.
-        render_checked(&app, 120, 40);
-    }
-    app.handle_key(key(KeyCode::Down));
-    assert_eq!((app.page, app.sub), (Page::Overview, 0), "↓ wraps");
-    for it in items.iter().rev() {
+    // Exactly one sidebar row is lit (inverted accent): the open stop, so it shows where ←/→ go next.
+    for (i, (p, s)) in ww_top::app::nav_items().into_iter().enumerate() {
+        if i > 0 {
+            app.handle_key(key(KeyCode::Right));
+        }
+        assert_eq!((app.page, app.sub), (p, s));
+        let want = match p.sub_labels().get(s) {
+            Some(l) => format!("  {l}"),
+            None => format!("{} {}", p.number(), p.label()),
+        };
+        let cells = styled_cells(&app, 120, 40);
+        let lit: Vec<String> = cells
+            .iter()
+            .filter(|r| r[0].1.bg == Some(Color::Cyan))
+            .map(|r| {
+                r.iter()
+                    .take(19)
+                    .map(|(c, _)| c.as_str())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(lit, vec![want], "{p:?}{s}");
+        // ↑/↓ leave the highlight where it is.
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!((app.page, app.sub), (p, s));
         app.handle_key(key(KeyCode::Up));
-        assert_eq!((app.page, app.sub), *it, "↑");
     }
-    // Tab / Shift-Tab are ↓ / ↑.
-    app.open(Page::Steps, 0);
-    app.handle_key(key(KeyCode::Tab));
-    assert_eq!((app.page, app.sub), (Page::Steps, 1));
-    app.handle_key(key(KeyCode::BackTab));
-    assert_eq!((app.page, app.sub), (Page::Steps, 0));
 }
 
 #[test]
-fn left_right_and_numbers_jump_to_a_page_at_its_first_item() {
+fn numbers_jump_to_a_page_at_its_first_item() {
     let mut app = app_with(LIVE_V2, true);
     app.open(Page::Steps, 1);
     app.handle_key(key(KeyCode::Right));
     assert_eq!((app.page, app.sub), (Page::Gpus, 0));
     app.handle_key(key(KeyCode::Right));
-    assert_eq!((app.page, app.sub), (Page::Memory, 0), "first child");
-    app.handle_key(key(KeyCode::Down));
-    app.handle_key(key(KeyCode::Down));
+    assert_eq!((app.page, app.sub), (Page::Memory, 0), "first section");
+    app.handle_key(key(KeyCode::Right));
+    app.handle_key(key(KeyCode::Right));
     assert_eq!((app.page, app.sub), (Page::Memory, 2));
     app.handle_key(key(KeyCode::Left));
     assert_eq!(
         (app.page, app.sub),
-        (Page::Gpus, 0),
-        "← leaves the children"
+        (Page::Memory, 1),
+        "← steps back one section"
     );
-    app.handle_key(key(KeyCode::Left));
-    assert_eq!((app.page, app.sub), (Page::Steps, 0), "first child");
-    // Numbers: the page at its first item, also when a child of it is open.
+    // Numbers: the page at its first item, also when a section of it is open.
     app.open(Page::Memory, 2);
     app.handle_key(ch('6'));
     assert_eq!((app.page, app.sub), (Page::Memory, 0));
