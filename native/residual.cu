@@ -6,6 +6,7 @@
 #include <cstring>
 #include "stream.cuh"
 #include "pdl.cuh"
+#include "decode_fuse.cuh"
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 #include <math_constants.h>
@@ -409,6 +410,56 @@ __global__ void mix_update(float *mix, const float *projection, const float *h_i
   update_mix(projection + t * controls, h_inv[t], scale, base, mix + t * controls);
 }
 
+// `WW_DECODE_FUSE=entry`: `update_mix` for the thread `tid` of a 64-thread
+// group: a verbatim copy of its body with `tid` a parameter instead of
+// `threadIdx.x` (the original is unchanged; src/decode_fuse_tests.rs
+// compares the two texts).
+__device__ void update_mix_at(const int tid, const float *projection, float inverse,
+                              const float *scale, const float *base, float *mix) {
+  if (tid < 8) {
+    const float v = logit(projection, inverse, scale, base, tid, tid / 4);
+    const float denom = 1.f + float(exp(-double(v)));
+    mix[tid] = tid < 4 ? 1.f / denom + eps : 2.f / denom;
+  }
+  if (tid >= 32 && tid < 48) {
+    const int i = tid - 32;
+    const float v = logit(projection, inverse, scale, base, 8 + i, 2);
+    float mx = -CUDART_INF_F;
+#pragma unroll
+    for (int j = 0; j < channels; ++j)
+      mx = fmaxf(mx, __shfl_sync(0xffff, v, i / channels * channels + j));
+    float a = float(exp(double(v - mx)));
+    a = a / sum4<false>(a, i) + eps;
+    for (int round = 0; round < 20; ++round) {
+      if (round)
+        a /= sum4<false>(a, i) + eps;
+      a /= sum4<true>(a, i) + eps;
+    }
+    mix[8 + i] = a;
+  }
+}
+
+// `WW_DECODE_FUSE=entry`: the HC projection's split sum (`mx_sum`) and the
+// mix update in one launch of a single CTA of 64 x batch threads (batch <=
+// `WW_FUSE_MIX_ROWS`; the projection is 24 x batch elements, one per thread
+// as in `mx_sum`, `fuse_sum_elem`). After the CTA's sums are visible
+// (`fuse_last_cta`, a group of one), the 64-thread group t updates token t
+// (`update_mix_at` with the group-local thread index): the separate launch's
+// block t, all tokens in parallel. Early trigger as `mix_update`.
+template <bool Pdl>
+__global__ void mix_update(FuseSum, const float *parts, float *projection, size_t count, int splits, bool round,
+                           int *counter, float *mix, const float *h_inv, const float *scale, const float *base) {
+  ww_pdl_wait<Pdl>();  // PDL: before the split partials and h_inv are read
+  ww_pdl_trigger<Pdl>();  // early, as `mix_update` (src/pdl_tests.rs EARLY_TRIGGER)
+  fuse_sum_elem(parts, projection, count, splits, round);
+  if (!fuse_last_cta(counter, int(gridDim.x))) return;
+  const int t = threadIdx.x / 64;
+  update_mix_at(threadIdx.x % 64, projection + t * controls, h_inv[t], scale, base, mix + t * controls);
+}
+using MixFn = void (*)(float *, const float *, const float *, const float *, const float *);
+using MixSumFn = void (*)(FuseSum, const float *, float *, size_t, int, bool, int *, float *, const float *,
+                          const float *, const float *);
+
 template <typename H = float>
 __global__ void expand(H *h, const float *x, const float *mix) {
   const int t = blockIdx.y;
@@ -675,8 +726,53 @@ extern "C" int ds_hc_mix_update(int device, float *mix, const float *projection,
                                 int batch) {
   if (auto status = cudaSetDevice(device); status != cudaSuccess)
     return status;
-  ww_launch(WW_PDL_KERNEL(mix_update<Pdl>), batch, 64, 0, ds_stream(), mix, projection, h_inv, scale, base);
+  ww_launch(WW_PDL_KERNEL(static_cast<MixFn>(mix_update<Pdl>)), batch, 64, 0, ds_stream(), mix, projection, h_inv, scale, base);
   return cudaGetLastError();
+}
+
+// `WW_DECODE_FUSE=entry` (native/decode_fuse.cuh): the HC projection's split
+// sum launches `mix_update(FuseSum, ...)` instead of `mx_sum`, and the caller
+// skips `ds_hc_mix_update` (same mix, h_inv, scale, base, rows). The counter
+// slot follows the stream the sum runs on (legacy or the HC side stream).
+static int mix_tail_launch(const FuseTail &t, const float *parts, float *y, size_t count, int splits, bool round) {
+  int *counter = ds_fuse_counter(t.device, 2);
+  if (!counter) return int(cudaErrorInvalidValue);
+  auto *mix = const_cast<float *>(static_cast<const float *>(t.p[0]));
+  const auto *h_inv = static_cast<const float *>(t.p[1]);
+  const auto *scale = static_cast<const float *>(t.p[2]);
+  const auto *base = static_cast<const float *>(t.p[3]);
+  ww_launch(WW_PDL_KERNEL(static_cast<MixSumFn>(mix_update<Pdl>)), 1, unsigned(64 * t.batch), 0, ds_stream(),
+            FuseSum{}, parts, y, count, splits, round, counter, mix, h_inv, scale, base);
+  return int(cudaGetLastError());
+}
+// Register the mix update as the entry tail of the coming HC projection
+// (`controls` x `batch`) on `device`: 1 = registered (call
+// `ds_fuse_tail_finish` after the projection; 1 there = updated, skip
+// `ds_hc_mix_update`), 0 = not.
+extern "C" int ds_hc_mix_tail(int device, float *mix, const float *h_inv, const float *scale, const float *base,
+                              int batch) {
+  if (!mix || !h_inv || !scale || !base || batch <= 0) return 0;
+  if (batch > WW_FUSE_MIX_ROWS) {
+    if (ds_fuse_on(WW_FUSE_ENTRY)) ds_fuse_decline(WW_FUSE_DECLINE_PATH);
+    return 0;
+  }
+  FuseTail t;
+  t.launch = mix_tail_launch;
+  t.device = device;
+  t.rows = controls;
+  t.batch = batch;
+  t.p[0] = mix;
+  t.p[1] = h_inv;
+  t.p[2] = scale;
+  t.p[3] = base;
+  return ds_fuse_tail_set(t);
+}
+// Load this unit's `WW_DECODE_FUSE` instantiations on the current device (boot).
+extern "C" int ds_hc_fuse_preload() {
+  cudaFuncAttributes attr;
+  if (cudaError_t e = cudaFuncGetAttributes(&attr, static_cast<MixSumFn>(mix_update<false>))) return int(e);
+  if (cudaError_t e = cudaFuncGetAttributes(&attr, static_cast<MixSumFn>(mix_update<true>))) return int(e);
+  return 0;
 }
 
 // ---- `WW_HC_SIDE_STREAM=1` (decode): hyper-connection tail on a side stream ----

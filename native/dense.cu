@@ -661,10 +661,8 @@ extern "C" int ds_upload(int device, void **out, const void *src,
   result.ptr = nullptr;
   return 0;
 }
-template <bool Pdl>
-__global__ void prepare(const float *x, __nv_bfloat16 *y, size_t n,
-                        bool quant) {
-  ww_pdl_wait<Pdl>();  // PDL: before x (the upstream activation) is read and y written
+// `prepare`'s body (also the hop-folded `prepare(FuseSpin, ...)` below).
+__device__ __forceinline__ void prepare_body(const float *x, __nv_bfloat16 *y, size_t n, bool quant) {
   size_t i = blockIdx.x * blockDim.x + threadIdx.x;
   float a = i < n ? __bfloat162float(__float2bfloat16_rn(x[i])) : 0;
   if (quant) {
@@ -676,6 +674,23 @@ __global__ void prepare(const float *x, __nv_bfloat16 *y, size_t n,
   }
   if (i < n)
     y[i] = __float2bfloat16_rn(a);
+}
+template <bool Pdl>
+__global__ void prepare(const float *x, __nv_bfloat16 *y, size_t n,
+                        bool quant) {
+  ww_pdl_wait<Pdl>();  // PDL: before x (the upstream activation) is read and y written
+  prepare_body(x, y, n, quant);
+  ww_pdl_trigger<Pdl>();
+}
+// `WW_DECODE_FUSE=hop`: the TP-input poller folded into the peer's `prepare`
+// (when `prep` is off): `hop_poll_kernel`'s spin at the start of every CTA,
+// then `prepare`'s body.
+template <bool Pdl>
+__global__ void prepare(FuseSpin, const __grid_constant__ HopSpin spin, const float *x, __nv_bfloat16 *y, size_t n,
+                        bool quant) {
+  ww_pdl_wait<Pdl, false>();  // PDL: wait first, then spin (as the poller), then x is read
+  fuse_spin_cta(spin);
+  prepare_body(x, y, n, quant);
   ww_pdl_trigger<Pdl>();
 }
 // Diagnostic: fill a device buffer with a byte value on the null stream.
@@ -911,6 +926,12 @@ using StableDotWsFn = void (*)(WeightStationary, const W *, const float *, float
 using MxProjectFn = void (*)(const uint2 *, const unsigned char *, const __nv_bfloat16 *, float *, int, int, int, int,
                              int, const float *, float *, int *, int);
 using MxSumFn = void (*)(const float *, float *, size_t, int, bool);
+using PrepareFn = void (*)(const float *, __nv_bfloat16 *, size_t, bool);
+// `WW_DECODE_FUSE` overloads (native/decode_fuse.cuh).
+using PrepareSpinFn = void (*)(FuseSpin, HopSpin, const float *, __nv_bfloat16 *, size_t, bool);
+using MxProjectRoundFn = void (*)(FuseRound, HopSpin, const uint2 *, const unsigned char *, const float *, float *,
+                                  int, int, int, int, int);
+using MxSumPublishFn = void (*)(FusePublish, HopPublish, const float *, float *, size_t, int, bool);
 static int mx_splits(int rows, int cols) {
   return std::max(1, std::min(cols / 32, (512 * 64 + rows - 1) / rows));
 }
@@ -1061,9 +1082,93 @@ extern "C" int ds_dense_prepare(Context *c, int rows, int cols, int batch, int g
   return 0;
 }
 
+namespace {
+// `WW_DECODE_FUSE=hop` requests of one `ds_project_fused` call: the hop wait
+// to fold into the projection's first launch (`spin`, null: none) and the
+// hop signal to fold into its last launch (`pub`, null: none). `*_done`: the
+// projection folded it; otherwise the caller launches it (`pub`), or the
+// projection launched the plain poller before its first launch (`spin`).
+struct FuseReq {
+  const HopSpin *spin = nullptr;
+  const HopPublish *pub = nullptr;
+  bool spin_done = false, pub_done = false;
+};
+} // namespace
+
+static int project_impl(Context *c, const void *w, const float *x, float *y,
+                        int rows, int cols, int batch, int groups, int mode,
+                        int round_output, int prefill, int mx_tiles, int full_rows, FuseReq *req);
+
 extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
                           int rows, int cols, int batch, int groups, int mode,
                           int round_output, int prefill, int mx_tiles, int full_rows) {
+  return project_impl(c, w, x, y, rows, cols, batch, groups, mode, round_output, prefill, mx_tiles, full_rows,
+                      nullptr);
+}
+
+// `ds_project` with the hop wait that precedes it (`spin`: from
+// `ds_hop_wait_take`, null: none) folded into its first launch and the hop
+// signal that follows it (`pub`: from `ds_hop_signal_take`, null: none)
+// folded into its last launch, where the path allows (`WW_DECODE_FUSE=hop`,
+// native/decode_fuse.cuh). Otherwise the wait runs as the plain poller before
+// the first launch and the signal as the plain signal kernel after the last:
+// the same stream positions either way.
+extern "C" int ds_project_fused(Context *c, const void *w, const float *x, float *y,
+                                int rows, int cols, int batch, int groups, int mode,
+                                int round_output, int prefill, int mx_tiles, int full_rows,
+                                const HopSpin *spin, const HopPublish *pub) {
+  FuseReq req;
+  req.spin = spin && spin->flag ? spin : nullptr;
+  req.pub = pub;
+  const int rc = project_impl(c, w, x, y, rows, cols, batch, groups, mode, round_output, prefill, mx_tiles,
+                              full_rows, &req);
+  if (rc) return rc;
+  if (req.pub && !req.pub_done) {
+    ds_fuse_decline(WW_FUSE_DECLINE_PATH);
+    if (int e = ds_hop_publish_launch(req.pub)) {
+      snprintf(error_message, sizeof(error_message), "hop signal after the projection: %s",
+               cudaGetErrorString(cudaError_t(e)));
+      return -1;
+    }
+  }
+  return 0;
+}
+
+// Load this unit's `WW_DECODE_FUSE` instantiations on the current device
+// (boot; lazy module loading would otherwise load each at its first launch,
+// inside a decode step, possibly while a hop poller spins).
+extern "C" int ds_dense_fuse_preload() {
+  cudaFuncAttributes attr;
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<PrepareSpinFn>(prepare<false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<PrepareSpinFn>(prepare<true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxSumPublishFn>(mx_sum<false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxSumPublishFn>(mx_sum<true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<true, 8, false, false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<true, 8, false, true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<true, 4, false, false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<true, 4, false, true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<true, 2, false, false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<true, 2, false, true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<true, 1, false, false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<true, 1, false, true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 4, false, false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 4, false, true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 4, true, false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 4, true, true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 2, false, false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 2, false, true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 2, true, false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 2, true, true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 1, false, false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 1, false, true>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 1, true, false>)));
+  CUDA(cudaFuncGetAttributes(&attr, static_cast<MxProjectRoundFn>(mx_project<false, 1, true, true>)));
+  return 0;
+}
+
+static int project_impl(Context *c, const void *w, const float *x, float *y,
+                        int rows, int cols, int batch, int groups, int mode,
+                        int round_output, int prefill, int mx_tiles, int full_rows, FuseReq *req) {
   LANE_CHECK(c);
   CUDA(cudaSetDevice(c->device));
   const bool y_bf16 = c->y_bf16;
@@ -1075,6 +1180,49 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
   mode = projection_mode(c, mode, batch, prefill);
   size_t nx = size_t(cols) * groups * batch, ny = size_t(rows) * batch;
   const bool fused_dot = fused_gemv_on();
+  // `WW_FUSED_GEMV` (default 0, see `fused_gemv_on`): packed MXFP8 projections without the
+  // prefill-only MX input quantisation run as one fused launch.
+  const bool fused_on = fused_gemv_on();
+  const bool quant_input = prefill && (mode == 2 || mode == 4) && batch > 128;
+  const bool fused = fused_on && (mode == 4 || mode == 7) && !quant_input && cols % 16 == 0;
+  // `WW_DECODE_FUSE` (native/decode_fuse.cuh): the plain packed path
+  // (`prepare -> mx_project -> mx_sum`) is the only one with fused kernels. A
+  // hop wait handed to any other path runs as the plain poller first.
+  const bool plain_packed = (mode == 4 || mode == 7) && !(c->wide_mx && mode == 4 && prefill && batch > 128) &&
+                            !y_bf16 && !fused;
+  auto flush_spin = [&](int reason) -> int {
+    if (!req || !req->spin || req->spin_done) return 0;
+    req->spin_done = true;
+    ds_fuse_decline(reason);
+    return ds_hop_spin_launch(req->spin);
+  };
+  if (req && req->spin && !plain_packed) {
+    if (int e = flush_spin(WW_FUSE_DECLINE_PATH)) {
+      snprintf(error_message, sizeof(error_message), "hop wait before the projection: %s",
+               cudaGetErrorString(cudaError_t(e)));
+      return -1;
+    }
+  }
+  // `prep`: the projection rounds the FP32 input itself (cols in whole
+  // 16-column tiles, 8-byte aligned float2 loads). Never inside a recording.
+  bool fold_prep = false;
+  if (plain_packed && !quant_input && cols % 16 == 0 && (reinterpret_cast<uintptr_t>(x) & 7) == 0 &&
+      ds_fuse_on(WW_FUSE_PREP)) {
+    if (ds_fuse_capturing()) ds_fuse_decline(WW_FUSE_DECLINE_CAPTURE);
+    else fold_prep = true;
+  }
+  // The entry tail registered for this projection's split sum, if any.
+  auto sum_tail = [&]() -> FuseTail * {
+    return ds_fuse_tail_launchable() ? ds_fuse_tail_claim(c->device, rows, batch) : nullptr;
+  };
+  auto launch_tail = [&](FuseTail *t, const float *parts, int splits, bool round) -> int {
+    const int e = t->launch(*t, parts, y, ny, splits, round);
+    if (e == 0) {
+      t->consumed = 1;
+      ds_fuse_count(WW_FUSE_ENTRY);
+    }
+    return e;
+  };
   if (c->wide_mx && mode==4 && prefill && batch>128) {
     c->lt.reuse_next = reuse_input;
     return c->lt.multiply(w,x,y,rows,cols,batch,groups,round_output,y_bf16);
@@ -1118,6 +1266,10 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
       CUDA(cudaGetLastError());
       stable_dot_ws_launches.fetch_add(1, std::memory_order_relaxed);
       stable_dot_ws_tile_launches[ws_tile_index(ws_rows, ws_tokens)].fetch_add(1, std::memory_order_relaxed);
+      if (FuseTail *t = sum_tail()) {
+        CUDA(cudaError_t(launch_tail(t, parts, splits, round_output != 0)));
+        return 0;
+      }
       ww_launch(WW_PDL_KERNEL(static_cast<MxSumFn>(mx_sum<Pdl>)), (ny+255)/256, 256, 0, ds_stream(), static_cast<const float*>(parts),y,ny,splits,round_output != 0);
       CUDA(cudaGetLastError());
       return 0;
@@ -1145,24 +1297,36 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
     }
     dispatch(std::false_type{}, nullptr);
     CUDA(cudaGetLastError());
+    if (FuseTail *t = sum_tail()) {
+      CUDA(cudaError_t(launch_tail(t, parts, splits, round_output != 0)));
+      return 0;
+    }
     ww_launch(WW_PDL_KERNEL(static_cast<MxSumFn>(mx_sum<Pdl>)), (ny+255)/256, 256, 0, ds_stream(), static_cast<const float*>(parts),y,ny,splits,round_output != 0);
     CUDA(cudaGetLastError());
     return 0;
   }
   const void *a = x;
   auto kind = CUDA_R_32F;
-  // `WW_FUSED_GEMV` (default 0, see `fused_gemv_on`): packed MXFP8 projections without the
-  // prefill-only MX input quantisation run as one fused launch.
-  const bool fused_on = fused_gemv_on();
-  const bool quant_input = prefill && (mode == 2 || mode == 4) && batch > 128;
-  const bool fused = fused_on && (mode == 4 || mode == 7) && !quant_input && cols % 16 == 0;
-  if (mode && !fused) {
+  if (mode && !fused && !fold_prep) {
     if (c->short_input.resize(nx * 2))
       return -1;
-    ww_launch(WW_PDL_KERNEL(prepare<Pdl>), (nx + 255) / 256, 256, 0, ds_stream(), (const float *)a,
-              (__nv_bfloat16 *)c->short_input.ptr, nx,
-              bool(prefill && (mode == 2 || mode == 4) && batch > 128));
-    CUDA(cudaGetLastError());
+    const unsigned prep_ctas = unsigned((nx + 255) / 256);
+    if (req && req->spin && !req->spin_done && !ds_hop_spin_fits(c->device, prep_ctas, 256))
+      CUDA(cudaError_t(flush_spin(WW_FUSE_DECLINE_GRID)));
+    if (req && req->spin && !req->spin_done) {
+      // `hop`: the TP-input poller folded into this `prepare`.
+      ww_launch(WW_PDL_KERNEL(static_cast<PrepareSpinFn>(prepare<Pdl>)), prep_ctas, 256, 0, ds_stream(), FuseSpin{},
+                *req->spin, (const float *)a, (__nv_bfloat16 *)c->short_input.ptr, nx,
+                bool(prefill && (mode == 2 || mode == 4) && batch > 128));
+      CUDA(cudaGetLastError());
+      req->spin_done = true;
+      ds_fuse_count(WW_FUSE_HOP);
+    } else {
+      ww_launch(WW_PDL_KERNEL(static_cast<PrepareFn>(prepare<Pdl>)), (nx + 255) / 256, 256, 0, ds_stream(), (const float *)a,
+                (__nv_bfloat16 *)c->short_input.ptr, nx,
+                bool(prefill && (mode == 2 || mode == 4) && batch > 128));
+      CUDA(cudaGetLastError());
+    }
     a = c->short_input.ptr;
     kind = CUDA_R_16BF;
   }
@@ -1211,7 +1375,42 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
       if (tiles == 8) head_tiles8_launches.fetch_add(1, std::memory_order_relaxed);
       return 0;
     }
-    if (mode == 7 && tiles == 8)
+    if (fold_prep) {
+      // `prep`: no `prepare`; the projection reads `x` and rounds it per
+      // element. `hop`: a pending TP-input wait spins at its start (mode 4).
+      const unsigned long long ctas = (unsigned long long)grid.x * grid.y * grid.z;
+      if (req && req->spin && !req->spin_done && (mode != 4 || !ds_hop_spin_fits(c->device, ctas, 128)))
+        CUDA(cudaError_t(flush_spin(mode != 4 ? WW_FUSE_DECLINE_PATH : WW_FUSE_DECLINE_GRID)));
+      const bool spin = req && req->spin && !req->spin_done;
+      const HopSpin none{};
+      const HopSpin &s = spin ? *req->spin : none;
+      if (mode == 7 && tiles == 8)
+        ww_launch(WW_PDL_KERNEL(static_cast<MxProjectRoundFn>(mx_project<true,8,false,Pdl>)), grid, 128, 0, ds_stream(), FuseRound{},s,weights,scales,x,parts,rows,cols,batch,groups,splits);
+      else if (mode == 7 && tiles == 4)
+        ww_launch(WW_PDL_KERNEL(static_cast<MxProjectRoundFn>(mx_project<true,4,false,Pdl>)), grid, 128, 0, ds_stream(), FuseRound{},s,weights,scales,x,parts,rows,cols,batch,groups,splits);
+      else if (mode == 7 && tiles == 2)
+        ww_launch(WW_PDL_KERNEL(static_cast<MxProjectRoundFn>(mx_project<true,2,false,Pdl>)), grid, 128, 0, ds_stream(), FuseRound{},s,weights,scales,x,parts,rows,cols,batch,groups,splits);
+      else if (mode == 7)
+        ww_launch(WW_PDL_KERNEL(static_cast<MxProjectRoundFn>(mx_project<true,1,false,Pdl>)), grid, 128, 0, ds_stream(), FuseRound{},s,weights,scales,x,parts,rows,cols,batch,groups,splits);
+      else if (tiles == 4 && spin)
+        ww_launch(WW_PDL_KERNEL(static_cast<MxProjectRoundFn>(mx_project<false,4,true,Pdl>)), grid, 128, 0, ds_stream(), FuseRound{},s,weights,scales,x,parts,rows,cols,batch,groups,splits);
+      else if (tiles == 4)
+        ww_launch(WW_PDL_KERNEL(static_cast<MxProjectRoundFn>(mx_project<false,4,false,Pdl>)), grid, 128, 0, ds_stream(), FuseRound{},s,weights,scales,x,parts,rows,cols,batch,groups,splits);
+      else if (tiles == 2 && spin)
+        ww_launch(WW_PDL_KERNEL(static_cast<MxProjectRoundFn>(mx_project<false,2,true,Pdl>)), grid, 128, 0, ds_stream(), FuseRound{},s,weights,scales,x,parts,rows,cols,batch,groups,splits);
+      else if (tiles == 2)
+        ww_launch(WW_PDL_KERNEL(static_cast<MxProjectRoundFn>(mx_project<false,2,false,Pdl>)), grid, 128, 0, ds_stream(), FuseRound{},s,weights,scales,x,parts,rows,cols,batch,groups,splits);
+      else if (spin)
+        ww_launch(WW_PDL_KERNEL(static_cast<MxProjectRoundFn>(mx_project<false,1,true,Pdl>)), grid, 128, 0, ds_stream(), FuseRound{},s,weights,scales,x,parts,rows,cols,batch,groups,splits);
+      else
+        ww_launch(WW_PDL_KERNEL(static_cast<MxProjectRoundFn>(mx_project<false,1,false,Pdl>)), grid, 128, 0, ds_stream(), FuseRound{},s,weights,scales,x,parts,rows,cols,batch,groups,splits);
+      CUDA(cudaGetLastError());
+      ds_fuse_count(WW_FUSE_PREP);
+      if (spin) {
+        req->spin_done = true;
+        ds_fuse_count(WW_FUSE_HOP);
+      }
+    } else if (mode == 7 && tiles == 8)
         ww_launch(WW_PDL_KERNEL(static_cast<MxProjectFn>(mx_project<true,8,false,Pdl>)), grid, 128, 0, ds_stream(), weights,scales,values,parts,rows,cols,batch,groups,splits,nullptr,nullptr,nullptr,0);
     else if (mode == 7 && tiles == 4)
         ww_launch(WW_PDL_KERNEL(static_cast<MxProjectFn>(mx_project<true,4,false,Pdl>)), grid, 128, 0, ds_stream(), weights,scales,values,parts,rows,cols,batch,groups,splits,nullptr,nullptr,nullptr,0);
@@ -1227,6 +1426,20 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
         ww_launch(WW_PDL_KERNEL(static_cast<MxProjectFn>(mx_project<false,1,false,Pdl>)), grid, 128, 0, ds_stream(), weights,scales,values,parts,rows,cols,batch,groups,splits,nullptr,nullptr,nullptr,0);
     CUDA(cudaGetLastError());
     if (tiles == 8) head_tiles8_launches.fetch_add(1, std::memory_order_relaxed);
+    if (req && req->pub) {
+      // `hop`: the signal of this output (the direct TP return) published by
+      // the split sum's last CTA.
+      ww_launch(WW_PDL_KERNEL(static_cast<MxSumPublishFn>(mx_sum<Pdl>)), (ny+255)/256, 256, 0, ds_stream(), FusePublish{},
+                *req->pub, static_cast<const float*>(c->partial.ptr),y,ny,splits,bool(round_output || mode==7));
+      CUDA(cudaGetLastError());
+      req->pub_done = true;
+      ds_fuse_count(WW_FUSE_HOP);
+      return 0;
+    }
+    if (FuseTail *t = sum_tail()) {
+      CUDA(cudaError_t(launch_tail(t, static_cast<const float *>(c->partial.ptr), splits, round_output || mode == 7)));
+      return 0;
+    }
     ww_launch(WW_PDL_KERNEL(static_cast<MxSumFn>(mx_sum<Pdl>)), (ny+255)/256, 256, 0, ds_stream(), static_cast<const float*>(c->partial.ptr),y,ny,splits,bool(round_output || mode==7));
     CUDA(cudaGetLastError());
     return 0;
@@ -1349,7 +1562,7 @@ extern "C" int ds_project_grouped(Context *c, const float *x, size_t x_elems, co
   if (mode == 4) {
     if (c->short_input.resize(plan.input)) return -1;
     auto values = static_cast<__nv_bfloat16 *>(c->short_input.ptr);
-    ww_launch(WW_PDL_KERNEL(prepare<Pdl>), (x_elems + 255) / 256, 256, 0, ds_stream(), x, values, x_elems, false);
+    ww_launch(WW_PDL_KERNEL(static_cast<PrepareFn>(prepare<Pdl>)), (x_elems + 255) / 256, 256, 0, ds_stream(), x, values, x_elems, false);
     CUDA(cudaGetLastError());
     MxGroup g{};
     g.count = n;

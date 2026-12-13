@@ -715,6 +715,8 @@ pub(crate) static AGENT_TEXT_CACHE_MIB: Override = Override::new();
 pub(crate) static COLD_RESIDENT_FIRST: Override = Override::new();
 /// `WW_PDL`: 0 off, 1 on, 2 check (`pdl-check` builds only; src/pdl.rs; read once per decode step).
 pub(crate) static PDL: Override = Override::new();
+/// `WW_DECODE_FUSE`: the group mask (1 prep, 2 hop, 4 entry; src/decode_fuse.rs; read once per decode step).
+pub(crate) static DECODE_FUSE: Override = Override::new();
 /// `WW_EXPERT_BALANCE`, `WW_EXPERT_BALANCE_BIAS` (bias + 8) and
 /// `WW_EXPERT_BALANCE_TIMING` (src/moe/balance.rs).
 pub(crate) static EXPERT_BALANCE: Override = Override::new();
@@ -887,7 +889,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 91] = [
+pub(crate) static FLAGS: [Flag; 92] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1198,6 +1200,13 @@ pub(crate) static FLAGS: [Flag; 91] = [
     Flag { name: "WW_PDL", accepts: "0 or 1 (check: pdl-check builds only)", valid: crate::pdl::valid,
            encode: crate::pdl::encode,
            target: Target::Cell(&PDL), idle_only: false },
+    // Exact launch-fusion groups (src/decode_fuse.rs, docs/notes/planning-gap-round2-2026-12-13.md §8):
+    // dispatch only (which kernels a launch site picks; every value is the same bits),
+    // read once per decode step by `decode_fuse::arm`; the entry counters are boot
+    // allocations and zero between launches, so nothing crosses a step.
+    Flag { name: "WW_DECODE_FUSE", accepts: "empty or a comma list of prep, hop, entry",
+           valid: crate::decode_fuse::valid, encode: crate::decode_fuse::encode,
+           target: Target::Cell(&DECODE_FUSE), idle_only: false },
     // Decode expert balance (src/moe/balance.rs): read per waiting decode
     // layer; the replicas are loaded at boot (`WW_BALANCE_PLAN`, boot-only),
     // so the switch owns no state. Idle only until the GPU identity test and

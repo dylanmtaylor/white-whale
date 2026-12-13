@@ -339,6 +339,19 @@ by runtime flip.
 - Open: the stage-2 scope (§6: attention core, expert pass); a reduced-size racecheck (the full-model one does not
   fit beside this host's services).
 
+## 12. Addition: the `WW_DECODE_FUSE` kernels (2026-12-13)
+
+The exact launch-fusion groups ([round-2 note §8](planning-gap-round2-2026-12-13.md#8-built-the-exact-launch-fusion-groups-2026-12-13),
+built, not measured) launch their fused kernels through `ww_launch`:
+
+- new overloads of converted kernels (`mx_project`, `mx_sum`, `prepare`, `hop_interleave_split`, `normalize_rows_v2`,
+  `route_topk_kernel`, `mix_update`), and one new name, `scatter_peer_spin` (the collect poller folded into the first
+  scatter), now in `CONVERTED`;
+- a kernel with a hop poller folded in waits like the poller, `ww_pdl_wait<Pdl, false>` (`<Pdl, !Spin>` where the fold
+  is a template parameter, a new accepted first statement); every trigger stays the last statement, `mix_update`'s
+  overload keeps the early trigger;
+- the static check accepts a preload of an overload through `static_cast<...>(`.
+
 ## Files
 
 - New: `native/pdl.cuh` (helper, device wait/trigger, check-mode constant), `native/pdl.cu` (arming, counters,

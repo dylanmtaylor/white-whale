@@ -295,6 +295,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_COLD_RESIDENT_FIRST", &["0", "1", "probe"]),
         // `check` only in `pdl-check` builds (src/pdl.rs `CHECK_BUILT`; refused otherwise, see the PDL test below).
         ("WW_PDL", if crate::pdl::CHECK_BUILT { &["0", "1", "check"][..] } else { &["0", "1"][..] }),
+        ("WW_DECODE_FUSE", &["prep", "hop", "entry", "prep,hop", "hop,entry", "prep,hop,entry", "entry,prep"]),
         ("WW_EXPERT_BALANCE_BIAS", &["-8", "-1", "0", "1", "2", "8"]),
         ("WW_MOE_CACHE_MAX_GIB", &["1", "80", "96", "1024"]),
         ("WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB", &["0", "1", "2048", "4097", "65536"]),
@@ -532,7 +533,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &PREFIX_SHARE_WINDOW_MS, &PREFIX_SHARE_MIN_TOKENS,
         &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST, &FETCH_EARLY, &FETCH_LATE_ONE,
         &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
-        &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK, &PDL,
+        &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK, &PDL, &DECODE_FUSE,
         &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING, &DECODE_GRAPH,
         &MOE_CACHE_ADAPTIVE, &MOE_CACHE_MAX_GIB, &MOE_CACHE_ADAPTIVE_RESERVE_MIB,
         &PREFIX_SHARE_EXTENT, &PROMPT_ORDER, &PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_PROTECT_LAST,
@@ -1160,6 +1161,41 @@ fn pdl_switches_at_runtime_and_is_read_per_step() {
     // A graph boot that switched its graphs off at runtime (WW_DECODE_GRAPH=0) still refuses it.
     let e = condition_refusal(&view(&[("WW_PDL", "1"), ("WW_DECODE_GRAPH", "0")]), g2, None).unwrap();
     assert!(e.contains("WW_PDL=1 with WW_DECODE_GRAPH=2"), "{e}");
+}
+
+/// `WW_DECODE_FUSE` (src/decode_fuse.rs): adopted on a busy engine (not
+/// idle-only), read at the next decode step (`decode_fuse::arm` reads
+/// `mask()`), equal to the boot parse of the same value, back to the boot
+/// value on a reset; invalid values are refused with the store's text; no
+/// condition refuses it (a recording declines per launch instead).
+#[test]
+fn decode_fuse_switches_at_runtime_and_is_read_per_step() {
+    use crate::decode_fuse::{mask as now, parse, ENTRY, HOP, PREP};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = now();
+    assert_eq!(boot, parse(crate::env::var("WW_DECODE_FUSE").ok().as_deref()).unwrap());
+    for (v, want) in [("prep", PREP), ("hop,entry", HOP | ENTRY), ("entry,prep,hop", PREP | HOP | ENTRY), ("", 0)] {
+        assert!(matches!(adopt_global(&[("WW_DECODE_FUSE", v)], true), Outcome::Applied { .. }), "{v:?}");
+        assert_eq!(now(), want, "{v:?}");
+        assert_eq!(now(), parse(Some(v)).unwrap(), "{v:?}: runtime value = boot parse");
+        // The arming reads the same value (native thread-local mask).
+        let armed = crate::decode_fuse::arm();
+        assert_eq!(crate::decode_fuse::armed(PREP), want & PREP != 0);
+        assert_eq!(crate::decode_fuse::armed(HOP | ENTRY), want & (HOP | ENTRY) != 0);
+        drop(armed);
+        assert!(!crate::decode_fuse::armed(PREP | HOP | ENTRY), "disarmed after the step");
+    }
+    for bad in ["1", "all", "prep;hop", "Prep", "dense"] {
+        let e = global().parse(&set(&[("WW_DECODE_FUSE", bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("WW_DECODE_FUSE={bad:?} is invalid")), "{e}");
+    }
+    let view = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string())
+    };
+    let g2 = |name: &str| (name == "WW_DECODE_GRAPH").then(|| "2".to_string());
+    assert!(condition_refusal(&view(&[("WW_DECODE_FUSE", "prep,hop,entry"), ("WW_DECODE_GRAPH", "2")]), g2, None).is_none());
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((DECODE_FUSE.get(), now()), (None, boot));
 }
 
 /// `WW_PREFIX_SHARE*`: the merged configuration (`prefix_share::effective`),

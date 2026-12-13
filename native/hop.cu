@@ -27,6 +27,7 @@
 #include <cuda_runtime.h>
 #include "stream.cuh"
 #include "pdl.cuh"
+#include "decode_fuse.cuh"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -54,9 +55,18 @@ struct Status {
     u64 wait_ns[KINDS];
     u64 waits[KINDS];
 };
+// A spin-folded consumer (`WW_DECODE_FUSE=hop`, native/decode_fuse.cuh)
+// writes the same words through its own copy of these layouts.
+static_assert(sizeof(Status) == sizeof(WwHopStatus) && KINDS == WW_HOP_KINDS &&
+                  ACCUM_TIMEOUTS == WW_HOP_ACCUM_TIMEOUTS && ACCUM_WAIT_NS == WW_HOP_ACCUM_WAIT_NS &&
+                  ACCUM_WAITS == WW_HOP_ACCUM_WAITS,
+              "hop status / accumulator layouts");
 
 struct DeviceState {
     int device = -1;
+    // Resident-thread capacity (SMs x max threads per SM), read at init: the
+    // bound for spin-folded consumers (`ds_hop_spin_fits`).
+    u64 resident_threads = 0;
     char *landing[KINDS] = {};      // this device consumes: landing buffers
     u64 capacity[KINDS] = {};
     u64 *flags = nullptr;           // [(KINDS + 1) * FLAG_STRIDE], this device consumes
@@ -225,6 +235,25 @@ __global__ void hop_interleave_split(const float *home, const float *peer, float
     ww_pdl_trigger<Pdl>();
 }
 
+// `WW_DECODE_FUSE=hop`: the TP-return poller folded into the interleave.
+// Every CTA spins on the flag first (`hop_poll_kernel`'s loop, thread 0, then
+// a CTA barrier), then runs the stores above unchanged.
+template <bool Pdl>
+__global__ void hop_interleave_split(FuseSpin, const __grid_constant__ HopSpin spin, const float *home,
+                                     const float *peer, float *out, int half, int elements) {
+    ww_pdl_wait<Pdl, false>();  // PDL: wait first, then spin (as the poller), then the halves are read
+    fuse_spin_cta(spin);
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= elements) return;
+    int token = i / half;
+    size_t at = size_t(token) * 2 * half + i % half;
+    out[at] = home[i];
+    out[at + half] = peer[i];
+    ww_pdl_trigger<Pdl>();
+}
+using InterleaveFn = void (*)(const float *, const float *, float *, int, int);
+using InterleaveSpinFn = void (*)(FuseSpin, HopSpin, const float *, const float *, float *, int, int);
+
 // Test-only: hold a stream for `ns` (identity tests' negative controls).
 __global__ void hop_spin_kernel(u64 ns) {
     const u64 s = hop_now();
@@ -292,6 +321,10 @@ cudaError_t init_device(DeviceState &d, int device, const u64 *capacity) {
     if (e == cudaSuccess) e = cudaEventCreateWithFlags(&d.side_done, cudaEventDisableTiming);
     for (int k = 0; k < KINDS && e == cudaSuccess; ++k)
         e = cudaEventCreateWithFlags(&d.produced[k], cudaEventDisableTiming);
+    int sms = 0, per_sm = 0;
+    if (e == cudaSuccess) e = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device);
+    if (e == cudaSuccess) e = cudaDeviceGetAttribute(&per_sm, cudaDevAttrMaxThreadsPerMultiProcessor, device);
+    if (e == cudaSuccess) d.resident_threads = u64(sms) * u64(per_sm);
     return e;
 }
 
@@ -360,7 +393,7 @@ static int canary() {
         cudaFuncAttributes attr;
         HOP_TRY(cudaFuncGetAttributes(&attr, hop_push_kernel<true>));
         HOP_TRY(cudaFuncGetAttributes(&attr, hop_signal_kernel<true>));
-        HOP_TRY(cudaFuncGetAttributes(&attr, hop_interleave_split<true>));
+        HOP_TRY(cudaFuncGetAttributes(&attr, static_cast<InterleaveFn>(hop_interleave_split<true>)));
         HOP_TRY(cudaFuncGetAttributes(&attr, hop_poll_kernel<true>));
         HOP_TRY(cudaDeviceSynchronize());
         if (g->dev[c].status_host->timeouts) return int(cudaErrorUnknown);
@@ -531,8 +564,136 @@ extern "C" int ds_hop_join_side(int producer) {
 // `interleave` with split inputs, on the current device's stream.
 extern "C" int ds_hop_interleave_split(const float *home, const float *peer, float *out, int half, int elements) {
     if (elements <= 0) return 0;
-    ww_launch(WW_PDL_KERNEL(hop_interleave_split<Pdl>), (elements + 255) / 256, 256, 0, ds_stream(), home, peer, out, half, elements);
+    ww_launch(WW_PDL_KERNEL(static_cast<InterleaveFn>(hop_interleave_split<Pdl>)), (elements + 255) / 256, 256, 0, ds_stream(), home, peer, out, half, elements);
     return int(cudaGetLastError());
+}
+
+// ---- `WW_DECODE_FUSE=hop` (native/decode_fuse.cuh) ----
+
+// Whether a spin-folded consumer of `ctas` x `threads` keeps at least half
+// of `device`'s resident-thread capacity free. A spinning consumer may wait
+// on the other device, whose producer can need this device's SMs (the hop
+// side-stream push of the staging, 32 CTAs x 256 threads, enqueued earlier);
+// the one-CTA poller never held more than one block slot. With the bound the
+// push and everything else that runs beside the consumer always find room.
+extern "C" int ds_hop_spin_fits(int device, unsigned long long ctas, unsigned threads) {
+    const int i = index_of(device);
+    if (i < 0 || !g->dev[i].resident_threads) return 0;
+    return ctas * threads * 2 <= g->dev[i].resident_threads ? 1 : 0;
+}
+
+// The consumer side of hop (consumer, kind) handed to the consumer's first
+// kernel instead of a poller launch: `*taken` = 1 and `*out` = the poller's
+// arguments for the sequence number of the producer enqueued last (the same
+// `pending` check and bookkeeping as `ds_hop_wait`; the skip hook leaves
+// `out->flag` null). `*taken` = 0 (nothing changed; call `ds_hop_wait`)
+// when the group is not armed, in event mode, or during a recording.
+extern "C" int ds_hop_wait_take(int consumer, int kind, HopSpin *out, int *taken) {
+    *taken = 0;
+    if (!valid(consumer, kind) || !out) return int(cudaErrorInvalidValue);
+    if (!g->flag_mode || !ds_fuse_on(WW_FUSE_HOP)) return 0;
+    if (ds_fuse_capturing()) {
+        ds_fuse_decline(WW_FUSE_DECLINE_CAPTURE);
+        return 0;
+    }
+    const int c = index_of(consumer);
+    const u64 want = g->pending[c][kind];
+    if (!want) { ++g->violations; return int(cudaErrorInvalidValue); }
+    *out = HopSpin{};
+    if (g->skip_kind == kind) {
+        g->skip_kind = -1;
+        ++g->skipped_waits;
+    } else {
+        out->flag = g->dev[c].flags + kind * FLAG_STRIDE;
+        out->want = want;
+        out->timeout_ns = g->timeout_ns;
+        out->accum = g->dev[c].accum;
+        out->status = g->dev[c].status_dev;
+        out->kind = kind;
+        out->timing = g->timing;
+    }
+    g->pending[c][kind] = 0;
+    *taken = 1;
+    return 0;
+}
+
+// A handed-over wait that its consumer could not fold: the plain poller, on
+// the current device's stream (the consumer's), exactly as `ds_hop_wait`
+// would have launched it.
+extern "C" int ds_hop_spin_launch(const HopSpin *s) {
+    if (!s || !s->flag) return 0;
+    ww_launch(WW_PDL_KERNEL(hop_poll_kernel<Pdl>), 1, 32, 0, ds_stream(), s->flag, s->want, s->timeout_ns, s->kind,
+              s->accum, static_cast<Status *>(s->status), s->timing);
+    return int(cudaGetLastError());
+}
+
+// The producer side of hop (consumer, kind) whose producing kernel stores
+// into the consumer's landing on the producer's legacy stream, handed to that
+// kernel: `*taken` = 1 and `*out` = the flag, the producer's last-CTA counter
+// of this kind and the next sequence number, with the same checks and
+// bookkeeping as `ds_hop_signal` (the producer is then pending). The caller
+// launches the producer with the publish folded in, or the plain signal
+// (`ds_hop_publish_launch`) right after it. `*taken` = 0 as for
+// `ds_hop_wait_take`.
+extern "C" int ds_hop_signal_take(int consumer, int kind, HopPublish *out, int *taken) {
+    *taken = 0;
+    if (!valid(consumer, kind) || !out) return int(cudaErrorInvalidValue);
+    if (!g->flag_mode || !ds_fuse_on(WW_FUSE_HOP)) return 0;
+    if (ds_fuse_capturing()) {
+        ds_fuse_decline(WW_FUSE_DECLINE_CAPTURE);
+        return 0;
+    }
+    const int c = index_of(consumer), p = 1 - c;
+    if (g->pending[c][kind]) { ++g->violations; return int(cudaErrorInvalidValue); }
+    const u64 seq = g->seq[c][kind] + 1;
+    out->flag = g->dev[c].flags + kind * FLAG_STRIDE;
+    out->counter = g->dev[p].counters + kind * COUNTER_STRIDE;
+    out->seq = seq;
+    g->seq[c][kind] = seq;
+    g->pending[c][kind] = seq;
+    *taken = 1;
+    return 0;
+}
+
+// A handed-over signal that its producer could not fold: the plain signal
+// kernel on the current device's stream (the producer's).
+extern "C" int ds_hop_publish_launch(const HopPublish *p) {
+    if (!p) return int(cudaErrorInvalidValue);
+    ww_launch(WW_PDL_KERNEL(hop_signal_kernel<Pdl>), 1, 1, 0, ds_stream(), p->flag, p->seq);
+    return int(cudaGetLastError());
+}
+
+// `ds_hop_interleave_split` after a handed-over TP-return wait (`spin`, null
+// or a null flag: none): the spin folded into the interleave when it fits the
+// residency bound, else the plain poller then the plain interleave.
+extern "C" int ds_hop_interleave_split_spin(const HopSpin *spin, const float *home, const float *peer, float *out,
+                                            int half, int elements) {
+    const bool pending = spin && spin->flag;
+    int device = 0;
+    cudaGetDevice(&device);
+    const unsigned long long ctas = (unsigned long long)(elements + 255) / 256;
+    if (pending && elements > 0 && ds_hop_spin_fits(device, ctas, 256)) {
+        ww_launch(WW_PDL_KERNEL(static_cast<InterleaveSpinFn>(hop_interleave_split<Pdl>)), (elements + 255) / 256, 256, 0,
+                  ds_stream(), FuseSpin{}, *spin, home, peer, out, half, elements);
+        if (cudaError_t e = cudaGetLastError()) return int(e);
+        ds_fuse_count(WW_FUSE_HOP);
+        return 0;
+    }
+    if (pending) {
+        ds_fuse_decline(elements > 0 ? WW_FUSE_DECLINE_GRID : WW_FUSE_DECLINE_PATH);
+        if (int e = ds_hop_spin_launch(spin)) return e;
+    }
+    return ds_hop_interleave_split(home, peer, out, half, elements);
+}
+
+// Load the fused instantiations of this unit on the current device (boot:
+// lazy module loading would otherwise load them at their first launch,
+// inside a decode step, possibly while a poller spins).
+extern "C" int ds_hop_fuse_preload() {
+    cudaFuncAttributes attr;
+    HOP_TRY(cudaFuncGetAttributes(&attr, static_cast<InterleaveSpinFn>(hop_interleave_split<false>)));
+    HOP_TRY(cudaFuncGetAttributes(&attr, static_cast<InterleaveSpinFn>(hop_interleave_split<true>)));
+    return 0;
 }
 
 // Host view of the counters: timeouts summed over both status pages (pinned

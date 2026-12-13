@@ -215,6 +215,16 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `in_flight`, `peak_in_flight` | u64 | G | Reader threads running now / at most |
 | `staging_bytes`, `peak_staging_bytes` | u64 | G | Landed bytes held for their admission now / at most (bounded by `readers` images) |
 
+**`decode_fuse_*`** (top level; present while `WW_DECODE_FUSE` is set, at boot or at runtime, or once a decode step ran with it; [CONFIGURATION.md](CONFIGURATION.md)):
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `decode_fuse_mode` | string | G | The groups in effect (`prep,hop,entry` order; empty: off) |
+| `decode_fuse_steps` | u64 | C | Decode steps armed with at least one group |
+| `decode_fuse_prep_launches`, `decode_fuse_hop_launches`, `decode_fuse_entry_launches` | u64 | C | Launches saved per group (one per joined pair). Per step: divide by `decode_fuse_steps` |
+| `decode_fuse_prep_last_step`, `decode_fuse_hop_last_step`, `decode_fuse_entry_last_step` | u64 | G | The same in the last armed step |
+| `decode_fuse_declined_capture`, `decode_fuse_declined_grid`, `decode_fuse_declined_path` | u64 | C | Launches left unfused: inside a decode-graph recording; a spin consumer above the residency bound; a path without the fused kernel (or an entry tail not claimed) |
+
 **`queue`**: `depth` (u64, G: the waiting list as of the scheduler's last `record()` plus the intake channel read now; a job moving between the two in that gap is counted 0 or 2 times, a transient +-1), `wait_ms_p50`, `wait_ms_max` (f64 or null: arrival to admission over the last 256 admissions).
 
 **`errors`**: `http_4xx`, `http_5xx` (u64, C: responses by status, every route), `oom_retries` (= `scratch_recoveries`), `context_length_exceeded` (prompt or output budget over the window), `request_errors` (= `request_errors.total`).

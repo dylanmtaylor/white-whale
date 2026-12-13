@@ -3,6 +3,7 @@
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 #include "pdl.cuh"
+#include "decode_fuse.cuh"
 
 // `DS4_MXFP8_TILES_ONLY` (native/dense_grouped.cu): only the device bodies
 // and templates; the non-template kernels below are defined once, in
@@ -48,7 +49,10 @@ template<bool Builtin> struct TileCoord {
     __device__ __forceinline__ unsigned z() const { if constexpr (Builtin) return blockIdx.z; else return bz; }
     __device__ __forceinline__ unsigned gx() const { if constexpr (Builtin) return gridDim.x; else return gdx; }
 };
-template<bool PerRowScale, int TokenTiles, bool Fused, bool Builtin>
+// `RoundB` (`WW_DECODE_FUSE=prep`, `mx_project(FuseRound, ...)`): the
+// `Fused` B path alone (FP32 input rounded to BF16 per element, what
+// `prepare` stored) with the plain kernel's split partials (no last-CTA sum).
+template<bool PerRowScale, int TokenTiles, bool Fused, bool Builtin, bool RoundB = false>
 __device__ __forceinline__ void mx_project_tile(const uint2 *weights,const unsigned char *scales,
         const __nv_bfloat16 *input,float *partial,int rows,int cols,int batch,int groups,int splits,
         const float *x32, float *result, int *counters, int round, const TileCoord<Builtin> tc) {
@@ -79,7 +83,7 @@ __device__ __forceinline__ void mx_project_tile(const uint2 *weights,const unsig
             int token = first_token + 8 * t + lane / 4;
             unsigned b0 = 0, b1 = 0;
             if (token < batch) {
-                if constexpr (Fused) {
+                if constexpr (Fused || RoundB) {
                     const float *v = x32 + (size_t(token) * groups + group) * cols
                                      + tile * 16 + 2 * (lane % 4);
                     const float2 p0 = *reinterpret_cast<const float2 *>(v);
@@ -149,16 +153,39 @@ __global__ void mx_project(const uint2 *weights,const unsigned char *scales,
         groups, splits, x32, result, counters, round, TileCoord<true>{});
     ww_pdl_trigger<Pdl>();
 }
+// `WW_DECODE_FUSE=prep` (and `hop` with `Spin`): `prepare -> mx_project` as
+// one launch. The B operand is the FP32 input rounded per element with
+// `__floats2bfloat162_rn` (the `Fused` path), bit for bit what `prepare`
+// stored (`__float2bfloat16_rn` of the BF16-exact `bf16(x)`); weights, MMA
+// sequence and partial stores are the plain kernel's. `Spin`: the TP-input
+// poller folded in (`fuse_spin_cta` before the tile body).
+template<bool PerRowScale, int TokenTiles, bool Spin, bool Pdl>
+__global__ void mx_project(FuseRound, const __grid_constant__ HopSpin spin, const uint2 *weights,
+                           const unsigned char *scales, const float *x32, float *partial, int rows, int cols,
+                           int batch, int groups, int splits) {
+    ww_pdl_wait<Pdl, !Spin>();  // PDL: before the flag spin and the input / partial accesses of the tile body
+    if constexpr (Spin) fuse_spin_cta(spin);
+    mx_project_tile<PerRowScale, TokenTiles, false, true, true>(weights, scales, nullptr, partial, rows, cols,
+        batch, groups, splits, x32, nullptr, nullptr, 0, TileCoord<true>{});
+    ww_pdl_trigger<Pdl>();
+}
 #ifndef DS4_MXFP8_TILES_ONLY
 template<bool Pdl>
 __global__ void mx_sum(const float *parts,float *result,size_t count,int splits,bool round) {
     ww_pdl_wait<Pdl>();  // PDL: before the split partials (written by the projection) are read
-    size_t i=size_t(blockIdx.x)*blockDim.x+threadIdx.x;
-    if(i<count){
-        float v=0;
-        for(int k=0;k<splits;++k)v+=parts[size_t(k)*count+i];
-        result[i]=round?__bfloat162float(__float2bfloat16_rn(v)):v;
-    }
+    fuse_sum_elem(parts, result, count, splits, round);
+    ww_pdl_trigger<Pdl>();
+}
+// `WW_DECODE_FUSE=hop`: `mx_sum` followed by the hop signal of its output
+// (the direct TP return stored into the owner's landing): `mx_sum`'s body,
+// then `hop_push_kernel`'s last-CTA publish (system fence per CTA, counter,
+// system fence, `st.release.sys`) instead of a one-thread signal launch.
+template<bool Pdl>
+__global__ void mx_sum(FusePublish, const __grid_constant__ HopPublish pub, const float *parts, float *result,
+                       size_t count, int splits, bool round) {
+    ww_pdl_wait<Pdl>();  // PDL: before the split partials are read and the landing (and flag) written
+    fuse_sum_elem(parts, result, count, splits, round);
+    fuse_publish(pub);
     ww_pdl_trigger<Pdl>();
 }
 #endif

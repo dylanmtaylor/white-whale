@@ -1,0 +1,6 @@
+../session-z-20261213/trace/NT2.sqlite: 219 target steps, traced step 18.628 ms; pollers 56182, matched to a producer 46604
+  G groups prep,hopb,entryb: launches joined per step 855 (prep 413, hopb 286, entryb 156); FUSE_SUM_US 0.0
+  P         step  16.234 ms
+  PG        step  15.835 ms
+  PR        step  15.753 ms
+  PGR       step  15.005 ms

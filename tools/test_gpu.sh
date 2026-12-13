@@ -95,6 +95,21 @@
 #     compute-sanitizer --tool racecheck --racecheck-report hazard \
 #       --kernel-name "regex=mx_project|mx_sum|stable_dot|prepare|mix_update|hc_proj|normalize_rows_v2|qkv_prep|window_out_rot|hop_|route_topk|build_decode_descriptors" \
 #       <that binary> model::tests::cuda_pdl_decode_identity --include-ignored --exact --test-threads=1 --nocapture
+#
+# Decode launch fusion (WW_DECODE_FUSE=prep,hop,entry, docs/notes/planning-gap-round2-2026-12-13.md section 8):
+#   kernels (one GPU, no checkpoint; prep and entry fused kernels bit-identical to the separate launches, PDL off / on):
+#     env -u SHELLOPTS bash tools/test_gpu.sh cuda_decode_fuse_kernels -- --nocapture
+#   hop (two GPUs; the TP wires and the MoE collect with the waits spun inside their consumers, the direct return
+#   published by its split sum, the negative controls; the TP test needs WW_TEST_PACK, run it once more with
+#   WW_HOP_FUSION_TP_RETURN=direct for the folded signal):
+#     env -u SHELLOPTS bash tools/test_gpu.sh cuda_hop_fusion_tp_wire_matches_copy -- --nocapture
+#     WW_HOP_FUSION_TP_RETURN=direct env -u SHELLOPTS bash tools/test_gpu.sh cuda_hop_fusion_tp_wire_matches_copy -- --nocapture
+#     env -u SHELLOPTS bash tools/test_gpu.sh cuda_hop_fusion_collect_matches_copy -- --nocapture
+#   end-to-end identity (checkpoint; ~2k and ~34k prompts, arms off / prep / hop / entry / all with PDL on, all and
+#   off with PDL off, >= 200 decode steps per arm, tokens + target attention snapshot, launches saved > 0 exactly for
+#   the armed groups). Needs the production decode path, as for the PDL test:
+#     env $(grep -E '^WW_' benchmarks/harness/production.env | grep -vE '^WW_(COLD_PLAN|SWAP_DIR|PREFIX_DIR)=' | xargs) \
+#       env -u SHELLOPTS bash tools/test_gpu.sh cuda_decode_fuse_identity -- --nocapture
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=ww_env.sh

@@ -3928,7 +3928,10 @@ impl Model {
         // `WW_PDL` (src/pdl.rs): read once for this step's target forward;
         // the drafter, sampling tail and prompt chunks stay outside.
         let pdl = crate::pdl::arm();
+        // `WW_DECODE_FUSE` (src/decode_fuse.rs): the same window, read once.
+        let fuse = crate::decode_fuse::arm();
         let mut targets = self.forward_batch(&mut items);
+        drop(fuse);
         drop(pdl);
         // The items' feed slots (`Arc`s of the draw buffers) end with them.
         drop(items);
@@ -6231,6 +6234,130 @@ mod tests {
             }
             Ok(())
         })();
+        rf::PDL.set(None);
+        result
+    }
+
+    /// `WW_DECODE_FUSE` end to end on the checkpoint
+    /// (docs/notes/planning-gap-round2-2026-12-13.md §8): the PDL test's two
+    /// greedy reasoning requests (~2k and ~34k prompt tokens) on one model,
+    /// arms flipped through the runtime cells between requests as the warm
+    /// bracket does: off / prep / hop / entry / prep,hop,entry with `WW_PDL`
+    /// on, then prep,hop,entry and off with `WW_PDL` off. Every arm must
+    /// commit the control's tokens over at least 200 decode steps and leave
+    /// the control's target attention snapshot; each armed group must have
+    /// saved launches (non-vacuity: its `/metrics` counter grew) and every
+    /// unarmed one none. Needs the production decode path exported (hop
+    /// fusion with the direct TP return, the HC side stream, the resident
+    /// MoE, `WW_QKV_PREP_FUSE=1`; tools/test_gpu.sh, decode-fuse section).
+    /// `WW_TEST_PDL_TOKENS` sets the output budget here too (default 1200).
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, decode-fuse section)"]
+    fn cuda_decode_fuse_identity() -> Result<()> {
+        use crate::decode_fuse::{ENTRY, HOP, PREP};
+        use crate::pdl::Mode;
+        use crate::runtime_flags as rf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let prompt = |notes: usize| -> Result<Vec<u32>> {
+            let mut text = String::new();
+            for i in 0..notes {
+                text.push_str(&format!(
+                    "Note {i}: the {} train leaves platform {} at {}:{:02} and stops {} times. ",
+                    ["red", "blue", "green", "grey"][i % 4],
+                    i % 9 + 1,
+                    6 + i % 14,
+                    (i * 7) % 60,
+                    i % 5 + 2
+                ));
+            }
+            let req = serde_json::json!({
+                "messages": [{"role": "user", "content": format!(
+                    "{text}\nWhich trains stop more than four times, and which platform is busiest? Think it through step by step, then answer."
+                )}],
+                "reasoning_effort": "high"
+            });
+            let (chat, _, _) = crate::chat::render(&req)?;
+            chat.encode(&tok, &plain, None)
+        };
+        let short = prompt(160)?;
+        let long = prompt(1_550)?;
+        ensure!(
+            short.len() > 1200 && (33_500..40_000).contains(&long.len()),
+            "prompts {} / {} tokens (want > 1,200 and 33,500..40,000)",
+            short.len(),
+            long.len()
+        );
+        let max_tokens =
+            crate::env::var("WW_TEST_PDL_TOKENS").ok().and_then(|v| v.parse().ok()).unwrap_or(1200);
+        let min_steps = 200;
+        let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
+        let saved = || {
+            crate::decode_fuse::stats().map_or([0; 3], |s| {
+                [s.decode_fuse_prep_launches, s.decode_fuse_hop_launches, s.decode_fuse_entry_launches]
+            })
+        };
+        let run = |model: &mut Model, ids: &[u32], mask: u32, pdl: Mode| -> Result<(Vec<u32>, Vec<u8>, usize, [u64; 3])> {
+            rf::DECODE_FUSE.set(Some(u64::from(mask)));
+            rf::PDL.set(Some(pdl.code()));
+            let before = saved();
+            let mut s = model.start_request(ids.to_vec(), max_tokens, 0.)?;
+            let (mut out, mut steps) = (Vec::new(), 0usize);
+            while !s.finished {
+                steps += usize::from(!s.is_prefill());
+                let step = model.step_batch(&mut [&mut s]).pop().context("missing step")??;
+                out.extend(step.tokens);
+            }
+            let pos = s.pos;
+            let target = s.cache.encode_snapshot(pos)?;
+            let after = saved();
+            let delta = [after[0] - before[0], after[1] - before[1], after[2] - before[2]];
+            eprintln!(
+                "decode fuse arm {} pdl {pdl:?} ({} prompt tokens): {} tokens, {steps} steps, pos {pos}, saved prep {} \
+                 hop {} entry {} ({:.1} / {:.1} / {:.1} per step)",
+                crate::decode_fuse::names(mask), ids.len(), out.len(), delta[0], delta[1], delta[2],
+                delta[0] as f64 / steps.max(1) as f64, delta[1] as f64 / steps.max(1) as f64,
+                delta[2] as f64 / steps.max(1) as f64
+            );
+            Ok((out, target, steps, delta))
+        };
+        let all = PREP | HOP | ENTRY;
+        let arms = [
+            (0, Mode::On),
+            (PREP, Mode::On),
+            (HOP, Mode::On),
+            (ENTRY, Mode::On),
+            (all, Mode::On),
+            (all, Mode::Off),
+            (0, Mode::Off),
+        ];
+        let result = (|| -> Result<()> {
+            for ids in [&short, &long] {
+                // One discarded control pass first (see cuda_pdl_decode_identity).
+                run(&mut model, ids, 0, Mode::On)?;
+                let mut control = None;
+                for &(mask, pdl) in &arms {
+                    let (out, target, steps, delta) = run(&mut model, ids, mask, pdl)?;
+                    let arm = format!("{} tokens, arm {} pdl {pdl:?}", ids.len(), crate::decode_fuse::names(mask));
+                    ensure!(steps >= min_steps, "{arm}: {steps} decode steps (want >= {min_steps}; raise WW_TEST_PDL_TOKENS)");
+                    for (bit, n, name) in [(PREP, delta[0], "prep"), (HOP, delta[1], "hop"), (ENTRY, delta[2], "entry")] {
+                        ensure!((mask & bit != 0) == (n > 0), "{arm}: {name} saved {n} launches");
+                    }
+                    let (c_out, c_target) = control.get_or_insert_with(|| (out.clone(), target.clone()));
+                    ensure!(out == *c_out, "{arm}: committed tokens differ (first at {:?})",
+                        out.iter().zip(c_out.iter()).position(|(a, b)| a != b));
+                    ensure!(target == *c_target, "{arm}: target attention snapshot differs");
+                }
+            }
+            Ok(())
+        })();
+        rf::DECODE_FUSE.set(None);
         rf::PDL.set(None);
         result
     }

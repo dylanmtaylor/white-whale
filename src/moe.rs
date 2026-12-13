@@ -414,6 +414,17 @@ unsafe extern "C" {
         out: *mut f32,
         remote: *mut f32,
     ) -> i32;
+    // `WW_DECODE_FUSE=entry`: the top-k as the tail of the coming gate
+    // projection's split sum; 1 = registered.
+    fn ds_moe_route_tail(
+        device: i32,
+        bias: *const f32,
+        batch: i32,
+        experts: i32,
+        top_k: i32,
+        out: *mut f32,
+        remote: *mut f32,
+    ) -> i32;
     fn ds_moe_router_start(
         host: *mut *mut f32,
         capacity: *mut usize,
@@ -4949,6 +4960,38 @@ fn resident_ready(rt: &mut Runtime, peer_id: i32, parallel: bool, batch: usize) 
     Ok(rt.verification || batch == 1)
 }
 
+/// `WW_DECODE_FUSE=entry` (src/decode_fuse.rs): when the group is armed and
+/// `forward_resident` will run its Router step for this layer, register the
+/// router top-k as the tail of the coming gate projection's split sum, into
+/// the packed routes that step uses (the same persistent descriptor storage,
+/// sized here exactly as there, so the second sizing is a no-op). Returns the
+/// tail and the packed-routes address; `None` when not armed or not ready
+/// (nothing is sized then, so the unfused path is unchanged).
+fn route_tail(
+    rt: &mut Runtime,
+    base: &str,
+    batch: usize,
+    peer_id: i32,
+    parallel: bool,
+) -> Result<Option<(crate::decode_fuse::Tail, usize)>> {
+    if !crate::decode_fuse::armed(crate::decode_fuse::ENTRY)
+        || crate::decode_graph::capturing()
+        || !resident_ready(rt, peer_id, parallel, batch)?
+    {
+        return Ok(None);
+    }
+    let primary_id = rt.device;
+    let bias_dev = rt.vector_ptr(&format!("{base}.gate.bias"), EXPERTS)?;
+    let layout = DescLayout::new(batch, TOP_K);
+    rt.moe_cache.device(primary_id)?.ensure_resident_scratch(batch * TOP_K)?;
+    let desc = rt.moe_cache.device(primary_id)?.desc_storage(layout.total, peer_id)?;
+    let packed = unsafe { desc.add(layout.packed) as *mut f32 };
+    let registered = unsafe {
+        ds_moe_route_tail(primary_id, bias_dev, batch as i32, EXPERTS as i32, TOP_K as i32, packed, ptr::null_mut())
+    };
+    Ok(Some((crate::decode_fuse::Tail::new(registered), packed as usize)))
+}
+
 /// Decode FFN with device-built descriptors. Returns `Ok(None)` when this
 /// layer must take the host path (no slot table yet, too many experts for the
 /// slot capacity, or an unsupported mode).
@@ -4967,6 +5010,10 @@ fn forward_resident<const E: usize, const K: usize>(
     fuse_staging: bool,
     direct_x: Option<bool>,
     skip_ends: &mut bool,
+    // `WW_DECODE_FUSE=entry`: the packed-routes address the gate projection's
+    // split sum already wrote the top-k into (`route_tail`); the Router step
+    // then launches no top-k of its own.
+    routes_done: Option<usize>,
 ) -> Result<Option<Dev>> {
     *skip_ends = false;
     let primary_id = rt.device;
@@ -5088,17 +5135,22 @@ fn forward_resident<const E: usize, const K: usize>(
     for &step in moe_entry_plan(plan_staging, entry.is_some()) {
         match step {
             EntryStep::Router => {
-                cuda(unsafe {
-                    ds_moe_route_topk_to(
-                        logits.as_ptr(),
-                        bias_dev,
-                        batch as i32,
-                        E as i32,
-                        K as i32,
-                        packed,
-                        routes_remote,
-                    )
-                })?;
+                // `routes_done`: written by the fused split sum into this
+                // very `packed` (same layout and storage; any other address
+                // recomputes, which gives the same values).
+                if routes_done != Some(packed as usize) || !routes_remote.is_null() {
+                    cuda(unsafe {
+                        ds_moe_route_topk_to(
+                            logits.as_ptr(),
+                            bias_dev,
+                            batch as i32,
+                            E as i32,
+                            K as i32,
+                            packed,
+                            routes_remote,
+                        )
+                    })?;
+                }
                 dispatch_sync(rt, "resident: router top-k")?;
                 // `packed` is persistent descriptor storage (not an arena
                 // slice); the next writer of it, the next layer's top-k, is
@@ -9053,22 +9105,35 @@ fn forward<const E: usize, const K: usize>(
         }
         _ => None,
     };
-    let (logits, mut pre_packed) = match (prelaunched, &graph_entry) {
-        (Some(p), _) => (p.logits, p.packed),
-        (None, Some(e)) => (rt.borrow_dev(rt.device, e.logits, batch * E), None),
-        (None, None) => (
-            rt.linear_dev(&format!("{base}.gate.weight"), x, batch, 1)?,
-            None,
-        ),
-    };
-    if gpu_dispatch()
+    let resident_path = gpu_dispatch()
         && !rt.target_prefill
         && !tp2
         && E == EXPERTS
         && K == TOP_K
         && matches!(layer, Layer::Backbone(_))
-        && gpu_slot_table()
-    {
+        && gpu_slot_table();
+    // `WW_DECODE_FUSE=entry` (src/decode_fuse.rs): the router top-k runs in
+    // the last CTA of the gate projection's split sum, into the same packed
+    // routes the resident path's Router step would write (`routes_done`;
+    // that step then skips its launch). Only where that step runs with no
+    // remote store (not `WW_HOP_FUSION_STAGING=direct`).
+    let mut routes_done = None;
+    let (logits, mut pre_packed) = match (prelaunched, &graph_entry) {
+        (Some(p), _) => (p.logits, p.packed),
+        (None, Some(e)) => (rt.borrow_dev(rt.device, e.logits, batch * E), None),
+        (None, None) => {
+            let staging_remote = direct_x.is_some() && fuse_staging && parallel;
+            let tail = if resident_path && !staging_remote {
+                route_tail(rt, &base, batch, peer_id, parallel)?
+            } else {
+                None
+            };
+            let logits = rt.linear_dev(&format!("{base}.gate.weight"), x, batch, 1)?;
+            routes_done = tail.and_then(|(tail, packed)| tail.finish().then_some(packed));
+            (logits, None)
+        }
+    };
+    if resident_path {
         let mut skip_ends = false;
         if let Some(out) = forward_resident::<E, K>(
             rt,
@@ -9084,6 +9149,7 @@ fn forward<const E: usize, const K: usize>(
             fuse_staging,
             direct_x,
             &mut skip_ends,
+            routes_done,
         )? {
             // R4-9 stage 2: a fully fused layer records no outer `done` either.
             match peer_work {
@@ -10319,6 +10385,10 @@ mod tests {
     /// poisoned first, and the scatter is enqueued right after the call: only
     /// the poller (or event) orders it. Negative control: the same with the
     /// owner's wait skipped must scatter the poison into every peer slot.
+    /// The fused, direct and negative-control paths run again with
+    /// `WW_DECODE_FUSE=hop` armed (`+fuse`): the wait folded into the first
+    /// scatter (6 tokens) or, above the residency bound (48 tokens), the plain
+    /// poller.
     /// Run (GPU agent):
     /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
@@ -10410,8 +10480,16 @@ mod tests {
                         let own: Vec<f32> = (0..batch * TOP_K * HIDDEN).map(|_| value()).collect();
                         let base: Vec<f32> = (0..batch * HIDDEN).map(|_| value()).collect();
                         let mut reference: Option<(Vec<u32>, Vec<u32>)> = None;
-                        for path in ["copy", "fused", "direct", "no-wait"] {
-                            let what = format!("mode {flag_mode} batch {batch} round {round} {path}");
+                        // `+fuse`: `WW_DECODE_FUSE=hop` armed (the owner's wait spins inside the
+                        // first scatter, or runs as the plain poller above the residency bound).
+                        for full in ["copy", "fused", "direct", "no-wait", "fused+fuse", "direct+fuse", "no-wait+fuse"] {
+                            let what = format!("mode {flag_mode} batch {batch} round {round} {full}");
+                            let path = full.trim_end_matches("+fuse");
+                            let _armed = crate::decode_fuse::arm_mask(if full.ends_with("+fuse") {
+                                crate::decode_fuse::HOP
+                            } else {
+                                0
+                            });
                             cuda(unsafe { cudaSetDevice(peer) })?;
                             cuda(unsafe { cudaMemcpy(fresh, peer_rows.as_ptr().cast(), rows * HIDDEN * 4, H2D) })?;
                             cuda(unsafe { cudaMemset(peer_output.cast(), 0, rows * HIDDEN * 4) })?;

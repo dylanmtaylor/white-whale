@@ -52,6 +52,16 @@ extern "C" {
         base: *const f32,
         batch: c_int,
     ) -> c_int;
+    // `WW_DECODE_FUSE=entry`: the mix update as the tail of the coming HC
+    // projection's split sum; 1 = registered.
+    fn ds_hc_mix_tail(
+        device: c_int,
+        mix: *mut f32,
+        h_inv: *const f32,
+        scale: *const f32,
+        base: *const f32,
+        batch: c_int,
+    ) -> c_int;
     fn ds_hc_side_begin(device: c_int) -> c_int;
     fn ds_hc_side_end(device: c_int) -> c_int;
     fn ds_hc_side_join(device: c_int) -> c_int;
@@ -647,31 +657,39 @@ fn hc_tail_on_side(
     checked(unsafe { ds_hc_side_begin(device) }, "begin the hyper-connection side stream")?;
     let mut parts = None;
     let work = (|| -> Result<Dev> {
+        // `WW_DECODE_FUSE=entry` (src/decode_fuse.rs): the mix update runs in
+        // the last CTA of the projection's split sum; `mixed` skips its launch.
+        let mut mixed = false;
         let projection = if b16 {
             let (projection, scratch) = projection_parts(rt, stem, branch, h, batch)?;
             parts = scratch;
             projection
         } else {
-            rt.with_hc_context(|rt| projection(rt, stem, branch, h, batch))?
+            let tail = mix_tail(rt, mix, &h_inv, scale, base, batch)?;
+            let projection = rt.with_hc_context(|rt| projection(rt, stem, branch, h, batch))?;
+            mixed = tail.is_some_and(crate::decode_fuse::Tail::finish);
+            projection
         };
         ensure!(
             projection.len() == batch * CONTROLS,
             "invalid hyper-connection projection at {stem}.{branch}"
         );
-        checked(
-            unsafe {
-                ds_hc_mix_update(
-                    device,
-                    mix.as_mut_ptr(),
-                    projection.as_ptr(),
-                    h_inv.as_ptr(),
-                    scale,
-                    base,
-                    batch.try_into()?,
-                )
-            },
-            "update residual mix",
-        )?;
+        if !mixed {
+            checked(
+                unsafe {
+                    ds_hc_mix_update(
+                        device,
+                        mix.as_mut_ptr(),
+                        projection.as_ptr(),
+                        h_inv.as_ptr(),
+                        scale,
+                        base,
+                        batch.try_into()?,
+                    )
+                },
+                "update residual mix",
+            )?;
+        }
         Ok(projection)
     })();
     let end = unsafe { ds_hc_side_end(device) };
@@ -808,28 +826,53 @@ pub(crate) fn expand_prepare_to(
         }
         return Ok(input);
     }
+    let scale = rt.vector_ptr(&format!("{stem}.hc_{branch}_scale"), 3)?;
+    let base = rt.vector_ptr(&format!("{stem}.hc_{branch}_base"), CONTROLS)?;
+    // `WW_DECODE_FUSE=entry`: the mix update in the last CTA of the
+    // projection's split sum (FP32 streams: the dense projection).
+    let fuse = if b16 { None } else { mix_tail(rt, mix, &h_inv, scale, base, batch)? };
     let projection = projection(rt, stem, branch, h, batch)?;
+    let mixed = fuse.is_some_and(crate::decode_fuse::Tail::finish);
     ensure!(
         projection.len() == batch * CONTROLS,
         "invalid hyper-connection projection at {stem}.{branch}"
     );
-    let scale = rt.vector_ptr(&format!("{stem}.hc_{branch}_scale"), 3)?;
-    let base = rt.vector_ptr(&format!("{stem}.hc_{branch}_base"), CONTROLS)?;
-    checked(
-        unsafe {
-            ds_hc_mix_update(
-                rt.device,
-                mix.as_mut_ptr(),
-                projection.as_ptr(),
-                h_inv.as_ptr(),
-                scale,
-                base,
-                batch.try_into()?,
-            )
-        },
-        "update residual mix",
-    )?;
+    if !mixed {
+        checked(
+            unsafe {
+                ds_hc_mix_update(
+                    rt.device,
+                    mix.as_mut_ptr(),
+                    projection.as_ptr(),
+                    h_inv.as_ptr(),
+                    scale,
+                    base,
+                    batch.try_into()?,
+                )
+            },
+            "update residual mix",
+        )?;
+    }
     Ok(input)
+}
+
+/// `WW_DECODE_FUSE=entry` (src/decode_fuse.rs): register the mix update as
+/// the tail of the coming HC projection's split sum (decode only; the native
+/// side registers nothing unless the group is armed for this step).
+fn mix_tail(
+    rt: &Runtime,
+    mix: &mut Dev,
+    h_inv: &Dev,
+    scale: *const f32,
+    base: *const f32,
+    batch: usize,
+) -> Result<Option<crate::decode_fuse::Tail>> {
+    if rt.target_prefill {
+        return Ok(None);
+    }
+    let registered =
+        unsafe { ds_hc_mix_tail(rt.device, mix.as_mut_ptr(), h_inv.as_ptr(), scale, base, batch.try_into()?) };
+    Ok(Some(crate::decode_fuse::Tail::new(registered)))
 }
 
 pub(crate) fn expand(rt: &Runtime, h: &mut Dev, x: &Dev, mix: &Dev, batch: usize) -> Result<()> {

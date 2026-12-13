@@ -11,6 +11,7 @@ mod chat;
 mod copy_hide;
 mod prompt_rebalance;
 mod prefix_store;
+mod decode_fuse;
 mod decode_graph;
 mod draft;
 mod draft_attention;

@@ -1055,6 +1055,10 @@ struct Metrics {
     /// with it (docs/notes/pdl-decode-2026-12-12.md).
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pdl: Option<crate::pdl::Stats>,
+    /// `decode_fuse_*` (top level); present while `WW_DECODE_FUSE` is on or
+    /// once a step ran with it (docs/notes/planning-gap-round2-2026-12-13.md §8).
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    decode_fuse: Option<crate::decode_fuse::Stats>,
     /// `prefill_copy_hide_*` (top level); present only when
     /// `WW_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md).
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
@@ -1234,6 +1238,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.upload_stream = crate::upload_stream::stats();
     sample.split_argmax = crate::runtime::split_argmax::stats();
     sample.pdl = crate::pdl::stats();
+    sample.decode_fuse = crate::decode_fuse::stats();
     sample.prefill_copy_hide = crate::copy_hide::stats();
     sample.prompt_rebalance = crate::prompt_rebalance::stats();
     sample.request_errors = request_errors::stats();
