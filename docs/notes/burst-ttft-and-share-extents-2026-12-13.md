@@ -628,3 +628,78 @@ What the measurement says about §9.5:
 Open (ledger): supersession at non-chunk positions with a protection hand-over that survives the replay's restore,
 modelled with RAM-only images in the replay tool before another GPU round; FCFS needs an answer for the worst short
 turn and the closed-loop user turns.
+
+## 11. Correction: why protect failed, and the fix (2026-12-13, CPU)
+
+Appended after session X; §1–10 are unchanged. CPU only, branch `fix/chain-store-supersede`. It corrects the cause
+given in §10 ("supersession works only at chunk multiples") and in the
+[session X report §3](../../benchmarks/reports/session-x-20261213.md#3-multi-turn-own-output-check-six-370k-sessions).
+
+### 11.1 Supersession already covered every 64-token block
+
+- **Code:** `chain_store` filters its candidates by `self.chunk`, the cache's key block. `PrefixCache::new` sets it
+  to `PREFIX_BLOCK_TOKENS` (64) on every boot. The prefill chunk (12,288) only enters the key namespace and the
+  store schedule. A `last_prefix`, a turn or end clip and an image are therefore candidates. A 12,288 key block could
+  not even key a `last_prefix` at 369,664 (`keys_at` rejects it).
+- **Replay:** [`prefix_tier_replay.py --essays`](../../benchmarks/harness/analysis/prefix_tier_replay.py) replays
+  session X's 400k essays (C6 phase, the probes' cold ~401k prompts, then both essay passes from the log). With 64-token
+  supersession and the engine's release on restore, it reproduces the tier of every essay restore on all nine boots.
+
+| Model | C1 C2 R1–R3 Y1 Y2 | P1 / P2 |
+|---|---|---|
+| 64-token supersession, restore releases protection (the engine) | 30 / 30 restore tiers each | 30 / 30 each |
+| Only chunk multiples superseded (§10's explanation) | 30 / 30 each | 26 / 30, 25 / 30 (pass 2 prime: 3 from RAM predicted, 0 measured) |
+
+- Every boot has 30 essay restores: pass 1 waves 12, pass 2 prime 6, pass 2 waves 12.
+- **Why `chain` alone kept 3 of 6 in pass 2:** in three contexts both waves' `last_prefix` falls in the prime's
+  64-token block (the same key: nothing deeper is stored, the prime's snapshot stays). In the other three the waves
+  store one block deeper, which supersedes the prime's `last_prefix`, and it is evicted first. It was superseded, not
+  "never superseded".
+- The §9.7 unit test passes at key block 1 and 64 alike (its positions are 64-token multiples). It missed the
+  defect because it stored the image without the replay's restore before it.
+
+### 11.2 The defect: a restore released the protection
+
+Every restore and DSpark read called `forget_chain`, which dropped the key's protection.
+
+- **Own-output:** the idle replay restores its conversation's protected `last_prefix`, then stores the image. The
+  restore had already released the protection, so the image inherited nothing and ranked below every other protected
+  checkpoint (11 of 15 next turns fell back to disk on P1 / P2).
+- **Essays:** the waves' restores released the prime's same-block `last_prefix`; the other three were superseded; the
+  waves' own stores were protected. All six prime snapshots went before any protected entry: 0 of 6 from RAM.
+
+### 11.3 The fix
+
+| Event | Before | After |
+|---|---|---|
+| Restore or DSpark read (RAM or disk) | clears superseded and protected | clears superseded only (`read_chain`); the protection stays |
+| Deeper durable store of the same prefix | supersedes, takes the protection | unchanged |
+| Idle replay image (RAM-only, protection on) | protected only if it superseded a protected key | unchanged; the key is now still protected when the image is stored |
+| Entry leaves RAM, 64-key cap | protection ends | unchanged |
+
+- Unchanged: `oldest`, `burst`, `chain` with protection off (protection is inert there), the kept-out rule, pins,
+  share points, own-output KV snapshots.
+- A conversation that is read but never continued keeps its protection, as one stored and never read did before.
+  The 64-key cap and the oldest-first order inside the protected class bound it. The replay's synthetic scenarios
+  (§9.4: over-subscription, stale deep snapshots) give the same numbers with and without the fix.
+- Tests (`src/prefix.rs`, key blocks 1 and 64, production positions):
+  `protect_last_survives_the_replay_restore_and_moves_to_the_image`,
+  `own_output_images_stay_resident_with_protect_last`, `chain_supersedes_at_every_key_block`.
+
+### 11.4 Prediction for the GPU re-test
+
+`prefix_tier_replay.py --essays benchmarks/results/agents/session-x-20261213 --fixed` and the C6 replay with
+`--protect --fixed` (estimates from the replay, not measured):
+
+| Phase | P measured (session X) | P predicted with the fix | R measured (`chain` alone) |
+|---|---|---|---|
+| C6 wave 1, RAM / disk | 6 / 0 | 6 / 0 | 6 / 0 |
+| Essays pass 1 waves, RAM of 12 | 5 | 7 | 7 |
+| Essays pass 2 prime, RAM / disk | 0 / 6 | **3 / 3** | 3 / 3 |
+| Essays pass 2 waves, RAM of 12 | 9 | 12 | 7 |
+
+- The essays' pass-2 TTFT should then be `chain`'s (2.58–2.62 s), not 3.9 s (estimate).
+- Not modelled: the probes' short agent turns before the essays, and the own-output run (turn clips, end clips and
+  the replay schedule are not in the replay tool). The own-output prediction is the unit test's: with the fix every
+  next turn restores its image from RAM, with protection as without. Re-test arm:
+  [burst-order-bracket.md §8.5](../../benchmarks/harness/plans/burst-order-bracket.md#85-re-test-rr--chain--protect-on-the-fixed-image-plan-2026-12-13).
