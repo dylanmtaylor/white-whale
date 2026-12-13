@@ -1,0 +1,5 @@
+2026-12-13T07:55:24-08:00 holding R2; /home free  173G
+2026-12-13T07:55:24-08:00 warm-up rc=0 {"prompt_tokens": 36, "completion_tokens": 64, "total_tokens": 100, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 64}, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 36}
+2026-12-13T07:55:24-08:00 start prime
+2026-12-13T07:58:27-08:00 end prime rc=0
+2026-12-13T07:58:27-08:00 start c6

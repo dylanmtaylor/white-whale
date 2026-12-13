@@ -1,0 +1,113 @@
+2026-12-13T05:21:32-08:00 holding; /home free  149G
+2026-12-13T05:21:33-08:00 flip g0: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T05:21:33-08:00 start g0-g1
+2026-12-13T05:26:01-08:00 end g0-g1 rc=0
+2026-12-13T05:26:01-08:00 g0-g1 tok/s 184.28 steps 15433 hashes {'plan-configurator-state': 'd270793ab7a6', 'plan-fastapi-review': '0599cd31d267'} verify {'verify_split_rounds': 0, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2460, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 106862
+2026-12-13T05:26:01-08:00 start g0-g2
+2026-12-13T05:30:22-08:00 end g0-g2 rc=0
+2026-12-13T05:30:23-08:00 g0-g2 tok/s 193.25 steps 13894 hashes {'plan-rust-async': '458c6f3c5ae2', 'plan-dashboard-spec': 'ff26ebf2dfeb'} verify {'verify_split_rounds': 0, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2842, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 131058
+2026-12-13T05:30:23-08:00 flip s1000-0-W: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T05:30:23-08:00 start t1-A-s1000-0-W
+2026-12-13T05:32:58-08:00 end t1-A-s1000-0-W rc=0
+2026-12-13T05:32:58-08:00 t1-A-s1000-0-W tok/s 176.81 steps 8292 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} verify {'verify_split_rounds': 7992, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2430, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 52287
+2026-12-13T05:32:58-08:00 start t1-B-s1000-0-W
+2026-12-13T05:37:00-08:00 end t1-B-s1000-0-W rc=0
+2026-12-13T05:37:00-08:00 t1-B-s1000-0-W tok/s 159.29 steps 13506 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} verify {'verify_split_rounds': 13009, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2290, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 78276
+2026-12-13T05:37:01-08:00 flip s1000-1-C: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T05:37:01-08:00 start t1-A-s1000-1-C
+2026-12-13T05:39:31-08:00 end t1-A-s1000-1-C rc=0
+2026-12-13T05:39:31-08:00 t1-A-s1000-1-C tok/s 177.88 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} verify {'verify_split_rounds': 7992, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2080, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 54600
+2026-12-13T05:39:31-08:00 start t1-B-s1000-1-C
+2026-12-13T05:43:25-08:00 end t1-B-s1000-1-C rc=0
+2026-12-13T05:43:25-08:00 t1-B-s1000-1-C tok/s 161.22 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} verify {'verify_split_rounds': 13009, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2094, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 86705
+2026-12-13T05:43:26-08:00 flip s1000-2-H: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '1', 'WW_SPEC_VERIFY_PREFETCH': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T05:43:26-08:00 start t1-A-s1000-2-H
+2026-12-13T05:45:53-08:00 end t1-A-s1000-2-H rc=0
+2026-12-13T05:45:53-08:00 t1-A-s1000-2-H tok/s 181.4 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} verify {'verify_split_rounds': 7992, 'verify_hoisted_rounds': 7992, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2096, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 53281
+2026-12-13T05:45:53-08:00 start t1-B-s1000-2-H
+2026-12-13T05:49:44-08:00 end t1-B-s1000-2-H rc=0
+2026-12-13T05:49:44-08:00 t1-B-s1000-2-H tok/s 162.83 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} verify {'verify_split_rounds': 13009, 'verify_hoisted_rounds': 13009, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2096, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 82192
+2026-12-13T05:49:45-08:00 flip s1000-3-P8: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T05:49:45-08:00 start t1-A-s1000-3-P8
+2026-12-13T05:52:11-08:00 end t1-A-s1000-3-P8 rc=0
+2026-12-13T05:52:11-08:00 t1-A-s1000-3-P8 tok/s 182.28 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} verify {'verify_split_rounds': 7992, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 7992, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2082, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 52594
+2026-12-13T05:52:11-08:00 start t1-B-s1000-3-P8
+2026-12-13T05:56:01-08:00 end t1-B-s1000-3-P8 rc=0
+2026-12-13T05:56:01-08:00 t1-B-s1000-3-P8 tok/s 163.74 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} verify {'verify_split_rounds': 13009, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 13009, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2086, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 79182
+2026-12-13T05:56:02-08:00 flip s1000-4-P16: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '16', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T05:56:02-08:00 start t1-A-s1000-4-P16
+2026-12-13T05:58:28-08:00 end t1-A-s1000-4-P16 rc=0
+2026-12-13T05:58:28-08:00 t1-A-s1000-4-P16 tok/s 182.11 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} verify {'verify_split_rounds': 7992, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 7992, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2076, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 52365
+2026-12-13T05:58:28-08:00 start t1-B-s1000-4-P16
+2026-12-13T06:02:18-08:00 end t1-B-s1000-4-P16 rc=0
+2026-12-13T06:02:18-08:00 t1-B-s1000-4-P16 tok/s 163.88 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} verify {'verify_split_rounds': 13009, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 13009, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2076, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 77695
+2026-12-13T06:02:19-08:00 flip s1000-5-B: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '1', 'WW_SPEC_VERIFY_PREFETCH': '16', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T06:02:19-08:00 start t1-A-s1000-5-B
+2026-12-13T06:04:45-08:00 end t1-A-s1000-5-B rc=0
+2026-12-13T06:04:45-08:00 t1-A-s1000-5-B tok/s 182.37 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} verify {'verify_split_rounds': 7992, 'verify_hoisted_rounds': 7992, 'verify_prefetch_rounds': 7992, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2076, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 52213
+2026-12-13T06:04:45-08:00 start t1-B-s1000-5-B
+2026-12-13T06:08:34-08:00 end t1-B-s1000-5-B rc=0
+2026-12-13T06:08:34-08:00 t1-B-s1000-5-B tok/s 164.15 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} verify {'verify_split_rounds': 13009, 'verify_hoisted_rounds': 13009, 'verify_prefetch_rounds': 13009, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2078, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 76554
+2026-12-13T06:08:35-08:00 flip s1000-6-C: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T06:08:35-08:00 start t1-A-s1000-6-C
+2026-12-13T06:11:02-08:00 end t1-A-s1000-6-C rc=0
+2026-12-13T06:11:02-08:00 t1-A-s1000-6-C tok/s 180.56 steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} verify {'verify_split_rounds': 7992, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2290, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 51687
+2026-12-13T06:11:02-08:00 start t1-B-s1000-6-C
+2026-12-13T06:14:54-08:00 end t1-B-s1000-6-C rc=0
+2026-12-13T06:14:54-08:00 t1-B-s1000-6-C tok/s 162.77 steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} verify {'verify_split_rounds': 13009, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2110, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 75485
+2026-12-13T06:14:54-08:00 identity ok: plan-configurator-state=a00d51ba1188 plan-rust-async=23101452df48
+2026-12-13T06:14:54-08:00 identity ok: plan-dashboard-spec=ad56ecebb841 plan-fastapi-review=583255b1e98f
+2026-12-13T06:14:55-08:00 flip s20261210-0-W: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T06:14:55-08:00 start t1-A-s20261210-0-W
+2026-12-13T06:18:44-08:00 end t1-A-s20261210-0-W rc=0
+2026-12-13T06:18:44-08:00 t1-A-s20261210-0-W tok/s 163.74 steps 12826 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} verify {'verify_split_rounds': 12431, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2126, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12786} misses 88822
+2026-12-13T06:18:44-08:00 start t1-B-s20261210-0-W
+2026-12-13T06:24:24-08:00 end t1-B-s20261210-0-W rc=0
+2026-12-13T06:24:24-08:00 t1-B-s20261210-0-W tok/s 164.81 steps 19627 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} verify {'verify_split_rounds': 18931, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 4096, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12723} misses 98523
+2026-12-13T06:24:25-08:00 flip s20261210-1-C: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T06:24:25-08:00 start t1-A-s20261210-1-C
+2026-12-13T06:28:04-08:00 end t1-A-s20261210-1-C rc=0
+2026-12-13T06:28:04-08:00 t1-A-s20261210-1-C tok/s 166.73 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} verify {'verify_split_rounds': 12431, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2260, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 92401
+2026-12-13T06:28:04-08:00 start t1-B-s20261210-1-C
+2026-12-13T06:33:31-08:00 end t1-B-s20261210-1-C rc=0
+2026-12-13T06:33:31-08:00 t1-B-s20261210-1-C tok/s 166.83 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} verify {'verify_split_rounds': 18931, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2078, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 115945
+2026-12-13T06:33:31-08:00 flip s20261210-2-B: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '1', 'WW_SPEC_VERIFY_PREFETCH': '16', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T06:33:32-08:00 start t1-A-s20261210-2-B
+2026-12-13T06:37:09-08:00 end t1-A-s20261210-2-B rc=0
+2026-12-13T06:37:09-08:00 t1-A-s20261210-2-B tok/s 168.05 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} verify {'verify_split_rounds': 12431, 'verify_hoisted_rounds': 12431, 'verify_prefetch_rounds': 12431, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2082, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 94027
+2026-12-13T06:37:09-08:00 start t1-B-s20261210-2-B
+2026-12-13T06:42:32-08:00 end t1-B-s20261210-2-B rc=0
+2026-12-13T06:42:32-08:00 t1-B-s20261210-2-B tok/s 168.53 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} verify {'verify_split_rounds': 18931, 'verify_hoisted_rounds': 18931, 'verify_prefetch_rounds': 18931, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2078, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 114811
+2026-12-13T06:42:33-08:00 flip s20261210-3-P16: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '16', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T06:42:33-08:00 start t1-A-s20261210-3-P16
+2026-12-13T06:46:10-08:00 end t1-A-s20261210-3-P16 rc=0
+2026-12-13T06:46:10-08:00 t1-A-s20261210-3-P16 tok/s 168.12 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} verify {'verify_split_rounds': 12431, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 12431, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2094, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 93469
+2026-12-13T06:46:10-08:00 start t1-B-s20261210-3-P16
+2026-12-13T06:51:33-08:00 end t1-B-s20261210-3-P16 rc=0
+2026-12-13T06:51:33-08:00 t1-B-s20261210-3-P16 tok/s 168.54 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} verify {'verify_split_rounds': 18931, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 18931, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2082, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 114211
+2026-12-13T06:51:34-08:00 flip s20261210-4-P8: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T06:51:34-08:00 start t1-A-s20261210-4-P8
+2026-12-13T06:55:11-08:00 end t1-A-s20261210-4-P8 rc=0
+2026-12-13T06:55:11-08:00 t1-A-s20261210-4-P8 tok/s 168.08 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} verify {'verify_split_rounds': 12431, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 12431, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2080, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 93302
+2026-12-13T06:55:11-08:00 start t1-B-s20261210-4-P8
+2026-12-13T07:00:34-08:00 end t1-B-s20261210-4-P8 rc=0
+2026-12-13T07:00:34-08:00 t1-B-s20261210-4-P8 tok/s 168.55 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} verify {'verify_split_rounds': 18931, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 18931, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2094, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 113689
+2026-12-13T07:00:35-08:00 flip s20261210-5-H: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '1', 'WW_SPEC_VERIFY_PREFETCH': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T07:00:35-08:00 start t1-A-s20261210-5-H
+2026-12-13T07:04:12-08:00 end t1-A-s20261210-5-H rc=0
+2026-12-13T07:04:12-08:00 t1-A-s20261210-5-H tok/s 167.69 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} verify {'verify_split_rounds': 12431, 'verify_hoisted_rounds': 12431, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2082, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 92892
+2026-12-13T07:04:12-08:00 start t1-B-s20261210-5-H
+2026-12-13T07:09:37-08:00 end t1-B-s20261210-5-H rc=0
+2026-12-13T07:09:37-08:00 t1-B-s20261210-5-H tok/s 167.94 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} verify {'verify_split_rounds': 18931, 'verify_hoisted_rounds': 18931, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2580, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 113172
+2026-12-13T07:09:37-08:00 flip s20261210-6-C: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T07:09:37-08:00 start t1-A-s20261210-6-C
+2026-12-13T07:13:16-08:00 end t1-A-s20261210-6-C rc=0
+2026-12-13T07:13:16-08:00 t1-A-s20261210-6-C tok/s 166.67 steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} verify {'verify_split_rounds': 12431, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2086, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 92414
+2026-12-13T07:13:16-08:00 start t1-B-s20261210-6-C
+2026-12-13T07:18:42-08:00 end t1-B-s20261210-6-C rc=0
+2026-12-13T07:18:42-08:00 t1-B-s20261210-6-C tok/s 167.06 steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} verify {'verify_split_rounds': 18931, 'verify_hoisted_rounds': 0, 'verify_prefetch_rounds': 0, 'verify_hoist_declined': 0} room {'capacity_free_mib': 2094, 'above_budget': 0, 'capacity': 12902, 'resident_experts': 12902} misses 113301
+2026-12-13T07:18:42-08:00 identity ok: plan-configurator-state=d7830b52e464 plan-rust-async=d8386ce87f1e
+2026-12-13T07:18:43-08:00 identity ok: plan-dashboard-spec=b5664005cd11 plan-fastapi-review=c4a358ce880c
+2026-12-13T07:18:43-08:00 flip end: {'WW_SPEC_VERIFY_SPLIT': '64', 'WW_SPEC_VERIFY_HOIST_Q': '', 'WW_SPEC_VERIFY_PREFETCH': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PDL': '1'}
+2026-12-13T07:18:43-08:00 fatal-grep lines: 0; xid=519
+2026-12-13T07:18:43-08:00 release: all runs done

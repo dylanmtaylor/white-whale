@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Round 2 of the planning C1 T = 1 gap after PDL and the split verify (ours 168.8 / 166.7 tok/s at 15.77 / 16.35 ms and 2.66 / 2.73 tokens per step, session U; vLLM 188 at 16.9 ms, 3.17 tokens, 6 rows). Closing it at our tokens per step needs a 14.2 ms step (-1.6 ms). Replay of the session H capture with PDL in force: host and launch floor -1.0 ms, of which the per-layer route read-back reset is -0.44; expert-miss fetches on the critical path -0.57 (not in the round-1 ledger; vLLM computes misses on the CPU instead of fetching); exact launch fusion of 1,203 launches per step only -0.21 (PDL already took the gaps; markov fusion -0.002; a fused GEMV loses above 0.55 us of serial sum per projection); the three together -1.30 (model over-predicted PDL by 1.4x on this capture). Ranked: (1) traces first: vLLM per kernel (nsys on its graph replay, <= 25 min, harness added) and our post-PDL step; (2) the split verify's normaliser (q fold hoisted off the path, loads prefetched; exact, T = 1 only, -0.1 to -0.2); (3) expert misses at planning contexts (5.6 per step: planning-aware plan, adaptive capacity; exact, -0.2 to -0.4); (4) exact launch-fusion groups (-0.15); then the drafter dense split, the shared expert on the idle card, a device-side gate; the optimistic resident dispatch (R) after the misses are down; TP decode parked.
+conclusion: Session AA (2026-12-13, section 8): WW_SPEC_VERIFY_PREFETCH=8 promoted (planning C1 T = 1 step -0.20 / -0.15 ms at seeds 1000 / 20261210, identical texts; hoist -0.12 / -0.10 ms, not promoted); g2 killed by the room probe (1.0-1.2 GiB free per GPU, room -1 to -2 GiB); g1 hold-out 35.1 % (screen passes, boot B pending), two-seed cold-planning.json committed. Round 2 of the planning C1 T = 1 gap after PDL and the split verify (ours 168.8 / 166.7 tok/s at 15.77 / 16.35 ms and 2.66 / 2.73 tokens per step, session U; vLLM 188 at 16.9 ms, 3.17 tokens, 6 rows). Closing it at our tokens per step needs a 14.2 ms step (-1.6 ms). Replay of the session H capture with PDL in force: host and launch floor -1.0 ms, of which the per-layer route read-back reset is -0.44; expert-miss fetches on the critical path -0.57 (not in the round-1 ledger; vLLM computes misses on the CPU instead of fetching); exact launch fusion of 1,203 launches per step only -0.21 (PDL already took the gaps; markov fusion -0.002; a fused GEMV loses above 0.55 us of serial sum per projection); the three together -1.30 (model over-predicted PDL by 1.4x on this capture). Ranked: (1) traces first: vLLM per kernel (nsys on its graph replay, <= 25 min, harness added) and our post-PDL step; (2) the split verify's normaliser (q fold hoisted off the path, loads prefetched; exact, T = 1 only, -0.1 to -0.2); (3) expert misses at planning contexts (5.6 per step: planning-aware plan, adaptive capacity; exact, -0.2 to -0.4); (4) exact launch-fusion groups (-0.15); then the drafter dense split, the shared expert on the idle card, a device-side gate; the optimistic resident dispatch (R) after the misses are down; TP decode parked.
 link: ../../benchmarks/harness/plans/planning-gap-round2.md
 -->
 # The planning-decode gap to vLLM, round 2: what is left after PDL and the split verify (2026-12-13)
@@ -632,3 +632,35 @@ The text above stays as written; this section corrects §0 and §2 where the tra
   6. 7;
   7. 6;
   8. 5 (the miss ceiling of 0.40 leaves little after step 3).
+
+## 8. Measured: the normaliser bracket, the room probe and the g1 hold-out (2026-12-13, session AA)
+
+Record: [session AA](../../benchmarks/reports/session-aa-20261213.md), image `white-whale:3e03ef8`.
+
+- **Step 2 (e1 + e2), promoted as prefetch 8:**
+  - GPU identity tests pass: split kernel 0 / 6,720 rows differ; end to end every arm equals the control,
+    `verify_hoist_declined` 0.
+  - Held bracket, planning C1 T = 1, Δ step ms against the control average at seed 1000 / 20261210:
+
+    | Arm | Seed 1000 | Seed 20261210 |
+    |---|---:|---:|
+    | hoist (e1) | −0.121 | −0.097 |
+    | prefetch 8 (e2) | **−0.204** | **−0.147** |
+    | prefetch 16 | −0.208 | −0.148 |
+    | hoist + prefetch 16 | −0.232 | −0.145 |
+
+  - Texts and `spec_sampling` counters identical per seed. The prefetch carries the gain; the hoist adds nothing
+    measurable on top of it.
+  - Measured −0.15 to −0.20 ms against the 0.22 ms traced normaliser (session Z): most of the kernel's time was load
+    latency.
+  - Production: `WW_SPEC_VERIFY_PREFETCH=8` (the tie rule's simplest arm). Reopen the hoist with a trace that shows
+    the normaliser above 0.15 ms per step after the prefetch.
+- **Step 5 (g2), killed:** `capacity_free_mib` 1,039–1,215 MiB per GPU in 11 of 12 planning control halves (2,048 in
+  one), room beyond headroom + reserve −1.0 to −2.0 GiB per GPU, `above_budget` 0 (review finding 2 confirmed).
+- **Step 3 (g1), screen passed, measurement pending:**
+  - the seed-1000 plan scores 35.1 % fewer misses on the seed-20261210 hold-out (in-sample 35.2 %);
+  - `plans/cold-planning.json` is now the two-seed plan (simulated −35.2 / −35.0 %, coding 0.38 → 0.64 misses per
+    step);
+  - boot B (measured misses, kill below 40 % at either seed) did not fit the session;
+  - the simulation overstates today's misses: 7.0–7.6 per step against 5.8–6.5 measured in the bracket's controls.
+

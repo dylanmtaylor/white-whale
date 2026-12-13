@@ -1,0 +1,14 @@
+2026-12-13T08:00:49-08:00 holding; /home free  172G
+2026-12-13T08:00:49-08:00 start t1-A
+2026-12-13T08:05:21-08:00 end t1-A rc=0
+2026-12-13T08:05:21-08:00 start t1-B
+2026-12-13T08:10:55-08:00 end t1-B rc=0
+2026-12-13T08:12:06-08:00 stats: -rw-r--r-- 1 root root 124909 Dec 13 08:12 /home/theo/llm/white-whale/benchmarks/results/agents/session-aa-20261213/ST/runs/expert-stats.json
+2026-12-13T08:12:06-08:00 start g0-g1
+2026-12-13T08:15:55-08:00 end g0-g1 rc=0
+2026-12-13T08:15:55-08:00 g0-g1 hashes {'plan-configurator-state': 'bd69ad3e1899', 'plan-fastapi-review': 'f2c88bd52bba'}
+2026-12-13T08:15:55-08:00 start g0-g2
+2026-12-13T08:20:29-08:00 end g0-g2 rc=0
+2026-12-13T08:20:29-08:00 g0-g2 hashes {'plan-rust-async': '2c10e19dcca4', 'plan-dashboard-spec': '276dd8351570'}
+2026-12-13T08:20:29-08:00 fatal-grep lines: 0; xid=519
+2026-12-13T08:20:29-08:00 release: all runs done
