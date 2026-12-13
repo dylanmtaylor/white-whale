@@ -39,13 +39,18 @@
 //! 1. **Superseded**: a durable checkpoint store at position P marks every
 //!    RAM or in-flight entry of the same token prefix below P (target and
 //!    DSpark sidecar) superseded, because the prompt that stored it now has a
-//!    deeper one. Shallowest first, oldest first on equal positions, in any
-//!    burst.
+//!    deeper one. Every stored position counts (`last_prefix`, turn and end
+//!    clips, images: any 64-token key block), not only chunk multiples.
+//!    Shallowest first, oldest first on equal positions, in any burst.
 //! 2. **Final**: every other unprotected entry, oldest first (the LRU).
-//! 3. **Protected** (`WW_PREFIX_PROTECT_LAST=1`): each prompt's last durable
-//!    checkpoint store (target and sidecar), from its store point until a
-//!    restore reads it, a deeper store of the same prefix supersedes it, or
-//!    [`PROTECT_MAX_KEYS`] newer protections exist. Oldest first.
+//! 3. **Protected** (`WW_PREFIX_PROTECT_LAST=1`): each conversation's newest
+//!    snapshot: its last durable checkpoint store (target and sidecar), or
+//!    the idle replay image that superseded it, from its store point until a
+//!    deeper store of the same prefix supersedes it (and takes the
+//!    protection over), it leaves RAM, or [`PROTECT_MAX_KEYS`] newer
+//!    protections exist. A restore does not end it (session X: the replay
+//!    reads the protected `last_prefix` before it stores the image that
+//!    inherits). Oldest first.
 //!
 //! A durable newcomer (a disk copy exists) stays out of RAM instead of
 //! evicting a class-2 or -3 entry when it is itself superseded, or when the

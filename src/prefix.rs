@@ -558,6 +558,8 @@ pub(crate) enum PinKind {
 pub struct PrefixCache {
     identity: Sha256,
     draft_identity: Key,
+    /// The key block (tokens): `PREFIX_BLOCK_TOKENS` on every boot (the
+    /// prefill chunk only enters `identity`); 1 in most unit tests.
     chunk: usize,
     capacity: usize,
     ram_limit: usize,
@@ -613,8 +615,8 @@ pub struct PrefixCache {
     superseded: HashSet<Key>,
     /// `WW_PREFIX_PROTECT_LAST`: each prompt's last durable checkpoint store
     /// (target and sidecar keys), oldest first, at most
-    /// `evict::PROTECT_MAX_KEYS`; a key leaves when a restore reads it or a
-    /// deeper store supersedes it.
+    /// `evict::PROTECT_MAX_KEYS`; a key leaves when a deeper store supersedes
+    /// it, it leaves RAM or the cap drops it (a restore keeps it: `read_chain`).
     protected: VecDeque<Key>,
     /// Tests: this tier's eviction mode, instead of the process flag.
     evict_mode: Option<evict::Mode>,
@@ -956,7 +958,7 @@ impl PrefixCache {
             self.ram.push_back(entry);
             self.unpin_consumed(&key);
             self.tag(key, pos);
-            self.forget_chain(&key);
+            self.read_chain(&key);
             return Ok(Some((Tier::Ram, data)));
         }
         if let Some(path) = self.file(&key).filter(|p| p.exists()) {
@@ -966,7 +968,7 @@ impl PrefixCache {
             }) {
                 Ok(data) => {
                     self.tag(key, pos);
-                    self.forget_chain(&key);
+                    self.read_chain(&key);
                     self.remember(key, data.clone().into(), true);
                     return Ok(Some((Tier::Disk, data)));
                 }
@@ -1207,10 +1209,19 @@ impl PrefixCache {
         self.protect_on() && self.protected.contains(key)
     }
 
-    /// `key` left RAM or was read: it is no longer superseded or protected.
+    /// `key` left RAM: it is no longer superseded or protected.
     fn forget_chain(&mut self, key: &Key) {
         self.superseded.remove(key);
         self.protected.retain(|k| k != key);
+    }
+
+    /// `key` was read (a restore or a DSpark read, from RAM or disk): it is
+    /// in use again, so no longer superseded, but it keeps its protection
+    /// until a deeper store of its prefix supersedes it and takes it over
+    /// (session X: the idle replay restores the protected `last_prefix`
+    /// before it stores the image that inherits the protection).
+    fn read_chain(&mut self, key: &Key) {
+        self.superseded.remove(key);
     }
 
     /// `WW_PREFIX_EVICT=chain`, at a durable checkpoint store of `key` at
@@ -1221,10 +1232,14 @@ impl PrefixCache {
     /// shared with the store's own key (`keys_at`). `ram_only` (an idle
     /// replay image, protection on): the new keys are protected only when
     /// they superseded a protected key, i.e. the protection moves to the
-    /// newest snapshot of the conversation (review C1).
+    /// newest snapshot of the conversation (review C1). The replay restored
+    /// that key first; the restore kept its protection (`read_chain`).
     fn chain_store(&mut self, tokens: &[u32], pos: usize, span: usize, ram_only: bool) -> Result<Key> {
         // Candidates: the positions of the tagged entries (RAM, in flight, or
-        // keyed at a store point and not yet published) below `pos`.
+        // keyed at a store point and not yet published) below `pos`: every
+        // 64-token key block (`self.chunk` is `PREFIX_BLOCK_TOKENS` on a
+        // boot), so a `last_prefix`, a turn or end clip and an image are
+        // candidates, not only the prefill-chunk multiples.
         let live = self.live_keys();
         let mut positions: Vec<usize> = self
             .tags
@@ -1647,8 +1662,8 @@ impl PrefixCache {
                 let state = state?;
                 self.ram.push_back(entry);
                 self.tag(key, pos);
-                // `WW_PREFIX_EVICT=chain`: read, so no longer protected (or superseded).
-                self.forget_chain(&key);
+                // `WW_PREFIX_EVICT=chain`: read, so no longer superseded (it keeps its protection).
+                self.read_chain(&key);
                 evict::looked_up(evict::Lookup::Ram);
                 tier_stats::RESTORED_RAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 tier_stats::RESTORE_TOKENS.fetch_add(pos as u64, std::sync::atomic::Ordering::Relaxed);
@@ -1713,7 +1728,7 @@ impl PrefixCache {
     /// insert into RAM, counters, the read time.
     fn disk_hit(&mut self, key: Key, pos: usize, data: Bytes, read: std::time::Duration) {
         self.tag(key, pos);
-        self.forget_chain(&key);
+        self.read_chain(&key);
         self.remember(key, data, true);
         evict::looked_up(evict::Lookup::Disk);
         tier_stats::RESTORED_DISK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2210,7 +2225,7 @@ impl PrefixCache {
     pub(crate) fn restore_for_tests(&mut self, tokens: &[u32], pos: usize, bytes: usize) -> Result<bool> {
         let key = self.keys_at(tokens, &[pos], tokens.len().min(128))?[0].1;
         self.tag(key, pos);
-        self.forget_chain(&key);
+        self.read_chain(&key);
         if let Some(i) = self.ram.iter().position(|(k, _)| k == &key) {
             let entry = self.ram.remove(i).unwrap();
             self.unpin_consumed(&key);
