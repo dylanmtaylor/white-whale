@@ -1,8 +1,11 @@
 # Burst order, burst-aware eviction and share extents: GPU bracket (plan, 2026-12-13)
 
-**Status: not run.** Needs a build with the four changes of the
-[design note](../../../docs/notes/burst-ttft-and-share-extents-2026-12-13.md) §6: runtime `WW_PROMPT_ORDER`,
-`WW_PREFIX_EVICT=lru|burst`, `WW_PREFIX_SHARE_ENDS`, and the masked-step share window. Predictions, identity argument and
+**Status: not run.** The four changes of the
+[design note](../../../docs/notes/burst-ttft-and-share-extents-2026-12-13.md) §6 are built on branch
+`feature/burst-order` (note §7 "Built"; flag names as built, which differ from the note's proposals):
+runtime `WW_PROMPT_ORDER`, `WW_PREFIX_EVICT=oldest|burst` (+ `WW_PREFIX_EVICT_BURST_S`, default 300),
+`WW_PREFIX_SHARE_EXTENT=chunk|step` (the note's `WW_PREFIX_SHARE_ENDS=0|1`), and the masked-step share window (no
+flag: always on, a no-op under rr). All three flags are runtime-switchable at any time. Predictions, identity argument and
 kill rules are in the note; this file is the session.
 
 **Constraints.**
@@ -20,7 +23,11 @@ kill rules are in the note; this file is the session.
 ## 0. Image and CPU checks (~15 min, CPU)
 
 - `env -u SHELLOPTS bash deploy/build-image.sh host` on the feature branch; note the tag (`white-whale:<sha>`).
-- `cargo test` and the Python suite green; the new tests: eviction order under rr and FCFS (rr victim sequence unchanged
+- `WW_FLASHINFER_DIR=... cargo test --release --locked --features recipe-prefill,flashinfer-prefill` and the Python
+  suite green. The new tests (names in the note §7): `prefix::tests::burst_eviction_*`, `bursts_open_close_*`,
+  `prefix_share::tests::step_extents_*`, `shared_extent_*`, `share_valid_at_*`, `a_masked_leader_*`,
+  `prompt_order::tests::a_runtime_order_flip_*`, `runtime_order_values_*`, `runtime_flags::tests::prompt_order_*`,
+  `eviction_and_share_extent_flags_*`. Earlier wording of this line: eviction order under rr and FCFS (rr victim sequence unchanged
   with `burst`), share extents at `last_prefix` and at clips, masked-leader windows.
 
 ## 1. Runtime switch and identity (~10 min GPU)
@@ -28,8 +35,12 @@ kill rules are in the note; this file is the session.
 - Held boot, flags at production values:
   `STOP_PRODUCTION=1 HOLD=1 PRIME=none WW_IMAGE=<tag> env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh` (background).
 - `python3 -I benchmarks/harness/warm_bracket.py flip 'A:WW_PROMPT_ORDER=arrival:short=32768'`: accepted (production sets
-  `WW_HEAD_PARALLEL_MIXED=1`; the boot must also set `WW_PREFIX_PENDING_PIN=0`, else 409 by design).
-- `flip 'E:WW_PREFIX_EVICT=burst'`, then `flip C`: both accepted, `/metrics` shows the values.
+  `WW_HEAD_PARALLEL_MIXED=1`; the boot must also set `WW_PREFIX_PENDING_PIN=0`, else the flip is refused by design:
+  400 "refused, the change would leave an audited path: WW_PROMPT_ORDER=... on a boot without WW_PREFIX_PENDING_PIN").
+  So boot this held engine with `BOOT_ENV="WW_PREFIX_PENDING_PIN=0"`. `/metrics` `prompt_order.mode` then reads
+  `arrival:short=32768:burst=2` and `order_flips` 1.
+- `flip 'E:WW_PREFIX_EVICT=burst,WW_PREFIX_SHARE_EXTENT=step'`, then `flip C`: both accepted; `/metrics`
+  `prefix_evict.mode` = `burst` and `prefix_share.extent` = `step`, then back to `oldest` / `chunk`.
 - `plan1` on each of C and A (greedy identity fixture): hash `2bb91304ddcd` on both.
 - Release the hold (`touch <out>/RELEASE`).
 
@@ -39,10 +50,10 @@ Six cold boots, in this order: **C1 X1 X2a C2 X2b R**.
 
 | Arm | `BOOT_ENV` (on top of production.env) | Role |
 |---|---|---|
-| C1, C2 | `WW_PREFIX_PENDING_PIN=0` | rr controls |
-| X1 | `WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_PIN=0` | r82 V3a on today's settings (mechanism: disk restores expected) |
-| X2a, X2b | X1 + `WW_PREFIX_EVICT=burst` | candidate |
-| R | `WW_PREFIX_EVICT=burst` (rr) | no-change check for rr |
+| C1, C2 | `WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=oldest` | rr controls (`oldest` set only so `/metrics` has the `prefix_evict` block) |
+| X1 | `WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=oldest` | r82 V3a on today's settings (mechanism: disk restores expected) |
+| X2a, X2b | `WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=burst` | candidate |
+| R | `WW_PREFIX_PENDING_PIN=0 WW_PREFIX_EVICT=burst` (rr) | no-change check for rr |
 
 Per arm (each line one command, < 10 min):
 
@@ -69,14 +80,17 @@ Per arm (each line one command, < 10 min):
 | C6 burst last TTFT, completion | `long_decode.py` wave 0 | ~192.9 s, ~197.8 s | completion ≤ +5 % vs C |
 | Wave 1 tok/s, first-token max | `long_decode.py` round 1 | = C | within ±3 % of the C mean |
 | Wave 1–2 restores RAM / disk | engine log `prefix tier=` | = C (X1: ~3 disk) | X2 disk ≤ C's |
-| `prefix_tier.evict` victims by class | `/metrics` | current-burst victims > 0 on X2, R | – |
+| `prefix_evict` victims by class (`victims_oldest`, `victims_earlier_burst`, `victims_current_burst`, `kept_out`) | `/metrics` | current-burst victims > 0 on X2, R | – |
+| Wave 1 RAM / disk / miss per burst | `/metrics` `prefix_evict.bursts[]` (`restores_ram`, `restores_disk`, `restore_misses`; one burst per wave) | X2 = C | X2 `restores_disk` ≤ C's |
 | Agents probe: worst and median short TTFT, cold 401k | probe JSON | r82 V3a: max 9.9 s, p50 2.5 s | max ≤ 1.3 × C's max |
 | R vs C | all of the above | equal | rr must not move |
 | Xid, fatal lines | `lib.sh` | unchanged | any change stops |
 
 ## 3. B1: share extents (~25 min GPU)
 
-Four cold boots **L1 S1 S2 L2** (L = `WW_PREFIX_SHARE_ENDS=0`, S = `=1`; production order rr). Per boot:
+Four cold boots **L1 S1 S2 L2** (L = `WW_PREFIX_SHARE_EXTENT=chunk`, S = `WW_PREFIX_SHARE_EXTENT=step`; production
+order rr). The flag is runtime-switchable, but each arm needs an emptied tier (the edits must be cold), so boots stay.
+Per boot:
 
 1. Held boot with an emptied tier, warm-up request.
 2. `python3 tools/edit_scaling.py --clients 6 --waves 2 --vary 7` (~1.5 min; wave 0 is the measured cold fan-out).
@@ -86,7 +100,7 @@ Four cold boots **L1 S1 S2 L2** (L = `WW_PREFIX_SHARE_ENDS=0`, S = `=1`; product
 | Metric | Prediction (S) | Gate |
 |---|---|---|
 | Hashes, both waves, C6 and C1 | = L1; L1 = L2 | any difference stops |
-| `prefix share restore tokens=25600` lines in wave 0 | 5 | missing: stop and check the 25,600 key |
+| `prefix share restore tokens=25600 ... extent=step` lines in wave 0; `/metrics` `prefix_share.restores_step_end` | 5 | missing: stop and check the 25,600 key |
 | `prefix_share` `fallbacks`, `pinned` at the end | 0, 0 | – |
 | Slowest wave-0 first token | ~2.2 s (L: ~2.8 s, unmeasured since session L) | ≥ 0.3 s below both L on both S |
 | Wave 1, C1 tok/s | flat | ±8 % |
@@ -97,11 +111,11 @@ Then on S2's held engine (before releasing it): the 404k shared fan-out
 
 ## 4. B2: masked leader under arrival order (~10 min GPU)
 
-One held boot: `BOOT_ENV="WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_SHARE_ENDS=1"`.
+One held boot: `BOOT_ENV="WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_PIN=0 WW_PREFIX_SHARE_EXTENT=step"`.
 
 - Send one cold ~400k prompt in the background (`python3 -I tools/cold_prefill.py 127000,<new seed>`; 127,000 words ≈
   400k tokens as in `long_ctx.sh`); 2 s later `python3 tools/edit_scaling.py --clients 6 --waves 1`.
-- Gate: `prefix_share` `followers` 5, `fallbacks` 0, five restore lines; the six edits' slowest first token ≤ the 404k
+- Gate: `prefix_share` `followers` 5, `fallbacks` 0, `window_masked_restarts` > 0 (the fix fired), five restore lines; the six edits' slowest first token ≤ the 404k
   prompt's TTFT + 3.5 s. The pre-fix behaviour (followers fall back after 2 s) would show `fallbacks` 5 and
   ~+10 s.
 
@@ -118,6 +132,7 @@ One held boot: `BOOT_ENV="WW_PROMPT_ORDER=arrival:short=32768 WW_PREFIX_PENDING_
 ## 6. Promotion
 
 Per the note: A1 (`arrival:short=32768`, `WW_PREFIX_PENDING_PIN=0`, `WW_PREFIX_EVICT=burst`) only together with the B2
-window rule, since production runs `WW_PREFIX_SHARE=1`. B1 (`WW_PREFIX_SHARE_ENDS=1`) on its own gate. Each promotion:
+window rule (built unconditionally), since production runs `WW_PREFIX_SHARE=1`. B1 (`WW_PREFIX_SHARE_EXTENT=step`) on
+its own gate. Each promotion:
 template, `production.env`, profile default, CHANGELOG, ledger, the note's status line, BENCHMARKS.md "Where vLLM still
 wins" §1–2.

@@ -2,7 +2,9 @@
 //! real `checkpoints` / `prefill_rows` / `skip_replay_chunk` /
 //! `grid_candidates` / `share_valid` rules with a step-split-sensitive state,
 //! so a restore is identical to cold prefill only where the engine's would be.
-use super::super::{checkpoints, grid_candidates, prefill_rows, share_valid, skip_replay_chunk};
+use super::super::{
+    checkpoints, grid_candidates, prefill_rows, share_step_ends, share_valid, share_valid_at, skip_replay_chunk,
+};
 use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -93,6 +95,12 @@ struct Engine {
     /// Ablation: leaders do not get share points (store only at their own
     /// checkpoints); the identity checks must then fail where it matters.
     no_insert: bool,
+    /// `WW_PREFIX_SHARE_EXTENT=step`: sessions take step-end keys at
+    /// admission and the planner sees them.
+    step_ends: bool,
+    /// Sessions (arrival) the prompt order passed over in the last step
+    /// (`Member::masked`); use with `frozen` for an arrival-order mask.
+    masked: HashSet<u64>,
     outcomes: Vec<(u64, Outcome)>,
     pins: Vec<Vec<Key>>,
     /// (arrival, point) of every inserted share point / every dropped one.
@@ -112,6 +120,8 @@ impl Engine {
             frozen: HashSet::new(),
             absent: HashSet::new(),
             no_insert: false,
+            step_ends: false,
+            masked: HashSet::new(),
             outcomes: Vec::new(),
             pins: Vec::new(),
             inserted: HashSet::new(),
@@ -138,6 +148,12 @@ impl Engine {
             .then(|| self.tier.draft.get(&key(&ids, pos)).map(|w| (*w, pos)))
             .flatten();
         let keys = if self.share.is_some() && pos < len { chunk_keys(&ids, self.chunk) } else { Vec::new() };
+        // `Model::start_request_seeded`: step-end keys with `step` extents.
+        let ends = if self.step_ends && !keys.is_empty() {
+            share_step_ends(len, self.chunk, &[]).into_iter().map(|at| (at, key(&ids, at))).collect()
+        } else {
+            Vec::new()
+        };
         Sim {
             arrival,
             next_point: points.partition_point(|&p| p <= pos),
@@ -145,7 +161,7 @@ impl Engine {
             pos,
             state,
             draft,
-            member: Member { keys, ..Default::default() },
+            member: Member { keys, ends, ..Default::default() },
             first: None,
             rows: 0,
             restored_at_admission: pos,
@@ -212,14 +228,19 @@ impl Engine {
                 let views: Vec<Option<View<'_>>> = sims
                     .iter()
                     .map(|s| {
-                        (self.live(s) && !s.member.keys.is_empty())
-                            .then(|| View { arrival: s.arrival, pos: s.pos, keys: &s.member.keys })
+                        (self.live(s) && !s.member.keys.is_empty()).then(|| View {
+                            arrival: s.arrival,
+                            pos: s.pos,
+                            keys: &s.member.keys,
+                            ends: &s.member.ends,
+                            masked: self.masked.contains(&s.arrival),
+                        })
                     })
                     .collect();
                 let tier = &self.tier;
                 let chunk = self.chunk;
                 plan(&config, chunk, &views, &mut follows, self.now(), |k| tier.target.contains_key(k), |i, at| {
-                    share_valid(lens[i], chunk, at, |_| true)
+                    share_valid_at(lens[i], chunk, at, &[], |_| true)
                 })
             };
             for (s, f) in sims.iter_mut().zip(follows) {
@@ -253,7 +274,8 @@ impl Engine {
             // `Model::share_pass`: drop superseded share points not pinned.
             for s in sims.iter_mut() {
                 for point in superseded(&s.points, s.next_point, &s.member.points) {
-                    let k = key(&s.ids, point);
+                    let k = s.member.key_at(point, self.chunk).unwrap();
+                    assert_eq!(k, key(&s.ids, point));
                     if !plan.pins.contains(&k) {
                         self.tier.target.remove(&k);
                         self.tier.draft.remove(&k);
@@ -557,7 +579,7 @@ fn the_leader_order_is_strict_and_a_chain_resolves_to_its_head() {
     let keys = chunk_keys(&ids, CHUNK);
     let c = config(2000, CHUNK);
     let now = Instant::now();
-    let view = |arrival, pos| Some(View { arrival, pos, keys: &keys });
+    let view = |arrival, pos| Some(View::chunks(arrival, pos, &keys));
     // Same position: the earliest arrival runs, the others wait for it.
     let views = [view(3, 0), view(1, 0), view(2, 0)];
     let mut follows = [Follow::default(); 3];
@@ -576,7 +598,7 @@ fn the_leader_order_is_strict_and_a_chain_resolves_to_its_head() {
     assert_eq!(p.outcomes[2].leader, Some(2));
     assert_eq!(p.outcomes[1].action, Action::Run);
     // A session with no keys (sharing off for it) is never matched.
-    let views = [view(1, 0), Some(View { arrival: 2, pos: 0, keys: &[] })];
+    let views = [view(1, 0), Some(View::chunks(2, 0, &[]))];
     let mut follows = [Follow::default(); 2];
     let p = plan(&c, CHUNK, &views, &mut follows, now, |_| false, |_, _| true);
     assert!(p.outcomes.iter().all(|o| o.action == Action::Run));
@@ -696,7 +718,7 @@ fn a_cancelled_waiting_follower_closes_its_wait_and_leaves_no_state_behind() {
     let keys = chunk_keys(&ids, CHUNK);
     let c = config(2000, CHUNK);
     let t0 = Instant::now();
-    let view = |arrival, pos| Some(View { arrival, pos, keys: &keys });
+    let view = |arrival, pos| Some(View::chunks(arrival, pos, &keys));
     let mut follows = [Follow::default(); 2];
     let p = plan(&c, CHUNK, &[view(0, 0), view(1, 0)], &mut follows, t0, |_| false, |_, _| true);
     assert_eq!(p.outcomes[1].action, Action::Wait);
@@ -720,11 +742,227 @@ fn record_folds_outcomes_into_the_counters() {
         fallback: true,
         waited: Duration::from_millis(1_500),
         leader: Some(0),
+        masked_restart: false,
     };
     record(&o, 24_576, CHUNK);
     record(&Outcome { new_leader: true, ..Outcome::default() }, 0, CHUNK);
     let after: Vec<u64> = COUNTS.iter().map(|c| c.load(Relaxed)).collect();
     let delta: Vec<u64> = after.iter().zip(&before).map(|(a, b)| a - b).collect();
-    // leaders, followers, restores, chunks, rows, wait us, fallbacks
-    assert_eq!(delta, [1, 1, 1, 2, 24_576, 1_500_000, 1]);
+    // leaders, followers, restores, chunks, rows, wait us, fallbacks,
+    // restores at step ends, masked window restarts
+    assert_eq!(delta, [1, 1, 1, 2, 24_576, 1_500_000, 1, 0, 0]);
+    let before: Vec<u64> = COUNTS.iter().map(|c| c.load(Relaxed)).collect();
+    let at_end = Outcome { action: Action::Restore(25_600), masked_restart: true, ..Outcome::default() };
+    record(&at_end, 1_024, CHUNK);
+    let after: Vec<u64> = COUNTS.iter().map(|c| c.load(Relaxed)).collect();
+    let delta: Vec<u64> = after.iter().zip(&before).map(|(a, b)| a - b).collect();
+    assert_eq!(delta, [0, 0, 1, 0, 1_024, 0, 0, 1, 1]);
+}
+
+// ---- docs/notes/burst-ttft-and-share-extents-2026-12-13.md §4-5 --------------
+
+/// The session G six-edit fixture as tokenized (§4.2): six 25,625-token
+/// prompts whose first difference is at token 25,603 (the start-function
+/// number), so their keys agree at 25,600 = every prompt's `last_prefix`.
+fn edits_first_differing_at(n: usize, first_diff: usize) -> Vec<Vec<u32>> {
+    let common = tokens(7, first_diff);
+    (0..n)
+        .map(|i| {
+            let mut ids = common.clone();
+            ids.extend(tokens(300 + i as u32, 25_625 - first_diff));
+            ids
+        })
+        .collect()
+}
+
+fn restores(engine: &Engine) -> Vec<usize> {
+    engine
+        .outcomes
+        .iter()
+        .filter_map(|(_, o)| if let Action::Restore(at) = o.action { Some(at) } else { None })
+        .collect()
+}
+
+/// The 25,600 case: the shared extent is the common cold step end 25,600
+/// (both prompts' `last_prefix`, a checkpoint every request stores), the
+/// followers restore there and prefill only their 25 final rows, and every
+/// session's state, drafter window and first token equal cold prefill's.
+#[test]
+fn step_extents_share_the_six_edits_at_their_common_last_prefix_and_match_cold() {
+    let prompts = edits_first_differing_at(6, 25_603);
+    assert!(prompts.iter().all(|p| p.len() == 25_625));
+    assert_eq!(checkpoints(25_625, CHUNK), [12_288, 24_576, 25_600]);
+    assert_eq!(share_step_ends(25_625, CHUNK, &[]), [25_600]);
+    for p in &prompts[1..] {
+        assert_eq!(key(p, 25_600), key(&prompts[0], 25_600), "the keys agree at 25,600");
+        assert_ne!(key(p, 25_625 - 1), key(&prompts[0], 25_625 - 1));
+    }
+    // Today (`chunk`): restores at the last full chunk, 1,049-row tails.
+    let mut chunked = Engine::new(CHUNK, Some(config(2000, CHUNK)));
+    let mut base: Vec<Sim> = prompts.iter().enumerate().map(|(i, p)| chunked.admit(i as u64, p.clone())).collect();
+    chunked.run(&mut base);
+    assert_cold(CHUNK, &base);
+    assert_eq!(restores(&chunked), [24_576; 5]);
+    // `step`: one leader step more, then 25-row tails.
+    let mut engine = Engine::new(CHUNK, Some(config(2000, CHUNK)));
+    engine.step_ends = true;
+    let mut sims: Vec<Sim> = prompts.iter().enumerate().map(|(i, p)| engine.admit(i as u64, p.clone())).collect();
+    assert!(sims.iter().all(|s| s.member.ends == [(25_600, key(&s.ids, 25_600))]));
+    engine.run(&mut sims);
+    assert_cold(CHUNK, &sims);
+    assert_eq!(restores(&engine), [25_600; 5]);
+    assert_eq!(sims[0].rows, 25_625);
+    for s in &sims[1..] {
+        assert_eq!(s.rows, 25, "arrival {}", s.arrival);
+        assert_eq!(s.member.restored, 25_600);
+    }
+    assert_eq!(counts(&engine), (1, 5, 5, 0));
+    // No new store: 25,600 is the leader's own checkpoint, never inserted.
+    assert!(engine.inserted.is_empty(), "{:?}", engine.inserted);
+    // Every first token in the step of the leader's, as in round robin.
+    let steps: Vec<usize> = sims.iter().map(|s| s.first.unwrap().1).collect();
+    assert!(steps.iter().all(|&s| s == steps[0]), "{steps:?}");
+    assert_eq!(steps[0], base[0].first.unwrap().1);
+    // A fixture diverging below 25,600 has no common step end above the
+    // last full chunk: the extent falls back to 24,576.
+    let early = edits(6);
+    let mut engine = Engine::new(CHUNK, Some(config(2000, CHUNK)));
+    engine.step_ends = true;
+    let mut sims: Vec<Sim> = early.iter().enumerate().map(|(i, p)| engine.admit(i as u64, p.clone())).collect();
+    engine.run(&mut sims);
+    assert_cold(CHUNK, &sims);
+    assert_eq!(restores(&engine), [24_576; 5]);
+}
+
+/// Prompts of unequal length: equal keys up to the shorter one's
+/// `last_prefix`, but the longer one's cold schedule has no step end there
+/// (its last full chunk differs): no step extent.
+#[test]
+fn step_extents_need_the_same_steps_below_the_extent() {
+    let long = tokens(9, 40_000);
+    let short = long[..25_625].to_vec();
+    let mut engine = Engine::new(CHUNK, Some(config(2000, CHUNK)));
+    engine.step_ends = true;
+    let mut sims = vec![engine.admit(0, long.clone()), engine.admit(1, short.clone())];
+    engine.run(&mut sims);
+    assert_cold(CHUNK, &sims);
+    assert_eq!(restores(&engine), [24_576]);
+}
+
+/// `shared_extent` on synthetic schedules (§4.2 design steps 1-2): the
+/// largest common step end with equal keys and equal step ends below it.
+#[test]
+fn shared_extent_takes_the_largest_common_step_end_with_equal_steps_below() {
+    let ids = tokens(5, 30_000);
+    let keys = chunk_keys(&ids[..25_625], CHUNK);
+    assert_eq!(keys.len(), 2);
+    let k = |at: usize| key(&ids, at);
+    let other = |at: usize| {
+        let mut x = k(at);
+        x[0] ^= 1;
+        x
+    };
+    let mk = |keys: &[Key], ends: Vec<(usize, Key)>| (keys.to_vec(), ends);
+    let check = |f: &(Vec<Key>, Vec<(usize, Key)>), l: &(Vec<Key>, Vec<(usize, Key)>)| {
+        let fv = View { arrival: 1, pos: 0, keys: &f.0, ends: &f.1, masked: false };
+        let lv = View { arrival: 0, pos: 0, keys: &l.0, ends: &l.1, masked: false };
+        shared_extent(&fv, &lv, CHUNK)
+    };
+    // The 25,600 case.
+    let a = mk(&keys, vec![(25_600, k(25_600))]);
+    assert_eq!(check(&a, &a), 25_600);
+    // Chunk rule (no step ends on either side): the chunk multiples only.
+    let plain = mk(&keys, vec![]);
+    assert_eq!(check(&plain, &a), 24_576);
+    assert_eq!(check(&a, &plain), 24_576);
+    // A common turn clip, then different last blocks: the clip.
+    let f = mk(&keys, vec![(24_832, k(24_832)), (25_600, k(25_600))]);
+    let l = mk(&keys, vec![(24_832, k(24_832)), (25_600, other(25_600))]);
+    assert_eq!(check(&f, &l), 24_832);
+    // One side has a step end the other has not (a clip only the leader's
+    // schedule has): the schedules differ above the last full chunk.
+    let f = mk(&keys, vec![(25_600, k(25_600))]);
+    let l = mk(&keys, vec![(24_832, k(24_832)), (25_600, k(25_600))]);
+    assert_eq!(check(&f, &l), 24_576);
+    // Different last full chunks (unequal chunk-key counts): no step extent.
+    let three = [keys[0], keys[1], k(29_952)];
+    let l = mk(&three, vec![(25_600, k(25_600))]);
+    assert_eq!(check(&a, &l), 24_576);
+    // A chunk key differs: the common chunk multiples only.
+    let l = mk(&[keys[0], other(24_576)], vec![(25_600, k(25_600))]);
+    assert_eq!(check(&a, &l), 12_288);
+    // The member key lookup covers both kinds of points.
+    let m = Member { keys: keys.clone(), ends: vec![(25_600, k(25_600))], ..Default::default() };
+    assert_eq!(m.key_at(12_288, CHUNK), Some(keys[0]));
+    assert_eq!(m.key_at(24_576, CHUNK), Some(keys[1]));
+    assert_eq!(m.key_at(25_600, CHUNK), Some(k(25_600)));
+    assert_eq!(m.key_at(36_864, CHUNK), None);
+    assert_eq!(m.key_at(25_536, CHUNK), None);
+    assert!(step_end(25_600, CHUNK) && !step_end(24_576, CHUNK));
+}
+
+/// `share_valid_at`: chunk multiples as `share_valid`; above the last full
+/// chunk only `last_prefix` and the turn clips that keep the expert path.
+#[test]
+fn share_valid_at_accepts_last_prefix_and_clips_above_the_last_full_chunk() {
+    let full = |_| true;
+    assert!(share_valid_at(25_625, CHUNK, 24_576, &[], full));
+    assert!(share_valid_at(25_625, CHUNK, 25_600, &[], full), "last_prefix");
+    assert!(!share_valid_at(25_625, CHUNK, 25_536, &[], full), "not a step end");
+    assert!(share_valid_at(25_625, CHUNK, 24_832, &[24_832], full), "a turn clip");
+    let path = |rows: usize| rows > 1_000;
+    assert!(!share_valid_at(25_625, CHUNK, 24_832, &[24_832], path), "a clip that flips the expert path");
+    assert!(share_valid_at(25_625, CHUNK, 25_600, &[], path), "last_prefix is a legacy checkpoint");
+    assert!(!share_valid_at(25_600, CHUNK, 25_600, &[], full), "the prompt's end is not a restore point");
+    assert!(!share_valid_at(25_625, CHUNK, 12_352, &[12_352], full), "below the last full chunk");
+    assert_eq!(share_step_ends(25_625, CHUNK, &[24_832, 12_352, 25_700]), [24_832, 25_600]);
+    assert_eq!(share_step_ends(24_577, CHUNK, &[]), Vec::<usize>::new(), "last_prefix = last_compute");
+}
+
+/// §5 (B2): under arrival order a leader masked by an earlier arrival does
+/// not age the window: its followers keep waiting for 10 windows and then
+/// restore at the extent once it runs. Without the mask flag (a leader that
+/// was offered a chunk and did not move) the window still expires.
+#[test]
+fn a_masked_leader_does_not_age_the_window_and_its_followers_keep_the_dedup() {
+    let prompts = edits(3);
+    let mut engine = Engine::new(CHUNK, Some(config(500, CHUNK)));
+    let mut sims: Vec<Sim> = prompts.iter().enumerate().map(|(i, p)| engine.admit(i as u64, p.clone())).collect();
+    engine.step(&mut sims);
+    assert_eq!((sims[0].pos, sims[1].pos, sims[2].pos), (12_288, 0, 0));
+    // Ten 500 ms windows (1 s steps) behind an earlier arrival.
+    engine.frozen.insert(0);
+    engine.masked.insert(0);
+    for _ in 0..10 {
+        engine.step(&mut sims);
+    }
+    assert_eq!((sims[0].pos, sims[1].pos, sims[2].pos), (12_288, 0, 0), "followers still wait");
+    assert_eq!(counts(&engine).3, 0, "no window expiry");
+    // The first of the ten steps sees the leader's move to 12,288 (a plain
+    // restart); the nine after it are masked restarts, for both followers.
+    let restarts = engine.outcomes.iter().filter(|(_, o)| o.masked_restart).count();
+    assert_eq!(restarts, 2 * 9, "both followers restart their window every masked step");
+    // The order offers the leader a chunk again. The plan of that step still
+    // sees the mask of the step before (`Member::masked` is the last step's),
+    // so it restarts the window once more; the next plan sees the leader move.
+    engine.frozen.clear();
+    engine.step(&mut sims);
+    assert_eq!(sims[0].pos, 24_576);
+    assert_eq!(counts(&engine).3, 0, "no window expiry");
+    engine.masked.clear();
+    engine.run(&mut sims);
+    assert_cold(CHUNK, &sims);
+    assert_eq!(counts(&engine), (1, 2, 2, 0));
+    assert_eq!(restores(&engine), [24_576; 2]);
+    for s in &sims[1..] {
+        assert_eq!(s.rows, 25_625 - 24_576);
+    }
+    // The same stall without the mask flag expires the window (today's rule).
+    let mut engine = Engine::new(CHUNK, Some(config(500, CHUNK)));
+    let mut sims: Vec<Sim> = prompts.iter().enumerate().map(|(i, p)| engine.admit(i as u64, p.clone())).collect();
+    engine.step(&mut sims);
+    engine.frozen.insert(0);
+    engine.step(&mut sims);
+    engine.step(&mut sims);
+    assert_eq!(counts(&engine).3, 2, "an unmasked stall still falls back");
 }

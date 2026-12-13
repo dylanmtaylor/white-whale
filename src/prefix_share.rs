@@ -13,6 +13,19 @@
 //! its tail. Restores land only at chunk multiples, where cold prefill ends a
 //! step (the `WW_PREFIX_GRID` identity argument), so outputs equal the cold
 //! path. Nothing here touches the GPU: `Model` executes the plan.
+//!
+//! `WW_PREFIX_SHARE_EXTENT=chunk|step` (runtime, default `chunk` = the rule
+//! above; docs/notes/burst-ttft-and-share-extents-2026-12-13.md §4): with
+//! `step` the shared extent may also be a step end above the last full chunk
+//! (a turn clip or `last_prefix`) that both cold schedules have, with equal
+//! keys and equal step ends below it (`shared_extent`). Such a point is a step
+//! end of the follower's own cold prefill, so a restore there is still the
+//! cold state; `last_prefix` is a store point every request already has.
+//!
+//! The window (`WW_PREFIX_SHARE_WINDOW_MS`) counts only steps in which the
+//! prompt order offered the leader a chunk: a leader masked by an earlier
+//! arrival (`View::masked`) restarts the clock like a moved position, so under
+//! `WW_PROMPT_ORDER=arrival*` a queued leader's followers keep their dedup.
 use crate::prefix::Key;
 use anyhow::{bail, ensure, Context, Result};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -66,12 +79,40 @@ pub(crate) fn parse(on: Option<&str>, window_ms: Option<&str>, min_tokens: Optio
 /// `parse` on the environment.
 pub(crate) fn configured(chunk: usize) -> Result<Option<Config>> {
     let var = |name| crate::env::var(name).ok();
+    parse_extent(var("WW_PREFIX_SHARE_EXTENT").as_deref())?;
     parse(
         var("WW_PREFIX_SHARE").as_deref(),
         var("WW_PREFIX_SHARE_WINDOW_MS").as_deref(),
         var("WW_PREFIX_SHARE_MIN_TOKENS").as_deref(),
         chunk,
     )
+}
+
+/// `WW_PREFIX_SHARE_EXTENT`: `chunk` (unset, the default) or `step`; `true` = step.
+pub(crate) fn parse_extent(value: Option<&str>) -> Result<bool> {
+    match value.map(str::trim) {
+        None | Some("") | Some("chunk") => Ok(false),
+        Some("step") => Ok(true),
+        Some(other) => bail!("WW_PREFIX_SHARE_EXTENT must be chunk or step, got {other:?}"),
+    }
+}
+
+/// `/admin/flags` validator and cell code (src/runtime_flags.rs).
+pub(crate) fn valid_extent(v: &str) -> bool {
+    matches!(v, "chunk" | "step")
+}
+pub(crate) fn encode_extent(v: Option<&str>) -> u64 {
+    parse_extent(v).unwrap_or(false).into()
+}
+
+/// The extent rule in effect: a runtime override wins over the boot value.
+/// Read at admission (whether a prompt takes step-end keys) and once per step
+/// (whether the planner looks at them).
+pub(crate) fn extent_step() -> bool {
+    static BOOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    crate::runtime_flags::PREFIX_SHARE_EXTENT.flag().unwrap_or_else(|| {
+        *BOOT.get_or_init(|| parse_extent(crate::env::var("WW_PREFIX_SHARE_EXTENT").ok().as_deref()).unwrap_or(false))
+    })
 }
 
 /// Why a requested share is inert, or `None` when it is in effect.
@@ -182,6 +223,28 @@ pub(crate) struct Member {
     /// the scheduler moves them from prefilled to restored (`/metrics`
     /// `prompt_tokens`, `prefix_reused_tokens`, the API's cached tokens).
     pub restored: usize,
+    /// `WW_PREFIX_SHARE_EXTENT=step` at admission: the step ends of the cold
+    /// schedule above the last full chunk (turn clips, then `last_prefix`),
+    /// ascending, with their tier keys. Empty otherwise.
+    pub ends: Vec<(usize, Key)>,
+    /// The prompt order passed over this prefilling session in the last step
+    /// (an arrival-order mask): as a leader its followers' window restarts.
+    pub masked: bool,
+}
+
+impl Member {
+    /// The tier key of this prompt at a share point `at`: a chunk multiple up
+    /// to the last full chunk, or one of the step ends above it.
+    pub(crate) fn key_at(&self, at: usize, chunk: usize) -> Option<Key> {
+        key_of(&self.keys, &self.ends, at, chunk).copied()
+    }
+}
+
+fn key_of<'a>(keys: &'a [Key], ends: &'a [(usize, Key)], at: usize, chunk: usize) -> Option<&'a Key> {
+    if at > 0 && at.is_multiple_of(chunk) && at / chunk <= keys.len() {
+        return keys.get(at / chunk - 1);
+    }
+    ends.iter().find(|(p, _)| *p == at).map(|(_, k)| k)
 }
 
 /// At most this many inserted share points per leader at a time (the
@@ -193,8 +256,9 @@ pub(crate) const POINTS_MAX: usize = 4;
 /// step's restores): insert the followers' extents above `pos` (at most
 /// `POINTS_MAX` held, largest first) into its store `points` (sorted, from
 /// `next_point` on) and record them in `share_points`. Every extent is a
-/// chunk multiple at or below the leader's last full chunk, so the row split
-/// of its chunks does not change. Returns whether the leader has a share
+/// chunk multiple at or below the leader's last full chunk, or (step extents)
+/// one of its cold step ends above it, so the row split of its steps does not
+/// change. Returns whether the leader has a share
 /// point ahead (store right after the chunk that reaches it).
 pub(crate) fn insert_extents(
     points: &mut Vec<usize>,
@@ -268,6 +332,18 @@ pub(crate) struct View<'a> {
     pub arrival: u64,
     pub pos: usize,
     pub keys: &'a [Key],
+    /// `Member::ends` while `WW_PREFIX_SHARE_EXTENT=step` is in effect, else empty.
+    pub ends: &'a [(usize, Key)],
+    /// `Member::masked`: the prompt order passed over it in the last step.
+    pub masked: bool,
+}
+
+impl<'a> View<'a> {
+    /// A view with no step ends that was not masked (the chunk rule).
+    #[cfg(test)]
+    pub(crate) fn chunks(arrival: u64, pos: usize, keys: &'a [Key]) -> Self {
+        Self { arrival, pos, keys, ends: &[], masked: false }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,11 +369,29 @@ pub(crate) struct Outcome {
     pub waited: Duration,
     /// The leader's arrival when this session follows one (logging).
     pub leader: Option<u64>,
+    /// The leader was masked by the prompt order in the last step: the
+    /// window restarted instead of ageing.
+    pub masked_restart: bool,
 }
 impl Default for Outcome {
     fn default() -> Self {
-        Self { action: Action::Run, new_follower: false, new_leader: false, fallback: false, waited: Duration::ZERO, leader: None }
+        Self {
+            action: Action::Run,
+            new_follower: false,
+            new_leader: false,
+            fallback: false,
+            waited: Duration::ZERO,
+            leader: None,
+            masked_restart: false,
+        }
     }
+}
+
+/// Whether a share restore at `at` is at a step end above the last full
+/// chunk (`WW_PREFIX_SHARE_EXTENT=step`) rather than at a chunk multiple.
+/// Step ends above `last_compute` are never chunk multiples.
+pub(crate) fn step_end(at: usize, chunk: usize) -> bool {
+    !at.is_multiple_of(chunk)
 }
 
 pub(crate) struct Plan {
@@ -314,6 +408,28 @@ pub(crate) struct Plan {
 /// Rows `a` and `b` share on the chunk grid: equal leading chunk keys.
 pub(crate) fn shared_rows(a: &[Key], b: &[Key], chunk: usize) -> usize {
     a.iter().zip(b).take_while(|(x, y)| x == y).count() * chunk
+}
+
+/// The shared extent of `f` and `l`: the common chunk multiples
+/// (`shared_rows`) and, when both carry step ends (`WW_PREFIX_SHARE_EXTENT=
+/// step`), the largest step end X above the last full chunk such that
+///
+/// 1. both prompts have the same last full chunk and equal keys at every
+///    chunk multiple up to it (so the same cold steps up to there),
+/// 2. X is a step end of both cold schedules with equal keys (the same tokens
+///    below X), and
+/// 3. both have the same step ends between the last full chunk and X.
+///
+/// Then both cold schedules run the same steps over the same tokens up to X,
+/// so the leader's state at X is the follower's cold state at X. The step
+/// ends are compared in order, position and key, so the first difference
+/// ends the extent (condition 3).
+pub(crate) fn shared_extent(f: &View<'_>, l: &View<'_>, chunk: usize) -> usize {
+    let rows = shared_rows(f.keys, l.keys, chunk);
+    if f.ends.is_empty() || l.ends.is_empty() || f.keys.len() != l.keys.len() || rows != f.keys.len() * chunk {
+        return rows;
+    }
+    f.ends.iter().zip(l.ends).take_while(|(a, b)| a == b).last().map_or(rows, |(end, _)| end.0)
 }
 
 fn ahead(l: &View<'_>, f: &View<'_>) -> bool {
@@ -367,7 +483,7 @@ pub(crate) fn plan(
             if out.outcomes[j].action == Action::Wait {
                 continue;
             }
-            let shared = shared_rows(f.keys, l.keys, chunk);
+            let shared = shared_extent(f, l, chunk);
             if shared < config.min_tokens || shared <= f.pos {
                 continue;
             }
@@ -398,7 +514,13 @@ pub(crate) fn plan(
         let state = &mut follows[i];
         state.extent = shared;
         match state.progress {
-            Some((arrival, pos, _)) if arrival == leader.arrival && pos == leader.pos => {}
+            // The window counts only steps in which the prompt order offered
+            // the leader a chunk: a masked step restarts it, like a move.
+            Some((arrival, pos, _)) if arrival == leader.arrival && pos == leader.pos && !leader.masked => {}
+            Some((arrival, pos, _)) if arrival == leader.arrival && pos == leader.pos => {
+                out.outcomes[i].masked_restart = true;
+                state.progress = Some((leader.arrival, leader.pos, now));
+            }
             _ => state.progress = Some((leader.arrival, leader.pos, now)),
         }
         let stalled = now.saturating_duration_since(state.progress.unwrap().2) >= config.window;
@@ -416,8 +538,8 @@ pub(crate) fn plan(
             if !out.publish[j].contains(&shared) {
                 out.publish[j].push(shared);
             }
-            if let Some(x) = published_at {
-                out.pins.push(f.keys[x / chunk - 1]);
+            if let Some(&key) = published_at.and_then(|x| key_of(f.keys, f.ends, x, chunk)) {
+                out.pins.push(key);
             }
             continue;
         }
@@ -448,8 +570,9 @@ pub(crate) fn plan(
     out
 }
 
-/// The highest chunk multiple in `(f.pos, extent]` that is a valid restore
-/// for session `i` and published.
+/// The highest share point in `(f.pos, extent]` that is a valid restore for
+/// session `i` and published: a step end of `f.ends` (step extents), else a
+/// chunk multiple.
 fn highest_published(
     f: &View<'_>,
     i: usize,
@@ -458,10 +581,11 @@ fn highest_published(
     published: &impl Fn(&Key) -> bool,
     valid: &impl Fn(usize, usize) -> bool,
 ) -> Option<usize> {
-    (f.pos / chunk + 1..=(extent / chunk).min(f.keys.len()))
+    let ends = f.ends.iter().rev().filter(|(x, _)| *x > f.pos && *x <= extent).map(|(x, key)| (*x, key));
+    let chunks = (f.pos / chunk + 1..=(extent / chunk).min(f.keys.len()))
         .rev()
-        .map(|k| k * chunk)
-        .find(|&x| valid(i, x) && published(&f.keys[x / chunk - 1]))
+        .map(|k| (k * chunk, &f.keys[k - 1]));
+    ends.chain(chunks).find(|&(x, key)| valid(i, x) && published(key)).map(|(x, _)| x)
 }
 
 fn close_wait(state: &mut Follow, now: Instant, outcome: &mut Outcome) {
@@ -471,12 +595,14 @@ fn close_wait(state: &mut Follow, now: Instant, outcome: &mut Outcome) {
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-// leaders, followers, restores, chunks shared, rows saved, wait us, fallbacks.
-static COUNTS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+// leaders, followers, restores, chunks shared, rows saved, wait us, fallbacks,
+// restores at step ends (`WW_PREFIX_SHARE_EXTENT=step`), masked window restarts.
+static COUNTS: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
 static PINNED: AtomicU64 = AtomicU64::new(0);
 
 /// Fold one step's outcome and, for a restore, the rows it skipped.
 pub(crate) fn record(outcome: &Outcome, rows_saved: usize, chunk: usize) {
+    let at_step_end = matches!(outcome.action, Action::Restore(at) if step_end(at, chunk));
     let add = |i: usize, n: u64| {
         if n > 0 {
             COUNTS[i].fetch_add(n, Relaxed);
@@ -489,6 +615,8 @@ pub(crate) fn record(outcome: &Outcome, rows_saved: usize, chunk: usize) {
     add(4, rows_saved as u64);
     add(5, outcome.waited.as_micros() as u64);
     add(6, u64::from(outcome.fallback));
+    add(7, u64::from(rows_saved > 0 && at_step_end));
+    add(8, u64::from(outcome.masked_restart));
 }
 
 /// The share pins held now (`PrefixCache::set_share_pins`).
@@ -507,6 +635,15 @@ pub(crate) struct Stats {
     pub followers: u64,
     /// Share restores, the chunks and rows they skipped.
     pub restores: u64,
+    /// The restores by extent kind: at a chunk multiple, or at a common cold
+    /// step end above the last full chunk (`WW_PREFIX_SHARE_EXTENT=step`).
+    pub restores_chunk: u64,
+    pub restores_step_end: u64,
+    /// `WW_PREFIX_SHARE_EXTENT` in effect: `chunk` or `step`.
+    pub extent: &'static str,
+    /// Steps in which a follower's window restarted because the prompt order
+    /// had passed over its leader (instead of ageing towards a fallback).
+    pub window_masked_restarts: u64,
     pub chunks_shared: u64,
     pub rows_saved: u64,
     /// Follower time spent in waiting steps.
@@ -531,6 +668,10 @@ pub(crate) fn stats() -> Option<Stats> {
         leaders: c(0),
         followers: c(1),
         restores: c(2),
+        restores_chunk: c(2).saturating_sub(c(7)),
+        restores_step_end: c(7),
+        extent: if extent_step() { "step" } else { "chunk" },
+        window_masked_restarts: c(8),
         chunks_shared: c(3),
         rows_saved: c(4),
         waits_ms: c(5) / 1000,

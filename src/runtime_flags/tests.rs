@@ -298,6 +298,10 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", &["0", "1", "4096", "4097", "16384", "524288"]),
         ("WW_IDLE_OWN_OUTPUT_STEP_ROWS", &["0", "1", "1024", "4097", "12288", "524288"]),
         ("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", &["0", "1", "50", "100"]),
+        ("WW_PREFIX_SHARE_EXTENT", &["chunk", "step"]),
+        ("WW_PROMPT_ORDER", &["rr", "arrival", "arrival:4", "arrival:short=32768", "arrival:2:short=32768:burst=3"]),
+        ("WW_PREFIX_EVICT", &["oldest", "burst"]),
+        ("WW_PREFIX_EVICT_BURST_S", &["10", "300", "3600"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -322,6 +326,9 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_LOOKUP_K", "0"), ("WW_LOOKUP_K", "129"), ("WW_LOOKUP_K", "032"), ("WW_OUTPUT_LOOKUP", "always"),
         ("WW_PREFIX_SHARE_WINDOW_MS", "0"), ("WW_PREFIX_SHARE_WINDOW_MS", "60001"),
         ("WW_PREFIX_SHARE_MIN_TOKENS", "0"), ("WW_PREFIX_SHARE_MIN_TOKENS", "524289"),
+        ("WW_PREFIX_SHARE_EXTENT", "chunks"), ("WW_PROMPT_ORDER", " arrival"), ("WW_PROMPT_ORDER", "arrival:0"),
+        ("WW_PROMPT_ORDER", "fifo"), ("WW_PREFIX_EVICT", "lru"), ("WW_PREFIX_EVICT_BURST_S", "9"),
+        ("WW_PREFIX_EVICT_BURST_S", "3601"), ("WW_PREFIX_EVICT_BURST_S", "0300"),
     ] {
         assert!(s.parse(&set(&[(name, bad)])).is_err(), "{name}={bad:?} accepted");
     }
@@ -350,6 +357,17 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", Some("16384")), 16384);
     assert_eq!(code("WW_PREFIX_SHARE_WINDOW_MS", None), crate::model::prefix_share::WINDOW_MS_DEFAULT);
     assert_eq!(code("WW_PREFIX_SHARE_MIN_TOKENS", None), 0);
+    assert_eq!(code("WW_PREFIX_SHARE_EXTENT", None), 0);
+    assert_eq!(code("WW_PREFIX_SHARE_EXTENT", Some("chunk")), 0);
+    assert_eq!(code("WW_PREFIX_SHARE_EXTENT", Some("step")), 1);
+    assert_eq!(code("WW_PREFIX_EVICT", None), 0);
+    assert_eq!(code("WW_PREFIX_EVICT", Some("oldest")), 0);
+    assert_eq!(code("WW_PREFIX_EVICT", Some("burst")), 1);
+    assert_eq!(code("WW_PREFIX_EVICT_BURST_S", None), 300);
+    assert_eq!(code("WW_PREFIX_EVICT_BURST_S", Some("60")), 60);
+    assert_eq!(code("WW_PROMPT_ORDER", None), TEXT_UNSET);
+    let order = code("WW_PROMPT_ORDER", Some("arrival:short=32768"));
+    assert_eq!(text(order).as_deref(), Some("arrival:short=32768"));
     assert_eq!(code("WW_CONFIDENCE_POLICY", None), TEXT_UNSET);
     let a = code("WW_CONFIDENCE_POLICY", Some("cap:5"));
     assert_eq!(code("WW_CONFIDENCE_POLICY_SOLO", Some("cap:5")), a, "one table, one code per text");
@@ -491,6 +509,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
         &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK, &PDL,
         &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING, &DECODE_GRAPH,
+        &PREFIX_SHARE_EXTENT, &PROMPT_ORDER, &PREFIX_EVICT, &PREFIX_EVICT_BURST_S,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -1222,4 +1241,92 @@ fn expert_balance_flags_switch_at_runtime() {
     assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!(now(), boot);
     assert_eq!((EXPERT_BALANCE.get(), EXPERT_BALANCE_BIAS.get(), EXPERT_BALANCE_TIMING.get()), (None, None, None));
+}
+
+// ---- docs/notes/burst-ttft-and-share-extents-2026-12-13.md ----------------
+
+/// `WW_PROMPT_ORDER` at runtime: the per-step reader (`prompt_order::current`)
+/// parses the published text exactly as the boot does; unset = rr; a reset
+/// returns to the boot order. (The cell is set directly: the process store's
+/// audit refuses a flip on this test environment, see the next test.)
+#[test]
+fn prompt_order_is_read_per_step_as_the_boot_parses_it() {
+    use crate::model::prompt_order::{configured, current, Order};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = configured().map_or(Order::RoundRobin, |c| c.order);
+    assert_eq!(current(), boot, "no override: the boot order");
+    for v in ["arrival:short=32768", "arrival:3", "rr"] {
+        PROMPT_ORDER.set(Some(intern(Some(v))));
+        assert_eq!(current(), Order::parse(Some(v)).unwrap(), "{v}");
+    }
+    PROMPT_ORDER.set(Some(intern(None)));
+    assert_eq!(current(), Order::RoundRobin, "unset at runtime = rr, as an unset boot value");
+    PROMPT_ORDER.set(None);
+    assert_eq!(current(), boot);
+}
+
+/// A runtime order other than the boot's is refused while a flag whose
+/// default follows the order is unset (`WW_HEAD_PARALLEL_MIXED` in the merged
+/// view, `WW_PREFIX_PENDING_PIN` at boot), and a short bypass beside two
+/// prompt lanes; the boot order itself is always accepted.
+#[test]
+fn prompt_order_flips_are_refused_where_another_default_would_move() {
+    fn view(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string())
+    }
+    const FCFS: &[(&str, &str)] = &[("WW_PROMPT_ORDER", "arrival:short=32768")];
+    const FCFS_MIXED: &[(&str, &str)] = &[("WW_PROMPT_ORDER", "arrival:short=32768"), ("WW_HEAD_PARALLEL_MIXED", "1")];
+    const PROD: &[(&str, &str)] = &[("WW_HEAD_PARALLEL_MIXED", "1"), ("WW_PREFIX_PENDING_PIN", "0")];
+    let e = condition_refusal(&view(FCFS), view(PROD), None).unwrap();
+    assert!(e.contains("WW_HEAD_PARALLEL_MIXED"), "{e}");
+    let e = condition_refusal(&view(FCFS_MIXED), view(&[("WW_HEAD_PARALLEL_MIXED", "1")]), None).unwrap();
+    assert!(e.contains("WW_PREFIX_PENDING_PIN"), "{e}");
+    assert!(condition_refusal(&view(FCFS_MIXED), view(PROD), None).is_none(), "the plan's boot accepts it");
+    // Back to the boot order, or the boot order named: always accepted.
+    assert!(condition_refusal(&view(&[("WW_PROMPT_ORDER", "rr")]), view(&[]), None).is_none());
+    assert!(condition_refusal(&view(FCFS), view(FCFS), None).is_none());
+    // An unknown order text never gets here (the value check), and is not a refusal.
+    assert!(condition_refusal(&view(&[("WW_PROMPT_ORDER", "fifo")]), view(PROD), None).is_none());
+    // Two prompt lanes: no short bypass (the boot's `check_lanes`).
+    const LANES: &[(&str, &str)] =
+        &[("WW_HEAD_PARALLEL_MIXED", "1"), ("WW_PREFIX_PENDING_PIN", "0"), ("WW_PROMPT_LANES", "2")];
+    let e = condition_refusal(&view(FCFS_MIXED), view(LANES), None).unwrap();
+    assert!(e.contains("WW_PROMPT_LANES=2"), "{e}");
+    const ARRIVAL: &[(&str, &str)] = &[("WW_PROMPT_ORDER", "arrival"), ("WW_HEAD_PARALLEL_MIXED", "1")];
+    assert!(condition_refusal(&view(ARRIVAL), view(LANES), None).is_none());
+}
+
+/// `WW_PREFIX_EVICT` / `_BURST_S` / `WW_PREFIX_SHARE_EXTENT`: adopted on a
+/// busy engine, read at the next eviction, burst tick, admission or step as
+/// the boot parses the same text; a reset returns to the boot values.
+#[test]
+fn eviction_and_share_extent_flags_switch_at_runtime_and_reset() {
+    use crate::model::prefix_share::{extent_step, parse_extent};
+    use crate::prefix::evict::{burst_limit_now, mode_now, parse_burst_s, parse_mode, Mode};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let var = |name| crate::env::var(name).ok();
+    let boot = (mode_now(), burst_limit_now(), extent_step());
+    assert_eq!(boot.0, parse_mode(var("WW_PREFIX_EVICT").as_deref()).unwrap());
+    assert_eq!(boot.1.as_secs(), parse_burst_s(var("WW_PREFIX_EVICT_BURST_S").as_deref()).unwrap());
+    assert_eq!(boot.2, parse_extent(var("WW_PREFIX_SHARE_EXTENT").as_deref()).unwrap());
+    let out = adopt_global(
+        &[("WW_PREFIX_EVICT", "burst"), ("WW_PREFIX_EVICT_BURST_S", "60"), ("WW_PREFIX_SHARE_EXTENT", "step")],
+        true,
+    );
+    assert!(matches!(out, Outcome::Applied { .. }), "{out:?}");
+    assert_eq!((mode_now(), burst_limit_now().as_secs(), extent_step()), (Mode::Burst, 60, true));
+    adopt_global(&[("WW_PREFIX_EVICT", "oldest"), ("WW_PREFIX_SHARE_EXTENT", "chunk")], true);
+    assert_eq!((mode_now(), extent_step()), (Mode::Oldest, false));
+    // Unset at runtime = the defaults (oldest, 300 s, chunk), as an unset boot value.
+    adopt_global(&[("WW_PREFIX_EVICT", ""), ("WW_PREFIX_EVICT_BURST_S", ""), ("WW_PREFIX_SHARE_EXTENT", "")], true);
+    assert_eq!((mode_now(), burst_limit_now().as_secs(), extent_step()), (Mode::Oldest, 300, false));
+    for (name, bad) in [("WW_PREFIX_EVICT", "lru"), ("WW_PREFIX_EVICT_BURST_S", "5"), ("WW_PREFIX_SHARE_EXTENT", "1")] {
+        let e = global().parse(&set(&[(name, bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("{name}={bad:?} is invalid")), "{e}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((mode_now(), burst_limit_now(), extent_step()), boot);
+    for cell in [&PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_SHARE_EXTENT] {
+        assert_eq!(cell.get(), None);
+    }
 }

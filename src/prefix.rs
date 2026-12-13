@@ -118,6 +118,9 @@ fn namespace_with(root: &Path, chunk: usize, grid: bool) -> Result<Sha256> {
     Ok(h)
 }
 
+#[path = "prefix_evict.rs"]
+pub(crate) mod evict;
+
 /// RAM-tier counters for `/metrics` (reported in the `prompt_order` block).
 pub(crate) mod tier_stats {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -472,6 +475,14 @@ pub struct PrefixCache {
     /// newest last (`store_own` / `restore_own`); their bytes live in `ram`
     /// under `key` and leave with the LRU.
     own: VecDeque<crate::model::own_output::Entry>,
+    /// `WW_PREFIX_EVICT` (src/prefix_evict.rs): the burst and position of the
+    /// entries stored or used at a known position (pruned to the RAM keys).
+    tags: HashMap<Key, evict::Tag>,
+    /// The open burst, and the bursts opened so far (the next id).
+    burst: Option<evict::Burst>,
+    bursts: u64,
+    /// Tests: this tier's eviction mode, instead of the process flag.
+    evict_mode: Option<evict::Mode>,
 }
 
 /// An asynchronous store not yet published (`crate::prefix_store`).
@@ -505,6 +516,8 @@ impl PrefixCache {
             reason.is_none()
         };
         grid::set_active(grid);
+        // `WW_PREFIX_EVICT` / `_BURST_S`: a bad value fails the boot.
+        evict::validate_env()?;
         let ram_limit = mib_env("WW_PREFIX_RAM_MIB", 2048)?;
         let disk_limit = mib_env("WW_PREFIX_DISK_MIB", 65536)?;
         let mut dir = crate::env::var_os("WW_PREFIX_DIR")
@@ -553,6 +566,10 @@ impl PrefixCache {
             turn_ends: false,
             derived: false,
             own: VecDeque::new(),
+            tags: HashMap::new(),
+            burst: None,
+            bursts: 0,
+            evict_mode: None,
             chunk: PREFIX_BLOCK_TOKENS,
             capacity,
             ram_limit,
@@ -780,6 +797,7 @@ impl PrefixCache {
             let data = entry.1.to_vec();
             self.ram.push_back(entry);
             self.unpin_consumed(&key);
+            self.tag(key, pos);
             return Ok(Some((Tier::Ram, data)));
         }
         if let Some(path) = self.file(&key).filter(|p| p.exists()) {
@@ -788,7 +806,8 @@ impl PrefixCache {
                 Ok(data)
             }) {
                 Ok(data) => {
-                    self.remember(key, data.clone().into());
+                    self.tag(key, pos);
+                    self.remember(key, data.clone().into(), true);
                     return Ok(Some((Tier::Disk, data)));
                 }
                 Err(e) => {
@@ -825,6 +844,7 @@ impl PrefixCache {
             return Ok(());
         }
         if !self.ram.iter().any(|e| e.0 == key) {
+            self.tag(key, pos);
             self.save(key, data.to_vec(), ram_only);
         }
         Ok(())
@@ -899,34 +919,132 @@ impl PrefixCache {
             .as_ref()
             .map(|p| p.join(format!("{}{}.kv", self.file_prefix, hex(key))))
     }
-    fn remember(&mut self, key: Key, data: Bytes) {
+    /// Insert `data` under `key` as the newest RAM entry, evicting as
+    /// `WW_PREFIX_EVICT` orders (src/prefix_evict.rs). `durable`: the bytes
+    /// also live elsewhere (a disk store, or a restore that just used them),
+    /// so under `burst` a new entry shallower than every evictable entry of
+    /// the burst may stay out of RAM instead.
+    fn remember(&mut self, key: Key, data: Bytes, durable: bool) {
         if data.len() > self.ram_limit {
             return;
         }
-        if self.pins.is_empty() && self.share_pins.is_empty() {
+        let mode = self.evict_mode.unwrap_or_else(evict::mode_now);
+        if mode == evict::Mode::Oldest && self.pins.is_empty() && self.share_pins.is_empty() {
             while self.ram_bytes + data.len() > self.ram_limit {
-                if let Some((_, old)) = self.ram.pop_front() {
+                if let Some((old_key, old)) = self.ram.pop_front() {
                     self.ram_bytes -= old.len();
+                    evict::evicted(evict::Victim::Oldest, self.tags.get(&old_key).map(|t| t.pos));
                 } else {
                     break;
                 }
             }
         } else {
-            // Evict the oldest unpinned entries. When only pinned entries
-            // are left the new one stays out of RAM (the disk tier, if any,
-            // already has it).
+            // Evict unpinned entries in the mode's order. When only pinned
+            // entries are left the new one stays out of RAM (the disk tier,
+            // if any, already has it).
             while self.ram_bytes + data.len() > self.ram_limit {
-                let Some(i) = self.ram.iter().position(|(k, _)| !self.pinned(k)) else {
+                let victim = match mode {
+                    evict::Mode::Oldest => {
+                        self.ram.iter().position(|(k, _)| !self.pinned(k)).map(|i| (i, evict::Victim::Oldest))
+                    }
+                    evict::Mode::Burst => self.burst_victim(),
+                };
+                let Some((i, class)) = victim else {
                     self.publish_ram();
                     return;
                 };
-                let (_, old) = self.ram.remove(i).unwrap();
+                if durable && class == evict::Victim::Current && self.shallower_than(&key, i) {
+                    evict::kept_out();
+                    self.publish_ram();
+                    return;
+                }
+                let (old_key, old) = self.ram.remove(i).unwrap();
                 self.ram_bytes -= old.len();
+                evict::evicted(class, self.tags.get(&old_key).map(|t| t.pos));
             }
         }
         self.ram_bytes += data.len();
         self.ram.push_back((key, data));
+        self.prune_tags();
         self.publish_ram();
+    }
+
+    /// `WW_PREFIX_EVICT=burst`: the next victim among the unpinned entries,
+    /// the oldest one not of the open burst, else the open burst's shallowest
+    /// (the oldest on equal positions).
+    fn burst_victim(&self) -> Option<(usize, evict::Victim)> {
+        let open = self.burst.map(|b| b.id);
+        let mut best: Option<(usize, usize)> = None;
+        for (i, (k, _)) in self.ram.iter().enumerate() {
+            if self.pinned(k) {
+                continue;
+            }
+            match self.tags.get(k) {
+                Some(t) if open.is_some() && t.burst == open => {
+                    if best.is_none_or(|(pos, _)| t.pos < pos) {
+                        best = Some((t.pos, i));
+                    }
+                }
+                _ => return Some((i, evict::Victim::Earlier)),
+            }
+        }
+        best.map(|(_, i)| (i, evict::Victim::Current))
+    }
+
+    /// The new entry `key` belongs to the open burst and lies below the RAM
+    /// entry `victim` (the burst's shallowest evictable one).
+    fn shallower_than(&self, key: &Key, victim: usize) -> bool {
+        let open = self.burst.map(|b| b.id);
+        let (Some(new), Some(old)) = (self.tags.get(key), self.tags.get(&self.ram[victim].0)) else { return false };
+        open.is_some() && new.burst == open && new.pos < old.pos
+    }
+
+    /// `WW_PREFIX_EVICT`: `key` was stored, restored or read at `pos` now:
+    /// it belongs to the open burst (if any) at that position.
+    fn tag(&mut self, key: Key, pos: usize) {
+        self.tags.insert(key, evict::Tag { burst: self.burst.map(|b| b.id), pos });
+    }
+
+    /// Drop the tags of entries no longer in RAM once they outnumber them.
+    fn prune_tags(&mut self) {
+        if self.tags.len() > 2 * self.ram.len() + 256 {
+            let live: std::collections::HashSet<Key> = self.ram.iter().map(|(k, _)| *k).collect();
+            self.tags.retain(|k, _| live.contains(k));
+        }
+    }
+
+    /// `WW_PREFIX_EVICT`: a foreground prompt was admitted; it begins
+    /// prefilling, so a burst is open from now (src/prefix_evict.rs).
+    pub(crate) fn burst_admit(&mut self) {
+        self.burst_tick_at(true, std::time::Instant::now());
+        evict::admitted();
+    }
+
+    /// `WW_PREFIX_EVICT`: the end of a scheduler step; `prefilling` = a prompt
+    /// is left prefilling. Closes the burst when none is, and restarts it
+    /// after `WW_PREFIX_EVICT_BURST_S`.
+    pub(crate) fn burst_tick(&mut self, prefilling: bool) {
+        self.burst_tick_at(prefilling, std::time::Instant::now());
+    }
+
+    pub(crate) fn burst_tick_at(&mut self, prefilling: bool, now: std::time::Instant) {
+        if let Some(b) = self.burst {
+            if !prefilling || now.saturating_duration_since(b.started) >= evict::burst_limit_now() {
+                evict::closed(b.id, now);
+                self.burst = None;
+            }
+        }
+        if prefilling && self.burst.is_none() {
+            self.bursts += 1;
+            self.burst = Some(evict::Burst { id: self.bursts, started: now });
+            evict::opened(self.bursts, now);
+        }
+    }
+
+    /// The open burst's id (tests).
+    #[cfg(test)]
+    pub(crate) fn burst_id(&self) -> Option<u64> {
+        self.burst.map(|b| b.id)
     }
 
     fn pinned(&self, key: &Key) -> bool {
@@ -1194,6 +1312,8 @@ impl PrefixCache {
                 }
                 let state = state?;
                 self.ram.push_back(entry);
+                self.tag(key, pos);
+                evict::looked_up(evict::Lookup::Ram);
                 tier_stats::RESTORED_RAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 tier_stats::RESTORE_TOKENS.fetch_add(pos as u64, std::sync::atomic::Ordering::Relaxed);
                 eprintln!("prefix tier=ram tokens={pos}");
@@ -1212,7 +1332,9 @@ impl PrefixCache {
                     });
                 match read {
                     Ok((state, data)) => {
-                        self.remember(key, data);
+                        self.tag(key, pos);
+                        self.remember(key, data, true);
+                        evict::looked_up(evict::Lookup::Disk);
                         tier_stats::RESTORED_DISK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         tier_stats::RESTORE_TOKENS.fetch_add(pos as u64, std::sync::atomic::Ordering::Relaxed);
                         eprintln!("prefix tier=disk tokens={pos}");
@@ -1226,6 +1348,9 @@ impl PrefixCache {
                     }
                 }
             }
+        }
+        if !positions.is_empty() {
+            evict::looked_up(evict::Lookup::Miss);
         }
         Ok(None)
     }
@@ -1272,12 +1397,16 @@ impl PrefixCache {
                 // is appended to the same bounded LRU immediately afterwards.
                 let entry = self.ram.remove(i).unwrap();
                 self.ram.push_back(entry);
+                self.tag(key, pos);
             }
             return Ok(None);
         }
         if self.inflight.iter().any(|e| e.key == key) {
             return Ok(None);
         }
+        // `WW_PREFIX_EVICT`: the store belongs to the burst open at its store
+        // point (an asynchronous one lands later).
+        self.tag(key, pos);
         Ok(Some(key))
     }
     /// The key of `tokens` at the 64-token block `pos` in the current domain
@@ -1415,7 +1544,10 @@ impl PrefixCache {
         match self.read_blob(&path, key, 6 * MIB + 2048 * pos) {
             Ok(data) => {
                 let data = Bytes::from(data);
-                self.remember(*key, data.clone());
+                if pos > 0 {
+                    self.tag(*key, pos);
+                }
+                self.remember(*key, data.clone(), true);
                 Ok(Some(data))
             }
             Err(error) => {
@@ -1494,8 +1626,9 @@ impl PrefixCache {
     }
     fn save(&mut self, key: Key, data: Vec<u8>, ram_only: bool) {
         tier_stats::STORES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        evict::stored();
         if ram_only {
-            self.remember(key, Bytes::from(data));
+            self.remember(key, Bytes::from(data), false);
             return;
         }
         let data = Bytes::from(data);
@@ -1537,7 +1670,7 @@ impl PrefixCache {
                 }
             }
         }
-        self.remember(key, data);
+        self.remember(key, data, true);
     }
 }
 
@@ -1566,7 +1699,26 @@ impl PrefixCache {
             turn_ends: false,
             derived: false,
             own: VecDeque::new(),
+            tags: HashMap::new(),
+            burst: None,
+            bursts: 0,
+            evict_mode: None,
         }
+    }
+
+    /// This tier evicts in `mode`, whatever the process flag says.
+    pub(crate) fn with_evict_mode_for_tests(mut self, mode: evict::Mode) -> Self {
+        self.evict_mode = Some(mode);
+        self
+    }
+
+    /// A target store as `store` makes it (keyed and tagged at its store
+    /// point, then saved): `ram_only` as for a share point, else durable.
+    pub(crate) fn store_for_tests(&mut self, tokens: &[u32], pos: usize, bytes: usize, ram_only: bool) -> Result<()> {
+        let span = tokens.len().min(128);
+        let Some(key) = self.needs_encode(tokens, pos, span, ram_only, true)? else { return Ok(()) };
+        self.save(key, vec![0; bytes], ram_only);
+        Ok(())
     }
 
     /// Store an opaque target entry (and a draft sidecar) of the given sizes.
@@ -1851,6 +2003,10 @@ mod tests {
             turn_ends: false,
             derived: false,
             own: VecDeque::new(),
+            tags: HashMap::new(),
+            burst: None,
+            bursts: 0,
+            evict_mode: None,
         };
         let line = make(grid::FILE_PREFIX).boot_line();
         assert!(line.contains("(2 snapshots, 3 MiB of 16 MiB disk; 1 legacy snapshots, 3 MiB, share the LRU)"), "{line}");
@@ -1907,6 +2063,10 @@ mod tests {
             turn_ends: false,
             derived: false,
             own: VecDeque::new(),
+            tags: HashMap::new(),
+            burst: None,
+            bursts: 0,
+            evict_mode: None,
         };
         let mut data = vec![0u8; 16 + 40 * 512 * 2 + 3 * (2 * 512 * 4) + 584 + 132];
         data[..8].copy_from_slice(b"DS4ATT01");
@@ -2002,6 +2162,10 @@ mod tests {
             turn_ends: false,
             derived: false,
             own: VecDeque::new(),
+            tags: HashMap::new(),
+            burst: None,
+            bursts: 0,
+            evict_mode: None,
         };
         let mut cache = make();
         let mut capacity = make();
@@ -2091,6 +2255,10 @@ mod tests {
             turn_ends: false,
             derived: false,
             own: VecDeque::new(),
+            tags: HashMap::new(),
+            burst: None,
+            bursts: 0,
+            evict_mode: None,
         };
         let tokens: Vec<_> = (0..1024).map(|n| n as u32).collect();
         let all = cache.keys(&tokens, 768, 128)?;
@@ -2129,6 +2297,10 @@ mod tests {
             turn_ends: false,
             derived: false,
             own: VecDeque::new(),
+            tags: HashMap::new(),
+            burst: None,
+            bursts: 0,
+            evict_mode: None,
         };
         let mut cache = make();
         cache.write_draft(&[1], 1, 128, &payload(1), false)?;
@@ -2335,5 +2507,187 @@ mod tests {
         assert!(!e.pinned(&e.keys_at(&[1], &[1], 1)?[0].1));
         e.check_invariants();
         Ok(())
+    }
+
+    // ---- `WW_PREFIX_EVICT` (src/prefix_evict.rs) ---------------------------
+
+    /// The 404k prime's store points (chunk 12,288) and RAM tier, scaled by
+    /// 1/64: one byte per scaled token (1.83 KB per token in the engine), six
+    /// prompts store 2 x the 6 GiB tier (12.9 GB) as in r82 §5.3.
+    const PRIME_POINTS: [usize; 7] = [192, 384, 768, 1_536, 3_072, 6_144, 6_312];
+    const PRIME_RAM: usize = 55_007;
+
+    fn prime_prompt(p: u32) -> Vec<u32> {
+        (0..6_400u32).map(|t| p * 1_000_000 + t).collect()
+    }
+
+    fn tier(mode: evict::Mode) -> PrefixCache {
+        PrefixCache::ram_only_for_tests(PRIME_RAM).with_evict_mode_for_tests(mode)
+    }
+
+    fn resident(c: &PrefixCache) -> BTreeSet<Key> {
+        c.ram.iter().map(|(k, _)| *k).collect()
+    }
+
+    /// Store the six prompts' checkpoints: by position (round robin) or
+    /// prompt by prompt (arrival order). Returns the RAM keys after each store.
+    fn prime_burst(c: &mut PrefixCache, round_robin: bool) -> Result<Vec<BTreeSet<Key>>> {
+        let prompts: Vec<Vec<u32>> = (1..=6).map(prime_prompt).collect();
+        let mut order = Vec::new();
+        if round_robin {
+            for &pos in &PRIME_POINTS {
+                order.extend((0..6).map(|p| (p, pos)));
+            }
+        } else {
+            for p in 0..6 {
+                order.extend(PRIME_POINTS.iter().map(|&pos| (p, pos)));
+            }
+        }
+        let mut after = Vec::new();
+        for (p, pos) in order {
+            c.store_for_tests(&prompts[p], pos, pos, false)?;
+            c.check_invariants();
+            after.push(resident(c));
+        }
+        Ok(after)
+    }
+
+    fn last_prefix_resident(c: &PrefixCache) -> Result<Vec<bool>> {
+        (1..=6).map(|p| c.in_ram_for_tests(&prime_prompt(p), 6_312)).collect()
+    }
+
+    /// Under round robin the stores of a burst arrive in position order, so
+    /// `burst` evicts exactly what `oldest` evicts, store by store.
+    #[test]
+    fn burst_eviction_keeps_the_round_robin_victims() -> Result<()> {
+        let t0 = std::time::Instant::now();
+        let mut lru = tier(evict::Mode::Oldest);
+        let mut burst = tier(evict::Mode::Burst);
+        for c in [&mut lru, &mut burst] {
+            c.burst_tick_at(true, t0);
+        }
+        let a = prime_burst(&mut lru, true)?;
+        let b = prime_burst(&mut burst, true)?;
+        assert_eq!(a.len(), 42);
+        assert_eq!(a, b, "the same RAM set after every store");
+        assert_eq!(last_prefix_resident(&burst)?, [true; 6]);
+        Ok(())
+    }
+
+    /// Under arrival order each prompt stores its whole checkpoint set at
+    /// once: `oldest` pushes the first three prompts' `last_prefix` out of
+    /// RAM (r81/r82 V3a: 3 disk restores in the first warm wave); `burst`
+    /// evicts the shallowest first and keeps all six, as round robin does.
+    /// The first warm wave (the next burst, identical re-sends) then restores
+    /// all six from RAM.
+    #[test]
+    fn burst_eviction_keeps_every_last_prefix_of_an_arrival_order_burst() -> Result<()> {
+        let t0 = std::time::Instant::now();
+        let mut lru = tier(evict::Mode::Oldest);
+        let mut burst = tier(evict::Mode::Burst);
+        for c in [&mut lru, &mut burst] {
+            c.burst_tick_at(true, t0);
+            prime_burst(c, false)?;
+        }
+        assert_eq!(last_prefix_resident(&lru)?, [false, false, false, true, true, true]);
+        assert_eq!(last_prefix_resident(&burst)?, [true; 6]);
+        // The retained set holds the deepest snapshots: nothing below the
+        // shallowest resident position was kept over a deeper one.
+        let mut rr = tier(evict::Mode::Oldest);
+        rr.burst_tick_at(true, t0);
+        prime_burst(&mut rr, true)?;
+        let deepest = |c: &PrefixCache| -> Vec<usize> {
+            let mut pos: Vec<usize> = c.ram.iter().map(|(k, _)| c.tags[k].pos).collect();
+            pos.sort_unstable();
+            pos
+        };
+        assert_eq!(deepest(&burst), deepest(&rr), "the positions round robin keeps");
+        // The burst ends (no prompt left prefilling); the warm wave opens
+        // the next one and restores every `last_prefix` from RAM.
+        for c in [&mut lru, &mut burst] {
+            c.burst_tick_at(false, t0 + std::time::Duration::from_secs(200));
+            c.burst_tick_at(true, t0 + std::time::Duration::from_secs(201));
+            assert_eq!(c.burst_id(), Some(2));
+        }
+        let hits = |c: &mut PrefixCache| -> Result<Vec<bool>> {
+            (1..=6).map(|p| c.consume_for_tests(&prime_prompt(p), 6_312)).collect()
+        };
+        assert_eq!(hits(&mut lru)?, [false, false, false, true, true, true]);
+        assert_eq!(hits(&mut burst)?, [true; 6]);
+        Ok(())
+    }
+
+    /// Without an open burst every entry is "earlier": `burst` is the LRU.
+    #[test]
+    fn burst_eviction_without_an_open_burst_is_the_lru() -> Result<()> {
+        let mut lru = tier(evict::Mode::Oldest);
+        let mut burst = tier(evict::Mode::Burst);
+        assert_eq!(prime_burst(&mut lru, false)?, prime_burst(&mut burst, false)?);
+        assert_eq!(last_prefix_resident(&burst)?, [false, false, false, true, true, true]);
+        Ok(())
+    }
+
+    /// Entries of an earlier burst go first, oldest first; a new entry
+    /// shallower than every evictable entry of the burst stays out of RAM
+    /// when it has a copy elsewhere, and is inserted when it is RAM-only;
+    /// pins keep their entries whatever their position.
+    #[test]
+    fn burst_eviction_orders_earlier_bursts_newcomers_and_pins() -> Result<()> {
+        let t0 = std::time::Instant::now();
+        let mut c = tier(evict::Mode::Burst);
+        c.burst_tick_at(true, t0);
+        // Pin prompt 1's shallowest point (a follower waits for it).
+        let p1 = prime_prompt(1);
+        c.store_for_tests(&p1, 192, 192, false)?;
+        let k192 = c.chunk_keys(&p1, &[192], 128)?[0];
+        assert_eq!(c.set_share_pins(&[k192]), 1);
+        prime_burst(&mut c, false)?;
+        assert!(c.in_ram_for_tests(&p1, 192)?, "pinned: never a victim");
+        assert_eq!(last_prefix_resident(&c)?, [true; 6]);
+        c.set_share_pins(&[]);
+        // A shallow durable newcomer of the same burst: kept out.
+        let before = resident(&c);
+        let p7 = prime_prompt(7);
+        c.store_for_tests(&p7, 100, PRIME_RAM / 2, false)?;
+        assert!(!c.in_ram_for_tests(&p7, 100)?);
+        assert_eq!(resident(&c), before, "nothing evicted for it");
+        // The same newcomer RAM-only (a share point): inserted, the shallowest go.
+        c.store_for_tests(&p7, 100, PRIME_RAM / 2, true)?;
+        assert!(c.in_ram_for_tests(&p7, 100)?);
+        c.check_invariants();
+        // The next burst: the previous burst's entries are earlier, oldest
+        // first, even when deeper than the newcomer.
+        c.burst_tick_at(false, t0 + std::time::Duration::from_secs(100));
+        c.burst_tick_at(true, t0 + std::time::Duration::from_secs(101));
+        let oldest = c.ram.front().map(|(k, _)| *k).unwrap();
+        let p8 = prime_prompt(8);
+        c.store_for_tests(&p8, 192, PRIME_RAM / 4, false)?;
+        assert!(c.in_ram_for_tests(&p8, 192)?, "earlier-burst entries make room");
+        assert!(!c.ram.iter().any(|(k, _)| *k == oldest), "the oldest earlier entry went first");
+        c.check_invariants();
+        Ok(())
+    }
+
+    /// A burst opens at the first admission, stays open while prompts
+    /// prefill, ends at the first step after which none is, and restarts
+    /// after `WW_PREFIX_EVICT_BURST_S` (default 300 s, at most 3600 s).
+    #[test]
+    fn bursts_open_close_and_restart_after_their_limit() {
+        let t0 = std::time::Instant::now();
+        let s = std::time::Duration::from_secs;
+        let mut c = tier(evict::Mode::Burst);
+        assert_eq!(c.burst_id(), None);
+        c.burst_tick_at(false, t0);
+        assert_eq!(c.burst_id(), None, "no prompt: no burst");
+        c.burst_tick_at(true, t0);
+        assert_eq!(c.burst_id(), Some(1));
+        c.burst_tick_at(true, t0 + s(9));
+        assert_eq!(c.burst_id(), Some(1), "below every limit: the same burst");
+        c.burst_tick_at(false, t0 + s(10));
+        assert_eq!(c.burst_id(), None);
+        c.burst_tick_at(true, t0 + s(11));
+        assert_eq!(c.burst_id(), Some(2));
+        c.burst_tick_at(true, t0 + s(11 + 3_600));
+        assert_eq!(c.burst_id(), Some(3), "past the longest limit: the next burst starts at once");
     }
 }

@@ -157,9 +157,14 @@ services:
       # 12.33/12.40 -> 3.47/3.42 s, rows computed 153,900 -> 31,020; every hash (fixture, app 145/145, r82 digests)
       # unchanged; wave 1, C1, app, guards flat. benchmarks/reports/session-g-20261211.md
       WW_PREFIX_SHARE: "${WW_PREFIX_SHARE:-1}"
-      # Pass-throughs (engine defaults: window 2000 ms, min tokens = one chunk).
+      # Pass-throughs (engine defaults: window 2000 ms, min tokens = one chunk, extent chunk).
       WW_PREFIX_SHARE_WINDOW_MS:
       WW_PREFIX_SHARE_MIN_TOKENS:
+      WW_PREFIX_SHARE_EXTENT:
+      # Pass-throughs, burst-order bracket (engine defaults: oldest, 300 s; runtime-switchable;
+      # benchmarks/harness/plans/burst-order-bracket.md).
+      WW_PREFIX_EVICT:
+      WW_PREFIX_EVICT_BURST_S:
       # Session L (2026-12-11): resident-first cold experts. A wide prompt step runs a cold-plan expert from its VRAM
       # slot when the expert cache holds one, instead of copying it over PCIe; bit-exact (GPU test + every session L
       # hash). 128-1,024-row prompt steps 266 -> 123 ms median (with turn steps). benchmarks/reports/session-l-20261211.md

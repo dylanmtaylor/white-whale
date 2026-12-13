@@ -266,6 +266,39 @@ fn share_valid(prompt: usize, chunk: usize, at: usize, full_path: impl Fn(usize)
         && (checkpoints(prompt, chunk).contains(&at) || full_path(prompt - at) == full_path(prompt))
 }
 
+/// `WW_PREFIX_SHARE_EXTENT=step`: `share_valid` extended to the step ends
+/// above the last full chunk (`prefix_share::shared_extent`): the prompt's
+/// `last_prefix` (one of its own checkpoints) or one of its turn `clips` at
+/// which a resume keeps the cold expert path (`turn_candidates`' filter).
+/// Chunk multiples are `share_valid`'s.
+fn share_valid_at(prompt: usize, chunk: usize, at: usize, clips: &[usize], full_path: impl Fn(usize) -> bool) -> bool {
+    if at.is_multiple_of(chunk) {
+        return share_valid(prompt, chunk, at, full_path);
+    }
+    let last_compute = prompt.saturating_sub(1) / chunk * chunk;
+    let last_prefix = prompt.saturating_sub(1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+    at >= 256
+        && at.is_multiple_of(PREFIX_BLOCK_TOKENS)
+        && at > last_compute
+        && at < prompt
+        && (at == last_prefix || (clips.contains(&at) && full_path(prompt - at) == full_path(prompt)))
+}
+
+/// `WW_PREFIX_SHARE_EXTENT=step`: the positions of a prompt's cold step ends
+/// above its last full chunk, ascending: its turn clips (all strictly between
+/// `last_compute` and `last_prefix`) and `last_prefix`.
+fn share_step_ends(prompt: usize, chunk: usize, clips: &[usize]) -> Vec<usize> {
+    let last_compute = prompt.saturating_sub(1) / chunk * chunk;
+    let last_prefix = prompt.saturating_sub(1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+    let mut ends: Vec<usize> = clips.iter().copied().filter(|&at| at > last_compute && at < last_prefix).collect();
+    if last_prefix > last_compute {
+        ends.push(last_prefix);
+    }
+    ends.sort_unstable();
+    ends.dedup();
+    ends
+}
+
 /// `WW_PREFIX_GRID=1`: the idle tool prefill's store points, the chunk
 /// multiples in `(start, last]` and `last` itself (`last` = the last 64-token
 /// block of the finished turn). Every step but the final one is a full chunk
@@ -2002,6 +2035,11 @@ impl Model {
         } else {
             points.clone()
         };
+        // `WW_PREFIX_EVICT`: a foreground prompt begins prefilling, so a burst
+        // is open from here (its admission restore belongs to it).
+        if !self.idle_admission && !self.warming {
+            self.prefix.burst_admit();
+        }
         let (mut pos, mut cache, mut timing) = (!candidates.is_empty())
             .then(|| cached(self.prefix.restore_at(&ids, &candidates, span), "restore").flatten())
             .flatten()
@@ -2142,7 +2180,7 @@ impl Model {
         // `WW_PREFIX_SHARE=1`: the tier keys at every chunk multiple up to the
         // last full chunk, compared with the other prefilling prompts' keys
         // each step (`share_pass`). Idle replays run outside `step_batch`.
-        let share = prefix_share::Member {
+        let mut share = prefix_share::Member {
             keys: match prefix_share::effective(self.share, self.chunk) {
                 Some(_) if !points.is_empty() && !self.idle_admission && own_hit.is_none() && pos < prompt_len => {
                     let last_compute = (prompt_len - 1) / self.chunk * self.chunk;
@@ -2153,6 +2191,14 @@ impl Model {
             },
             ..Default::default()
         };
+        // `WW_PREFIX_SHARE_EXTENT=step`: also the keys at the cold step ends
+        // above the last full chunk (turn clips, `last_prefix`).
+        if !share.keys.is_empty() && prefix_share::extent_step() {
+            let at = share_step_ends(prompt_len, self.chunk, &clips);
+            if let Some(keys) = cached(self.prefix.chunk_keys(&ids, &at, span), "share step-end keys") {
+                share.ends = at.into_iter().zip(keys).collect();
+            }
+        }
         // The lookup configuration in effect at admission (runtime overrides
         // included); the request keeps it to its end.
         let lookup = prompt_lookup::PromptLookup::new(&ids, prompt_lookup::current(&self.lookup));
@@ -2833,12 +2879,21 @@ impl Model {
         let prompt_mask = if self.warming {
             None
         } else {
+            // `WW_PROMPT_ORDER` at runtime: the order in effect this step.
+            self.prompt_order.sync(prompt_order::current());
             // `remaining` is read every step: a prompt's class under
             // `arrival:short=T` follows its progress.
             // `WW_PREFIX_SHARE`: a waiting follower is not a candidate, so the
             // step's one chunk goes to its leader (or another prompt).
             let prefilling = prompt_candidates(sessions, &share_wait);
-            self.prompt_order.select_lanes_candidates(&prefilling, self.lanes_now())
+            let mask = self.prompt_order.select_lanes_candidates(&prefilling, self.lanes_now());
+            // `WW_PREFIX_SHARE`: a candidate the order passed over is masked;
+            // as a leader its followers' window restarts next step.
+            for (index, session) in sessions.iter_mut().enumerate() {
+                session.share.masked =
+                    prefilling[index].is_some() && mask.as_ref().is_some_and(|mask| !mask[index]);
+            }
+            mask
         };
         let decoders_active = self.rt.moe_cache.decoders_active();
         let first_token_watch: Option<Vec<bool>> =
@@ -3132,6 +3187,12 @@ impl Model {
                 self.prefix.release_pending();
             }
         }
+        // `WW_PREFIX_EVICT`: the burst ends with the first step after which no
+        // prompt is left prefilling.
+        if !self.warming {
+            let prefilling = sessions.iter().any(|s| !s.is_suspended() && !s.finished && s.is_prefill());
+            self.prefix.burst_tick(prefilling);
+        }
         results.into_iter().map(Option::unwrap).collect()
     }
 
@@ -3154,13 +3215,23 @@ impl Model {
         };
         let chunk = self.chunk;
         let lens: Vec<usize> = sessions.iter().map(|s| s.prompt_len).collect();
+        let clips: Vec<Vec<usize>> = sessions.iter().map(|s| s.clips.clone()).collect();
+        // `WW_PREFIX_SHARE_EXTENT`, in effect this step: `chunk` ignores the
+        // step-end keys taken at admission.
+        let step_ends = prefix_share::extent_step();
         let mut follows: Vec<prefix_share::Follow> = sessions.iter().map(|s| s.share.follow).collect();
         let plan = {
             let views: Vec<Option<prefix_share::View<'_>>> = sessions
                 .iter()
                 .map(|s| {
                     (!s.is_suspended() && !s.finished && s.is_prefill() && !s.share.keys.is_empty()).then(|| {
-                        prefix_share::View { arrival: s.arrival, pos: s.pos, keys: &s.share.keys }
+                        prefix_share::View {
+                            arrival: s.arrival,
+                            pos: s.pos,
+                            keys: &s.share.keys,
+                            ends: if step_ends { &s.share.ends[..] } else { &[] },
+                            masked: s.share.masked,
+                        }
                     })
                 })
                 .collect();
@@ -3176,7 +3247,7 @@ impl Model {
                 &mut follows,
                 std::time::Instant::now(),
                 |key| prefix.published(key),
-                |i, at| share_valid(lens[i], chunk, at, crate::moe::prompt_full_path),
+                |i, at| share_valid_at(lens[i], chunk, at, &clips[i], crate::moe::prompt_full_path),
             )
         };
         for (session, follow) in sessions.iter_mut().zip(follows) {
@@ -3196,10 +3267,11 @@ impl Model {
                             session.share.restored += saved;
                             session.restore.share(saved);
                             eprintln!(
-                                "prefix share restore tokens={at} prompt={} rows_saved={saved} waited_ms={}{}",
+                                "prefix share restore tokens={at} prompt={} rows_saved={saved} waited_ms={}{}{}",
                                 session.prompt_len,
                                 outcome.waited.as_millis(),
-                                if outcome.fallback { " fallback" } else { "" }
+                                if outcome.fallback { " fallback" } else { "" },
+                                if prefix_share::step_end(at, chunk) { " extent=step" } else { "" }
                             );
                         }
                         Ok(false) => {}
@@ -3232,7 +3304,7 @@ impl Model {
         // to it (`prefix_share::superseded`).
         for session in sessions.iter_mut() {
             for point in prefix_share::superseded(&session.points, session.next_point, &session.share.points) {
-                let key = session.share.keys[point / chunk - 1];
+                let Some(key) = session.share.key_at(point, chunk) else { continue };
                 if !plan.pins.contains(&key) && self.prefix.forget_share_point(&key) {
                     session.share.points.retain(|&p| p != point);
                 }
@@ -3261,7 +3333,9 @@ impl Model {
         if let Some(old) = session.draft.take() {
             old.release_device();
             let mut draft = DraftState::new();
-            if checkpoints(len, self.chunk).contains(&pos) {
+            // A turn clip (`WW_PREFIX_SHARE_EXTENT=step`) reads the sidecar as
+            // admission does: the tail after it observes fewer than 128 rows.
+            if checkpoints(len, self.chunk).contains(&pos) || session.clips.contains(&pos) {
                 if let Some((_, bytes)) = cached(self.prefix.read_draft(&session.ids[..len], pos, span), "DSpark restore").flatten() {
                     match DraftState::restore(&mut self.rt, pos, &bytes) {
                         Ok(state) => {

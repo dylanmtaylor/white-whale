@@ -2723,6 +2723,25 @@ source = "src/prefix.rs"
 doc = "Byte budget of the prefix cache disk tier in MiB; 0 disables the disk tier."
 note = "Parsed by mib_env (src/prefix.rs@@fn mib_env(name: &str, default: usize) -> Result<usize> {@@); a non-integer value fails."
 
+[flags.WW_PREFIX_EVICT]
+group = "prefix"
+kind = "enum"
+values = "oldest, burst"
+default = "oldest"
+status = "experimental"
+source = "src/prefix_evict.rs"
+doc = "Eviction order of the RAM prefix tier. oldest: the least recently used unpinned entry first (the rule before this flag). burst: inside one burst the unpinned entry with the smallest prompt position first (oldest first on equal positions), entries of earlier bursts (or of none) before any of the burst's, oldest first; a new entry shallower than every evictable entry of the burst stays out of RAM when it also has a disk copy (RAM-only share points are always inserted). A burst begins when a foreground prompt is admitted while none is open and ends after the first scheduler step with no prompt left prefilling, or after WW_PREFIX_EVICT_BURST_S (the next one then starts at once). Under round robin the victims are the same as oldest's; under WW_PROMPT_ORDER=arrival* (each prompt stores its whole checkpoint set at once) the tier keeps the deep snapshots round robin keeps (every prompt's last_prefix) instead of pushing the first prompts' ones to disk."
+note = "oldest, burst or unset; other values fail boot (src/prefix_evict.rs@@pub(crate) fn parse_mode(value: Option<&str>) -> Result<Mode> {@@). Read at every eviction (src/prefix_evict.rs@@pub(crate) fn mode_now() -> Mode {@@), so runtime-switchable at any time; burst membership is tracked in both modes. Pins (WW_PREFIX_PENDING_PIN, share pins) keep their entries in both modes. RAM and disk hold the same bytes, so no output changes. Setting it (any value) adds prefix_evict to /metrics: mode, burst_s, victims by class (victims_oldest, victims_earlier_burst, victims_current_burst), kept_out, victims by position (below 64k, below 256k, from 256k tokens, untagged) and the last 8 bursts (prompts, stores, victims, restores from RAM / disk, restore misses). Design and GPU plan: docs/notes/burst-ttft-and-share-extents-2026-12-13.md section 2.2, benchmarks/harness/plans/burst-order-bracket.md."
+
+[flags.WW_PREFIX_EVICT_BURST_S]
+group = "prefix"
+kind = "int"
+default = "300"
+status = "experimental"
+source = "src/prefix_evict.rs"
+doc = "With WW_PREFIX_EVICT=burst: the longest a burst holds the position order, in seconds; after it the next burst starts at once (the earlier entries then go first, oldest first), so a busy agent mix can not freeze the order for hours."
+note = "An integer in 10..=3600, else boot fails (src/prefix_evict.rs@@pub(crate) fn parse_burst_s(value: Option<&str>) -> Result<u64> {@@). Read at every burst tick (the end of each scheduler step and each admission), so runtime-switchable at any time."
+
 [flags.WW_PREFIX_GRID]
 group = "prefix"
 kind = "bool"
@@ -2774,8 +2793,18 @@ kind = "bool"
 default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/prefix_share.rs"
-doc = "Concurrent prompts with a common prefix of at least WW_PREFIX_SHARE_MIN_TOKENS compute it once. Per step, a prefilling follower whose prompt matches a further-ahead prefilling leader on the prefix tier's chunk keys waits while the leader computes the shared chunks. The leader stores each follower's shared extent (a chunk multiple) right after the chunk that reaches it: RAM-only, pinned while followers wait, at most 4 pending per leader, dropped from RAM once superseded. The follower restores it and prefills only its tail."
+doc = "Concurrent prompts with a common prefix of at least WW_PREFIX_SHARE_MIN_TOKENS compute it once. Per step, a prefilling follower whose prompt matches a further-ahead prefilling leader on the prefix tier's chunk keys waits while the leader computes the shared chunks. The leader stores each follower's shared extent (a chunk multiple; with WW_PREFIX_SHARE_EXTENT=step also a common step end above the last full chunk) right after the step that reaches it: RAM-only, pinned while followers wait, at most 4 pending per leader, dropped from RAM once superseded. The follower restores it and prefills only its tail."
 note = "0, 1 or unset; other values fail boot (parse, src/prefix_share.rs@@pub(crate) fn parse(on: Option<&str>, window_ms: Option<&str>, min_tokens: Option<&str>, chunk: usize) -> Result<Option<Config>> {@@). A runtime change needs an idle engine (409 otherwise: share keys are computed at admission, follows and pins live across steps); 1 is refused on a boot where sharing would be inert. Inert, with a boot line naming the reason (inert_reason), unless WW_PREFIX_GRID is active (restores only at chunk multiples, where cold prefill ends a step), the RAM tier is on and the chunk is a multiple of 64. Setting it (any value) adds prefix_share to /metrics (active, leaders, followers, restores, chunks_shared, rows_saved, waits_ms, fallbacks, pinned, dropped) and a 'prefix share restore tokens=' line per restore. Share-restored rows count as restored, not prefilled (prompt_tokens, prefix_reused_tokens, the final usage's cached tokens). Design, identity argument and GPU plan: docs/notes/shared-prefix-dedup-2026-12-10.md. This installation: 1 since 2026-12-11 (deploy/profiles/tp2-prefill.yml, production.env, the workstation's rotation template; session G: six concurrent cold 25.6k edits, slowest first token 12.4 -> 3.4 s, outputs identical; benchmarks/reports/session-g-20261211.md)."
+
+[flags.WW_PREFIX_SHARE_EXTENT]
+group = "prefix"
+kind = "enum"
+values = "chunk, step"
+default = "chunk"
+status = "experimental"
+source = "src/prefix_share.rs"
+doc = "With WW_PREFIX_SHARE=1: where a follower may restore its leader's prefix. chunk: the chunk multiples both prompts share (the rule before this flag). step: also a step end above the last full chunk (a turn clip or last_prefix) that both cold schedules have, when both prompts have the same last full chunk, equal keys up to that point and the same step ends below it; the follower's own cold prefill ends a step there, so the restore is the cold state. last_prefix is a checkpoint every request already stores, so nothing new is stored for it; a shared turn clip is stored RAM-only like a chunk share point. Six concurrent 25.6k edits (first differing token 25,603) share 25,600 instead of 24,576: followers prefill 25 rows instead of 1,049."
+note = "chunk, step or unset; other values fail boot (src/prefix_share.rs@@pub(crate) fn parse_extent(value: Option<&str>) -> Result<bool> {@@). Read at a prompt's admission (step-end keys are taken only under step) and by the share planner once per step, so runtime-switchable at any time; a session admitted under chunk shares at chunk multiples only. Counters: /metrics prefix_share restores_chunk, restores_step_end, extent; log 'prefix share restore tokens=... extent=step'. Design and identity argument: docs/notes/burst-ttft-and-share-extents-2026-12-13.md section 4."
 
 [flags.WW_PREFIX_SHARE_MIN_TOKENS]
 group = "prefix"
@@ -2793,7 +2822,7 @@ default = "2000"
 status = "experimental"
 source = "src/prefix_share.rs"
 doc = "With WW_PREFIX_SHARE=1: how long a follower waits without its leader's position advancing before it stops waiting, restores what the leader published and prefills the rest itself (counted as a fallback; it does not wait again for that prompt)."
-note = "Range 1..=60000, else boot fails (src/prefix_share.rs@@pub(crate) const WINDOW_MS_MAX: u64 = 60_000;@@). Read by the share planner once per step. The window is the time since the leader's position last moved, not a cap on the total wait: a follower waits as long as its leader advances (one chunk per step in round-robin order)."
+note = "Range 1..=60000, else boot fails (src/prefix_share.rs@@pub(crate) const WINDOW_MS_MAX: u64 = 60_000;@@). Read by the share planner once per step. The window is the time since the leader's position last moved, not a cap on the total wait: a follower waits as long as its leader advances (one chunk per step in round-robin order). It counts only steps in which the prompt order offered the leader a chunk: a leader passed over by WW_PROMPT_ORDER=arrival* (queued behind an earlier arrival) restarts it, so its followers keep waiting for it (/metrics prefix_share window_masked_restarts; docs/notes/burst-ttft-and-share-extents-2026-12-13.md section 5)."
 
 [flags.WW_PREFIX_STORE_ASYNC]
 group = "prefix"
@@ -2913,7 +2942,7 @@ default = "rr"
 status = "experimental"
 source = "src/prompt_order.rs"
 doc = "Chooses which prefilling sessions run a prompt chunk per step: rr runs every session, arrival runs only the earliest-admitted one, with optional fairness guard and short-prompt bypass."
-note = "Empty also means rr; bad values fail boot (Order::parse, src/prompt_order.rs@@pub(crate) fn parse(value: Option<&str>) -> Result<Self> {@@). short defaults to 16384 tokens, burst to 2. Changes defaults of WW_HEAD_PARALLEL_MIXED and WW_PREFIX_PENDING_PIN. Ledger: arrival variants not promoted."
+note = "Empty also means rr; bad values fail boot (Order::parse, src/prompt_order.rs@@pub(crate) fn parse(value: Option<&str>) -> Result<Self> {@@). short defaults to 16384 tokens, burst to 2. Changes defaults of WW_HEAD_PARALLEL_MIXED and WW_PREFIX_PENDING_PIN. Runtime-switchable (since 2026-12-13, same grammar): the scheduler reads the order once per step (src/prompt_order.rs@@pub(crate) fn current() -> Order {@@), so a flip applies from the next step boundary to every prompt still prefilling and restarts the arrival:N streak and the short burst; outputs do not depend on the order, so a flip inside a burst is safe. Refused when it differs from the boot order while WW_HEAD_PARALLEL_MIXED is unset or the boot did not set WW_PREFIX_PENDING_PIN (their defaults follow the boot order), and for a short bypass beside WW_PROMPT_LANES=2. /metrics prompt_order reports the order in effect and order_flips (the block appears at the first flip to an arrival order). Ledger: arrival variants not promoted; burst-order plan: benchmarks/harness/plans/burst-order-bracket.md."
 
 [flags.WW_PROMPT_PEER_WORK]
 group = "prefill"
