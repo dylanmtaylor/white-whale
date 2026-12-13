@@ -3,6 +3,7 @@
 # Stability gate: <runs> fresh servers, one cold ~196k prompt each; counts GPU faults (Xids).
 source "$(dirname "$0")/lib.sh"
 label=$1; runs=$2; shift 2
+install_restore_trap   # every boot stops production; restored once at the end (lib.sh)
 faults=0
 for i in $(seq 1 "$runs"); do
     before=$(xid_count)

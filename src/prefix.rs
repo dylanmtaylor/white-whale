@@ -652,6 +652,31 @@ pub(crate) struct Inflight {
     pub draft: Option<(Key, usize, Vec<u8>)>,
 }
 
+/// `WW_PREFIX_DISK_OPTIONAL=1`: an unusable disk tier directory only logs and turns the disk tier off (the behaviour
+/// before 2026-12-13); unset, a configured tier that cannot be used fails the boot.
+fn disk_optional() -> bool {
+    crate::env::var("WW_PREFIX_DISK_OPTIONAL").is_ok_and(|v| v == "1")
+}
+
+/// The configured disk tier `dir` cannot be used: `Err` (the boot fails with the reason and the fix) unless
+/// `optional`, which logs and returns `Ok` (the caller turns the disk tier off).
+fn disk_unusable(dir: &Path, e: &anyhow::Error, optional: bool) -> Result<()> {
+    if optional {
+        eprintln!(
+            "KV disk tier unavailable ({}): {e:#}; serving without it (WW_PREFIX_DISK_OPTIONAL=1)",
+            dir.display()
+        );
+        return Ok(());
+    }
+    anyhow::bail!(
+        "KV disk tier directory {} is not usable: {e:#}. The container user (WW_RUN_UID:WW_RUN_GID, default \
+         1000:1000) must be able to create and write it: `tools/ww up` creates it for that user, or chown the host \
+         directory (WW_HOST_PREFIX_DIR). WW_PREFIX_DISK_OPTIONAL=1 serves without the disk tier instead; \
+         WW_PREFIX_DISK_MIB=0 turns it off",
+        dir.display()
+    )
+}
+
 impl Drop for PrefixCache {
     fn drop(&mut self) {
         self.land(true);
@@ -685,9 +710,11 @@ impl PrefixCache {
         let mut dir = crate::env::var_os("WW_PREFIX_DIR")
             .filter(|v| !v.is_empty() && disk_limit > 0)
             .map(PathBuf::from);
+        // A configured disk tier that cannot be used fails the boot (ops review M9): serving without it re-prefills
+        // every stored context after each restart, and the only sign was one log line.
+        let disk_optional = disk_optional();
         if let Some(d) = &dir {
-            if let Err(e) = fs::DirBuilder::new().recursive(true).mode(0o700).create(d) {
-                eprintln!("KV disk directory unavailable: {e}");
+            if !Self::check_disk_dir(d, disk_optional)? {
                 dir = None;
             }
         }
@@ -755,7 +782,7 @@ impl PrefixCache {
         };
         if let Some(dir) = &out.dir {
             if let Err(e) = Self::lock_dir(dir).and_then(|_lock| out.trim_disk(0)) {
-                eprintln!("KV disk store unavailable: {e:#}");
+                disk_unusable(dir, &e, disk_optional)?;
                 out.dir = None;
             }
         }
@@ -857,6 +884,21 @@ impl PrefixCache {
             }
         }
         Ok(0)
+    }
+    /// Boot check of the disk tier directory: create it (0700) when missing and open its lock file for writing.
+    /// `Ok(true)`: usable. `Ok(false)`: unusable and `optional` (`WW_PREFIX_DISK_OPTIONAL=1`; the tier is off).
+    /// `Err`: unusable and required, the boot fails.
+    fn check_disk_dir(dir: &Path, optional: bool) -> Result<bool> {
+        let probe = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(anyhow::Error::from)
+            .and_then(|()| Self::lock_dir(dir).map(drop));
+        match probe {
+            Ok(()) => Ok(true),
+            Err(e) => disk_unusable(dir, &e, optional).map(|()| false),
+        }
     }
     fn lock_dir(dir: &Path) -> Result<File> {
         let f = OpenOptions::new()
@@ -2442,6 +2484,31 @@ impl PrefixCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Ops review M9: a configured disk tier the engine cannot create or write fails the boot, with the fix in the
+    /// message, unless `WW_PREFIX_DISK_OPTIONAL=1` (then the tier is off); a missing directory is created.
+    #[test]
+    fn unusable_disk_tier_fails_the_boot_unless_optional() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir()?;
+        let fresh = d.path().join("a/b");
+        assert!(PrefixCache::check_disk_dir(&fresh, false)?);
+        assert!(fresh.join(".cache.lock").is_file());
+        let ro = d.path().join("ro");
+        fs::create_dir(&ro)?;
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o500))?;
+        if File::create(ro.join("probe")).is_ok() {
+            eprintln!("SKIPPED unusable_disk_tier_fails_the_boot_unless_optional: root writes a mode-0500 directory");
+            return Ok(());
+        }
+        for dir in [ro.clone(), ro.join("missing")] {
+            let err = PrefixCache::check_disk_dir(&dir, false).expect_err("an unwritable tier must fail the boot");
+            let text = format!("{err:#}");
+            assert!(text.contains("WW_PREFIX_DISK_OPTIONAL=1") && text.contains("WW_RUN_UID"), "{text}");
+            assert!(!PrefixCache::check_disk_dir(&dir, true)?, "optional: the tier is off, the boot goes on");
+        }
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    }
     #[test]
     fn checkpoint_and_tokenizer_bind_prefixes_to_their_target() -> Result<()> {
         let d = tempfile::tempdir()?;

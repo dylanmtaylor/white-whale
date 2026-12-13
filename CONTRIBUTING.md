@@ -67,6 +67,17 @@ dependent launch is the model ([note §9](docs/notes/pdl-decode-2026-12-12.md#9-
   (`tools/ww_env.sh`), Python clients read the environment, CLI key options take `env:NAME` or `file:PATH`
   ([harness key handling](benchmarks/harness/README.md#key-handling); `tests/test_harness_keys.py` enforces it).
 
+## Tests, CI and harness drivers
+
+- Every push and pull request runs `.github/workflows/ci.yml` (Python suite, docs checks, `bash -n`, `ww-top` tests);
+  a release publishes only when it passes. The engine crate's tests run on the GPU host
+  ([testing, Continuous integration](docs/testing.md#continuous-integration)).
+- A test that needs the model pack or local data skips visibly (Rust: `#[cfg_attr(not(ww_pack), ignore = "...")]`;
+  Python: `skipTest` / `skipUnless` with the reason); it never returns early and passes.
+- A harness driver that can stop production (`server_up`, `stop_production`) calls `install_restore_trap` (`lib.sh`)
+  before the first of them, or has its own `EXIT` handler that calls `restore_at_exit`
+  (`tests/test_harness_restore.py` enforces it; [restore rule](benchmarks/harness/README.md#configuration)).
+
 ## Documentation
 
 - Follow the [documentation guidelines](docs/documentation-guidelines.md): the document map, the form rules and the

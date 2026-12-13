@@ -6,7 +6,7 @@
 source "$(dirname "$0")/lib.sh"
 label=$1; shift
 NOMETRICS=$([ "${SERVER:-}" = external ] && echo --no-metrics)
-if [ "${SERVER:-}" = external ]; then load_key || exit 1; else server_up "$@" || exit 1; fi
+if [ "${SERVER:-}" = external ]; then load_key || exit 1; else install_restore_trap; server_up "$@" || exit 1; fi
 s=${SEED:-$(( (RANDOM<<15) + RANDOM ))}
 python3 "$REPO/tools/cold_prefill.py" --base "$BASE" $NOMETRICS --timing-only 3500,$s > "$OUT/$label-warm.jsonl" 2>&1
 python3 "$REPO/tools/edit_scaling.py" --base "$BASE" --clients 6 --waves 1 > "$OUT/$label-c6prior.jsonl" 2>&1

@@ -5,10 +5,9 @@
 # Symbols: the engine binary lives in the image; this extracts it into $OUT/symfs so that
 # `perf report --symfs=$OUT/symfs` resolves it (CUDA libraries are taken from the host).
 H="$(dirname "$0")"; source "$H/lib.sh"
-# end of run, also on error or signal: harness engine down, lib.sh restore_at_exit (NO_RESTORE=1 skips), then the
-# `production: up|DOWN` line
-trap 'server_down; restore_at_exit; production_postcheck' EXIT
-trap 'exit 130' INT TERM HUP
+# end of run, also on error or signal (lib.sh install_restore_trap): harness engine down, restore_at_exit
+# (NO_RESTORE=1 skips), then the `production: up|DOWN` line
+install_restore_trap
 label=$1; shift
 server_up "$@" || exit 1
 python3 "$REPO/tools/long_ctx_decode.py" --base "$BASE" --seed 4242 --words "${WORDS:-127000}" --waves 2 > "$OUT/$label-ld.jsonl" 2>&1 &

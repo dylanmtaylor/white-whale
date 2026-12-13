@@ -8,7 +8,7 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 
 | Command | What it runs |
 |---|---|
-| `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Refuses when the image is missing; creates the prefix directory; adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override); stops and removes a container still running under the pre-rename name ([names](names.md)). `--profile base` runs `compose.yml` alone |
+| `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Refuses when the image is missing; creates the prefix directory for `WW_RUN_UID`/`WW_RUN_GID` (chown as root, else a warning when they cannot write it); adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override); stops and removes a container still running under the pre-rename name ([names](names.md)). `--profile base` runs `compose.yml` alone |
 | `ww down [--timeout S]` | `docker compose ... down --timeout 240` (graceful; up to 4 min for in-flight requests) |
 | `ww status [--json]` | `docker inspect` (state, image, health), `GET /health`, `GET /v1/models` with the key; exit 1 unless `/health` answers 200 |
 | `ww logs [-f] [--tail N]` | `docker logs [-f] [--tail N] white-whale` |
@@ -45,6 +45,13 @@ The KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
 - `<sha256>.kv`: [prefix](glossary.md#prefix-tier) snapshots, restored across boots. The disk tier holds 64 GiB; the least recently written or restored file is evicted first (a restore refreshes the file's mtime).
 - `live/`: the live-KV swap of interrupted requests (128 GiB disk tier). It holds anonymous files only, so nothing in it survives the process.
 - `.cache.lock`: the store's lock file.
+
+Ownership (since 2026-12-13, [ops review M9](notes/code-review-ops-2026-12-13.md#m9-an-unusable-tier-directory-disables-the-disk-tier-silently)):
+
+- The container runs as `WW_RUN_UID:WW_RUN_GID` (default `1000:1000`); that user must be able to create files in the directory.
+- A tier directory the engine cannot create, write or lock fails the boot with the reason and the fix. Before, it served without the disk tier and re-prefilled every stored context after each restart.
+- `WW_PREFIX_DISK_OPTIONAL=1` restores the lenient behaviour (one log line, disk tier off); `WW_PREFIX_DISK_MIB=0` turns the tier off on purpose.
+- `tools/ww up` creates a missing directory for the run ids when run as root, and warns when they cannot write it (`sudo chown <uid>:<gid> <dir>`, or set `WW_RUN_UID`/`WW_RUN_GID` in `deploy/.env`). Check after a move of the tier (rename stage 3) too.
 
 The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespace`) covers only:
 

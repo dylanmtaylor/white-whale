@@ -21,6 +21,8 @@
 #                     nested drivers share their caller's; set one directory for every run of a multi-run session)
 #   NO_RESTORE=1     never restore production at the end of the run (restore_at_exit); only an explicit force
 #                     (warm_bracket.sh RESTORE_IF_EXPIRED=1 after an expired hold) still restores
+#   KEEP=1           leave the harness engine running at the end of a cold-boot driver; production then stays down
+#                     (install_restore_trap)
 #   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose gives them to the
 #                     container; the samplers and GPU-in-use checks query them
 # Every driver takes ENV=VAL arguments; they are exported after production.env, so they win.
@@ -174,8 +176,11 @@ require_ww_image() {
 }
 
 # server_up ENV=VAL...: stop production and any previous harness server, start a fresh one, wait
-# until it serves (fails if the container exits).
+# until it serves (fails if the container exits). Drivers install the restore trap (install_restore_trap) first.
 server_up() {
+    # the restore rule (install_restore_trap) for a driver that installed no EXIT trap of its own; never in a subshell,
+    # whose trap would restore production as soon as the subshell ends
+    if [ "$BASH_SUBSHELL" = 0 ] && [ -z "$(trap -p EXIT)" ]; then install_restore_trap; fi
     load_key || return 1
     apply_env "$@"
     require_ww_image "$WW_TP2_IMAGE" || return 1
@@ -279,6 +284,63 @@ print("up" if d.get("state") == "running" or d.get("legacy_containers") else "DO
     if [ -z "$st" ]; then if production_running; then st=up; else st=DOWN; fi; fi
     echo "$(date -Is) $(basename "$0") $$: post-check production: $st" >> "$OUT/restore.log"
     echo "production: $st"
+}
+
+# install_restore_trap: the common end-of-run trap of every driver that can stop production (server_up calls
+# stop_production). Drivers install it before server_up / stop_production; server_up installs it itself when the
+# driver set no EXIT trap (top-level shell only). On exit (normal, error or signal), in this order:
+#   1. background pids in HARNESS_BG_PIDS are killed, auth_cleanup;
+#   2. the harness engine goes down (server_down; KEEP=1 leaves a running one up);
+#   3. restore_at_exit (the restore rule; NO_RESTORE=1 skips), then production_postcheck prints `production: up|DOWN`
+#      as the last line. The driver's exit status is kept.
+# Exceptions:
+#   - KEEP=1 with the harness engine still running: production is not restored (it would meet the harness engine on
+#     the same GPUs and port); restore.log records it and the last line is `production: DOWN`.
+#   - Nested: a driver started by another driver that installed this trap (gate.sh runs quality.sh, repro196.sh, ...;
+#     WW_RESTORE_OWNER names a live ancestor process) only takes its own engine down. The outer driver restores once
+#     at its end, instead of production booting between the phases.
+install_restore_trap() {
+    if _restore_owner_is_ancestor; then HARNESS_NESTED=1; else HARNESS_NESTED=; export WW_RESTORE_OWNER=$$; fi
+    trap harness_on_exit EXIT
+    trap 'exit 130' INT TERM HUP
+}
+
+# _restore_owner_is_ancestor: WW_RESTORE_OWNER is set, is not this process, and is one of its ancestors (a stale value
+# exported into an interactive shell, or a finished owner, does not count). Reads parent pids only (ps -o ppid=).
+_restore_owner_is_ancestor() {
+    local o=${WW_RESTORE_OWNER:-} p=$PPID n=0
+    [ -n "$o" ] && [ "$o" != "$$" ] || return 1
+    while [ -n "$p" ] && [ "$p" -gt 1 ] && [ $n -lt 64 ]; do
+        [ "$p" = "$o" ] && return 0
+        p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' '); n=$((n + 1))
+    done
+    return 1
+}
+
+harness_on_exit() {
+    local rc=$? log="$OUT/restore.log" kept=""
+    trap - EXIT; trap '' INT TERM HUP
+    # shellcheck disable=SC2086  # a pid list
+    [ -z "${HARNESS_BG_PIDS:-}" ] || kill $HARNESS_BG_PIDS 2>/dev/null
+    auth_cleanup
+    if [ -n "${KEEP:-}" ] && [ "$KEEP" != 0 ] && docker ps -q -f "name=^$SERVICE\$" 2>/dev/null | grep -q .; then
+        kept=1
+    else
+        server_down
+    fi
+    if [ -n "${HARNESS_NESTED:-}" ]; then
+        echo "$(date -Is) $(basename "$0") $$: end of run (exit $rc): nested under $WW_RESTORE_OWNER, which applies" \
+             "the restore rule at its end" >> "$log"
+        exit "$rc"
+    fi
+    if [ -n "$kept" ]; then
+        echo "$(date -Is) $(basename "$0") $$: end of run (exit $rc): KEEP=$KEEP left $SERVICE running; production" \
+             "not restored (docker compose -p $HARNESS_PROJECT down, then $PROD_REPO/tools/ww up)" >> "$log"
+    else
+        restore_at_exit || true
+    fi
+    production_postcheck
+    exit "$rc"
 }
 
 vram_sampler() { # vram_sampler <file> &: free VRAM of the inference GPUs every 2 s

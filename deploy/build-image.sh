@@ -9,11 +9,14 @@
 #   host    the workstation's fast path: cargo build on the host (Rust 1.100, CUDA 13.5 toolkit, FlashInfer
 #           checkout in WW_FLASHINFER_DIR), then the root Dockerfile copies target/release/white-whale; the
 #           container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda).
-#   TAG     the image name. Default: WW_TP2_IMAGE when set (the image deploy/profiles/tp2-prefill.yml runs), else the
-#           release scheme white-whale:<short sha> plus the moving tags white-whale:latest (the tp2-prefill.yml and
-#           tools/ww default) and ds4-flash-rs:ww-env-latest (deprecated alias of white-whale:latest, kept for one
-#           release cycle so pre-rename templates and profiles keep working; docs/notes/rename-white-whale-2026-12-09.md).
-#           An explicit TAG (or WW_TP2_IMAGE) gets only that tag; LATEST=1 also moves the two moving tags to it.
+#   TAG     the image name. Default: the release scheme white-whale:<short sha>. When production follows the moving
+#           tags (WW_TP2_IMAGE unset, white-whale:latest or ds4-flash-rs:ww-env-latest) the build also moves
+#           white-whale:latest (the tp2-prefill.yml and tools/ww default) and ds4-flash-rs:ww-env-latest (deprecated
+#           alias of white-whale:latest, kept for one release cycle; docs/notes/rename-white-whale-2026-12-09.md).
+#           When WW_TP2_IMAGE pins another image (tools/ww switch-image / rollback), that name is never retagged: the
+#           build gets white-whale:<short sha> only and prints how to switch to it (since 2026-12-13, ops review M10).
+#           An explicit TAG gets only that tag; LATEST=1 also moves the two moving tags to it. Building the selected
+#           name itself from a checkout with uncommitted changes needs FORCE=1.
 #
 # Environment: WW_MODEL_DIR (default /mnt/models/dsv41-flash-exl3), WW_RECIPE_DIR (default
 # $WW_MODEL_DIR/recipe), WW_FLASHINFER_DIR (host: required; source: optional offline copy, else fetched),
@@ -40,10 +43,23 @@ mode=${1:-source}
 rev=$(git rev-parse HEAD 2>/dev/null || echo unknown)
 # Primary name white-whale (stage 2 of the rename); the moving tags follow a default build or LATEST=1.
 MOVING_TAGS=(white-whale:latest ds4-flash-rs:ww-env-latest)
-tag=${2:-${WW_TP2_IMAGE:-}}
+# WW_TP2_IMAGE is the production SELECTION (tools/ww switch-image / rollback write it to deploy/.env), never the name
+# of a new build: retagging it would put an unqualified build under the name production and the rollback history
+# trust (ops review M10). Without a TAG argument the build is white-whale:<short sha>; the moving tags follow it only
+# when production follows them (selection unset or a moving tag).
+selected=${WW_TP2_IMAGE:-}
+follows_latest=1
+if [[ -n $selected ]]; then
+    follows_latest=0; for t in "${MOVING_TAGS[@]}"; do [[ $t == "$selected" ]] && follows_latest=1; done
+fi
+tag=${2:-}
 if [[ -z $tag ]]; then
     tag=white-whale:$(git rev-parse --short=7 HEAD 2>/dev/null || echo local)
-    LATEST=${LATEST:-1}
+    [[ $follows_latest == 1 ]] && LATEST=${LATEST:-1}
+fi
+if [[ $tag == "$selected" && $follows_latest == 0 && ${FORCE:-0} != 1 ]] && ! git diff --quiet HEAD -- 2>/dev/null; then
+    die "$tag is the production selection (WW_TP2_IMAGE) and the checkout has uncommitted changes: building it would" \
+        "change what that name runs. Commit first, pass another TAG, or FORCE=1"
 fi
 names=("$tag")
 if [[ ${LATEST:-0} == 1 ]]; then for t in "${MOVING_TAGS[@]}"; do [[ $t == "$tag" ]] || names+=("$t"); done; fi
@@ -73,8 +89,15 @@ host)
     ;;
 *) die "unknown mode $mode (source or host)" ;;
 esac
-[[ ${DRY_RUN:-0} == 1 ]] && exit 0
+# production pinned to another image: say so, and how to run this build
+switch_hint() {
+    [[ $follows_latest == 0 && $tag != "$selected" ]] || return 0
+    echo "build-image: production selects $selected (WW_TP2_IMAGE); it is unchanged. To run this build:" \
+         "tools/ww switch-image $tag, then tools/ww down && tools/ww up (docs/operate.md, Upgrade and rollback)" >&2
+}
+[[ ${DRY_RUN:-0} == 1 ]] && { switch_hint; exit 0; }
 docker image inspect -f '{{index .Config.Labels "io.whitewhale.env-prefix"}} {{index .Config.Labels "io.whitewhale.image"}}' "$tag"
 # tag drift check: every tag of this build names one image id
 [[ $(docker image inspect -f '{{.Id}}' "${names[@]}" | sort -u | wc -l) == 1 ]] || die "tags disagree: ${names[*]}"
 echo "build-image: tagged ${names[*]}"
+switch_hint

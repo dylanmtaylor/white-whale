@@ -83,7 +83,7 @@ example = "HTTP port (host networking)."
 [setup.WW_TP2_IMAGE]
 default = "white-whale:latest"
 effect = "Image deploy/profiles/tp2-prefill.yml runs."
-notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha> and moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle); when WW_TP2_IMAGE is set it tags that name instead. A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
+notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha> and moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle) while WW_TP2_IMAGE is unset or one of those two; when WW_TP2_IMAGE pins another image it never retags it (white-whale:<short sha> only, plus a switch-image hint; since 2026-12-13, ops review M10). A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
 example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
 
 [setup.WW_TARGET_CPU]
@@ -2433,8 +2433,8 @@ kind = "path"
 default = "/mnt/models/dsv41-flash-exl3"
 status = "test"
 source = "src/chat.rs"
-doc = "Checkpoint pack directory whose tokenizer.json the ignored tokenizer golden test loads."
-note = "Read only in #[cfg(test)] code (#[ignore] test checkpoint_goldens_and_plain_control_spelling)."
+doc = "Checkpoint pack directory whose tokenizer.json the tokenizer golden tests load (src/chat.rs, src/tokenizer_mode.rs)."
+note = "Read in #[cfg(test)] code and by build.rs: when its tokenizer.json is absent at build time, the build sets no cfg ww_pack and those tests are compiled as ignored with the reason (since 2026-12-13, ops review M13), never passed."
 
 [flags.WW_PACKED_DENSE]
 group = "decode"
@@ -2774,7 +2774,7 @@ default = "unset (no disk prefix tier)"
 status = "active"
 source = "src/prefix.rs"
 doc = "Directory for the prefix cache disk tier, created with mode 0700; ignored when empty or WW_PREFIX_DISK_MIB is 0."
-note = "If the directory cannot be created the disk tier is disabled with a log line. src/swap.rs@@env::var_os(\"WW_PREFIX_DIR\")@@ uses <dir>/live as the live-swap directory when WW_SWAP_DIR is unset. Several GPU tests require it unset."
+note = "A directory that cannot be created or written fails the boot with the reason (since 2026-12-13, ops review M9: src/prefix.rs@@fn check_disk_dir(dir: &Path, optional: bool) -> Result<bool> {@@); WW_PREFIX_DISK_OPTIONAL=1 restores the old behaviour (log line, disk tier off). The container runs as WW_RUN_UID:WW_RUN_GID, so the host directory must be writable by that user (tools/ww up creates it for them). src/swap.rs@@env::var_os(\"WW_PREFIX_DIR\")@@ uses <dir>/live as the live-swap directory when WW_SWAP_DIR is unset. Several GPU tests require it unset."
 
 [flags.WW_PREFIX_DISK_MIB]
 group = "prefix"
@@ -2784,6 +2784,15 @@ status = "active"
 source = "src/prefix.rs"
 doc = "Byte budget of the prefix cache disk tier in MiB; 0 disables the disk tier."
 note = "Parsed by mib_env (src/prefix.rs@@fn mib_env(name: &str, default: usize) -> Result<usize> {@@); a non-integer value fails."
+
+[flags.WW_PREFIX_DISK_OPTIONAL]
+group = "prefix"
+kind = "bool"
+default = "unset (off: an unusable disk tier fails the boot)"
+status = "active"
+source = "src/prefix.rs"
+doc = "1: a WW_PREFIX_DIR that cannot be created, written or locked only logs a line and turns the disk tier off. Unset: the boot fails with the reason, so the tier is never lost silently."
+note = "Only \"1\" enables (src/prefix.rs@@fn disk_optional() -> bool {@@). Boot-only: read once when the prefix tier opens at boot. Added 2026-12-13 (ops review M9, docs/notes/code-review-ops-2026-12-13.md); before it the lenient behaviour was the only one."
 
 [flags.WW_PREFIX_EVICT]
 group = "prefix"
@@ -3708,7 +3717,7 @@ default = "unset (off); only \"1\" enables"
 status = "active"
 source = "src/moe/tp2.rs"
 doc = "TP2 prompt MoE broadcast and collect use event-ordered direct-peer pushes from the source stream instead of host-synchronized copies."
-note = "Takes effect only with direct peer DMA and WW_TP2_PACKED_INPUT=1 (src/moe/tp2.rs@@let use_async = direct && local_cache.tp2_packed_input && async_peer();@@). compose.yml defaults 1, production profile defaults 0 (profile comment: safe only with WW_RANK_RECLAIM=0)."
+note = "Takes effect only with direct peer DMA and WW_TP2_PACKED_INPUT=1 (src/moe/tp2.rs@@let use_async = direct && local_cache.tp2_packed_input && async_peer();@@). compose.yml and the production profile both default 0 (base compose was 1 until 2026-12-13, ops review M6; profile comment: safe only with WW_RANK_RECLAIM=0)."
 
 [flags.WW_TP2_GROUP_ROWS]
 group = "prefill"

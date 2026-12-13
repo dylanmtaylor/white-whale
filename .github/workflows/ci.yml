@@ -1,0 +1,81 @@
+# CPU checks on every push and pull request, and the gate of every release (release-image.yml calls this workflow
+# and publishes only when it passes). No GPU, no CUDA toolkit, no model pack (ops review M13,
+# docs/notes/code-review-ops-2026-12-13.md; what runs where: docs/testing.md, "Continuous integration").
+#
+# Runs: the Python suite, the docs checks, `bash -n` on every tracked script, and `cargo test -p ww-top` (the
+# CUDA-free dashboard crate).
+# Not here: the engine crate's `cargo test`. Its build script compiles the CUDA kernels with nvcc and the
+# recipe-prefill / flashinfer-prefill features need the model pack's recipe kernels and a FlashInfer checkout; its
+# pack-dependent tests (tokenizer goldens) are compiled as ignored without the pack. It runs on the GPU host
+# (tools/test_all.sh, docs/testing.md) before every promotion.
+# Every action is pinned by commit SHA (the tag in the comment).
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Ref to test (release-image.yml passes the release tag); empty = the triggering ref"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash  # explicit: -eo pipefail, so a failing suite fails its tee pipeline
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python-docs-shell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: bash -n on every tracked script
+        run: |
+          bad=0
+          while IFS= read -r f; do bash -n "$f" || { echo "::error file=$f::bash -n failed"; bad=1; }; done \
+            < <(git ls-files '*.sh')
+          echo "$(git ls-files '*.sh' | wc -l) scripts checked"
+          exit $bad
+      - name: Docs checks
+        run: |
+          python3 tools/check_links.py
+          python3 tools/check_names.py
+          python3 tools/gen_configuration.py --check
+          python3 tools/gen_notes_index.py --check
+          python3 tools/env_rename.py --check .
+      - name: Python suite (pack-dependent tests report as skipped)
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/unittest.log"
+      - name: Skipped Python tests
+        if: always()
+        run: grep -E ' \.\.\. skipped' "$RUNNER_TEMP/unittest.log" || echo "none"
+
+  ww-top:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Rust 1.100.0 (the toolchain docs/requirements.md names)
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+      - name: cargo test -p ww-top (CUDA-free; the engine crate is not built)
+        run: cargo test -p ww-top --locked

@@ -70,7 +70,29 @@ The production image is always built with both native features: `deploy/build-im
 | GPU plus an opt-in engine flag | 12 | `WW_PREFILL_LT=1`, `WW_PREFILL_BLAS=1`, `WW_GPU_SLOT_TABLE=1`, `WW_FREE_ALL_DEVICES=1`, `WW_ASYNC_TRANSIENTS=1`, `WW_PROMPT_LANES=2`, `WW_DRAFTER=code` with prefix tiers; export the flag and run the test by name |
 | Offline helper (`render_requests_for_replay`: `WW_RENDER_IN`, `WW_RENDER_OUT`, `WW_TEST_PACK`) | 1 | not a test |
 
-No ignored test is slow-on-CPU or flaky. `chat::tests::checkpoint_goldens_and_plain_control_spelling` (CPU, needs the pack's tokenizer, prints a skip note without it) and `moe::tests::acquire_host_bench` (host-side benchmark) run in the default suite.
+No ignored test is slow-on-CPU or flaky. `moe::tests::acquire_host_bench` (host-side benchmark) runs in the default suite.
+
+Pack-dependent CPU tests (since 2026-12-13, [ops review M13](notes/code-review-ops-2026-12-13.md#m13-no-test-ci-the-release-path-is-unverified)):
+
+- `chat::tests::checkpoint_goldens_and_plain_control_spelling` and `tokenizer_mode::tests::fast_and_parallel_ids_equal_hf` need the pack's `tokenizer.json` (`WW_PACK`, default `/mnt/models/dsv41-flash-exl3`).
+- They run in the default suite when the build script found the tokenizer (cfg `ww_pack`, `build.rs`). Without it they are compiled as ignored with the reason, so the run reports them as ignored, never as passed.
+- `-- --include-ignored` without the pack fails them with the missing path. A pack mounted after the last build-script run needs a rebuild (`WW_PACK` changes rerun it) or `--include-ignored`.
+- Python tests that need the pack or local data use `unittest` skips with the reason (`skipped '...'` in `-v` output).
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request, without GPU, CUDA toolkit or model pack:
+
+| Step | What |
+|---|---|
+| `bash -n` | every tracked `*.sh` |
+| Docs checks | `check_links.py`, `check_names.py`, `gen_configuration.py --check`, `gen_notes_index.py --check`, `env_rename.py --check .` |
+| Python suite | `python3 -m unittest discover -s tests -p 'test_*.py' -v`; the skipped tests are listed in a separate step |
+| `cargo test -p ww-top --locked` | the CUDA-free dashboard crate, Rust 1.100.0 |
+
+- **Release gate:** `release-image.yml` calls this workflow on the release tag (job `tests`) and publishes only when it passes.
+- **Not in CI:** the engine crate's `cargo test`. Its build script compiles the CUDA kernels with nvcc, and the production features need the pack's `recipe/` kernels and a FlashInfer checkout. It runs on the GPU host with `tools/test_all.sh` before every promotion.
+- Every action is pinned by commit SHA, with the tag in a comment.
 
 `env -u SHELLOPTS bash tools/test_gpu.sh [--no-features] [TEST_FILTER]` runs the ignored tests (`--include-ignored --test-threads=1`) on `WW_GPUS` (default 1,2) with the engine flags of the command below and the production features. It refuses to start while a process holds one of the inference GPUs; stop the serving profile first and restart it afterwards (commands below).
 

@@ -9,7 +9,7 @@
 #                  request (quality_system.py wraps the probe; needles.py --think-style); default none = unchanged
 source "$(dirname "$0")/lib.sh"
 label=$1; shift
-if [ "${SERVER:-}" = external ]; then load_key || exit 1; else server_up "$@" || exit 1; fi
+if [ "${SERVER:-}" = external ]; then load_key || exit 1; else install_restore_trap; server_up "$@" || exit 1; fi
 probe="${QUALITY_PROBE:-$HOME/llm/patches/dsv41-bench/quality_probe_sandboxed.py}"
 if [ -f "$probe" ]; then
     PORT=$PORT SERVED_MODEL="${WW_MODEL_ID:-DeepSeek V4.1 Flash}" EVALDATA="${EVALDATA:-$HOME/dsv41-evaldata}" \
