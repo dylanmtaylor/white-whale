@@ -177,7 +177,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `histogram.bounds_ms` | f64[] | Bucket upper bounds: 5, 10, 20, 50, 100, 200, 500 |
 | `histogram.counts` | u64[] | C: steps per bucket since boot, one more entry than `bounds_ms` (the last is `+Inf`) |
 
-**`expert_cache`**: in full-expert units throughout. Host-side lookups of full (decode-format) slots in `acquire_for_group` (a resident slot is a hit, an upload a miss; TP2 prompt rank shards and cold-plan experts served from pinned host memory count as neither). Per-device counters on their own cache lines (each TP2 rank thread writes its own), relaxed atomics, no device sync.
+**`expert_cache`**: in full-expert units throughout. Host-side lookups of full (decode-format) slots in `acquire_for_group` (a resident slot is a hit, an upload a miss; TP2 prompt rank shards and cold-plan experts served from pinned host memory count as neither), and in the deferred bookkeeping of `WW_RESIDENT_DISPATCH` layers (a resident slot is a hit, an expert the device read from its pinned copy a miss). Per-device counters on their own cache lines (each TP2 rank thread writes its own), relaxed atomics, no device sync.
 
 | Field | Type | Kind | Meaning |
 |---|---|---|---|

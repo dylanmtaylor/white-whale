@@ -70,6 +70,10 @@ its report: the waiting path's touches for every routed expert (same experts, or
 that was served from host memory a promotion: a copy into a slot on the promotion stream, ordered after all queued
 work, landed by a later layer.
 
+- **What moves:** a layer's touches can now come after a later layer's KV reservations or a draft layer's acquires,
+  and a miss becomes resident a few layers later than today's synchronous upload. Residency only: no output bit
+  depends on it (§4); the bracket's fill gate (G5) watches the miss rate.
+
 ### 2.1 What runs where
 
 | Piece | Where | New |
