@@ -4272,7 +4272,7 @@ impl Model {
         target: &Target,
         plan: &DecodePlan,
         proposed: &[u32],
-        draft: spec_sampling::Draft,
+        mut draft: spec_sampling::Draft,
     ) -> Result<(usize, u32, spec_sampling::Counts)> {
         let logits = target.logits.as_ref().context("missing target scores")?;
         let selected = matches!(logits, crate::runtime::Logits::Selected(_));
@@ -4285,6 +4285,7 @@ impl Model {
                     logits,
                     plan.rows,
                     &draft.q,
+                    draft.q_norm.take(),
                     proposed,
                     draft.feed.as_ref(),
                     session.temperature,
@@ -5720,7 +5721,9 @@ mod tests {
     /// checkpoint: seeded temperature-1 reasoning requests with
     /// `WW_SPEC_SAMPLING=1`, arms control (single-block verification, ids
     /// read back), split (32 and 7 blocks per row), device feed, split + feed,
-    /// and control again, flipping the runtime cells between requests as the
+    /// the normaliser levers on the 64-block split (`WW_SPEC_VERIFY_HOIST_Q`,
+    /// `WW_SPEC_VERIFY_PREFETCH` 8 / 16, with and without the feed; the hoist
+    /// without the split, inert), and control again, flipping the runtime cells between requests as the
     /// warm bracket does; first one session (>= 200 decode steps), then two
     /// concurrent sessions with different seeds (one draw call and one forward
     /// for both). Per arm: every step's committed tokens (hence every step's
@@ -5755,13 +5758,15 @@ mod tests {
         let (chat, _, _) = crate::chat::render(&req)?;
         let ids = chat.encode(&tok, &plain, None)?;
         let mut model = Model::open(&pack, &tok, [0, 1], 16_384, 2048)?;
-        // (split blocks per row, device feed).
-        type Arm = (Option<u64>, bool);
+        // (split blocks per row, device feed, hoisted q normaliser, prefetch depth).
+        type Arm = (Option<u64>, bool, bool, u64);
         type Run = (Vec<Vec<Vec<u32>>>, spec_sampling::Counts);
-        let run = |model: &mut Model, (split, device): Arm, seeds: &[u64]| -> Result<Run> {
+        let run = |model: &mut Model, (split, device, hoist, prefetch): Arm, seeds: &[u64]| -> Result<Run> {
             rf::SPEC_SAMPLING.set(Some(1));
             rf::SPEC_VERIFY_SPLIT.set(Some(split.unwrap_or(0)));
             rf::SPEC_SAMPLING_DEVICE.set(Some(u64::from(device)));
+            rf::SPEC_VERIFY_HOIST_Q.set(Some(u64::from(hoist)));
+            rf::SPEC_VERIFY_PREFETCH.set(Some(prefetch));
             spec_sampling::reset();
             let mut sessions = seeds
                 .iter()
@@ -5791,7 +5796,8 @@ mod tests {
             }
             let counts = spec_sampling::stats().unwrap_or_default();
             eprintln!(
-                "spec sampling split={split:?} device={device} seeds {seeds:?}: steps per session {:?}, {counts:?}",
+                "spec sampling split={split:?} device={device} hoist={hoist} prefetch={prefetch} seeds {seeds:?}: \
+                 steps per session {:?}, {counts:?}",
                 steps.iter().map(Vec::len).collect::<Vec<_>>()
             );
             Ok((steps, counts))
@@ -5800,8 +5806,8 @@ mod tests {
             for seeds in [&[1000u64][..], &[1000, 20_261_210][..]] {
                 // Prime first, so every compared arm runs in one regime (the
                 // prompt restored from the prefix tier, the same step layout).
-                run(&mut model, (None, false), seeds)?;
-                let (control, c) = run(&mut model, (None, false), seeds)?;
+                run(&mut model, (None, false, false, 0), seeds)?;
+                let (control, c) = run(&mut model, (None, false, false, 0), seeds)?;
                 ensure!(
                     seeds.len() > 1 || control[0].len() >= 200,
                     "only {} decode steps (want >= 200)",
@@ -5815,7 +5821,20 @@ mod tests {
                     c.host_roundtrips > 0 && c.device_feed_steps == 0 && c.verify_split_rounds == 0,
                     "control counters {c:?}"
                 );
-                for arm in [(Some(32), false), (Some(7), false), (None, true), (Some(32), true), (None, false)] {
+                for arm in [
+                    (Some(32), false, false, 0),
+                    (Some(7), false, false, 0),
+                    (None, true, false, 0),
+                    (Some(32), true, false, 0),
+                    // `WW_SPEC_VERIFY_HOIST_Q` / `WW_SPEC_VERIFY_PREFETCH`.
+                    (Some(64), false, true, 0),
+                    (Some(64), false, false, 16),
+                    (Some(64), false, true, 8),
+                    (Some(64), true, true, 16),
+                    // The hoist without the split is inert.
+                    (None, false, true, 8),
+                    (None, false, false, 0),
+                ] {
                     let (steps, d) = run(&mut model, arm, seeds)?;
                     for (k, (got, want)) in steps.iter().zip(&control).enumerate() {
                         ensure!(
@@ -5833,6 +5852,13 @@ mod tests {
                         d.verify_split_rounds == if arm.0.is_some() { d.steps } else { 0 },
                         "arm {arm:?}: split rounds {d:?}"
                     );
+                    let split = arm.0.is_some();
+                    ensure!(
+                        d.verify_hoisted_rounds == if split && arm.2 { d.steps } else { 0 }
+                            && d.verify_hoist_declined == 0
+                            && d.verify_prefetch_rounds == if split && arm.3 > 0 { d.steps } else { 0 },
+                        "arm {arm:?}: normaliser counters {d:?}"
+                    );
                     if arm.1 {
                         ensure!(
                             d.host_roundtrips == 0 && d.device_feed_steps > 0 && d.device_feed_eager == 0,
@@ -5846,6 +5872,8 @@ mod tests {
         rf::SPEC_SAMPLING.set(None);
         rf::SPEC_VERIFY_SPLIT.set(None);
         rf::SPEC_SAMPLING_DEVICE.set(None);
+        rf::SPEC_VERIFY_HOIST_Q.set(None);
+        rf::SPEC_VERIFY_PREFETCH.set(None);
         result
     }
 

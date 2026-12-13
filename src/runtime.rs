@@ -151,6 +151,8 @@ extern "C" {
         seed: u64,
         out: *mut f32,
     ) -> i32;
+    // The plain split (`ds4_spec_verify_split_ex` without the levers); the GPU tests call it.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn ds4_spec_verify_split(
         device: i32,
         p: *const f32,
@@ -167,6 +169,36 @@ extern "C" {
         parts: i32,
     ) -> i32;
     fn ds4_spec_verify_split_floats(rows: i32, parts: i32) -> usize;
+    fn ds4_spec_verify_split_ex(
+        device: i32,
+        p: *const f32,
+        q: *const f32,
+        draft: *const f32,
+        rows_q: i32,
+        rows: i32,
+        vocab: i32,
+        tp: f32,
+        tq: f32,
+        seed: u64,
+        out: *mut f32,
+        scratch: *mut f32,
+        parts: i32,
+        hoisted: *mut f32,
+        slot: i32,
+        prefetch: i32,
+    ) -> i32;
+    fn ds4_spec_verify_norm_hoist(
+        device: i32,
+        q: *const f32,
+        rows_q: i32,
+        rows: i32,
+        vocab: i32,
+        tq: f32,
+        warps: *mut f32,
+        prefetch: i32,
+        slot: *mut i32,
+    ) -> i32;
+    fn ds4_spec_verify_norm_join(device: i32, slot: i32) -> i32;
     fn ds4_spec_typical(
         device: i32,
         p: *const f32,
@@ -503,9 +535,60 @@ pub(crate) struct MarkovSample {
 /// fed) and, with `WW_SPEC_SAMPLING_DEVICE`, the ids on the device.
 pub(crate) struct MarkovDrawn {
     pub(crate) tokens: Vec<u32>,
+    /// `WW_SPEC_VERIFY_HOIST_Q`: the q half of the verification normalisers,
+    /// already launched (declared before `q`: dropped, i.e. joined, first).
+    pub(crate) q_norm: Option<HoistedNorm>,
     pub(crate) q: Dev,
     pub(crate) argmax: usize,
     pub(crate) feed: Option<crate::model::spec_feed::Slot>,
+}
+
+/// `WW_SPEC_VERIFY_HOIST_Q` (src/spec_verify_split.rs): the q half of one
+/// round's verification normalisers, launched right after the draw on the
+/// device's side stream (`ds4_spec_verify_norm_hoist`). `warps` holds the
+/// split's rows x 2 x 8 warp states (q slots written there, the p slots at
+/// verification). The side launch is joined exactly once: by the
+/// verification (`Runtime::spec_verify`, which consumes the slot) or, for a
+/// round dropped unverified, by `Drop` (the current stream waits the event,
+/// no host sync), before `warps` and the round's q rows return to the pool:
+/// every holder declares this field before the q rows it was computed from.
+pub(crate) struct HoistedNorm {
+    device: i32,
+    slot: i32,
+    /// Drafted rows and drafter temperature the half was computed for.
+    rows_q: usize,
+    tq: f32,
+    warps: Dev,
+}
+impl HoistedNorm {
+    fn take_slot(&mut self) -> i32 {
+        std::mem::replace(&mut self.slot, -1)
+    }
+}
+impl Drop for HoistedNorm {
+    fn drop(&mut self) {
+        let slot = self.take_slot();
+        if slot < 0 {
+            return;
+        }
+        // During a decode-graph recording the current stream is the capture
+        // stream (it may not wait an outside event) and a host wait is a
+        // prohibited call under the thread-local capture mode: park the join
+        // with the buffers (`Dev::drop` parks them too) and run it in
+        // `release_capture_drops`, before they return to their pools.
+        if crate::decode_graph::capturing() {
+            CAPTURE_JOINS.with(|j| j.borrow_mut().push((self.device, slot)));
+            return;
+        }
+        // A failed join leaves the slot retired (held) in the native
+        // table; it then already waited on the host, or the device is lost.
+        let _ = unsafe { ds4_spec_verify_norm_join(self.device, slot) };
+    }
+}
+thread_local! {
+    /// `HoistedNorm` joins (device, slot) deferred by a decode graph recording.
+    static CAPTURE_JOINS: std::cell::RefCell<Vec<(i32, i32)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// One session's share of a batched split selection.
@@ -1484,6 +1567,11 @@ fn buffer_fill() -> Option<c_int> {
 /// Return the buffers parked by `Dev::drop` during a decode graph recording
 /// to their pools or arenas (called after the recording ends).
 pub(crate) fn release_capture_drops() {
+    // Hoisted normaliser halves dropped during the recording: join them on
+    // the (eager again) current stream before their buffers are reused.
+    for (device, slot) in CAPTURE_JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
+        let _ = unsafe { ds4_spec_verify_norm_join(device, slot) };
+    }
     let parked = CAPTURE_DROPS.with(|d| std::mem::take(&mut *d.borrow_mut()));
     drop(parked);
 }
@@ -3250,6 +3338,11 @@ impl Runtime {
     /// enqueued behind the kernels, and each request gets placeholder tokens
     /// (0) of its length plus its `Slot`; the argmax counts come with the
     /// read-back (`spec_feed::Pending::argmax`, 0 here).
+    ///
+    /// `WW_SPEC_VERIFY_HOIST_Q` (read once per call, effective with the
+    /// split verification on): each request also gets the q half of its
+    /// verification normalisers, launched on the side stream behind the draw
+    /// (`MarkovDrawn::q_norm`).
     pub(crate) fn markov_sample_batch(
         &mut self,
         logits: &Dev,
@@ -3259,6 +3352,7 @@ impl Runtime {
     ) -> Result<Vec<MarkovDrawn>> {
         const VOCAB: usize = 129280;
         const MAX: usize = 16;
+        let hoist = crate::model::spec_verify_split::hoist_q();
         ensure!(logits.device() == self.device, "Markov sampling logits on another device");
         ensure!(tau.is_none_or(|t| t > 0. && t < 1.), "invalid adaptive draft threshold");
         for r in requests {
@@ -3313,26 +3407,73 @@ impl Runtime {
                 )
             };
             ensure!(e == 0, "CUDA Markov sampling failed ({e})");
+            // `WW_SPEC_VERIFY_HOIST_Q`: each session's q half of the
+            // verification normalisers, on the side stream right behind the
+            // draw. Declared after `qs` and zipped first, so on any early
+            // return the remaining halves drop (join) before their q rows.
+            let mut norms = Vec::with_capacity(chunk.len());
+            for (r, q) in chunk.iter().zip(&qs) {
+                norms.push(match hoist {
+                    Some(prefetch) => self.hoist_q_norm(q, r.rows, r.temperature, prefetch)?,
+                    None => None,
+                });
+            }
             use crate::model::{spec_feed, spec_sampling::Counts};
             if feed {
                 let pending = spec_feed::Pending::publish(ids, chunk.len())?;
                 spec_feed::record(Counts { device_feed_steps: 1, ..Counts::default() });
-                for ((k, r), q) in chunk.iter().enumerate().zip(qs) {
+                for (q_norm, ((k, r), q)) in norms.into_iter().zip(chunk.iter().enumerate().zip(qs)) {
                     let slot = spec_feed::Slot { pending: pending.clone(), index: k, rows: r.rows };
-                    out.push(MarkovDrawn { tokens: vec![0; r.rows], q, argmax: 0, feed: Some(slot) });
+                    out.push(MarkovDrawn { tokens: vec![0; r.rows], q_norm, q, argmax: 0, feed: Some(slot) });
                 }
                 continue;
             }
             let host = self.to_host(&ids)?;
             spec_feed::record(Counts { host_roundtrips: 1, ..Counts::default() });
             let flags = &host[chunk.len() * 16..];
-            for ((k, r), q) in chunk.iter().enumerate().zip(qs) {
+            for (q_norm, ((k, r), q)) in norms.into_iter().zip(chunk.iter().enumerate().zip(qs)) {
                 let tokens = crate::draft::confidence::ids_from_host(&host[k * 16..k * 16 + r.rows])?;
                 let argmax = flags[k * 16..k * 16 + r.rows].iter().filter(|&&f| f != 0.).count();
-                out.push(MarkovDrawn { tokens, q, argmax, feed: None });
+                out.push(MarkovDrawn { tokens, q_norm, q, argmax, feed: None });
             }
         }
         Ok(out)
+    }
+
+    /// `WW_SPEC_VERIFY_HOIST_Q`: launch the q half of one round's split
+    /// normalisers (`rows_q` drafted rows of `q` at drafter temperature `tq`,
+    /// plus the bonus row's empty slot) on this device's side stream behind
+    /// everything already queued on the current stream. `None` when the
+    /// native side declines (a capture or prompt-lane stream, every join slot
+    /// held): the verification then computes both halves itself.
+    fn hoist_q_norm(&mut self, q: &Dev, rows_q: usize, tq: f32, prefetch: u32) -> Result<Option<HoistedNorm>> {
+        const VOCAB: usize = 129280;
+        ensure!(rows_q > 0 && q.len() >= rows_q * VOCAB && q.device() == self.device, "invalid hoisted q rows");
+        let rows = rows_q + 1;
+        let mut warps = self.pooled_buffer(rows * 32)?;
+        let mut slot = -1;
+        let e = unsafe {
+            ds4_spec_verify_norm_hoist(
+                self.device,
+                q.as_ptr(),
+                rows_q as i32,
+                rows as i32,
+                VOCAB as i32,
+                tq,
+                warps.as_mut_ptr(),
+                prefetch as i32,
+                &mut slot,
+            )
+        };
+        ensure!(e == 0, "CUDA hoisted verification normaliser failed ({e})");
+        if slot < 0 {
+            crate::model::spec_sampling::record(&crate::model::spec_sampling::Counts {
+                verify_hoist_declined: 1,
+                ..Default::default()
+            });
+            return Ok(None);
+        }
+        Ok(Some(HoistedNorm { device: self.device, slot, rows_q, tq, warps }))
     }
 
     /// `WW_SPEC_SAMPLING` verification of one round (`ds4_spec_verify`):
@@ -3344,13 +3485,15 @@ impl Runtime {
     /// (accepted, token) per row; one launch and one 2 x rows read-back.
     /// `draft_dev` (`WW_SPEC_SAMPLING_DEVICE`): the same draft ids already on
     /// this device (the draw's buffer, float ids as `draft` would upload
-    /// them), so nothing is uploaded.
+    /// them), so nothing is uploaded. `q_norm` (`WW_SPEC_VERIFY_HOIST_Q`):
+    /// the q half of the split normalisers, already launched at the draw.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn spec_verify(
         &mut self,
         logits: &Logits,
         rows: usize,
         q: &Dev,
+        q_norm: Option<HoistedNorm>,
         draft: &[u32],
         draft_dev: Option<&crate::model::spec_feed::Slot>,
         temperature: f32,
@@ -3397,16 +3540,37 @@ impl Runtime {
         // `WW_SPEC_VERIFY_SPLIT`: the same verification spread over `parts`
         // blocks per row (bit-identical, src/spec_verify_split.rs); read once
         // per verification.
+        // `WW_SPEC_VERIFY_PREFETCH` (read once per verification) and a
+        // `WW_SPEC_VERIFY_HOIST_Q` half computed at the draw: both only with
+        // the split, both bit-identical. A half that does not match this
+        // round (never by construction: `spec_sampling::mode` verifies only
+        // the stored chain) is dropped, i.e. joined, and both halves run here.
         let e = match crate::model::spec_verify_split::parts() {
             Some(parts) => {
                 let floats = unsafe { ds4_spec_verify_split_floats(rows as i32, parts as i32) };
                 let mut scratch = self.buffer(floats)?;
+                let prefetch = crate::model::spec_verify_split::prefetch();
+                let mut hoisted = q_norm.filter(|h| {
+                    h.device == self.device
+                        && h.rows_q == draft.len()
+                        && h.tq.to_bits() == q_temperature.to_bits()
+                        && h.warps.len() >= rows * 32
+                });
+                let (hoisted_ptr, slot) = match hoisted.as_mut() {
+                    Some(h) => (h.warps.as_mut_ptr(), h.take_slot()),
+                    None => (ptr::null_mut(), -1),
+                };
                 crate::model::spec_sampling::record(&crate::model::spec_sampling::Counts {
                     verify_split_rounds: 1,
+                    verify_hoisted_rounds: u64::from(slot >= 0),
+                    verify_prefetch_rounds: u64::from(prefetch > 0),
                     ..Default::default()
                 });
+                // Consumes `slot` (joined before `spec_verify_part`, also on
+                // an error return); `hoisted` keeps its buffer alive past the
+                // launches.
                 unsafe {
-                    ds4_spec_verify_split(
+                    ds4_spec_verify_split_ex(
                         self.device,
                         full.as_ptr(),
                         q.as_ptr(),
@@ -3420,6 +3584,9 @@ impl Runtime {
                         out.as_mut_ptr(),
                         scratch.as_mut_ptr(),
                         parts as i32,
+                        hoisted_ptr,
+                        slot,
+                        prefetch as i32,
                     )
                 }
             }
@@ -4910,6 +5077,30 @@ mod tests {
         let mut p = pool.lock().unwrap();
         assert_eq!((p.idle.len(), p.elements), (1, 64));
         // Leave nothing for `Allocation::drop` to free.
+        for a in p.idle.drain(..) {
+            std::mem::forget(a);
+        }
+    }
+
+    /// `WW_SPEC_VERIFY_HOIST_Q`: a hoisted half dropped during a decode
+    /// graph recording does not join there (no event wait on the capture
+    /// stream, no host wait); the join is parked and runs at the release,
+    /// with its buffer, after the recording.
+    #[test]
+    fn hoisted_norm_dropped_during_a_graph_recording_joins_after_it() {
+        let pool = Arc::new(Mutex::new(Pool { limit: 1 << 20, ..Pool::default() }));
+        let warps = Dev { allocation: Some(fake_allocation(64)), pool: pool.clone(), len: 64, arena: false, slice: None, borrowed: false };
+        // Slot 63 of device 15: never taken by a test, so the native join
+        // refuses it without a CUDA call.
+        crate::decode_graph::set_capturing_for_test(true);
+        drop(HoistedNorm { device: 15, slot: 63, rows_q: 1, tq: 1., warps });
+        crate::decode_graph::set_capturing_for_test(false);
+        assert_eq!(CAPTURE_JOINS.with(|j| j.borrow().clone()), vec![(15, 63)]);
+        assert!(pool.lock().unwrap().idle.is_empty());
+        release_capture_drops();
+        assert!(CAPTURE_JOINS.with(|j| j.borrow().is_empty()));
+        let mut p = pool.lock().unwrap();
+        assert_eq!(p.idle.len(), 1);
         for a in p.idle.drain(..) {
             std::mem::forget(a);
         }
@@ -7239,7 +7430,10 @@ mod tests {
     /// bit-identical, at 1 to 256 blocks per row: random rows at 4,096 and at
     /// the full 129,280 vocabulary, -inf entries in p and q, q = p, a NaN in
     /// p, a peaked target, an invalid draft id, three (T, tq) pairs, bonus
-    /// rows. Run with
+    /// rows; each block count also with the normaliser levers
+    /// (`ds4_spec_verify_split_ex`: prefetch 8 / 16, and the q half hoisted
+    /// through `ds4_spec_verify_norm_hoist` at depth 0 / 8 / 16), plus the
+    /// levers' refusals and a dropped hoist's single join. Run with
     /// `WW_TEST_DEVICE=0 cargo test --release spec_verify_split_kernel -- --ignored --nocapture`.
     #[test]
     #[ignore = "requires WW_TEST_DEVICE"]
@@ -7312,27 +7506,55 @@ mod tests {
                     residual += usize::from(want[2 * r] == 0. && want[2 * r + 1] != draft[r]);
                 }
             }
+            // Arms: the plain split, then `WW_SPEC_VERIFY_PREFETCH` 8 / 16 and
+            // `WW_SPEC_VERIFY_HOIST_Q` (the q half launched first on the side
+            // stream into a NaN-filled buffer) at depths 0 / 8 / 16.
+            let arms: [(bool, i32); 6] = [(false, 0), (false, 8), (false, 16), (true, 0), (true, 8), (true, 16)];
             for parts in [1i32, 7, 32, 64, 256] {
-                let scratch = upload(&vec![0.; unsafe { ds4_spec_verify_split_floats(rows as i32, parts) }])?;
-                let got_buf = upload(&vec![-7.; 2 * rows])?;
-                let e = unsafe {
-                    ds4_spec_verify_split(
-                        dev, pd.1, qd.1, dd.1, drafts as i32, rows as i32, vocab as i32, tp, tq, seed, got_buf.1,
-                        scratch.1, parts,
-                    )
-                };
-                assert_eq!(e, 0);
-                let got = read(&got_buf, 2 * rows)?;
-                for r in 0..rows {
-                    rows_checked += 1;
-                    let same = got[2 * r].to_bits() == want[2 * r].to_bits()
-                        && got[2 * r + 1].to_bits() == want[2 * r + 1].to_bits();
-                    if !same {
-                        mismatches += 1;
-                        eprintln!(
-                            "case {case} vocab {vocab} parts {parts} row {r}: split ({}, {}) vs single block ({}, {})",
-                            got[2 * r], got[2 * r + 1], want[2 * r], want[2 * r + 1]
-                        );
+                for (hoist, prefetch) in arms {
+                    let scratch = upload(&vec![0.; unsafe { ds4_spec_verify_split_floats(rows as i32, parts) }])?;
+                    let got_buf = upload(&vec![-7.; 2 * rows])?;
+                    let hoisted = upload(&vec![f32::NAN; rows * 32])?;
+                    let e = if !hoist && prefetch == 0 {
+                        unsafe {
+                            ds4_spec_verify_split(
+                                dev, pd.1, qd.1, dd.1, drafts as i32, rows as i32, vocab as i32, tp, tq, seed,
+                                got_buf.1, scratch.1, parts,
+                            )
+                        }
+                    } else {
+                        let mut slot = -1;
+                        if hoist {
+                            let h = unsafe {
+                                ds4_spec_verify_norm_hoist(
+                                    dev, qd.1, drafts as i32, rows as i32, vocab as i32, tq, hoisted.1, prefetch,
+                                    &mut slot,
+                                )
+                            };
+                            assert_eq!(h, 0);
+                            assert!(slot >= 0, "the hoist is taken outside a capture");
+                        }
+                        unsafe {
+                            ds4_spec_verify_split_ex(
+                                dev, pd.1, qd.1, dd.1, drafts as i32, rows as i32, vocab as i32, tp, tq, seed,
+                                got_buf.1, scratch.1, parts, hoisted.1, slot, prefetch,
+                            )
+                        }
+                    };
+                    assert_eq!(e, 0);
+                    let got = read(&got_buf, 2 * rows)?;
+                    for r in 0..rows {
+                        rows_checked += 1;
+                        let same = got[2 * r].to_bits() == want[2 * r].to_bits()
+                            && got[2 * r + 1].to_bits() == want[2 * r + 1].to_bits();
+                        if !same {
+                            mismatches += 1;
+                            eprintln!(
+                                "case {case} vocab {vocab} parts {parts} hoist {hoist} prefetch {prefetch} row {r}: \
+                                 split ({}, {}) vs single block ({}, {})",
+                                got[2 * r], got[2 * r + 1], want[2 * r], want[2 * r + 1]
+                            );
+                        }
                     }
                 }
             }
@@ -7353,6 +7575,24 @@ mod tests {
                 0
             );
         }
+        let hoisted = upload(&[0.; 64])?;
+        let null = ptr::null_mut();
+        for prefetch in [4, 32] {
+            let e = unsafe {
+                ds4_spec_verify_split_ex(dev, pd.1, pd.1, dd.1, 1, 2, 4, 1., 1., 1, out.1, scratch.1, 4, null, -1, prefetch)
+            };
+            assert_ne!(e, 0, "prefetch {prefetch}");
+            let mut slot = -1;
+            let e = unsafe { ds4_spec_verify_norm_hoist(dev, pd.1, 1, 2, 4, 1., hoisted.1, prefetch, &mut slot) };
+            assert!(e != 0 && slot == -1, "prefetch {prefetch}");
+        }
+        // A hoisted half whose round is dropped unverified: joined once
+        // (`HoistedNorm::drop`); a second join of the slot is refused.
+        let mut slot = -1;
+        assert_eq!(unsafe { ds4_spec_verify_norm_hoist(dev, pd.1, 1, 2, 4, 1., hoisted.1, 8, &mut slot) }, 0);
+        assert!(slot >= 0);
+        assert_eq!(unsafe { ds4_spec_verify_norm_join(dev, slot) }, 0);
+        assert_ne!(unsafe { ds4_spec_verify_norm_join(dev, slot) }, 0);
         Ok(())
     }
     /// `WW_SPEC_SAMPLING_DEVICE` primitives (src/spec_feed.rs,

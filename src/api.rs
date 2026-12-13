@@ -1099,8 +1099,10 @@ struct Metrics {
     /// `residual_resamples`, `fallback_resamples`, `adaptive_argmax_positions`,
     /// `adaptive_sampled_positions`, and the `WW_SPEC_SAMPLING_DEVICE`
     /// round-trip counters `host_roundtrips`, `device_feed_steps`,
-    /// `device_feed_stalls`, `device_feed_eager`, and `verify_split_rounds`
-    /// (`WW_SPEC_VERIFY_SPLIT`); present while it is on or once a sampled
+    /// `device_feed_stalls`, `device_feed_eager`, `verify_split_rounds`
+    /// (`WW_SPEC_VERIFY_SPLIT`), `verify_hoisted_rounds`,
+    /// `verify_hoist_declined` (`WW_SPEC_VERIFY_HOIST_Q`) and
+    /// `verify_prefetch_rounds` (`WW_SPEC_VERIFY_PREFETCH`); present while it is on or once a sampled
     /// round was verified).
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_sampling: Option<crate::model::spec_sampling::Counts>,

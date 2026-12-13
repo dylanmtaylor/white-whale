@@ -526,3 +526,58 @@ and the misses do not fall on repeat: the LFU region is too small for planning's
   chunk regrow and lose slots per chunk (bounded by the misses they would have had anyway).
 - **Identity:** residency only; every expert's arithmetic is unchanged, so decode is bit-exact. The prompt path does
   not change either (rank shards keep the budget; full-slot prompt groups read the same bytes from a slot).
+
+## 6. Built: the split-verify normaliser levers e1 + e2 (2026-12-13)
+
+**Built, not measured.** Branch `feature/verify-normaliser` from `main` `a97e1dda`; no GPU used. Lever (e) of §3, rank
+2. GPU plan: [verify-normaliser.md](../../benchmarks/harness/plans/verify-normaliser.md). The flag names replace the
+round-2 plan's placeholder `WW_SPEC_VERIFY_NORM=hoist,prefetch`.
+
+| Flag (runtime, default off) | Lever | Mechanism |
+|---|---|---|
+| `WW_SPEC_VERIFY_HOIST_Q=0\|1` | e1 | The draw (`Runtime::markov_sample_batch`) launches the q half of the normalisers per session on a side stream of the drafting GPU; the verification runs only the p half and joins the side launch before `spec_verify_part` |
+| `WW_SPEC_VERIFY_PREFETCH=0\|8\|16` | e2 | Each normaliser lane loads its next 8 or 16 entries (ids v, v + 256, …) into registers, then folds them in the plain order; the last < D entries take the plain loop |
+
+Both act only while `WW_SPEC_VERIFY_SPLIT` is on. Registered in `/admin/flags`, CONFIGURATION.md, the harness
+override and the TP2 profile (pass-through).
+
+**Kernels (`native/sample.cu`):**
+
+- New template `spec_verify_norm_x<Which, Prefetch>`: Which −1 = both halves (the plain grid), 0 = p only, 1 = q only
+  (grid y = rows). The store address and the bonus-row rule are `spec_verify_norm`'s.
+- The plain `spec_verify_norm`, `spec_verify_part` and `spec_verify_finish` are untouched. Compiled with build.rs's
+  flags for sm_120f, all 20 functions of the old `sample.o` have byte-identical SASS in the new one; the 8 new
+  instantiations are additions.
+- At depth 8 the new kernel issues the 8 loads back to back (`LDG` at offsets 0x0–0x1c00); the plain loop issues one
+  load per folded entry.
+- `ds4_spec_verify_split` now calls `ds4_spec_verify_split_ex` with prefetch 0 and no hoist: the same three launches.
+
+**Streams (e1):**
+
+| Step | Stream | Action |
+|---|---|---|
+| Hoist | current (`ds_stream()`) | records `drawn` behind the draw's kernels |
+| Hoist | side (per device, non-blocking, `ds_create_stream`) | waits `drawn`, runs the q half, records `done[slot]` (64 slots per device) |
+| Verify | current | runs the p half, waits `done[slot]` (event wait, no host sync), then part and finish |
+
+- The verify and draw kernels are plain launches, and event waits are full dependencies: the `ww_launch` PDL chains
+  are untouched.
+- Declined (the verification computes both halves): under a capture or prompt-lane stream, during a decode-graph
+  recording, or with every slot held. Counted in `/metrics` `spec_sampling` `verify_hoist_declined`.
+- A round dropped unverified still joins: `HoistedNorm`'s `Drop` makes the current stream wait the event before the
+  buffer and the round's q rows (declared after it) return to the pool.
+
+**Exactness evidence (CPU, 2026-12-13):** CPU models in `src/spec_verify_split/tests.rs`, run in a standalone crate
+built from the same sources (the engine `cargo test` waits for the host build lock):
+
+| Test | Cases | Result |
+|---|---:|---|
+| `prefetch_lane_visits_the_plain_ids_in_order` | 2,048 lane walks (36 vocabularies around the loop bounds, depths 8 / 16) | every walk = the plain walk |
+| `hoisted_and_prefetched_normalisers_match_the_plain_launch_bit_for_bit` | 369 warp-state buffers (rows 1–9, 17, 64, 70; three temperature pairs; −inf, +inf, NaN entries; hoisted at every depth pair) | bit-identical to the plain launch |
+| `split_with_normaliser_levers_matches_the_single_block` | 432 (case, row, arm, block count) results | equal to the single block bit for bit |
+
+- The bit tests see the order: folding each prefetched block in reverse (a mutation of the model) fails all three.
+
+**Remaining for the GPU session:** the two GPU tests with the new arms (`spec_verify_split_kernel_matches_the_single_block`,
+`cuda_spec_sampling_verify_split_matches`), then the held bracket of the plan (promotion bar −0.08 ms per step at
+both seeds with identical text).

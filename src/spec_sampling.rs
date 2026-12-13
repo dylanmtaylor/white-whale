@@ -182,6 +182,10 @@ pub(crate) fn request(on: bool, draft_temp: f32, temperature: f32, next_seed: im
 /// A sampled chain waiting for its verification, with the drafter's rows
 /// it was drawn from (`rows` x vocabulary on the session's home).
 pub(crate) struct Draft {
+    /// `WW_SPEC_VERIFY_HOIST_Q`: the q half of the verification normalisers,
+    /// launched at the draw. Declared before `q`: a dropped round joins the
+    /// side launch before its q rows return to the pool.
+    pub q_norm: Option<crate::runtime::HoistedNorm>,
     pub q: crate::runtime::Dev,
     pub q_temperature: f32,
     pub tokens: Vec<u32>,
@@ -274,6 +278,13 @@ pub(crate) struct Counts {
     /// `WW_SPEC_VERIFY_SPLIT` (src/spec_verify_split.rs), server-wide only:
     /// verifications run by the split kernel.
     pub verify_split_rounds: u64,
+    /// `WW_SPEC_VERIFY_HOIST_Q`: split verifications whose q half ran at the
+    /// draw, and draws where the native side declined the hoist (a capture or
+    /// prompt-lane stream, every join slot held).
+    pub verify_hoisted_rounds: u64,
+    pub verify_hoist_declined: u64,
+    /// `WW_SPEC_VERIFY_PREFETCH`: split verifications with a prefetch depth.
+    pub verify_prefetch_rounds: u64,
 }
 impl Counts {
     pub(crate) fn round(mode: Mode, proposed: usize, accepted: usize, residual: bool) -> Self {
@@ -300,6 +311,9 @@ impl Counts {
         self.device_feed_stalls += o.device_feed_stalls;
         self.device_feed_eager += o.device_feed_eager;
         self.verify_split_rounds += o.verify_split_rounds;
+        self.verify_hoisted_rounds += o.verify_hoisted_rounds;
+        self.verify_hoist_declined += o.verify_hoist_declined;
+        self.verify_prefetch_rounds += o.verify_prefetch_rounds;
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.steps == 0

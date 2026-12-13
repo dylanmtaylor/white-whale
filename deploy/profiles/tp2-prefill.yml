@@ -225,6 +225,11 @@ services:
       WW_SPEC_ACCEPT: "${WW_SPEC_ACCEPT:-exact}"
       WW_SPEC_ACCEPT_EPS:
       WW_SPEC_ACCEPT_DELTA:
+      # Pass-throughs, not production settings (engine default off; built 2026-12-13, not measured): the split
+      # verification's normaliser levers, the q half hoisted to the draw and the fold's prefetch depth (0, 8, 16);
+      # bit-identical, runtime-switchable. benchmarks/harness/plans/verify-normaliser.md
+      WW_SPEC_VERIFY_HOIST_Q:
+      WW_SPEC_VERIFY_PREFETCH:
       # Pass-through, not a production setting (engine default off): decode CUDA graphs. A boot with 2 turns hop fusion
       # and the upload stream off (their refusal lists); POST /admin/flags then switches it between 0 and 2 for a
       # same-boot bracket. docs/notes/decode-graph-50k-2026-12-12.md
