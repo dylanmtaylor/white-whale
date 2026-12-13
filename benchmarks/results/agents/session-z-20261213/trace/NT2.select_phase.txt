@@ -1,0 +1,38 @@
+select phases 219
+  host select span                                                     593.97 us
+  host launch -> device start of markov_parts (forward GPU tail)       311.12 us
+  device select span (markov_parts start -> last copy end)             279.11 us
+  device forward span (drafter gather_embed start -> markov_parts start)  1499.36 us
+  host forward span (gather_embed launch -> markov_parts launch)      1193.89 us
+  busy markov_parts                                                    144.39 us
+  busy finish_parts                                                     20.43 us
+  busy confidence                                                        9.32 us
+  busy copy2                                                             1.49 us
+  busy draw                                                             48.49 us
+  idle markov_parts -> finish_parts                                      2.19 us
+  idle finish_parts -> markov_parts                                      1.97 us
+  idle finish_parts -> confidence                                        0.25 us
+  idle confidence -> copy2                                               3.87 us
+  idle copy2 -> copy2                                                   17.86 us
+  idle copy2 -> draw                                                    25.08 us
+  idle draw -> draw                                                      1.53 us
+  idle draw -> copy2                                                     2.25 us
+  copies (synchronous)                                                   2.99
+  draw rows (markov_rows_batch launches)                                 2.41
+  copy 1: host blocked                                                 443.40 us
+  copy 1: of which GPU not yet at the copy                             438.99 us
+  copy 1: of which copy start -> host return                             4.41 us
+  copy 1: bytes                                                         36.00
+  copy 2: host blocked                                                   8.81 us
+  copy 2: of which GPU not yet at the copy                               4.85 us
+  copy 2: of which copy start -> host return                             3.96 us
+  copy 2: bytes                                                         36.00
+  copy 3: host blocked                                                  38.92 us
+  copy 3: of which GPU not yet at the copy                              34.64 us
+  copy 3: of which copy start -> host return                             4.28 us
+  copy 3: bytes                                                        126.25
+  host between copy 1 and copy 2                                         8.95 us
+  host between copy 2 and copy 3                                        39.35 us
+  host before copy 1 (launch markov + confidence)                       54.54 us
+  device select span: p10 244.7, median 275.5, p90 318.4 us
+  forward GPU tail at the markov_parts launch: p10 291.6, median 310.8, p90 334.6 us
