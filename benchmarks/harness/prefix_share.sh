@@ -69,14 +69,16 @@ on_exit() {
     { echo "xid_after=$(xid_count)"; echo "end=$(date -Is)"; echo "rc=$rc"; } >> "$OUT/session.meta"
     restore_at_exit || note "RESTORE FAILED"   # lib.sh: the end-of-run rule, decision in restore.log
     rm -rf "$OUT/prefix-scratch" "$OUT/guard-S/prefix-scratch"
+    auth_cleanup
     production_postcheck
     echo "$rc" > "$OUT/DONE"; exit "$rc"
 }
 trap on_exit EXIT
+auth_header_file || exit 1  # tools/ww_env.sh (via lib.sh): the key for ww_curl, never on a command line
 trap 'exit 130' INT TERM HUP
-metrics() { curl -s -m 20 ${API_KEY:+-H "Authorization: Bearer $API_KEY"} "$BASE/metrics"; }
+metrics() { ww_curl -s -m 20 "$BASE/metrics"; }
 warmup() {
-    curl -s -m 900 ${API_KEY:+-H "Authorization: Bearer $API_KEY"} -H 'Content-Type: application/json' "$BASE/v1/chat/completions" \
+    ww_curl -s -m 900 -H 'Content-Type: application/json' "$BASE/v1/chat/completions" \
         -d '{"model":"DeepSeek V4.1 Flash","max_tokens":64,"temperature":0,"messages":[{"role":"user","content":"Write a Python function that reverses a string."}]}' > "$1"
 }
 boot() { # boot NAME SHARE: cold boot, fresh tier; checks the share boot line / metrics block

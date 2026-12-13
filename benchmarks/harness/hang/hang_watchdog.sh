@@ -10,7 +10,8 @@
 #   4. runs cuda-gdb (target cudacore) on every core.* in <out-dir>/prefix-scratch against the container's binary,
 #   5. saves the server log and stops the container.
 # Env: SVC (white-whale-bench, the harness container), METRICS_URL (http://127.0.0.1:${WW_PORT:-8001}/metrics), API_KEY or WW_ENV_FILE
-#      (tools/ww_env.sh ww_api_key: the file deploy/.env names in its WW_ENV_FILE line, then deploy/.env),
+#      (tools/ww_env.sh ww_api_key: the file deploy/.env names in its WW_ENV_FILE line, then deploy/.env; the key goes
+#      to a private header file for curl, tools/ww_env.sh auth_header_file, never on a command line),
 #      POLL, STILL, CORE_WAIT, plus hang_stacks.sh's SAMPLES / GAP / WW_GDB_IMAGE.
 O=$1; label=$2
 [ -d "$O" ] && [ -n "$label" ] || { echo "usage: hang_watchdog.sh <out-dir> <label>" >&2; exit 64; }
@@ -19,7 +20,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/../../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
 SVC=${SVC:-white-whale-bench}; URL=${METRICS_URL:-http://127.0.0.1:${WW_PORT:-8001}/metrics}
 POLL=${POLL:-30}; STILL=${STILL:-10}; CORE_WAIT=${CORE_WAIT:-180}
-KEY=$(ww_api_key)  # as lib.sh load_key: first non-empty WW_API_KEY / LITELLM_MASTER_KEY, env then env files
+API_KEY=$(ww_api_key)  # as lib.sh load_key: first non-empty WW_API_KEY / LITELLM_MASTER_KEY, env then env files
+trap auth_cleanup EXIT; trap 'exit 143' INT TERM HUP  # the driver ends the watchdog with kill
+auth_header_file || exit 1
 log() { echo "$(date -Is) $*" >> "$O/HANG-$label"; }
 
 user_core() { # trigger a GPU core through the driver's pipe, if the boot created one; wait for the file to settle
@@ -42,7 +45,7 @@ user_core() { # trigger a GPU core through the driver's pipe, if the boot create
 
 last=-1; still=0
 while sleep "$POLL"; do
-    m=$(curl -s -m 10 ${KEY:+-H "Authorization: Bearer $KEY"} "$URL") || continue
+    m=$(ww_curl -s -m 10 "$URL") || continue
     read -r tok active < <(echo "$m" | python3 -c 'import json,sys; m=json.load(sys.stdin); print(m["processed_tokens"], m["active"])' 2>/dev/null) || continue
     if [ "${active:-0}" -gt 0 ] && [ "$tok" = "$last" ]; then still=$((still+1)); else still=0; fi
     last=$tok

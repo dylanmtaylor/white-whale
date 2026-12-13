@@ -93,6 +93,31 @@ load_key() {
     export LITELLM_MASTER_KEY="$k" DSV41_API_KEY="$k" API_KEY="$k"
 }
 
+# The engine key never goes on a command line: every process's argv is readable by every user (ps, /proc/<pid>/cmdline)
+# for as long as it runs (up to 900 s for a curl). Drivers that call curl run auth_header_file after load_key, then
+# ww_curl instead of curl, and auth_cleanup in their EXIT trap (tools/ww_env.sh, sourced above, defines the three:
+# the key goes to a private 0600 header file, curl reads it with -H @file). Python clients read the key from the
+# environment (API_KEY / WW_API_KEY, tools/ww_env.py), never from an argument. tests/test_harness_keys.py rejects
+# the old argv patterns.
+# scrub_key FILE...: replace the key in saved outputs with the text $API_KEY (python reads the key from the
+# environment, not from its arguments).
+scrub_key() {
+    [ -n "${API_KEY:-}" ] || return 0
+    API_KEY=$API_KEY python3 -I - "$@" <<'PY'
+import os, sys
+key = os.environ["API_KEY"].encode()
+for path in sys.argv[1:]:
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        continue
+    if key in data:
+        with open(path, "wb") as f:
+            f.write(data.replace(key, b"$API_KEY"))
+PY
+}
+
 compose() {
     # The prefix bind mount does not create its host directory (create_host_path: false).
     [ -z "${WW_HOST_PREFIX_DIR:-}" ] || mkdir -p "$WW_HOST_PREFIX_DIR"

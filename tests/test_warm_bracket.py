@@ -511,7 +511,8 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('-d \'{"set": {"WW_A": "1"}}\' http://127.0.0.1:8001/admin/flags', r.stdout)
         self.assertIn("/admin/flags/reset", r.stdout)
-        self.assertIn('Bearer $API_KEY', r.stdout)
+        self.assertIn('${AUTH_HDR:+-H @"$AUTH_HDR"}', r.stdout)
+        self.assertNotIn('Bearer $', r.stdout)
         bad = subprocess.run(["bash", str(sh), "--dry-run", "X:WW_A=1"], capture_output=True, text=True, env=env)
         self.assertEqual(bad.returncode, 2)
 

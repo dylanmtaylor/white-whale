@@ -138,7 +138,7 @@ if [ $MODE = mock ]; then
     export API_KEY=${MOCK_KEY:-mock-key-not-a-secret} WW_IMAGE=${WW_IMAGE:-mock-engine} BOOT_S=0
     rm -f "$OUT/mock.port"
     # shellcheck disable=SC2086
-    python3 -I "$HERE/mock_engine.py" --key "$API_KEY" --log "$OUT/mock-engine.log" --prefix-dir "$P" \
+    python3 -I "$HERE/mock_engine.py" --key env:API_KEY --log "$OUT/mock-engine.log" --prefix-dir "$P" \
         --port-file "$OUT/mock.port" ${MOCK_ARGS:-} & MP=$!
     trap 'kill $MP 2>/dev/null; wait $MP 2>/dev/null' EXIT
     for _ in $(seq 1 100); do [ -s "$OUT/mock.port" ] && break; sleep 0.1; done

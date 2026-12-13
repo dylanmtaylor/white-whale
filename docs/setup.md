@@ -23,9 +23,11 @@ How to install White Whale on a new host, for anyone setting it up outside the b
 5. Smoke test: `tools/ww status` (container, image, `GET /health`, `GET /v1/models` with the key), then one request:
    ```sh
    set -a; . deploy/.env; set +a
-   curl -fsS "http://127.0.0.1:${WW_PORT:-8001}/v1/chat/completions" -H "Authorization: Bearer $WW_API_KEY" \
+   AUTH=$(mktemp); printf 'Authorization: Bearer %s\n' "$WW_API_KEY" > "$AUTH"   # key off the command line
+   curl -fsS "http://127.0.0.1:${WW_PORT:-8001}/v1/chat/completions" -H @"$AUTH" \
      -H 'Content-Type: application/json' \
      -d '{"model":"DeepSeek V4.1 Flash","messages":[{"role":"user","content":"Say hi"}],"max_tokens":32}'
+   rm -f "$AUTH"
    ```
    With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: ... Set WW_GPUS ...`; with Compose's `restart: always` the container restarts in a loop, and `tools/ww logs` shows the refusal.
 

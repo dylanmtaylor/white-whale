@@ -1294,7 +1294,8 @@ echo "      env -u SHELLOPTS bash $G/cmp_gate.sh GC <arm>   (per arm; GCC is the
 
 # ------------------------------------------------------------------------------------------ dry run
 def curl(method, base, path, body=None):
-    c = f"curl -s -m 30 -X {method} ${{API_KEY:+-H \"Authorization: Bearer $API_KEY\"}}"
+    # the key comes from the header file (tools/ww_env.sh auth_header_file), never from the command line
+    c = f"curl -s -m 30 -X {method} ${{AUTH_HDR:+-H @\"$AUTH_HDR\"}}"
     if body is not None:
         c += f" -H 'Content-Type: application/json' -d {shlex.quote(json.dumps(body))}"
     return c + f" {base}{path}"

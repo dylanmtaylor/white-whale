@@ -154,11 +154,13 @@ on_exit() {
     # lib.sh restore_at_exit: the end-of-run rule (decision in restore.log); RESTORE=always restores on any host
     local force=""; [ "${RESTORE:-}" = always ] && [ "${NO_RESTORE:-0}" != 1 ] && force="RESTORE=always"
     restore_at_exit "$force" || note "RESTORE FAILED: production is not running (restore it by hand)"
+    auth_cleanup
     production_postcheck
     echo "$rc" > "$OUT/DONE"
     exit "$rc"
 }
 trap on_exit EXIT
+auth_header_file || exit 1  # tools/ww_env.sh (via lib.sh): the key for ww_curl, never on a command line
 trap 'exit 130' INT TERM HUP
 
 # boot NAME ENV...: cold boot with a fresh tier; writes NAME/meta, NAME/env; checks the grid boot line
@@ -195,7 +197,7 @@ finish() {
     fi
     return 0
 }
-metrics() { curl -s -m 10 ${API_KEY:+-H "Authorization: Bearer $API_KEY"} "$BASE/metrics"; }
+metrics() { ww_curl -s -m 10 "$BASE/metrics"; }
 
 run_arm() {
     local name=$1 d="$OUT/$1" rc=0

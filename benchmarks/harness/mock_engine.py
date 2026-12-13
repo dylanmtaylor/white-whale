@@ -22,6 +22,7 @@ output is a function of the messages, and of `seed` when `temperature` > 0; it l
 import hashlib
 import argparse
 import json
+import os
 import sys
 import threading
 import time
@@ -364,10 +365,20 @@ def handler(state, key):
     return H
 
 
+def secret(value):
+    """--key value: env:NAME (read the environment) or file:PATH (first line of the file) keep a real key off the
+    command line; anything else is the literal key (tests use non-secret literals)."""
+    if value.startswith("env:"):
+        return os.environ.get(value[4:], "")
+    if value.startswith("file:"):
+        return Path(value[5:]).read_text().splitlines()[0].strip()
+    return value
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=0)
-    ap.add_argument("--key", required=True)
+    ap.add_argument("--key", required=True, help="the key: env:NAME, file:PATH or a literal (tests only)")
     ap.add_argument("--log", required=True)
     ap.add_argument("--prefix-dir", required=True)
     ap.add_argument("--port-file", help="write the bound port here once listening")
@@ -377,7 +388,7 @@ def main():
     a = ap.parse_args()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), BaseHTTPRequestHandler)   # handler set once the port is known
     a.port = srv.server_address[1]
-    srv.RequestHandlerClass = handler(State(a), a.key)
+    srv.RequestHandlerClass = handler(State(a), secret(a.key))
     if a.port_file:
         Path(a.port_file).write_text(str(a.port))
     srv.serve_forever()

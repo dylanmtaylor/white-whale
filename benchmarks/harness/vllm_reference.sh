@@ -15,7 +15,8 @@
 # vLLM's DeepSeek encoder reads thinking and effort from chat_template_kwargs (not `thinking`), so every app arm sends
 # CTK (default '{"thinking": true, "reasoning_effort": "high"}', the Pi launcher's default for this model).
 # Arms: "name|app_build args" lines; the special arm "edits6" runs edit_scaling.py --clients 6 --waves 1; an arm
-# "name|!command" runs a shell command against the server (BASE, API_KEY, O exported; stdout to <out>/<name>.out).
+# "name|!command" runs a shell command against the server (BASE, API_KEY, AUTH_HDR, O exported, and lib.sh ww_curl;
+# stdout to <out>/<name>.out; call the server with ww_curl, never with the key on a command line).
 # Environment: VLLM_COMPOSE (required: the vLLM recipe's compose file, service and container dsv41-flash-exl3, port
 # $WW_PORT, LMCache disk tier under ~/.cache/dsv41-flash-exl3), VLLM_PROJECT_DIR (default: VLLM_COMPOSE's directory,
 # whose .env compose reads for its key), VLLM_PROJECT (default: that directory's name, compose's own default), ARMS,
@@ -50,7 +51,7 @@ edits6|"}
 load_key || exit 2
 UV="uv run -q --with tokenizers==0.22.2 python"
 stamp() { echo "$1 $(date -Is)" | tee -a "$O/meta"; }
-prom() { curl -s -m 20 -H "Authorization: Bearer $API_KEY" "$BASE/metrics" | grep -E '^vllm:' | grep -v '_created' > "$O/prom-$1.txt"; }
+prom() { ww_curl -s -m 20 "$BASE/metrics" | grep -E '^vllm:' | grep -v '_created' > "$O/prom-$1.txt"; }
 alive() { docker ps -q -f "name=^$VS\$" | grep -q .; }
 xb=$(xid_count)
 finish() {
@@ -67,13 +68,15 @@ finish() {
     # leaves vLLM / the other server alone
     if [ "${RESTORE:-1}" = 1 ]; then stamp restore_start; restore_at_exit; stamp restore_done
     else echo "$(date -Is) vllm_reference.sh $$: RESTORE=0: production not restored" >> "$O/restore.log"; fi
-    for f in "$O"/*; do [ -f "$f" ] && [ -n "$API_KEY" ] && grep -qF "$API_KEY" "$f" 2>/dev/null && sed -i "s|$API_KEY|\$API_KEY|g" "$f"; done
+    scrub_key "$O"/*   # lib.sh: the key never goes to grep / sed arguments
     gzip -f "$O/server.log"
     stamp done
+    auth_cleanup
     production_postcheck
     touch "$O/DONE"
 }
 trap finish EXIT
+auth_header_file || exit 2  # tools/ww_env.sh (via lib.sh): the key for ww_curl, never on a command line
 {
     echo "start $(date -Is) harness=$(git -C "$REPO" rev-parse --short HEAD) xid_before=$xb"
     echo "image=$(docker compose -p "$VP" --project-directory "$VPD" -f "$VC" config --images 2>/dev/null | head -1) image_id=$(docker image inspect dsv41-flash-1017-exl3-3bpw-sm120-lmcache --format '{{.Id}}') compose=$VC sha256=$(sha256sum "$VC" | cut -c1-16) lmcache_dir=/root/.cache/$LMC"
@@ -94,7 +97,7 @@ docker compose -p "$VP" --project-directory "$VPD" -f "$VC" -f "$VO" $VX up -d >
 vram_sampler "$O/vram" & vs=$!
 up=0
 for _ in $(seq 1 360); do
-    curl -sf -m 5 -H "Authorization: Bearer $API_KEY" "$BASE/v1/models" >/dev/null && { up=1; break; }
+    ww_curl -sf -m 5 "$BASE/v1/models" >/dev/null && { up=1; break; }
     alive || break
     sleep 5
 done
@@ -111,7 +114,7 @@ print(json.dumps({"model": "DeepSeek V4.1 Flash", "max_tokens": 256, "temperatur
                              "content": {"type": "string"}}, "required": ["path", "content"]}}}],
                   "messages": [{"role": "user", "content": "Write a Python function that reverses a string to rev.py."}]}))
 EOF
-curl -s -m 900 -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' "$BASE/v1/chat/completions" \
+ww_curl -s -m 900 -H 'Content-Type: application/json' "$BASE/v1/chat/completions" \
     -d @"$O/warmup-body.json" > "$O/warmup.json"; stamp warmup
 prom warm
 while IFS='|' read -r name args; do
@@ -119,9 +122,9 @@ while IFS='|' read -r name args; do
     alive || { stamp "server_gone_before_$name"; exit 1; }
     stamp "arm_${name}_start"; prom "$name-before"
     if [ "${args:0:1}" = "!" ]; then
-        # "name|!command": a shell command against the running server (BASE, API_KEY and O exported), e.g. the
-        # drafter-diff replay (plans/drafter-diff-probe.md)
-        BASE=$BASE API_KEY=$API_KEY O=$O timeout 3000 bash -c "${args:1}" > "$O/$name.out" 2> "$O/$name.err"
+        # "name|!command": a shell command against the running server (BASE, API_KEY, AUTH_HDR and O exported;
+        # ww_curl for HTTP), e.g. the drafter-diff replay (plans/drafter-diff-probe.md)
+        BASE=$BASE API_KEY=$API_KEY AUTH_HDR=$AUTH_HDR O=$O timeout 3000 bash -c "${args:1}" > "$O/$name.out" 2> "$O/$name.err"
     elif [ "$name" = edits6 ]; then
         # shellcheck disable=SC2086
         timeout 1800 python3 "$REPO_T/edit_scaling.py" --base "$BASE" --clients 6 --waves 1 --vary 0 > "$O/$name.jsonl" 2> "$O/$name.err"

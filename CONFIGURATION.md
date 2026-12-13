@@ -530,11 +530,12 @@ Other process variables the engine reads (no `WW_` prefix):
 - Precedence: an applied value overrides the environment for that flag until a reset or another `POST`; a restart returns to the environment. `/metrics` reports `runtime_flags_generation`.
 
 ```bash
-KEY=...   # the server API key
-curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:8001/admin/flags
-curl -s -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+# the server API key in a header file (mktemp: mode 0600); never on curl's command line, which every user can read
+AUTH=$(mktemp); printf 'Authorization: Bearer %s\n' "$WW_API_KEY" > "$AUTH"
+curl -s -H @"$AUTH" http://127.0.0.1:8001/admin/flags
+curl -s -H @"$AUTH" -H 'content-type: application/json' \
      -d '{"set": {"WW_SPLIT_ARGMAX": "0"}}' http://127.0.0.1:8001/admin/flags
-curl -s -X POST -H "Authorization: Bearer $KEY" http://127.0.0.1:8001/admin/flags/reset
+curl -s -X POST -H @"$AUTH" http://127.0.0.1:8001/admin/flags/reset
 ```
 
 | Flag | Accepts | Idle only | Production |
@@ -684,7 +685,7 @@ Endpoints: see [API.md](API.md). Routes of `src/api.rs` (`fn router`, `fn admin_
 | bench | `<PROMPT>` | `The first twenty prime numbers are 2, 3, 5, 7,` | bench: raw prompt. |
 | verify | `<FIXTURE>` | `tests/reference.json` | verify: compares greedy output ids with the fixture's saved ids; fails unless all match. |
 | top | `--base` |  | top (dashboard, docs/dashboard.md; same flags as ww-top): engine URL. Unset: WW_BASE, else http://127.0.0.1:<port> with WW_PORT, else (inside a container) the --port of the white-whale serve process running there, else 8001. |
-| top | `--api-key` |  | top: bearer token. Unset: the first non-empty of WW_API_KEY, LITELLM_MASTER_KEY, DSV41_API_KEY in the environment (the engine container has the key as LITELLM_MASTER_KEY), then the same names in WW_ENV_FILE, else ~/llm/models/.env and deploy/.env. An empty value sends no header. |
+| top | `--api-key` |  | top: bearer token. Unset: the first non-empty of WW_API_KEY, LITELLM_MASTER_KEY, DSV41_API_KEY in the environment (the engine container has the key as LITELLM_MASTER_KEY), then the same names in WW_ENV_FILE, else ~/llm/models/.env and deploy/.env. An empty value sends no header. env:NAME reads the variable NAME and file:PATH the first line of PATH; prefer them to a literal key, which every user on the host can read in the process list. |
 | top | `--interval` | `1` | top: seconds between samples, 0.1 to 60. |
 | top | `--gpus` |  | top: GPUs for the GPU panel, as nvidia-smi -i takes them. Unset: every visible GPU inside a container the NVIDIA runtime gave a device subset (NVIDIA_VISIBLE_DEVICES, renumbered from 0), else WW_GPUS, else 1,2. |
 | top | `--no-gpu` |  | top: do not run nvidia-smi; automatic when nvidia-smi is not on PATH. |

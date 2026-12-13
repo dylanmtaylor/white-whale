@@ -13,6 +13,17 @@
 #   ww_env_files       print the env files in lookup order (tools/ww_env.py env_files): $WW_ENV_FILE alone when the
 #                      environment sets it; else the file deploy/.env names in its WW_ENV_FILE line, then deploy/.env.
 #                      Compose takes them reversed (later --env-file wins), so the bridged file wins there too.
+#   auth_header_file   write "Authorization: Bearer <key>" and "x-api-key: <key>" (the Anthropic wire) for $API_KEY
+#                      to a private file (mode 0600, in a mktemp -d directory under $XDG_RUNTIME_DIR, else $TMPDIR
+#                      or /tmp; never under a run's output directory, whose files get committed) and export
+#                      AUTH_HDR=<path>. One file per process: a second call in the same shell rewrites it; a nested
+#                      driver writes its own, so a caller that exits first never pulls it away. Open server (empty
+#                      API_KEY): no file, AUTH_HDR="".
+#   ww_curl ARGS...    curl -H @"$AUTH_HDR" ARGS... (curl >= 7.55 reads headers from a file); plain curl when
+#                      AUTH_HDR is empty. Exported, so `bash -c` commands can call it too.
+#   auth_cleanup       remove the file this shell's auth_header_file created (call it in the EXIT trap); an
+#                      inherited file (the caller's) is left alone.
+# The key never goes on a command line: every process's argv is readable by every user (ps, /proc/<pid>/cmdline).
 _WW_ENV_REPORTED=${_WW_ENV_REPORTED:-}
 
 _ww_env_report() { # _ww_env_report LEGACY WW differ(0|1)
@@ -82,4 +93,24 @@ ww_api_key() {
         done
     done
     return 1
+}
+
+auth_header_file() {
+    local d
+    if [ -z "${API_KEY:-}" ]; then auth_cleanup; export AUTH_HDR=""; return 0; fi
+    if [ "${AUTH_HDR_OWNER:-}" != "$$" ] || [ ! -d "${AUTH_HDR%/*}" ]; then
+        d=$(umask 077 && mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/ww-auth.XXXXXX") || return 1
+        export AUTH_HDR="$d/headers" AUTH_HDR_OWNER=$$
+    fi
+    # printf is a builtin: the key reaches the file without any process argv
+    (umask 077 && printf 'Authorization: Bearer %s\nx-api-key: %s\n' "$API_KEY" "$API_KEY" > "$AUTH_HDR") || return 1
+}
+ww_curl() {
+    if [ -n "${AUTH_HDR:-}" ]; then curl -H @"$AUTH_HDR" "$@"; else curl "$@"; fi
+}
+export -f ww_curl
+auth_cleanup() {
+    [ -n "${AUTH_HDR:-}" ] && [ "${AUTH_HDR_OWNER:-}" = "$$" ] || return 0
+    case ${AUTH_HDR%/*} in */ww-auth.*) rm -rf -- "${AUTH_HDR%/*}" ;; esac
+    unset AUTH_HDR AUTH_HDR_OWNER
 }

@@ -69,7 +69,7 @@ services:
 YML
 export WW_EXTRA_COMPOSE="-f $O/trace-compose.yml"
 source "$HARNESS/lib.sh"
-trap 'restore_production' EXIT
+trap 'auth_cleanup; restore_production' EXIT
 label=T
 HIST=$REPO/benchmarks/results/agents/vllm-gap-coding-20261205/histories.json
 CHECK=$REPO/benchmarks/results/agents/r71-20261206/check.py
@@ -82,8 +82,9 @@ echo "xid_before=$xb"
 nvidia-smi --query-gpu=index,memory.used,memory.free --format=csv,noheader -i "${WW_GPUS:-1,2}"
 } > "$O/$label.meta"
 load_key || exit 1
+auth_header_file || exit 1  # tools/ww_env.sh (via lib.sh): the key for ww_curl, never on a command line
 uvpy() { (cd "$REPO/tools" && uv run -q --with tokenizers==0.22.2 python "$@"); }
-snap() { curl -s -m 10 ${API_KEY:+-H "Authorization: Bearer $API_KEY"} "$BASE/metrics" > "$O/$label.metrics-$1.json"; echo "phase_$1 $(now)" >> "$O/$label.meta"; }
+snap() { ww_curl -s -m 10 "$BASE/metrics" > "$O/$label.metrics-$1.json"; echo "phase_$1 $(now)" >> "$O/$label.meta"; }
 begin() { echo "phase_start_$1 $(now)" >> "$O/$label.meta"; }
 faulted() { [ -e "$O/HANG-$label" ] || docker logs $SERVICE 2>&1 | grep -qE 'error 700|terminating worker|illegal memory|Could not retire|Warp MMU|engine marked unavailable|hop fusion: poller timeout|hop fusion: disabled for the process' || [ "$(xid_count)" != "$xb" ]; }
 ok() { [ "$crc" = 0 ] && ! faulted; }
@@ -93,7 +94,7 @@ if server_up WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW
     docker exec $SERVICE env | grep -E '^CUDA_|^WW_|^DS4_' | sort > "$O/$label.env"  # ww-env: legacy (a leaked DS4_ name shows in the dump)
     grep -qx 'WW_CONFIDENCE_TRACE=1' "$O/$label.env" && grep -qx 'WW_CONFIDENCE_THRESHOLD=0' "$O/$label.env" \
         || { echo "env check failed: trace flags not in the container" >> "$O/$label.meta"; crc=8; }
-    curl -s -m 10 ${API_KEY:+-H "Authorization: Bearer $API_KEY"} "$BASE/metrics" > "$O/$label.metrics-start.json"
+    ww_curl -s -m 10 "$BASE/metrics" > "$O/$label.metrics-start.json"
     env -u SHELLOPTS bash "$HARNESS/hang/hang_watchdog.sh" "$O" "$label" & wd=$!
     if ok; then
         begin prime
@@ -122,7 +123,7 @@ if server_up WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW
         SERVER=external WORDS=127000 WAVES=2 env -u SHELLOPTS bash "$HARNESS/long_ctx.sh" "$label-400k" > "$O/$label-400k.out" 2>&1 || crc=$?
         snap essay
     fi
-    curl -s -m 10 ${API_KEY:+-H "Authorization: Bearer $API_KEY"} "$BASE/metrics" > "$O/$label.metrics-final.json"
+    ww_curl -s -m 10 "$BASE/metrics" > "$O/$label.metrics-final.json"
     [ -n "$wd" ] && kill $wd 2>/dev/null
     faulted && touch "$O/FAULT-$label"
     sleep 3
@@ -130,7 +131,7 @@ if server_up WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW
 else
     rc=1; echo "server_up failed" >> "$O/$label.meta"; docker logs -t $SERVICE > "$O/$label.server.log" 2>&1; server_down
 fi
-restore_production; trap - EXIT
+auth_cleanup; restore_production; trap - EXIT
 log="$O/$label.server.log"
 xa=$(xid_count)
 lines=$(grep -c 'draft-confidence ' "$log")
