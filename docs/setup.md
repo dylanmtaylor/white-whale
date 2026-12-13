@@ -7,7 +7,8 @@ How to install White Whale on a new host, for anyone setting it up outside the b
 1. Download the pack (any NVMe path; ~328 GiB):
    `hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /data/dsv41-flash-exl3`
 2. `cp deploy/.env.example deploy/.env` (gitignored) and set (every variable: [CONFIGURATION.md](../CONFIGURATION.md#setup-variables)):
-   - `WW_API_KEY`: any bearer token; no LiteLLM is needed, it is just the token clients send.
+   - `WW_API_KEY`: any bearer token (e.g. `openssl rand -hex 32`); no LiteLLM is needed, it is just the token clients send. Left empty, the server is open: it binds `0.0.0.0` with host networking, so anyone who can reach the port can generate ([API.md, Auth](../API.md#auth)).
+   - `WW_DEFAULT_MAX_TOKENS`: keep the example's `65536`. Empty means an OpenAI-wire request without `max_tokens` may generate up to the whole window (~524k tokens) and hold a GPU slot for hours ([API.md, Limits](../API.md#limits)).
    - `WW_GPUS`: the two RTX PRO 6000 cards, as host indices or UUIDs from `nvidia-smi -L`.
    - `WW_MODEL_DIR`: the pack.
    - Where they differ from the defaults: `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS`.

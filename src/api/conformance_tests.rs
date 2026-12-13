@@ -21,7 +21,13 @@ const PIECES: &[&str] = &[
     "Hello",
     " world.",
     "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Paris</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+    // Review M3: a calls block whose JSON value does not parse, and one the
+    // output leaves open (end of sequence inside it).
+    BAD_CALL,
+    TRUNCATED_CALL,
 ];
+pub(super) const BAD_CALL: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"false\">{Paris</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+pub(super) const TRUNCATED_CALL: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Par";
 const SPECIAL: &[&str] = &[
     "<｜begin▁of▁sentence｜>",
     "<｜end▁of▁sentence｜>",
@@ -65,6 +71,10 @@ pub(super) enum Script {
     Tool,
     /// Reasoning and text only.
     Text,
+    /// Reasoning, text and a calls block that does not parse (`BAD_CALL`).
+    BadTool,
+    /// Reasoning, text and an unterminated calls block (`TRUNCATED_CALL`).
+    TruncatedTool,
 }
 pub(super) struct Engine {
     pub script: Script,
@@ -158,8 +168,10 @@ pub(super) async fn call_with(
     let tok = tokenizer();
     let (state, jobs) = state_with(&tok, config, engine.window);
     let script = match engine.script {
-        Script::Tool => PIECES.iter().map(|p| piece(&tok, p)).collect(),
+        Script::Tool => PIECES[..7].iter().map(|p| piece(&tok, p)).collect(),
         Script::Text => PIECES[..6].iter().map(|p| piece(&tok, p)).collect(),
+        Script::BadTool => PIECES[..6].iter().chain([&BAD_CALL]).map(|p| piece(&tok, p)).collect(),
+        Script::TruncatedTool => PIECES[..6].iter().chain([&TRUNCATED_CALL]).map(|p| piece(&tok, p)).collect(),
     };
     let handle = tokio::runtime::Handle::current();
     let metrics = Arc::new(Mutex::new(Metrics::default()));
@@ -272,13 +284,13 @@ fn post_body(path: &str) -> axum::http::request::Builder {
         .uri(path)
         .header("authorization", format!("Bearer {KEY}"))
 }
-fn responses_body(model: &str, stream: bool) -> Value {
+pub(super) fn responses_body(model: &str, stream: bool) -> Value {
     json!({"model":model,"stream":stream,"max_output_tokens":64,"instructions":"Be brief.",
         "tools":[{"type":"function","name":"get_weather","description":"Weather",
             "parameters":{"type":"object","properties":{"city":{"type":"string"}}}}],
         "input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"x x"}]}]})
 }
-fn names(events: &[(Option<String>, Value)]) -> Vec<String> {
+pub(super) fn names(events: &[(Option<String>, Value)]) -> Vec<String> {
     events.iter().map(|(name, data)| name.clone().unwrap_or_else(|| {
         data["type"].as_str().map(str::to_owned).unwrap_or_else(|| "data".into())
     })).collect()

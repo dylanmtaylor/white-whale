@@ -240,3 +240,10 @@ the findings and for reviewers of later operational changes. Nothing was changed
   - The sampling kernel's T<1 branch has no test (`native/sample.cu:46-57`).
 - **Dependencies:** `tokenizers` default features pull in `onig_sys` and `esaxx-rs` (C/C++ builds) and `indicatif`. `default-features = false` with only the needed features would shrink the build and the advisory surface. Not measured.
 - **Deprecated aliases:** every Rust read goes through `crate::env` and every native read through `ds_getenv_flag`, and `reads_go_through_the_alias_helpers` enforces it. The env self-test calls `set_var` while other test threads run (`src/env.rs:203-214`), a latent race under edition 2021.
+
+## Status 2026-12-13: H4 and M12 fixed (branch `fix/api-request-semantics`)
+
+Appended record. Details, tests and behaviour changes: [API review status](code-review-api-2026-12-13.md#status-2026-12-13-m2-m3-m4-fixed-m5-documented-branch-fixapi-request-semantics).
+
+- **H4:** fixed together with the API review's M2 and M3. Stops apply to the answer only, and a malformed calls block is answer text, not a 500. Tests cover a stop in the reasoning, in the answer and in a tool argument, plus malformed and unterminated DSML, on every wire.
+- **M12:** the Responses wire carries and validates `seed`, `stop` / `stop_sequences`, `n`, `chat_template_kwargs`, `reasoning_effort`, `thinking` and `response_format`, as chat completions does. `stop` is documented as an extension; `n: 2` and `seed: -1` get 400.

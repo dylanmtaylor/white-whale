@@ -26,7 +26,7 @@
 default = "(none: open server)"
 effect = "Optional bearer token clients must send when set (API.md, Auth). Compose passes it into the container as LITELLM_MASTER_KEY, the name every image reads; the engine reads WW_API_KEY, then DSV41_API_KEY, then LITELLM_MASTER_KEY (src/api.rs ApiConfig::from_env). All unset or empty = open server: no route needs a key."
 notes = "Images built before the direct-API change refuse an empty key. Any non-empty string; no LiteLLM is needed. The harness (load_key, tools/ww_env.py client_key) sends no key when none is configured and fails only when the server answers 401. The benchmark workstation's key comes from the env file deploy/.env bridges (WW_ENV_FILE, docs/workstation.md)."
-example = "Optional bearer token (Authorization: Bearer / x-api-key); empty = no auth (open server). Any string, no LiteLLM needed."
+example = "Bearer token (Authorization: Bearer / x-api-key); recommended: set a long random string (openssl rand -hex 32). Empty = open server: anyone who can reach the port (0.0.0.0, host networking) can generate."
 example_mode = "set"
 example_value = ""
 
@@ -1029,9 +1029,10 @@ default = "unset (the remaining context window)"
 status = "active"
 source = "src/api.rs"
 doc = "Output cap for OpenAI chat and Responses requests that set no max_tokens / max_completion_tokens / max_output_tokens; Anthropic requests keep their 4096 default."
-note = "Positive integer, else boot fails (src/api.rs@@let default_max_tokens = match env(\"WW_DEFAULT_MAX_TOKENS\")? {@@). A default larger than the room left adds the x-ww-default-max-tokens header (and its deprecated x-ds4- twin)."
-example = "Output cap for OpenAI chat / Responses requests that set none (unset: the remaining window); recommended behind shared clients, e.g. 65536 (the ~/llm stack's value)."
+note = "Positive integer, else boot fails (src/api.rs@@let default_max_tokens = match env(\"WW_DEFAULT_MAX_TOKENS\")? {@@). A default larger than the room left adds the x-ww-default-max-tokens header (and its deprecated x-ds4- twin). deploy/.env.example sets 65536 (code review 2026-12-13, M5), but the engine default stays unset: changing it would silently cut long answers of existing clients that rely on the OpenAI behaviour (no max_tokens = up to the window). On an open server bound to 0.0.0.0 the boot warning names the missing cap."
+example = "Output cap for OpenAI chat / Responses requests that set none (empty: the remaining window, up to ~524k tokens per request). Recommended, especially on an open server; 65536 is the benchmark workstation's value."
 example_value = "65536"
+example_mode = "set"
 
 [flags.WW_DEFER_FINISH]
 group = "decode"
@@ -1926,6 +1927,33 @@ status = "active"
 source = "src/moe.rs"
 doc = "Re-uploads every Nth hot-set expert loaded at startup and compares bytes, logging mismatches."
 note = "Non-integer = 0. Only read when WW_HOT_PIN is 1 or 2 (src/moe.rs@@let verify_stride = crate::env::var(\"WW_HOT_VERIFY\")@@)."
+
+[flags.WW_HTTP_HEADER_TIMEOUT_S]
+group = "server"
+kind = "int"
+default = "30 s"
+status = "active"
+source = "src/api/http_server.rs"
+doc = "Seconds a client has to send a request's complete headers: from the accept on a new connection, from the first byte of the next request on a kept-alive one; then the connection is closed (/metrics http.closed_header_timeout). 0 = off. Never applies while a request is in flight (API.md, Limits)."
+note = "Integer 0..=86400, else boot fails (src/api/http_server.rs@@pub(super) const HEADER_TIMEOUT_S: u64 = 30;@@). Boot-only: the connection layer is built when the listener starts (server limits, class B6 of docs/notes/runtime-flags-2026-12-11.md). Code review 2026-12-13, M4: axum's serve set no hyper timer, so no header timeout applied before."
+
+[flags.WW_HTTP_IDLE_TIMEOUT_S]
+group = "server"
+kind = "int"
+default = "600 s"
+status = "active"
+source = "src/api/http_server.rs"
+doc = "Seconds a kept-alive connection with no request in flight may stay silent before it is closed; also closes a connection whose request body stops arriving for that long (/metrics http.closed_idle_timeout, closed_body_stalled). 0 = off. A request in flight is never cut: prefill before the first byte and streams of any length are unaffected (API.md, Limits)."
+note = "Integer 0..=86400, else boot fails (src/api/http_server.rs@@pub(super) const IDLE_TIMEOUT_S: u64 = 600;@@). Boot-only: the connection layer is built when the listener starts (server limits, class B6 of docs/notes/runtime-flags-2026-12-11.md). The engine has no request timeout of its own, so no first-byte deadline exists."
+
+[flags.WW_HTTP_MAX_CONNECTIONS]
+group = "server"
+kind = "int"
+default = "1024"
+status = "active"
+source = "src/api/http_server.rs"
+doc = "Open HTTP connections the server accepts at once; further clients wait in the kernel's accept queue until one closes (the boot log warns at most once a minute when the cap is reached; /metrics http.connections_open)."
+note = "Integer 1..=65536, else boot fails (src/api/http_server.rs@@pub(super) const MAX_CONNECTIONS: usize = 1024;@@). Boot-only: the connection slots are created when the listener starts (server limits, class B6 of docs/notes/runtime-flags-2026-12-11.md)."
 
 [flags.WW_H_BF16]
 group = "prefill"

@@ -8,9 +8,12 @@ use crate::{
 mod conformance_tests;
 #[cfg(test)]
 mod context_tests;
+mod http_server;
 mod live;
 mod request_errors;
 mod scheduler;
+#[cfg(test)]
+mod semantics_tests;
 #[cfg(test)]
 mod thinking_temperature_tests;
 use request_errors::{Class as ErrorClass, Phase as ErrorPhase};
@@ -1079,6 +1082,13 @@ struct Metrics {
     prompt_rebalance: Option<crate::prompt_rebalance::Stats>,
     /// Requests that ended in an error response, by class (src/api/request_errors.rs).
     request_errors: request_errors::Stats,
+    /// Tool-call blocks the model wrote that did not parse (malformed or
+    /// unterminated) and were returned as answer text instead of an error
+    /// (`chat::Parser`, review M3); not part of `request_errors`.
+    tool_call_parse_failures: u64,
+    /// The HTTP connection layer: open connections, the cap, and the
+    /// connections each deadline closed (src/api/http_server.rs, review M4).
+    http: http_server::Stats,
     /// `scratch_recoveries`, `scratch_recovery_failures` (top level):
     /// evict-and-retry of plain scratch growth (src/scratch_recovery.rs).
     #[serde(flatten)]
@@ -1252,6 +1262,8 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.prefill_copy_hide = crate::copy_hide::stats();
     sample.prompt_rebalance = crate::prompt_rebalance::stats();
     sample.request_errors = request_errors::stats();
+    sample.tool_call_parse_failures = chat::tool_call_parse_failures();
+    sample.http = http_server::stats();
     sample.scratch_recovery = crate::scratch_recovery::stats();
     let store = crate::runtime_flags::global();
     let flags = store.snapshot();
@@ -1385,6 +1397,24 @@ fn router(state: Arc<ServerState>) -> Router {
         .layer(middleware::from_fn(request_id))
         .with_state(state)
 }
+/// The boot warning for an open server on every interface (review M5): who
+/// can use it, and the output a request without a budget may take.
+fn open_server_warning(addr: &str, open: bool, default_max_tokens: Option<u64>) -> Option<String> {
+    if !open || !(addr.starts_with("0.0.0.0") || addr.starts_with("[::]") || addr.starts_with("::")) {
+        return None;
+    }
+    let cap = match default_max_tokens {
+        Some(n) => format!("OpenAI-wire requests without a budget are capped at {n} tokens (WW_DEFAULT_MAX_TOKENS)"),
+        None => "WW_DEFAULT_MAX_TOKENS is unset, so an OpenAI-wire request without max_tokens may generate up to the \
+                 whole context window"
+            .into(),
+    };
+    Some(format!(
+        "warning: OPEN SERVER on {addr}: no API key is set (WW_API_KEY), so every inference route and /metrics \
+         answer anyone who can reach this port; {cap}; set WW_API_KEY (and WW_DEFAULT_MAX_TOKENS=65536) or bind \
+         --host 127.0.0.1"
+    ))
+}
 pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConfig) -> Result<()> {
     // Record the boot values of the runtime-switchable flags before serving.
     let open = config.key.is_none();
@@ -1410,13 +1440,13 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
     if let Some(line) = crate::thinking_temperature::boot_line() {
         eprintln!("{line}");
     }
-    if open && (addr.starts_with("0.0.0.0") || addr.starts_with("[::]") || addr.starts_with("::")) {
-        eprintln!(
-            "warning: OPEN SERVER on {addr}: no API key is set (WW_API_KEY), so every inference route and /metrics \
-             answer anyone who can reach this port; set WW_API_KEY or bind --host 127.0.0.1"
-        );
+    if let Some(line) = open_server_warning(addr, open, config.default_max_tokens) {
+        eprintln!("{line}");
     }
     let limits = Limits::configured()?;
+    // Read before warm_up so a bad value fails the boot in milliseconds (review M4).
+    let http_limits = http_server::HttpLimits::configured()?;
+    eprintln!("{}", http_limits.describe());
     // Built before warm_up so a WW_TOKENIZER=fast|parallel boot with an unsupported tokenizer.json fails in
     // milliseconds, not after minutes of warm-up (review M2, docs/notes/tokenizer-fast-2026-12-13-review.md).
     let fast = crate::tokenizer_mode::build(&tokenizer)?.map(Arc::new);
@@ -1487,12 +1517,11 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
             "serving {served} on {} (engine: {ENGINE_NAME}; api key: {auth})",
             listener.local_addr()?
         );
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                tokio::select! { _ = terminate.recv() => (), _ = interrupt.recv() => () }
-            })
-            .await
-            .map_err(anyhow::Error::from)
+        http_server::serve(listener, app, http_limits, async move {
+            tokio::select! { _ = terminate.recv() => (), _ = interrupt.recv() => () }
+        })
+        .await
+        .map_err(anyhow::Error::from)
     });
     // Dropping the router closes the job queue. Keep Tokio's runtime alive
     // while outstanding encoders and the worker release their resources.
@@ -1948,10 +1977,23 @@ impl<S> Active<'_, S> {
             self.output.append(delta, stream)?;
         }
         let length = step.finished && !step.eos && !stopped;
-        ensure!(
-            !self.parser.incomplete_call() || length,
-            "model produced an unterminated DSML call"
-        );
+        // A calls block the model left open (or wrote malformed, `Parser::push`)
+        // is answer text, not a server error (review M3). A block cut by the
+        // output limit is dropped as before: `length` says why.
+        if !length {
+            if let Some(delta) = self.parser.abandon_call() {
+                self.output.append(delta, stream)?;
+            }
+        }
+        if let Some(error) = &self.parser.malformed_error {
+            let error: String = error.chars().take(200).collect();
+            eprintln!(
+                "warning: request {}: the model wrote {} tool call block(s) that did not parse, returned as text: {}",
+                self.output.id,
+                self.parser.malformed,
+                error.replace('\n', "\\n")
+            );
+        }
         Ok(Some(self.output.finish(
             stream,
             length,

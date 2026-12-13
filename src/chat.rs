@@ -592,7 +592,17 @@ pub fn responses_request(req: &Value) -> Result<Value> {
          conversation in input (Codex: keep the default stateless mode)"
     );
     let mut out = serde_json::Map::new();
-    for key in ["model", "stream", "temperature", "thinking_temperature", "think_style", "max_output_tokens", "tools", "tool_choice"] {
+    // The fields common to every wire (API.md "Fields common to all wires")
+    // pass through unchanged and are validated as on chat completions
+    // (ops review M12): `seed`, `stop` / `stop_sequences`, `n`,
+    // `chat_template_kwargs`, `reasoning_effort`, `thinking`,
+    // `response_format`. The Responses spellings `reasoning.effort` and
+    // `text.format` win when both are sent.
+    for key in [
+        "model", "stream", "temperature", "thinking_temperature", "think_style", "max_output_tokens", "tools",
+        "tool_choice", "seed", "stop", "stop_sequences", "n", "chat_template_kwargs", "reasoning_effort", "thinking",
+        "response_format",
+    ] {
         if let Some(v) = req.get(key) {
             out.insert(key.into(), v.clone());
         }
@@ -611,7 +621,10 @@ pub fn responses_request(req: &Value) -> Result<Value> {
         out.insert("reasoning_effort".into(), effort.clone());
     }
     match req["text"]["format"]["type"].as_str() {
-        None | Some("text") => {}
+        None => {}
+        Some("text") => {
+            out.remove("response_format");
+        }
         Some("json_object") => {
             out.insert("response_format".into(), json!({"type":"json_object"}));
         }
@@ -953,8 +966,22 @@ pub struct Parser {
     tools: bool,
     buf: String,
     tool_body: String,
+    /// The marker that opened the current calls block (part of the raw text
+    /// a malformed block is returned as).
+    tool_open: String,
     pub stop: Option<String>,
     stops: Vec<String>,
+    /// Calls blocks of this output that did not parse and were returned as
+    /// text, and the first one's error (review M3).
+    pub malformed: usize,
+    pub malformed_error: Option<String>,
+}
+
+/// `/metrics` `tool_call_parse_failures`: calls blocks the model wrote that
+/// did not parse (malformed or unterminated) and were returned as text.
+static TOOL_CALL_PARSE_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn tool_call_parse_failures() -> u64 {
+    TOOL_CALL_PARSE_FAILURES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn partial_marker_len(buf: &str, marker: &str) -> usize {
@@ -1018,9 +1045,35 @@ impl Parser {
             tools,
             buf: String::new(),
             tool_body: String::new(),
+            tool_open: String::new(),
             stop: None,
             stops,
+            malformed: 0,
+            malformed_error: None,
         }
+    }
+    /// Records one calls block that did not parse and returns its raw text
+    /// (opening marker, body, closing marker if any) as answer text.
+    fn malformed_block(&mut self, error: String, closed: bool) -> Delta {
+        TOOL_CALL_PARSE_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.malformed += 1;
+        self.malformed_error.get_or_insert(error);
+        let mut raw = std::mem::take(&mut self.tool_open);
+        raw.push_str(&std::mem::take(&mut self.tool_body));
+        if closed {
+            raw.push_str(CALLS_END);
+        }
+        Delta::Text(raw)
+    }
+    /// The output ended (end of sequence, not the length limit) inside a
+    /// calls block: the unterminated block as answer text (review M3).
+    pub fn abandon_call(&mut self) -> Option<Delta> {
+        if !matches!(self.phase, Phase::Tools) {
+            return None;
+        }
+        self.tool_body.push_str(&std::mem::take(&mut self.buf));
+        self.phase = Phase::Done;
+        Some(self.malformed_block("unterminated DSML calls block".into(), false))
     }
     pub fn push(&mut self, text: &str, end: bool) -> Result<Vec<Delta>> {
         self.buf.push_str(text);
@@ -1037,34 +1090,51 @@ impl Parser {
                 .iter()
                 .filter_map(|x| self.buf.find(x).map(|i| (i, *x)))
                 .min_by_key(|x| x.0);
+            // Stop sequences end only the visible answer (Phase::Text): never
+            // inside the reasoning or a calls block, and a match that reaches
+            // into the calls-block marker is part of the marker (review M2).
+            let text = matches!(self.phase, Phase::Text);
             let stop = self
                 .stops
                 .iter()
-                .filter_map(|x| self.buf.find(x).map(|i| (i, x)))
+                .filter(|_| text)
+                .filter_map(|x| self.buf.find(x.as_str()).map(|i| (i, x.clone())))
+                .filter(|(i, x)| control.is_none_or(|(j, _)| i + x.len() <= j))
                 .min_by_key(|x| x.0);
-            let stopping = stop
-                .as_ref()
-                .is_some_and(|(i, _)| control.as_ref().is_none_or(|(j, _)| i <= j));
-            let marker = if stopping {
-                stop.map(|(i, s)| (i, s.as_str()))
+            // A stop that overlaps the start of a calls-block marker still
+            // arriving waits until the marker is complete or ruled out.
+            let pending = if end || control.is_some() {
+                0
             } else {
-                control
+                controls.iter().map(|c| partial_marker_len(&self.buf, c)).max().unwrap_or(0)
             };
-            let split = marker.map(|(i, _)| i).unwrap_or_else(|| {
+            let hold = stop
+                .as_ref()
+                .filter(|(i, x)| pending > 0 && i + x.len() > self.buf.len() - pending)
+                .map(|(i, _)| *i);
+            let stopping = hold.is_none() && stop.is_some();
+            let marker: Option<(usize, String)> = if stopping {
+                stop
+            } else if hold.is_some() {
+                None
+            } else {
+                control.map(|(i, c)| (i, c.to_owned()))
+            };
+            let split = marker.as_ref().map(|(i, _)| *i).or(hold).unwrap_or_else(|| {
                 if end {
                     self.buf.len()
                 } else {
                     let retained = controls
                         .iter()
                         .copied()
-                        .chain(self.stops.iter().map(String::as_str))
+                        .chain(self.stops.iter().map(String::as_str).filter(|_| text))
                         .map(|s| partial_marker_len(&self.buf, s))
                         .max()
                         .unwrap_or(0);
                     self.buf.len() - retained
                 }
             });
-            let consumed = marker.map_or(split, |(_, s)| split + s.len());
+            let consumed = marker.as_ref().map_or(split, |(_, s)| split + s.len());
             let before = &self.buf[..split];
             if !before.is_empty() {
                 match self.phase {
@@ -1074,12 +1144,24 @@ impl Parser {
                     _ => {}
                 }
             }
-            if matches!(self.phase, Phase::Tools) && marker.is_some() && !stopping {
-                events.extend(parse_calls(&self.tool_body)?);
-                self.tool_body.clear();
+            if matches!(self.phase, Phase::Tools) && marker.is_some() {
+                // A block that does not parse is returned as text (review M3).
+                match parse_calls(&self.tool_body) {
+                    Ok(calls) => {
+                        events.extend(calls);
+                        self.tool_body.clear();
+                        self.tool_open.clear();
+                    }
+                    Err(e) => events.push(self.malformed_block(format!("{e:#}"), true)),
+                }
+            }
+            if matches!(self.phase, Phase::Text) && !stopping {
+                if let Some((_, open)) = &marker {
+                    self.tool_open = open.clone();
+                }
             }
             if stopping {
-                self.stop = marker.map(|(_, s)| s.to_owned())
+                self.stop = marker.as_ref().map(|(_, s)| s.clone())
             }
             self.buf.drain(..consumed);
             if marker.is_none() {
@@ -1106,6 +1188,7 @@ impl Parser {
     pub fn reasoning(&self) -> bool {
         matches!(self.phase, Phase::Reason)
     }
+    #[cfg(test)]
     pub fn incomplete_call(&self) -> bool {
         matches!(self.phase, Phase::Tools)
     }
@@ -1163,6 +1246,125 @@ mod tests {
         );
         assert_eq!(parser.stop.as_deref(), Some("STOP"));
         assert!(parser.push("", true).unwrap().is_empty());
+    }
+
+    /// Feeds `output` whole or one character at a time (stopping at a stop
+    /// sequence, as `Active::consume` does), then ends it; returns
+    /// (reasoning, answer, calls).
+    fn parse_all(parser: &mut Parser, output: &str, chunked: bool) -> (String, String, Vec<Call>) {
+        let (mut reason, mut answer, mut calls) = (String::new(), String::new(), vec![]);
+        let mut feed = |events: Vec<Delta>| {
+            for event in events {
+                match event {
+                    Delta::Reason(s) => reason += &s,
+                    Delta::Text(s) => answer += &s,
+                    Delta::Tool(c) => calls.push(c),
+                }
+            }
+        };
+        if chunked {
+            for ch in output.chars() {
+                feed(parser.push(&ch.to_string(), false).unwrap());
+                if parser.stop.is_some() {
+                    break;
+                }
+            }
+        } else {
+            feed(parser.push(output, false).unwrap());
+        }
+        feed(parser.push("", true).unwrap());
+        (reason, answer, calls)
+    }
+
+    /// Review M2 (and ops review H4): stop sequences end only the visible
+    /// answer. A stop inside the reasoning or inside a tool call is not
+    /// triggered; a stop in the answer is, with the reasoning complete.
+    #[test]
+    fn stop_sequences_apply_to_the_answer_only() {
+        for chunked in [false, true] {
+            // Inside the reasoning: not triggered.
+            let mut p = Parser::new(true, false, vec!["\n\n".into()]);
+            let (r, t, _) = parse_all(&mut p, "a\n\nb</think>c", chunked);
+            assert_eq!((r.as_str(), t.as_str(), p.stop.as_deref()), ("a\n\nb", "c", None), "chunked {chunked}");
+            // In the answer: triggered, the reasoning intact.
+            let mut p = Parser::new(true, false, vec!["\n\n".into()]);
+            let (r, t, _) = parse_all(&mut p, "a\n\nb</think>c\n\nd", chunked);
+            assert_eq!((r.as_str(), t.as_str(), p.stop.as_deref()), ("a\n\nb", "c", Some("\n\n")), "chunked {chunked}");
+            // Inside a tool call (a string value, a JSON value) and in the
+            // calls-block marker's leading blank line: not triggered.
+            let output = "plan\n\nSTOP</think>Look\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n<｜DSML｜ parameter name=\"s\" string=\"true\">x\n\ny STOP</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"n\" string=\"false\">{\"k\": \"STOP\"}</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+            let mut p = Parser::new(true, true, vec!["STOP".into(), "\n\n".into()]);
+            let (r, t, calls) = parse_all(&mut p, output, chunked);
+            assert_eq!((r.as_str(), t.as_str(), p.stop.as_deref()), ("plan\n\nSTOP", "Look", None), "chunked {chunked}");
+            assert_eq!(calls, [Call { name: "f".into(), args: json!({"s":"x\n\ny STOP","n":{"k":"STOP"}}) }]);
+            assert_eq!(p.malformed, 0);
+            // With tools offered, a blank line that is not a calls block still stops.
+            let mut p = Parser::new(false, true, vec!["\n\n".into()]);
+            let (_, t, calls) = parse_all(&mut p, "A\n\nB", chunked);
+            assert_eq!((t.as_str(), p.stop.as_deref(), calls.len()), ("A", Some("\n\n"), 0), "chunked {chunked}");
+            // After a calls block, the answer's stop applies again.
+            let mut p = Parser::new(false, true, vec!["\n".into()]);
+            let block = "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+            let (_, t, calls) = parse_all(&mut p, &format!("{block}ok\nmore"), chunked);
+            assert_eq!((t.as_str(), p.stop.as_deref(), calls.len()), ("ok", Some("\n"), 1), "chunked {chunked}");
+        }
+    }
+
+    /// Review M3: a calls block that does not parse (bad JSON value, an
+    /// unbalanced parameter) or never closes is returned as answer text,
+    /// byte for byte, and counted; well-formed calls before it stay calls.
+    #[test]
+    fn malformed_or_unterminated_tool_calls_are_returned_as_text() {
+        let good = "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n<｜DSML｜ parameter name=\"a\" string=\"true\">1</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        let bad_json = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n<｜DSML｜ parameter name=\"a\" string=\"false\">{bad</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        let unbalanced = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n<｜DSML｜ parameter name=\"a\" string=\"true\">1\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        let truncated = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n<｜DSML｜ parameter name=\"a\" string=\"true\">Pa";
+        for chunked in [false, true] {
+            for (block, needle) in [(bad_json, "invalid DSML JSON value"), (unbalanced, "DSML")] {
+                let before = tool_call_parse_failures();
+                let mut p = Parser::new(false, true, vec![]);
+                let (_, t, calls) = parse_all(&mut p, &format!("Hi{block} after"), chunked);
+                assert_eq!(t, format!("Hi{block} after"), "chunked {chunked}");
+                assert!(calls.is_empty());
+                assert_eq!(p.malformed, 1);
+                assert!(p.malformed_error.as_deref().unwrap().contains(needle), "{:?}", p.malformed_error);
+                assert!(tool_call_parse_failures() > before);
+                assert!(!p.incomplete_call());
+            }
+            // A good call, then a bad block: one call, the bad block as text.
+            let mut p = Parser::new(false, true, vec![]);
+            let (_, t, calls) = parse_all(&mut p, &format!("{good}{bad_json}"), chunked);
+            assert_eq!((t.as_str(), calls.len(), p.malformed), (bad_json, 1, 1), "chunked {chunked}");
+            // Unterminated at the end of the output: the caller abandons it.
+            let mut p = Parser::new(false, true, vec![]);
+            let (_, t, calls) = parse_all(&mut p, &format!("Hi{truncated}"), chunked);
+            assert_eq!((t.as_str(), calls.len()), ("Hi", 0));
+            assert!(p.incomplete_call());
+            assert_eq!(p.abandon_call(), Some(Delta::Text(truncated.into())));
+            assert!(!p.incomplete_call() && p.abandon_call().is_none());
+            assert_eq!(p.malformed, 1);
+        }
+    }
+
+    /// Ops review M12: the Responses wire carries the fields common to all
+    /// wires; its own spellings (`reasoning.effort`, `text.format`) win.
+    #[test]
+    fn responses_carries_the_common_fields() {
+        let req = json!({"model":"m","input":"x","seed":7,"stop":["a","b"],"stop_sequences":"c","n":1,
+            "chat_template_kwargs":{"thinking":false},"reasoning_effort":"low","thinking":{"type":"disabled"},
+            "response_format":{"type":"json_object"}});
+        let chat = responses_request(&req).unwrap();
+        for key in ["seed", "stop", "stop_sequences", "n", "chat_template_kwargs", "reasoning_effort", "thinking", "response_format"] {
+            assert_eq!(chat[key], req[key], "{key}");
+        }
+        // chat_template_kwargs.thinking false turns thinking off, as on chat completions.
+        assert!(!render(&chat).unwrap().1);
+        let mut both = req.clone();
+        both["reasoning"] = json!({"effort":"high"});
+        both["text"] = json!({"format":{"type":"text"}});
+        let chat = responses_request(&both).unwrap();
+        assert_eq!(chat["reasoning_effort"], "high");
+        assert!(chat.get("response_format").is_none());
     }
 
     /// Own-output reuse (src/own_output.rs `virtual_next`, review 2026-12-12)
