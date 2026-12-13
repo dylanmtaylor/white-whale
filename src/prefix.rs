@@ -28,6 +28,9 @@ const MAGIC: &[u8; 8] = b"DS4KV004";
 const MAGIC_BLAKE3: &[u8; 8] = b"DS4KV4B3";
 const MAGIC_XXH3: &[u8; 8] = b"DS4KV4X3";
 const HEADER: usize = 8 + 32 + 32;
+/// The name prefix of a persist's temp file (`tempfile`'s default), removed
+/// by `trim_disk_in` when a killed process left one (review P4).
+const TEMP_PREFIX: &str = ".tmp";
 
 /// `WW_PREFIX_CHECKSUM`: the payload checksum written into new snapshot
 /// files. A file names its algorithm in its magic, and reads verify every
@@ -163,6 +166,84 @@ fn mib_env(name: &str, default: usize) -> Result<usize> {
 fn hex(key: &Key) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
+/// The prompt path's arithmetic epoch, hashed into every snapshot key
+/// (`namespace_with`). Bump it by hand in the change that alters the numerics
+/// of a prompt chunk (a kernel, a reduction order, a precision, the default
+/// of a `PROMPT_NUMERICS_FLAGS` flag): snapshots of the old epoch then miss
+/// and age out of the disk LRU; nothing is deleted. Checklist:
+/// CONTRIBUTING.md, "Prefix-tier epoch".
+///
+/// | Epoch | Date | Change |
+/// |---|---|---|
+/// | 1 | 2026-12-13 | First epoch: the key covers the epoch and `PROMPT_NUMERICS_FLAGS` (docs/notes/code-review-prefix-2026-12-13.md, P1) |
+pub(crate) const PROMPT_PATH_EPOCH: u32 = 1;
+
+/// Every boot-read flag whose value can change the bytes a prompt chunk
+/// writes into the KV cache: kernel choice, precision, reduction order, row
+/// split, expert placement. Their raw values (unset and empty alike) are
+/// hashed into the namespace, so a boot with other values never restores
+/// these snapshots. Inclusive on purpose: a dispatch-only flag in the list
+/// costs one cold tier when it changes; a numerics flag missing from it
+/// restores KV of other arithmetic. Left out: I/O, staging, memory budgets,
+/// threads, decode-only and sampling flags (the list and the reasons:
+/// docs/notes/code-review-prefix-2026-12-13.md, P1). Sorted; registered in
+/// `env_registry::FLAGS` (tested).
+pub(crate) const PROMPT_NUMERICS_FLAGS: &[&str] = &[
+    "WW_BATCH_TOPK", "WW_COLD_CTAS", "WW_COLD_PLAN", "WW_COLD_PROMPT", "WW_COLD_RESIDENT_FIRST", "WW_CPU_EXPERTS",
+    "WW_CPU_EXPERTS_PREC", "WW_CP_INDEX", "WW_CP_INDEX_BACKOFF", "WW_CP_INDEX_BLOCK", "WW_CP_INDEX_MIN_ROWS",
+    "WW_DENSE_GROUPED", "WW_DOT_TILE", "WW_EXPAND_PREPARE_V2", "WW_EXPERT_EPILOGUE_FUSE", "WW_EXPERT_FLAT",
+    "WW_FAST_ATTN", "WW_FAST_ATTN_V2", "WW_FAST_ATTN_V3", "WW_FAST_ATTN_V3_MIN_ROWS", "WW_FAST_RMS",
+    "WW_FLASHINFER_PREFILL", "WW_FLASH_ROT", "WW_FULL_TAIL_ROWS", "WW_FUSED_FINISH", "WW_FUSED_GEMV",
+    "WW_FUSE_RESIDUAL", "WW_GPU_COMPRESS", "WW_GPU_INDEX", "WW_GPU_PROMPT_DESC", "WW_GPU_ROUTER",
+    "WW_GPU_ROUTER_FULL", "WW_GROUP_ATTN", "WW_GROUP_ROT", "WW_GROUP_WIN", "WW_HEAD_PARALLEL_MIXED",
+    "WW_HEAD_PARALLEL_PREFILL", "WW_HEAD_ROW_TILES", "WW_HEAD_TOKEN_TILES", "WW_H_BF16", "WW_INDEX_SCORE_EPILOGUE",
+    "WW_INDEX_SELECT_BATCH", "WW_INDEX_SELECT_RADIX", "WW_MOE_FUSED", "WW_MOVE_BF16", "WW_OVERLAP_PREFILL_ENGRAM",
+    "WW_O_BF16", "WW_PACKED_DENSE", "WW_PACKED_INDEX", "WW_PARALLEL_PREFILL_ROUTER", "WW_PEER_REDUCE",
+    "WW_PIPELINE_PREFILL", "WW_PREFILL_BATCHED_MQA", "WW_PREFILL_BLAS", "WW_PREFILL_BOUNDED_REPLAY",
+    "WW_PREFILL_DECODER_PRUNE", "WW_PREFILL_GPU_POOL_PAIRS", "WW_PREFILL_INDEX_FP8", "WW_PREFILL_INDEX_MMA",
+    "WW_PREFILL_LT", "WW_PREFILL_MX_TILES", "WW_PREFILL_ROUTER_BOUNDS", "WW_PREFILL_SAMPLED_TOPK",
+    "WW_PROMPT_GROUPS", "WW_PROMPT_INDEX_V2", "WW_PROMPT_INDEX_V2_MIB", "WW_PROMPT_LANES", "WW_PROMPT_ORDER",
+    "WW_PROMPT_PEER_WORK", "WW_QKV_PREP_FUSE", "WW_Q_BF16", "WW_RECIPE_PREFILL", "WW_REUSE_QUANT",
+    "WW_ROUTE_TOPK_V2", "WW_STABLE_DOT_WS", "WW_STABLE_DOT_WS_R", "WW_STABLE_DOT_WS_TB", "WW_TP2_GROUP_ROWS",
+    "WW_TP2_HITS_FIRST", "WW_TP2_INDEX", "WW_TP2_MIN_ROWS", "WW_TP2_PACKED_INPUT", "WW_TP2_PREFILL",
+    "WW_TP_DENSE", "WW_TP_DENSE_BF16_WIRE", "WW_WHOLE_GROUPS", "WW_Y_BF16",
+];
+
+/// The members of `PROMPT_NUMERICS_FLAGS` that `/admin/flags` can also switch
+/// at runtime (src/runtime_flags.rs `FLAGS`). A design smell: a runtime flip
+/// changes the prompt arithmetic under an unchanged key (the key holds the
+/// boot value), so snapshots stored after the flip restore on a boot with the
+/// old value, and the reverse. A test keeps this list equal to the
+/// intersection, so a new runtime prompt-numerics flag shows up here.
+pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    "WW_COLD_RESIDENT_FIRST", "WW_DENSE_GROUPED", "WW_EXPAND_PREPARE_V2", "WW_EXPERT_EPILOGUE_FUSE",
+    "WW_EXPERT_FLAT", "WW_FAST_ATTN_V2", "WW_FAST_ATTN_V3", "WW_FAST_ATTN_V3_MIN_ROWS", "WW_HEAD_PARALLEL_MIXED",
+    "WW_HEAD_PARALLEL_PREFILL", "WW_HEAD_ROW_TILES", "WW_HEAD_TOKEN_TILES", "WW_INDEX_SCORE_EPILOGUE",
+    "WW_INDEX_SELECT_BATCH", "WW_INDEX_SELECT_RADIX", "WW_PROMPT_ORDER", "WW_QKV_PREP_FUSE", "WW_ROUTE_TOPK_V2",
+    "WW_STABLE_DOT_WS", "WW_STABLE_DOT_WS_R", "WW_STABLE_DOT_WS_TB",
+];
+
+/// Hash the prompt-path epoch and the raw value of every
+/// `PROMPT_NUMERICS_FLAGS` name (`value`: the boot environment; tests pass
+/// their own). Unset and empty hash alike.
+fn hash_prompt_path(h: &mut Sha256, epoch: u32, value: impl Fn(&str) -> Option<std::ffi::OsString>) {
+    use std::os::unix::ffi::OsStrExt;
+    h.update(b"prompt path epoch");
+    h.update(epoch.to_le_bytes());
+    for name in PROMPT_NUMERICS_FLAGS {
+        h.update((name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        match value(name).filter(|v| !v.is_empty()) {
+            None => h.update([0u8]),
+            Some(v) => {
+                h.update([1u8]);
+                h.update((v.len() as u64).to_le_bytes());
+                h.update(v.as_bytes());
+            }
+        }
+    }
+}
+
 /// `grid`: `WW_PREFIX_GRID` in effect. A grid boot never restores a snapshot
 /// a legacy boot stored: a legacy idle tool prefill stores at arbitrary
 /// 64-token points, so a legacy snapshot at a chunk multiple may come from a
@@ -211,6 +292,8 @@ fn namespace_with(root: &Path, chunk: usize, grid: bool) -> Result<Sha256> {
     if grid {
         h.update(b"chunk-grid restore points and idle stores v1");
     }
+    // Review P1 (2026-12-13): the prompt path's epoch and its boot flags.
+    hash_prompt_path(&mut h, PROMPT_PATH_EPOCH, |name| crate::env::var_os(name));
     h.update((chunk as u64).to_le_bytes());
     h.update(Sha256::digest(fs::read(root.join("tokenizer.json"))?));
     let config = fs::read(root.join("config.json"))?;
@@ -295,6 +378,8 @@ pub(crate) mod tier_stats {
     pub(super) static SNAPSHOTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
     pub(super) static RESTORE_TOKENS: AtomicU64 = AtomicU64::new(0);
     pub(super) static STORES: AtomicU64 = AtomicU64::new(0);
+    /// Review P4: temp files of interrupted disk stores removed (boot and trims).
+    pub(super) static TMP_REMOVED: AtomicU64 = AtomicU64::new(0);
 
     /// `/metrics` `prefix_tier`.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -310,6 +395,8 @@ pub(crate) mod tier_stats {
         pub restore_tokens: u64,
         /// Snapshot entries saved into the tier (`save`): targets and DSpark sidecars.
         pub stores: u64,
+        /// Temp files of interrupted disk stores (a killed process) removed from the tier directory.
+        pub tmp_files_removed: u64,
     }
     pub(crate) fn tier() -> Tier {
         Tier {
@@ -322,6 +409,7 @@ pub(crate) mod tier_stats {
             restores: RESTORED_RAM.load(Relaxed) + RESTORED_DISK.load(Relaxed),
             restore_tokens: RESTORE_TOKENS.load(Relaxed),
             stores: STORES.load(Relaxed),
+            tmp_files_removed: TMP_REMOVED.load(Relaxed),
         }
     }
 
@@ -753,17 +841,33 @@ impl PrefixCache {
             persists: Vec::new(),
             inflight: VecDeque::new(),
         };
-        if let Some(dir) = &out.dir {
-            if let Err(e) = Self::lock_dir(dir).and_then(|_lock| out.trim_disk(0)) {
-                eprintln!("KV disk store unavailable: {e:#}");
-                out.dir = None;
-            }
-        }
+        out.open_disk();
         tier_stats::RAM_CAPACITY.store(out.ram_limit as u64, std::sync::atomic::Ordering::Relaxed);
         let disk = if out.dir.is_some() { out.disk_limit as u64 } else { 0 };
         tier_stats::DISK_CAPACITY.store(disk, std::sync::atomic::Ordering::Relaxed);
         out.publish_ram();
         Ok(out)
+    }
+    /// Boot: under the directory lock, remove the temp files of persists a
+    /// killed process left (review P4, counted in `/metrics`
+    /// `prefix_tier.tmp_files_removed`) and trim the tier to its limit. An
+    /// unusable directory turns the disk tier off. Returns the temp files
+    /// removed.
+    fn open_disk(&mut self) -> usize {
+        let Some(dir) = &self.dir else { return 0 };
+        match Self::lock_dir(dir).and_then(|_lock| self.trim_disk(0)) {
+            Ok(removed) => {
+                if removed > 0 {
+                    eprintln!("prefix tier: removed {removed} temp files left by interrupted disk stores");
+                }
+                removed
+            }
+            Err(e) => {
+                eprintln!("KV disk store unavailable: {e:#}");
+                self.dir = None;
+                0
+            }
+        }
     }
     /// `WW_PREFIX_GRID=1` in effect for this boot (`grid::inert_reason`).
     pub(crate) fn grid(&self) -> bool {
@@ -1469,15 +1573,34 @@ impl PrefixCache {
     fn publish_ram(&self) {
         tier_stats::RAM_BYTES.store(self.ram_bytes as u64, std::sync::atomic::Ordering::Relaxed);
     }
-    fn trim_disk(&self, incoming: u64) -> Result<()> {
-        let Some(dir) = &self.dir else { return Ok(()) };
+    fn trim_disk(&self, incoming: u64) -> Result<usize> {
+        let Some(dir) = &self.dir else { return Ok(0) };
         Self::trim_disk_in(dir, self.disk_limit, incoming)
     }
-    fn trim_disk_in(dir: &Path, disk_limit: usize, incoming: u64) -> Result<()> {
+    /// Trim the tier to `disk_limit` with room for `incoming` bytes, oldest
+    /// mtime first. The caller holds the directory lock (`lock_dir`), and
+    /// every writer creates its temp file only under that lock, so every
+    /// `.tmp*` file found here belongs to a persist that a killed process
+    /// left (review P4): it is removed, or counted against the limit while
+    /// it can not be. Returns the temp files removed.
+    fn trim_disk_in(dir: &Path, disk_limit: usize, incoming: u64) -> Result<usize> {
         let mut entries = vec![];
+        let (mut tmp_removed, mut tmp_bytes) = (0usize, 0u64);
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let name = entry.file_name();
+            if name.to_str().is_some_and(|n| n.starts_with(TEMP_PREFIX)) && entry.file_type()?.is_file() {
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => tmp_removed += 1,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => {
+                        eprintln!("prefix tier: can not remove {}: {e}", entry.path().display());
+                        tmp_bytes = tmp_bytes.saturating_add(size);
+                    }
+                }
+                continue;
+            }
             // Both namespaces' files share one LRU and one byte limit.
             let Some(k) = name
                 .to_str()
@@ -1499,9 +1622,10 @@ impl PrefixCache {
                 entry.path(),
             ));
         }
+        tier_stats::TMP_REMOVED.fetch_add(tmp_removed as u64, std::sync::atomic::Ordering::Relaxed);
         let mut total = entries
             .iter()
-            .fold(incoming, |n, (_, sz, _)| n.saturating_add(*sz));
+            .fold(incoming.saturating_add(tmp_bytes), |n, (_, sz, _)| n.saturating_add(*sz));
         entries.sort_unstable_by_key(|(time, _, _)| *time);
         let mut kept = entries.len();
         for (_, sz, file) in &entries {
@@ -1526,7 +1650,7 @@ impl PrefixCache {
         for (gauge, n) in tier_stats::SNAPSHOTS.iter().zip(classes) {
             gauge.store(n, std::sync::atomic::Ordering::Relaxed);
         }
-        Ok(())
+        Ok(tmp_removed)
     }
     /// 0 = legacy (`<hex>.kv`), 1 = grid (`g1-*.kv`).
     fn snapshot_class(file: &Path) -> usize {
@@ -2463,6 +2587,101 @@ mod tests {
         assert_ne!(original, namespace_with(d.path(), 32, false)?.finalize());
         fs::write(d.path().join("shard"), "changed")?;
         assert_ne!(original, namespace_with(d.path(), 64, false)?.finalize());
+        Ok(())
+    }
+
+    /// The namespace part of review P1: the prompt-path epoch and the raw
+    /// boot values of `PROMPT_NUMERICS_FLAGS` (`value` answers for `flag`
+    /// only; every other flag is unset).
+    fn prompt_path_identity(epoch: u32, flag: &str, value: Option<&str>) -> Sha256 {
+        let mut h = Sha256::new();
+        hash_prompt_path(&mut h, epoch, |name| if name == flag { value.map(Into::into) } else { None });
+        h
+    }
+
+    /// Review P1: two tiers on one directory whose prompt-path epochs or
+    /// prompt-numerics flag values differ never see each other's snapshots
+    /// (a miss, and the file stays); the same values do. Every listed flag
+    /// moves the namespace; unset and empty hash alike.
+    #[test]
+    fn prompt_path_epoch_and_flags_partition_the_tier() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let tier = |identity: Sha256| {
+            let mut c = PrefixCache::disk_for_tests(d.path(), 0);
+            c.identity = identity;
+            c
+        };
+        let tokens = [3u32, 4, 5];
+        tier(prompt_path_identity(1, "WW_Q_BF16", None)).store_for_tests(&tokens, 2, 64, false)?;
+        assert_eq!(tier(prompt_path_identity(1, "WW_Q_BF16", None)).admit_for_tests(&tokens, 2)?, "sync");
+        assert_eq!(tier(prompt_path_identity(1, "WW_Q_BF16", Some(""))).admit_for_tests(&tokens, 2)?, "sync");
+        assert_eq!(tier(prompt_path_identity(2, "WW_Q_BF16", None)).admit_for_tests(&tokens, 2)?, "miss");
+        assert_eq!(tier(prompt_path_identity(1, "WW_Q_BF16", Some("1"))).admit_for_tests(&tokens, 2)?, "miss");
+        assert_eq!(tier(prompt_path_identity(1, "WW_GPU_ROUTER", Some("1"))).admit_for_tests(&tokens, 2)?, "miss");
+        // The other epoch's store lives beside the first; neither deleted the other.
+        tier(prompt_path_identity(2, "WW_Q_BF16", None)).store_for_tests(&tokens, 2, 64, false)?;
+        assert_eq!(tier(prompt_path_identity(2, "WW_Q_BF16", None)).admit_for_tests(&tokens, 2)?, "sync");
+        assert_eq!(tier(prompt_path_identity(1, "WW_Q_BF16", None)).admit_for_tests(&tokens, 2)?, "sync");
+        let kv = fs::read_dir(d.path())?.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".kv")).count();
+        assert_eq!(kv, 2);
+        // Each flag, set to "1" or to "0", gives its own namespace.
+        let base = prompt_path_identity(PROMPT_PATH_EPOCH, "", None).finalize();
+        let mut seen = HashSet::from([base]);
+        for name in PROMPT_NUMERICS_FLAGS {
+            for v in ["1", "0"] {
+                assert!(seen.insert(prompt_path_identity(PROMPT_PATH_EPOCH, name, Some(v)).finalize()), "{name}={v}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Review P1: the flag list is sorted, every name is a registered engine
+    /// flag, and `RUNTIME_PROMPT_NUMERICS` is exactly its runtime-switchable
+    /// part (a new runtime prompt-numerics flag must be listed there).
+    #[test]
+    fn prompt_numerics_flags_are_registered_and_the_runtime_ones_listed() {
+        assert!(PROMPT_NUMERICS_FLAGS.windows(2).all(|w| w[0] < w[1]), "sorted, no duplicates");
+        for name in PROMPT_NUMERICS_FLAGS {
+            assert!(crate::env_registry::FLAGS.binary_search(name).is_ok(), "{name} is not a registered flag");
+        }
+        let runtime: Vec<&str> = PROMPT_NUMERICS_FLAGS
+            .iter()
+            .copied()
+            .filter(|name| crate::runtime_flags::FLAGS.iter().any(|f| f.name == *name))
+            .collect();
+        assert_eq!(runtime, RUNTIME_PROMPT_NUMERICS);
+    }
+
+    /// Review P4: temp files a killed persist left are removed when the tier
+    /// opens (under the directory lock) and counted; snapshots stay, and a
+    /// `.tmp` directory or a non-temp file is left alone.
+    #[test]
+    fn opening_the_tier_removes_temp_files_of_interrupted_stores() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let tokens = [7u32, 8];
+        PrefixCache::disk_for_tests(d.path(), 0).store_for_tests(&tokens, 2, 64, false)?;
+        fs::write(d.path().join(".tmpAbC123"), vec![1u8; 4096])?;
+        fs::write(d.path().join(".tmpXyZ789"), b"partial")?;
+        fs::create_dir(d.path().join(".tmpdir"))?;
+        fs::write(d.path().join("notes.txt"), b"keep")?;
+        let before = tier_stats::TMP_REMOVED.load(std::sync::atomic::Ordering::Relaxed);
+        let mut cache = PrefixCache::disk_for_tests(d.path(), 0);
+        assert_eq!(cache.open_disk(), 2);
+        assert!(tier_stats::TMP_REMOVED.load(std::sync::atomic::Ordering::Relaxed) >= before + 2);
+        let mut names: Vec<String> =
+            fs::read_dir(d.path())?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names.len(), 4, "{names:?}");
+        assert_eq!(&names[..3], [".cache.lock", ".tmpdir", "notes.txt"]);
+        assert!(names[3].ends_with(".kv"));
+        assert!(cache.boot_line().contains("(1 snapshots,"), "{}", cache.boot_line());
+        assert_eq!(cache.admit_for_tests(&tokens, 2)?, "sync");
+        // A temp file that appears later (another process killed mid-write) goes at the next trim,
+        // and does not count against the budget once gone.
+        fs::write(d.path().join(".tmpLate00"), vec![2u8; 4096])?;
+        assert_eq!(PrefixCache::trim_disk_in(d.path(), MIB, 0)?, 1);
+        assert!(!d.path().join(".tmpLate00").exists());
+        assert_eq!(cache.open_disk(), 0);
         Ok(())
     }
 

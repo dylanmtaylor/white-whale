@@ -273,3 +273,73 @@ Checked and found sound (no finding):
 | Pins, share pins, chain, protect, replay images | `share_pins_*`, `pins_*`, `chain_*`, `protect_last_*`, `test_prefix_tier_replay.py` | P5 RAM-only versus durable key, P9 combined pins, P11 failed store |
 | Namespace | `checkpoint_and_tokenizer_bind_prefixes_to_their_target`, `prefix_grid_has_its_own_namespace`, turn and own-output namespace tests | P1 B4 flags and engine build |
 | Swap | the four `swap.rs` tests | P14 (thread placement, not a unit property) |
+
+## 5. Fix status (appended 2026-12-13)
+
+| Id | Status | Branch | Change |
+|---|---|---|---|
+| P1 | fixed 2026-12-13 | `fix/prefix-durability` | Prompt-path epoch and prompt-numerics flags in the key ([5.1](#51-p1-the-epoch-and-the-flags-in-the-key)) |
+| P4 | fixed 2026-12-13 | `fix/prefix-durability` | Orphaned temp files removed at boot and at every trim, counted ([5.2](#52-p4-orphaned-temp-files)) |
+
+The other findings are not touched by this branch.
+
+### 5.1 P1: the epoch and the flags in the key
+
+- **What the key covers now** (`namespace_with`, `src/prefix.rs`):
+  - `PROMPT_PATH_EPOCH` (set to **1**), a constant bumped by hand in every change that alters prompt-chunk
+    arithmetic; the rule and the checklist are in [CONTRIBUTING.md](../../CONTRIBUTING.md#prefix-tier-epoch);
+  - the raw boot value of every flag in `PROMPT_NUMERICS_FLAGS` (unset and empty hash alike);
+  - everything it covered before (the switches hashed by name, chunk, grid, tokenizer, config, index, shards).
+- **Not hashed:** the git revision. A docs-only or decode-only image roll keeps the tier warm; a prompt-path change
+  must bump the epoch.
+- **Behaviour:** a snapshot of another epoch or other flag values is a miss; nothing is deleted, and the old files
+  age out of the LRU. The manual wipe ([operate.md](../operate.md#prefix-tier-and-live-swap)) is needed only to free
+  space, or after a rollback to an image built before this change.
+- **One-time cost:** the first boot of an image with this change misses every stored snapshot (the namespace gained
+  the new fields), so each conversation prefills cold once.
+- **Tests:** `prompt_path_epoch_and_flags_partition_the_tier` (two tiers on one directory: another epoch, another
+  `WW_Q_BF16` or `WW_GPU_ROUTER` value miss, the same values hit, both files stay; every listed flag at `1` and at
+  `0` gives its own namespace) and `prompt_numerics_flags_are_registered_and_the_runtime_ones_listed`.
+
+The flags folded into the key (87), from the runtime-flags audit's B4 list
+([runtime-flags-2026-12-11.md](runtime-flags-2026-12-11.md)) and the attention, dense and expert flags that select a
+prompt-path kernel, precision, row split or placement. The list is inclusive: a dispatch-only flag in it costs one
+cold tier when it changes.
+
+| Group | Flags |
+|---|---|
+| Attention and index | `WW_BATCH_TOPK`, `WW_CP_INDEX`, `WW_CP_INDEX_BACKOFF`, `WW_CP_INDEX_BLOCK`, `WW_CP_INDEX_MIN_ROWS`, `WW_FAST_ATTN`, `WW_FAST_ATTN_V2`, `WW_FAST_ATTN_V3`, `WW_FAST_ATTN_V3_MIN_ROWS`, `WW_FLASHINFER_PREFILL`, `WW_FLASH_ROT`, `WW_GPU_COMPRESS`, `WW_GPU_INDEX`, `WW_GROUP_ATTN`, `WW_GROUP_ROT`, `WW_GROUP_WIN`, `WW_HEAD_PARALLEL_MIXED`, `WW_HEAD_PARALLEL_PREFILL`, `WW_INDEX_SCORE_EPILOGUE`, `WW_INDEX_SELECT_BATCH`, `WW_INDEX_SELECT_RADIX`, `WW_O_BF16`, `WW_PACKED_INDEX`, `WW_PREFILL_BATCHED_MQA`, `WW_PREFILL_GPU_POOL_PAIRS`, `WW_PREFILL_INDEX_FP8`, `WW_PREFILL_INDEX_MMA`, `WW_PREFILL_SAMPLED_TOPK`, `WW_PROMPT_INDEX_V2`, `WW_PROMPT_INDEX_V2_MIB`, `WW_QKV_PREP_FUSE`, `WW_Q_BF16`, `WW_TP2_INDEX` |
+| Dense, residual and precision | `WW_DENSE_GROUPED`, `WW_DOT_TILE`, `WW_EXPAND_PREPARE_V2`, `WW_FAST_RMS`, `WW_FUSED_GEMV`, `WW_FUSE_RESIDUAL`, `WW_HEAD_ROW_TILES`, `WW_HEAD_TOKEN_TILES`, `WW_H_BF16`, `WW_MOVE_BF16`, `WW_PACKED_DENSE`, `WW_PREFILL_BLAS`, `WW_PREFILL_LT`, `WW_PREFILL_MX_TILES`, `WW_REUSE_QUANT`, `WW_STABLE_DOT_WS`, `WW_STABLE_DOT_WS_R`, `WW_STABLE_DOT_WS_TB`, `WW_TP_DENSE`, `WW_TP_DENSE_BF16_WIRE`, `WW_Y_BF16` |
+| Experts and routing | `WW_COLD_CTAS`, `WW_COLD_PLAN`, `WW_COLD_PROMPT`, `WW_COLD_RESIDENT_FIRST`, `WW_CPU_EXPERTS`, `WW_CPU_EXPERTS_PREC`, `WW_EXPERT_EPILOGUE_FUSE`, `WW_EXPERT_FLAT`, `WW_FULL_TAIL_ROWS`, `WW_FUSED_FINISH`, `WW_GPU_PROMPT_DESC`, `WW_GPU_ROUTER`, `WW_GPU_ROUTER_FULL`, `WW_MOE_FUSED`, `WW_PARALLEL_PREFILL_ROUTER`, `WW_PEER_REDUCE`, `WW_PREFILL_ROUTER_BOUNDS`, `WW_PROMPT_GROUPS`, `WW_PROMPT_PEER_WORK`, `WW_RECIPE_PREFILL`, `WW_ROUTE_TOPK_V2`, `WW_TP2_GROUP_ROWS`, `WW_TP2_HITS_FIRST`, `WW_TP2_MIN_ROWS`, `WW_TP2_PACKED_INPUT`, `WW_TP2_PREFILL`, `WW_WHOLE_GROUPS` |
+| Chunk schedule | `WW_OVERLAP_PREFILL_ENGRAM`, `WW_PIPELINE_PREFILL`, `WW_PREFILL_BOUNDED_REPLAY`, `WW_PREFILL_DECODER_PRUNE`, `WW_PROMPT_LANES`, `WW_PROMPT_ORDER` |
+
+Left out, with the reason:
+
+| Flags | Why not in the key |
+|---|---|
+| `WW_COLD_RING`, `WW_EARLY_STAGE`, `WW_EXPERT_PREAD`, `WW_FULL_PREAD`, `WW_RECIPE_ASYNC_META`, `WW_STAGE_FULL`, `WW_TP2_PARALLEL_STAGE`, `WW_TP2_SHARD_FROM_FULL`, `WW_TP2_STAGE_WEIGHTS`, `WW_WIDE_STAGE`, `WW_PREFILL_COPY_HIDE` | I/O, staging and copy placement: the same bytes reach the same kernels |
+| `WW_TP2_PREFILL_EXPERT_GIB`, `WW_TP2_PRELOAD_LAYERS`, `WW_PREFILL_SHARD_SHARE`, `WW_PREFILL_SHARD_MIN_REMAINING` | Memory budgets and eviction choices |
+| `WW_PROMPT_THREADS` | Host threads only |
+| `WW_MMA_HEAD`, `WW_SPLIT_ARGMAX`, `WW_PDL`, `WW_DECODE_*`, `WW_HOP_FUSION*`, `WW_SPEC_*` | Logits, sampling or decode only: no prompt-chunk KV |
+| `WW_PREFIX_*` other than `WW_PREFIX_GRID`, `WW_TOKENIZER` | Tier behaviour; the exact tokenizer gives the same ids (the tokenizer file is hashed) |
+
+Runtime-switchable flags that change prompt numerics (`RUNTIME_PROMPT_NUMERICS`, a design smell: the key holds
+only their boot value, so a runtime flip stores snapshots under the boot value's key):
+`WW_COLD_RESIDENT_FIRST`, `WW_DENSE_GROUPED`, `WW_EXPAND_PREPARE_V2`, `WW_EXPERT_EPILOGUE_FUSE`, `WW_EXPERT_FLAT`,
+`WW_FAST_ATTN_V2`, `WW_FAST_ATTN_V3`, `WW_FAST_ATTN_V3_MIN_ROWS`, `WW_HEAD_PARALLEL_MIXED`, `WW_HEAD_PARALLEL_PREFILL`,
+`WW_HEAD_ROW_TILES`, `WW_HEAD_TOKEN_TILES`, `WW_INDEX_SCORE_EPILOGUE`, `WW_INDEX_SELECT_BATCH`, `WW_INDEX_SELECT_RADIX`,
+`WW_PROMPT_ORDER`, `WW_QKV_PREP_FUSE`, `WW_ROUTE_TOPK_V2`, `WW_STABLE_DOT_WS`, `WW_STABLE_DOT_WS_R`,
+`WW_STABLE_DOT_WS_TB` (21). Options, not done here: key the runtime value too, or refuse these flips while the
+disk tier is on. Until then, flip them only on a scratch tier (the harness's private tiers already are).
+
+### 5.2 P4: orphaned temp files
+
+- `trim_disk_in` runs only under the directory lock, and every writer creates its temp file under that lock, so a
+  `.tmp*` file it finds belongs to a persist a killed process left. It removes it; a file it can not remove counts
+  against the disk limit.
+- At boot (`open_disk`) the removal is logged once (`prefix tier: removed N temp files left by interrupted disk
+  stores`). Every removal is counted in `/metrics` `prefix_tier.tmp_files_removed` ([API.md](../../API.md)).
+- The documented wipe now also deletes `.tmp*` ([operate.md](../operate.md#prefix-tier-and-live-swap)).
+- **Test:** `opening_the_tier_removes_temp_files_of_interrupted_stores` (two planted temp files removed and counted,
+  the snapshot, a `.tmp` directory and other files stay, the boot line counts only `.kv`, a later temp file goes at
+  the next trim).
