@@ -9,6 +9,18 @@ tag, date, change and record. Back to the [README](README.md).
 
 Each image is the previous engine plus the listed change; outputs at temperature 0 are bit-identical across all of them, except multi-turn prompts from `white-whale:a4421c3` on (turn-boundary steps give a prompt with an assistant start in its last chunk a new cold schedule, deterministic and equal whether restored or cold) and again from `white-whale:34713c6` on (own-output end clips, same property). Any older tag is a rollback ([procedure](docs/operate.md#upgrade-and-rollback)).
 
+**Next image (unreleased, `feature/restore-offthread`):**
+
+- New prefix snapshot files carry an XXH3-128 checksum instead of SHA-256 (`WW_PREFIX_CHECKSUM` default `xxh3`; the
+  file magic names the algorithm). The hash takes 15.5 ms instead of 320.8 ms per 723 MB snapshot
+  ([note §8.3](docs/notes/context-restore-400k-2026-12-13.md#83-snapshot-checksum-ww_prefix_checksum)).
+- Spilled live-KV swap images (`WW_SWAP_*`, anonymous files) use the same algorithm; their digest stays in memory.
+- Existing SHA-256 files keep verifying, and outputs are unchanged.
+- **Rollback:** an older image does not know the new magic, so it discards the files written by this one (one cold
+  prefill each).
+- Off by default: `WW_PREFIX_RESTORE_ASYNC` (disk restores off the scheduler thread) and `WW_AGENT_TEXT_CACHE_MIB`
+  (default 32).
+
 | Image | Since | Change | Record |
 |---|---|---|---|
 | `white-whale:c7d35c8` (= `latest`) | 2026-12-13 | `WW_PREFIX_EVICT=chain`: the RAM prefix tier evicts superseded entries first (a checkpoint at a prefill-chunk multiple whose prefix has a deeper durable store, shallowest first), then the others oldest first. Six cold 404k prompts + the C6 coding fixture: first warm wave **511.4 → 542.9 tok/s** (+6.2 %, three samples), wave-1 restores 5/1 → 6/0 from RAM; prime and C6 hashes = the r82 digests (eviction moves bytes between RAM and disk only); the 400k essays' second pass no worse (3/3 RAM/disk against `oldest` 1/5 and 3/3); own-output agent turns at six ~370k sessions: user turns −1.4 s. Runtime-switchable (rollback `WW_PREFIX_EVICT=oldest` through `/admin/flags`). Also brings, default off: `WW_PREFIX_PROTECT_LAST` (measured, not promoted: own-output images and the essays' snapshots go to disk first) and the review fixes of the eviction branch; `prune_tags` keeps in-flight tags (under `burst` an async store's tag can no longer be pruned before it lands). Flags-off identity on the image: planning `c72046787758`, prime, coding `A1_TURN1` and C1 hashes | [session X](benchmarks/reports/session-x-20261213.md) |

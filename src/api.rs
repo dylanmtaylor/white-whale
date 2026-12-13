@@ -368,6 +368,8 @@ struct ServerState {
     config: ApiConfig,
     tokenizer: Arc<Tokenizer>,
     plain: Tokenizer,
+    /// The exact fast tokenizer (`WW_TOKENIZER`), when the boot could build it.
+    fast: Option<Arc<crate::tokenizer_fast::FastTokenizer>>,
     text_cache: Option<chat::TextCache>,
     queue: mpsc::Sender<Job>,
     context: usize,
@@ -447,7 +449,14 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
             "a user message is required"
         );
     }
-    let ids = prompt.encode(&state.tokenizer, &state.plain, state.text_cache.as_ref())?;
+    let text = match (crate::tokenizer_mode::configured(), state.fast.as_deref()) {
+        (crate::tokenizer_mode::Mode::Fast, Some(fast)) => chat::TextEncoder::Fast(fast),
+        (crate::tokenizer_mode::Mode::Parallel, Some(fast)) => {
+            chat::TextEncoder::Parallel(fast, crate::tokenizer_mode::pool())
+        }
+        _ => chat::TextEncoder::Hf,
+    };
+    let ids = prompt.encode_with(&state.tokenizer, &state.plain, state.text_cache.as_ref(), text)?;
     if !count && ids.len() >= state.context {
         return Err(ContextOverflow {
             model: config.model_id.clone(),
@@ -662,6 +671,9 @@ struct Job {
     reply: Reply,
     /// Arrival time and the `/metrics` request row.
     track: live::Track,
+    /// `WW_PREFIX_RESTORE_ASYNC`: the job's disk restore read (set when the
+    /// scheduler queues it).
+    restore: scheduler::RestoreHold,
 }
 
 /// `post_request` behind the body extractor: a refused body (over the 32 MiB
@@ -791,6 +803,7 @@ async fn post_request_with_id(
             wire,
             reply: Reply::Stream(EventChannel::new(send)),
             track,
+            restore: Default::default(),
         });
         drop(preparing);
         Sse::new(ReceiverStream::new(recv))
@@ -803,6 +816,7 @@ async fn post_request_with_id(
             wire,
             reply: Reply::Json(send),
             track,
+            restore: Default::default(),
         });
         drop(preparing);
         match recv.await {
@@ -1004,6 +1018,10 @@ struct Metrics {
     /// bursts); present when the variable is set (environment or runtime).
     #[serde(skip_serializing_if = "Option::is_none")]
     prefix_evict: Option<crate::prefix::evict::Stats>,
+    /// `WW_PREFIX_RESTORE_ASYNC` counters (reads, staging, waits); present
+    /// when the variable is set (environment or runtime) or a read started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prefix_restore_async: Option<crate::prefix::restore_pool::stats::Stats>,
     /// `WW_IDLE_OWN_OUTPUT` / `WW_PREFIX_OWN_OUTPUT_KV` counters; present
     /// when either is set (environment or runtime) or a counter moved.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1204,6 +1222,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.prefix_grid = crate::prefix::grid::stats();
     sample.prefix_share = crate::model::prefix_share::stats();
     sample.prefix_evict = crate::prefix::evict::stats();
+    sample.prefix_restore_async = crate::prefix::restore_pool::stats::stats();
     sample.own_output = crate::model::own_output::stats();
     sample.index_select_batch = crate::attention::index_batch::stats();
     sample.swap = s.swap.stats();
@@ -1381,6 +1400,12 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
         );
     }
     let limits = Limits::configured()?;
+    // Built before warm_up so a WW_TOKENIZER=fast|parallel boot with an unsupported tokenizer.json fails in
+    // milliseconds, not after minutes of warm-up (review M2, docs/notes/tokenizer-fast-2026-12-13-review.md).
+    let fast = crate::tokenizer_mode::build(&tokenizer)?.map(Arc::new);
+    if let Some(line) = crate::tokenizer_mode::boot_line() {
+        eprintln!("{line}");
+    }
     model.warm_up(limits.resident)?;
     let mut plain = tokenizer.clone();
     plain.with_added_vocabulary(AddedVocabulary::new());
@@ -1408,8 +1433,13 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
         config,
         tokenizer: Arc::new(tokenizer),
         plain,
+        fast,
         text_cache: match crate::env::var("WW_AGENT_TEXT_CACHE").as_deref() {
-            Ok("1") => Some(chat::TextCache::default()),
+            // `WW_AGENT_TEXT_CACHE_MIB`: a bad budget fails the boot.
+            Ok("1") => {
+                chat::parse_text_cache_mib(crate::env::var("WW_AGENT_TEXT_CACHE_MIB").ok().as_deref())?;
+                Some(chat::TextCache::default())
+            }
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
             _ => anyhow::bail!("WW_AGENT_TEXT_CACHE must be 0 or 1"),
         },
@@ -2009,12 +2039,21 @@ mod tests {
         pub(super) drafts: bool,
         /// Every session's prefix restore (`/metrics` `requests[].restore_*`).
         pub(super) restore: crate::model::Restore,
+        /// `WW_PREFIX_RESTORE_ASYNC`: the reader pool; the gated fake reads by
+        /// job id (the read returns when the gate sends; whether it succeeds);
+        /// per `start`, the job id and what its read held then (`None`: nothing
+        /// landed, `Some(ok)`: landed bytes or a failed read).
+        pub(super) reads: crate::prefix::restore_pool::Pool,
+        pub(super) slow_reads: std::collections::HashMap<u32, (std::sync::mpsc::Receiver<()>, bool)>,
+        pub(super) read_at_start: Vec<(u32, Option<bool>)>,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
         fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32, _: Option<u64>) -> Result<TestSession> {
             self.idle_calls_at_start = Some(self.idle_calls);
             self.started_at.get_or_insert_with(Instant::now);
+            let id = *ids.last().unwrap();
+            self.read_at_start.push((id, self.reads.take(&[id as u8; 32]).map(|r| r.is_ok())));
             Ok(TestSession {
                 id: *ids.last().unwrap(),
                 prefix: ids[0],
@@ -2027,6 +2066,19 @@ mod tests {
                 drafts: self.drafts,
                 restore: self.restore,
             })
+        }
+        fn prefetch(&mut self, ids: &[u32], _: usize) -> crate::prefix::restore_pool::Prefetch {
+            let id = *ids.last().unwrap();
+            match self.slow_reads.remove(&id) {
+                Some((gate, ok)) => self.reads.start([id as u8; 32], 6, move || {
+                    let _ = gate.recv();
+                    if ok { Ok(vec![id as u8; 64]) } else { anyhow::bail!("damaged KV payload") }
+                }),
+                None => crate::prefix::restore_pool::Prefetch::NotNeeded,
+            }
+        }
+        fn restore_room(&self) -> bool {
+            self.reads.has_room(6)
         }
         fn idle_tool_delay(&self) -> Option<std::time::Duration> {
             self.grace_barrier.lock().unwrap().take().map(|gate| {
@@ -2190,6 +2242,7 @@ mod tests {
                 wire: Wire::OpenAi,
                 reply: Reply::Json(send),
                 track: live::Track::default(),
+                restore: Default::default(),
             },
             recv,
         )
@@ -2235,6 +2288,39 @@ mod tests {
             (&7.into(), &9.into(), &3.into(), &5.into())
         );
     }
+    /// `WW_PREFIX_RESTORE_ASYNC` ordering (src/prefix_restore.rs): a job whose
+    /// disk read is in flight is passed over, not admitted; the job behind it
+    /// runs; it is admitted only after its read landed, with the bytes staged
+    /// (or the failed read that sends its admission to the synchronous path).
+    #[test]
+    fn a_job_whose_restore_read_is_in_flight_is_admitted_only_after_it_lands() {
+        let (tok, token) = tokenizer();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for ok in [true, false] {
+            let (open, gate) = std::sync::mpsc::channel();
+            let mut engine = TestEngine { output_token: token, ..Default::default() };
+            engine.slow_reads.insert(10, (gate, ok));
+            let (tx, rx) = mpsc::channel(4);
+            let (a, reply_a) = job(10, 1);
+            let (b, reply_b) = job(11, 1);
+            tx.try_send(a).unwrap_or_else(|_| panic!("queue full"));
+            tx.try_send(b).unwrap_or_else(|_| panic!("queue full"));
+            drop(tx);
+            let opener = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                open.send(()).unwrap();
+            });
+            let metrics = Mutex::new(Metrics::default());
+            let limits = Limits { resident: 2, live: 4, quantum: 8 };
+            schedule(&mut engine, &tok, rx, limits, &metrics, runtime.handle());
+            opener.join().unwrap();
+            assert!(reply_a.blocking_recv().unwrap().is_ok());
+            assert!(reply_b.blocking_recv().unwrap().is_ok());
+            assert_eq!(engine.read_at_start, vec![(11, None), (10, Some(ok))], "ok={ok}");
+            assert!(engine.reads.has_room(1), "the admission released its slot");
+        }
+    }
+
     #[test]
     fn foreground_arrivals_and_shutdown_preempt_idle_prefill() {
         let (tok, token) = tokenizer();

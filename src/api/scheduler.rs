@@ -149,6 +149,15 @@ impl Limits {
 pub(super) trait BatchEngine {
     type Session;
     fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32, seed: Option<u64>) -> Result<Self::Session>;
+    /// `WW_PREFIX_RESTORE_ASYNC`: start reading the disk restore `start`
+    /// would make for this job, when it is queued (`Model::prefetch_restore`).
+    fn prefetch(&mut self, _ids: &[u32], _limit: usize) -> crate::prefix::restore_pool::Prefetch {
+        crate::prefix::restore_pool::Prefetch::NotNeeded
+    }
+    /// A reader slot is free (`retry_restores`).
+    fn restore_room(&self) -> bool {
+        false
+    }
     fn finished_tool(&mut self, _session: Self::Session) {}
     /// Every request that ended without an error (`Model::finished_response`):
     /// by default only tool turns reach `finished_tool`, as before.
@@ -212,6 +221,12 @@ impl BatchEngine for ServingModel {
         self.model.interrupt_tool_prefill(&ids);
         self.model.start_request_seeded(ids, limit, temperature, seed)
     }
+    fn prefetch(&mut self, ids: &[u32], limit: usize) -> crate::prefix::restore_pool::Prefetch {
+        self.model.prefetch_restore(ids, limit)
+    }
+    fn restore_room(&self) -> bool {
+        self.model.restore_room()
+    }
     fn finished_tool(&mut self, session: Session) {
         self.model.finished_tool(session)
     }
@@ -273,9 +288,17 @@ fn admit<'t, E: BatchEngine>(
     job: Job,
     runtime: &tokio::runtime::Handle,
 ) -> Option<Box<Active<'t, E::Session>>> {
-    let Job { input, wire, reply, track } = job;
+    let Job { input, wire, reply, mut track, restore } = job;
     if reply.closed() {
         return None;
+    }
+    // `WW_PREFIX_RESTORE_ASYNC`: how long the job waited for its read (it was
+    // not runnable before the read landed). The hold lives until `start`
+    // returned: its staged bytes are what `restore_at` takes.
+    if let RestoreHold::Reading(ticket) = &restore {
+        let waited = ticket.waited();
+        crate::prefix::restore_pool::stats::waited(waited);
+        track.restore_wait = Some(waited);
     }
     let mut output = Output::new(wire, &input);
     let sampling = crate::thinking_temperature::Sampling::new(
@@ -334,9 +357,61 @@ enum Waiting<'t, S> {
 impl<S> Waiting<'_, S> {
     fn runnable(&self) -> bool {
         match self {
-            Self::New(_, admission) => !matches!(admission, Admission::Held { .. }),
+            // `WW_PREFIX_RESTORE_ASYNC`: never admitted before its read lands.
+            Self::New(job, admission) => !matches!(admission, Admission::Held { .. }) && !job.restore.blocks(),
             Self::Suspended(a) => a.ready,
         }
+    }
+}
+
+/// `WW_PREFIX_RESTORE_ASYNC` (src/prefix_restore.rs): a queued job's disk
+/// restore read, started when the job entered the waiting list.
+#[derive(Default)]
+pub(super) enum RestoreHold {
+    /// No read: off, nothing on disk, or the deepest candidate is in RAM.
+    #[default]
+    None,
+    /// A read in flight or landed: the job is not runnable until it lands
+    /// (bytes or an error); dropping the hold frees the slot.
+    Reading(crate::prefix::restore_pool::Ticket),
+    /// Every reader slot was busy: retried while one is free
+    /// (`retry_restores`). Runnable meanwhile; if admitted first it reads
+    /// synchronously at admission, as without the flag.
+    Retry,
+}
+impl RestoreHold {
+    fn blocks(&self) -> bool {
+        matches!(self, Self::Reading(ticket) if !ticket.ready())
+    }
+    fn of(prefetch: crate::prefix::restore_pool::Prefetch) -> Self {
+        use crate::prefix::restore_pool::Prefetch;
+        match prefetch {
+            Prefetch::NotNeeded => Self::None,
+            Prefetch::Started(ticket) => Self::Reading(ticket),
+            Prefetch::Full => Self::Retry,
+        }
+    }
+}
+
+/// Append a job to the waiting list, starting its disk restore read
+/// (`BatchEngine::prefetch`; nothing unless `WW_PREFIX_RESTORE_ASYNC=1`).
+fn enqueue<'t, E: BatchEngine>(engine: &mut E, waiting: &mut VecDeque<Waiting<'t, E::Session>>, mut job: Job) {
+    job.restore = RestoreHold::of(engine.prefetch(&job.input.ids, job.input.max_tokens));
+    waiting.push_back(Waiting::New(job, Admission::New));
+}
+
+/// Jobs refused with `Prefetch::Full` try again in queue order while a
+/// reader slot is free.
+fn retry_restores<E: BatchEngine>(engine: &mut E, waiting: &mut VecDeque<Waiting<'_, E::Session>>) {
+    for item in waiting.iter_mut() {
+        let Waiting::New(job, _) = item else { continue };
+        if !matches!(job.restore, RestoreHold::Retry) {
+            continue;
+        }
+        if !engine.restore_room() {
+            return;
+        }
+        job.restore = RestoreHold::of(engine.prefetch(&job.input.ids, job.input.max_tokens));
     }
 }
 
@@ -575,6 +650,8 @@ fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Activ
     row.own_output_wait_ms = t.own_output_wait.map(|d| d.as_secs_f64() * 1e3);
     let restore = E::restore(&a.session);
     (row.restore_kind, row.restore_label, row.restore_rows) = (restore.kind, restore.label, restore.rows);
+    row.restore_disk_ms = restore.disk_us.map(|us| us as f64 / 1e3);
+    row.restore_wait_ms = t.restore_wait.map(|d| d.as_secs_f64() * 1e3);
     row.thinking_temperature = a.sampling.resolved;
     row.rate.update(now_s, generated);
 }
@@ -766,7 +843,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                         });
                         match woke {
                             Idle::Job(job) => {
-                                waiting.push_back(Waiting::New(job, Admission::New));
+                                enqueue(engine, &mut waiting, job);
                                 continue;
                             }
                             Idle::Closed => break,
@@ -797,7 +874,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                             match woke {
                                 Idle::Job(job) => {
                                     yielding = false;
-                                    waiting.push_back(Waiting::New(job, Admission::New));
+                                    enqueue(engine, &mut waiting, job);
                                 }
                                 Idle::Closed => break,
                                 Idle::Flags | Idle::TimedOut => (),
@@ -807,7 +884,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                         yielding = false;
                         match jobs.try_recv() {
                             Ok(job) => {
-                                waiting.push_back(Waiting::New(job, Admission::New));
+                                enqueue(engine, &mut waiting, job);
                                 continue;
                             }
                             Err(mpsc::error::TryRecvError::Disconnected) => break,
@@ -839,16 +916,19 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     }
                 }
             };
-            waiting.push_back(Waiting::New(job, Admission::New));
+            enqueue(engine, &mut waiting, job);
         }
         // A fixed intake budget prevents a stream of disconnected arrivals
         // from consuming the model thread. FIFO includes both new and saved work.
         for _ in active + waiting.len()..limits.live {
             let Ok(job) = jobs.try_recv() else { break };
             if !job.reply.closed() {
-                waiting.push_back(Waiting::New(job, Admission::New));
+                enqueue(engine, &mut waiting, job);
             }
         }
+        // `WW_PREFIX_RESTORE_ASYNC`: jobs that found every reader busy try
+        // again, in queue order, while a slot is free.
+        retry_restores(engine, &mut waiting);
         if let Some(bound) = wait_bound {
             refresh_holds::<E>(&mut waiting, &slots, bound, metrics);
             if slots.iter().all(Option::is_some) {

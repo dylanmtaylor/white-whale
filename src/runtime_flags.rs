@@ -545,6 +545,10 @@ pub(crate) fn condition_refusal(
     if let Some(why) = prompt_order_refusal(view, &boot) {
         return Some(why);
     }
+    // The fast tokenizer exists only when the boot could build it for its tokenizer.json.
+    if let Some(why) = crate::tokenizer_mode::refusal(view("WW_TOKENIZER").as_deref()) {
+        return Some(why);
+    }
     // Decode graphs switch only between off and the boot's own mode.
     if let Some(why) = crate::decode_graph::runtime_refusal(
         view("WW_DECODE_GRAPH").as_deref(),
@@ -648,6 +652,8 @@ pub(crate) static SPEC_ACCEPT_DELTA: Override = Override::new();
 pub(crate) static THINKING_TEMPERATURE: Override = Override::new();
 /// `WW_THINK_STYLE` (src/think_style.rs): 0 none, 1 terse.
 pub(crate) static THINK_STYLE: Override = Override::new();
+/// `WW_TOKENIZER` (src/tokenizer_mode.rs): 0 hf, 1 fast, 2 parallel.
+pub(crate) static TOKENIZER: Override = Override::new();
 /// `WW_PREFIX_TURN_STEPS` / `WW_PREFIX_TURN_MIN_GAP` (src/prefix_turn.rs).
 pub(crate) static PREFIX_TURN_STEPS: Override = Override::new();
 pub(crate) static PREFIX_TURN_MIN_GAP: Override = Override::new();
@@ -693,6 +699,14 @@ pub(crate) static PREFIX_EVICT: Override = Override::new();
 pub(crate) static PREFIX_EVICT_BURST_S: Override = Override::new();
 /// `WW_PREFIX_PROTECT_LAST`: 0 off, 1 on (src/prefix_evict.rs `protect_now`).
 pub(crate) static PREFIX_PROTECT_LAST: Override = Override::new();
+/// `WW_PREFIX_RESTORE_ASYNC`: 0 off, 1 on; `WW_PREFIX_RESTORE_READERS`: the
+/// slot count (src/prefix_restore.rs; read when a job is queued).
+pub(crate) static PREFIX_RESTORE_ASYNC: Override = Override::new();
+pub(crate) static PREFIX_RESTORE_READERS: Override = Override::new();
+/// `WW_PREFIX_CHECKSUM`: 0 sha256, 1 blake3, 2 xxh3 (src/prefix.rs; read at each disk store).
+pub(crate) static PREFIX_CHECKSUM: Override = Override::new();
+/// `WW_AGENT_TEXT_CACHE_MIB`: the text cache budget in MiB (src/chat.rs; read at each insert).
+pub(crate) static AGENT_TEXT_CACHE_MIB: Override = Override::new();
 /// `WW_COLD_RESIDENT_FIRST`: 0 off, 1 on, 2 probe (src/moe.rs).
 pub(crate) static COLD_RESIDENT_FIRST: Override = Override::new();
 /// `WW_PDL`: 0 off, 1 on, 2 check (`pdl-check` builds only; src/pdl.rs; read once per decode step).
@@ -863,7 +877,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 81] = [
+pub(crate) static FLAGS: [Flag; 86] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1018,6 +1032,12 @@ pub(crate) static FLAGS: [Flag; 81] = [
            valid: |v| crate::think_style::parse(Some(v)).is_ok(),
            encode: crate::think_style::encode,
            target: Target::Cell(&THINK_STYLE), idle_only: false },
+    // Prompt tokenisation (src/tokenizer_mode.rs): read once per request when its prompt is encoded; every value
+    // gives the same ids, so a change can meet live sessions.
+    Flag { name: "WW_TOKENIZER", accepts: "hf, fast or parallel (empty = hf)",
+           valid: |v| crate::tokenizer_mode::parse(Some(v)).is_ok(),
+           encode: crate::tokenizer_mode::encode,
+           target: Target::Cell(&TOKENIZER), idle_only: false },
     // Turn-boundary tail steps (src/prefix_turn.rs): the cold step schedule
     // and the snapshot namespace of newly admitted prompts. Idle engine only,
     // so no session runs, stores or restores under a mix of two schedules;
@@ -1127,6 +1147,22 @@ pub(crate) static FLAGS: [Flag; 81] = [
     // `chain` protections: read at every durable store and every eviction.
     Flag { name: "WW_PREFIX_PROTECT_LAST", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&PREFIX_PROTECT_LAST), idle_only: false },
+    // Asynchronous disk restores (src/prefix_restore.rs): read when a job is
+    // queued (the readers limit also at each retry); reads already started
+    // finish and are used. The same bytes are restored either way.
+    Flag { name: "WW_PREFIX_RESTORE_ASYNC", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&PREFIX_RESTORE_ASYNC), idle_only: false },
+    Flag { name: "WW_PREFIX_RESTORE_READERS", accepts: "1..=16", valid: crate::prefix::restore_pool::valid_readers,
+           encode: crate::prefix::restore_pool::encode_readers,
+           target: Target::Cell(&PREFIX_RESTORE_READERS), idle_only: false },
+    // Snapshot file checksum (src/prefix.rs `Checksum`): read at each disk
+    // store; every file names its algorithm, and reads accept both.
+    Flag { name: "WW_PREFIX_CHECKSUM", accepts: "sha256, blake3 or xxh3", valid: crate::prefix::valid_checksum,
+           encode: crate::prefix::encode_checksum, target: Target::Cell(&PREFIX_CHECKSUM), idle_only: false },
+    // Text cache budget (src/chat.rs `TextCache`): read at each insert; a
+    // smaller budget evicts at the next insert. Cached ids equal a fresh encode.
+    Flag { name: "WW_AGENT_TEXT_CACHE_MIB", accepts: "1..=1024", valid: crate::chat::valid_text_cache_mib,
+           encode: crate::chat::encode_text_cache_mib, target: Target::Cell(&AGENT_TEXT_CACHE_MIB), idle_only: false },
     // Resident-first cold experts (src/moe.rs `cold_resident_first`): read
     // once per wide prompt group, so a prompt step sees one value. Pure
     // dispatch (no state whose layout depends on it), but idle only until the

@@ -11,14 +11,73 @@ use tokenizers::Tokenizer;
 
 type EncodedText = (Box<str>, Arc<[u32]>);
 
+/// `WW_AGENT_TEXT_CACHE_MIB` default and bounds (MiB).
+pub(crate) const TEXT_CACHE_MIB_DEFAULT: usize = 32;
+pub(crate) const TEXT_CACHE_MIB_MAX: usize = 1024;
+
+/// `WW_AGENT_TEXT_CACHE_MIB`: unset or empty = 32; else 1..=1024.
+pub(crate) fn parse_text_cache_mib(value: Option<&str>) -> Result<usize> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(TEXT_CACHE_MIB_DEFAULT),
+        Some(v) => match v.parse::<usize>() {
+            Ok(n) if (1..=TEXT_CACHE_MIB_MAX).contains(&n) && !v.starts_with('0') && v.bytes().all(|b| b.is_ascii_digit()) => Ok(n),
+            _ => bail!("WW_AGENT_TEXT_CACHE_MIB must be an integer in 1..={TEXT_CACHE_MIB_MAX}, got {v:?}"),
+        },
+    }
+}
+pub(crate) fn valid_text_cache_mib(v: &str) -> bool {
+    v.trim() == v && parse_text_cache_mib(Some(v)).is_ok()
+}
+pub(crate) fn encode_text_cache_mib(v: Option<&str>) -> u64 {
+    parse_text_cache_mib(v).unwrap_or(TEXT_CACHE_MIB_DEFAULT) as u64
+}
+/// The budget in effect (a runtime override wins), in bytes. Read at each
+/// lookup and insert.
+fn text_cache_budget_now() -> usize {
+    static BOOT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let mib = crate::runtime_flags::AGENT_TEXT_CACHE_MIB.get().map_or_else(
+        || {
+            *BOOT.get_or_init(|| {
+                parse_text_cache_mib(crate::env::var("WW_AGENT_TEXT_CACHE_MIB").ok().as_deref())
+                    .unwrap_or(TEXT_CACHE_MIB_DEFAULT)
+            })
+        },
+        |v| v as usize,
+    );
+    mib << 20
+}
+
+/// How ordinary text spans are encoded (`WW_TOKENIZER`, src/tokenizer_mode.rs). Every variant gives the same ids.
+#[derive(Clone, Copy)]
+pub enum TextEncoder<'a> {
+    /// HF `tokenizers` (`plain`).
+    Hf,
+    /// The exact fast path on the calling thread.
+    Fast(&'a crate::tokenizer_fast::FastTokenizer),
+    /// The fast path; large spans cut at proven split points and encoded on this pool.
+    Parallel(&'a crate::tokenizer_fast::FastTokenizer, &'a rayon::ThreadPool),
+}
+
 /// Belongs to one serving tokenizer. Only complete ordinary-text spans enter this cache.
+/// Byte budget: `WW_AGENT_TEXT_CACHE_MIB` (text + ids, at most 64 entries). The
+/// tokenizer runs once per merged ordinary-text span (`Prompt::encode`), so a
+/// re-sent message is one lookup; a hit returns the ids of the identical text.
 #[derive(Default)]
 pub struct TextCache {
     entries: Mutex<VecDeque<EncodedText>>,
+    /// Tests: this budget (bytes) instead of the flag.
+    budget: Option<usize>,
 }
 
 impl TextCache {
-    const BUDGET: usize = 32 * 1024 * 1024;
+    /// Tests: a cache with its own byte budget.
+    #[cfg(test)]
+    pub(crate) fn with_budget(bytes: usize) -> Self {
+        Self { budget: Some(bytes), ..Self::default() }
+    }
+    fn budget(&self) -> usize {
+        self.budget.unwrap_or_else(text_cache_budget_now)
+    }
     fn hit(&self, text: &str) -> Option<Arc<[u32]>> {
         let mut entries = self.entries.lock().unwrap();
         let index = entries.iter().rposition(|(key, _)| key.as_ref() == text)?;
@@ -30,7 +89,8 @@ impl TextCache {
 
     fn insert(&self, text: &str, ids: &[u32]) {
         let bytes = text.len() + std::mem::size_of_val(ids);
-        if bytes > Self::BUDGET {
+        let budget = self.budget();
+        if bytes > budget {
             return;
         }
         let mut entries = self.entries.lock().unwrap();
@@ -41,7 +101,7 @@ impl TextCache {
             .iter()
             .map(|(k, v)| k.len() + std::mem::size_of_val(v.as_ref()))
             .sum::<usize>();
-        while used + bytes > Self::BUDGET || entries.len() >= 64 {
+        while used + bytes > budget || entries.len() >= 64 {
             let (key, value) = entries.pop_front().unwrap();
             used -= key.len() + std::mem::size_of_val(value.as_ref());
         }
@@ -100,6 +160,17 @@ impl Prompt {
         plain: &Tokenizer,
         cache: Option<&TextCache>,
     ) -> Result<Vec<u32>> {
+        self.encode_with(full, plain, cache, TextEncoder::Hf)
+    }
+
+    /// `encode` with ordinary text encoded by `text` (the text cache and the control tokens are unchanged).
+    pub fn encode_with(
+        &self,
+        full: &Tokenizer,
+        plain: &Tokenizer,
+        cache: Option<&TextCache>,
+        text: TextEncoder,
+    ) -> Result<Vec<u32>> {
         let mut ids = Vec::new();
         for (s, control) in &self.0 {
             if *control {
@@ -108,17 +179,22 @@ impl Prompt {
                         .with_context(|| format!("missing checkpoint token {s}"))?,
                 );
             } else {
-                let memo = cache.filter(|_| (512..=TextCache::BUDGET).contains(&s.len()));
+                let memo = cache.filter(|c| (512..=c.budget()).contains(&s.len()));
                 if let Some(hit) = memo.and_then(|m| m.hit(s)) {
                     ids.extend_from_slice(&hit);
                     continue;
                 }
-                let encoded = plain
-                    .encode(s.as_str(), false)
-                    .map_err(|e| anyhow!("{e}"))?;
-                ids.extend_from_slice(encoded.get_ids());
+                let start = ids.len();
+                match text {
+                    TextEncoder::Hf => {
+                        let encoded = plain.encode(s.as_str(), false).map_err(|e| anyhow!("{e}"))?;
+                        ids.extend_from_slice(encoded.get_ids());
+                    }
+                    TextEncoder::Fast(fast) => ids.extend(fast.encode(s)),
+                    TextEncoder::Parallel(fast, pool) => ids.extend(pool.install(|| fast.encode_parallel(s))),
+                }
                 if let Some(m) = memo {
-                    m.insert(s, encoded.get_ids());
+                    m.insert(s, &ids[start..]);
                 }
             }
         }
@@ -1514,7 +1590,8 @@ mod text_cache_tests {
 
     #[test]
     fn hits_promote_entries_and_inserts_obey_both_limits() {
-        let cache = TextCache::default();
+        const BUDGET: usize = 32 << 20;
+        let cache = TextCache::with_budget(BUDGET);
         assert!(cache.hit("0").is_none());
         for i in 0..64 {
             cache.insert(&i.to_string(), &[i]);
@@ -1523,15 +1600,88 @@ mod text_cache_tests {
         cache.insert("64", &[64]);
         assert!(cache.hit("1").is_none());
         assert!(cache.hit("0").is_some());
-        let large = vec![3; TextCache::BUDGET / 8];
+        let large = vec![3; BUDGET / 8];
         cache.insert("first large", &large);
         cache.insert("second large", &large);
         assert!(cache.hit("first large").is_none());
         assert_eq!(cache.hit("second large").unwrap().len(), large.len());
-        let oversized = vec![0; TextCache::BUDGET / 4];
+        let oversized = vec![0; BUDGET / 4];
         cache.insert("over", &oversized);
         assert!(cache.hit("over").is_none());
         assert!(cache.hit("second large").is_some());
+    }
+
+    /// `WW_AGENT_TEXT_CACHE_MIB` (docs/notes/context-restore-400k-2026-12-13.md, E2):
+    /// the essays' pass 1 inserts 18 spans of ~1.4 MB text + ~1.6 MB ids (6 primes,
+    /// then 12 wave texts). 32 MiB has evicted the primes before pass 2 re-sends
+    /// them; 128 MiB still holds all six.
+    #[test]
+    fn a_128_mib_budget_keeps_the_six_primes_through_two_waves() {
+        let span = |seed: usize, tag: &str| (format!("{tag}{seed:02}{}", "x".repeat(1_400_000)), vec![7u32; 400_000]);
+        for (mib, kept) in [(32, false), (128, true)] {
+            let cache = TextCache::with_budget(mib << 20);
+            for seed in 0..6 {
+                let (text, ids) = span(seed, "prime");
+                cache.insert(&text, &ids);
+            }
+            for wave in 0..2 {
+                for seed in 0..6 {
+                    let (text, ids) = span(seed, &format!("wave{wave}"));
+                    cache.insert(&text, &ids);
+                }
+            }
+            for seed in 0..6 {
+                assert_eq!(cache.hit(&span(seed, "prime").0).is_some(), kept, "{mib} MiB, prime {seed}");
+            }
+        }
+    }
+
+    /// The default budget is 32 MiB (the budget before the flag); the parse
+    /// accepts 1..=1024 only.
+    #[test]
+    fn text_cache_budget_parses_like_the_flag() {
+        use super::{parse_text_cache_mib, valid_text_cache_mib};
+        assert_eq!(parse_text_cache_mib(None).unwrap(), 32);
+        assert_eq!(parse_text_cache_mib(Some("")).unwrap(), 32);
+        assert_eq!(parse_text_cache_mib(Some("128")).unwrap(), 128);
+        for bad in ["0", "1025", "032", "x", "-1", "1.5"] {
+            assert!(parse_text_cache_mib(Some(bad)).is_err(), "{bad}");
+            assert!(!valid_text_cache_mib(bad), "{bad}");
+        }
+        assert!(valid_text_cache_mib("1024") && !valid_text_cache_mib(" 64"));
+    }
+
+    /// Tokenizer cost of one ~1.4 MB span (docs/notes/context-restore-400k-2026-12-13.md
+    /// §8.2), CPU only: `encode` (the engine's call) against `encode_fast` (no offsets;
+    /// the same ids). `cargo test --release ... -- --ignored tokenize_speed --nocapture`;
+    /// skipped without the pack's tokenizer (`WW_PACK`).
+    #[test]
+    #[ignore]
+    fn tokenize_speed() {
+        let pack = std::path::PathBuf::from(
+            crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into()),
+        );
+        let Ok(tok) = tokenizers::Tokenizer::from_file(pack.join("tokenizer.json")) else {
+            eprintln!("skipped: no checkpoint tokenizer at {} (set WW_PACK)", pack.display());
+            return;
+        };
+        let words = ["the", "of", "and", "to", "in", "a", "is", "that", "for", "it", "as", "was", "with", "be", "by"];
+        let text: String = (0..350_000usize)
+            .map(|i| words[(i.wrapping_mul(2_654_435_761) >> 7) % words.len()])
+            .collect::<Vec<_>>()
+            .join(" ");
+        let ids = tok.encode(text.as_str(), false).unwrap().get_ids().to_vec();
+        assert_eq!(ids, tok.encode_fast(text.as_str(), false).unwrap().get_ids());
+        println!("{} bytes, {} ids", text.len(), ids.len());
+        for round in 0..2 {
+            let t = std::time::Instant::now();
+            tok.encode(text.as_str(), false).unwrap();
+            let encode = t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            tok.encode_fast(text.as_str(), false).unwrap();
+            let fast = t.elapsed().as_secs_f64();
+            println!("run {round}: encode {:.0} ms, encode_fast {:.0} ms", encode * 1e3, fast * 1e3);
+        }
     }
 
     #[test]

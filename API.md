@@ -159,6 +159,8 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `restore_kind` | string | The request's last prefix restore: `none`, `grid`, `turn`, `own-output-exact`, `own-output-kv`, `share` (a `WW_PREFIX_SHARE` restore from a leader, also after an admission restore) or `exact` (a legacy checkpoint: `pow2`, `last_compute`, `last_prefix`, or any restore with `WW_PREFIX_GRID` off) |
 | `restore_label` | string | The engine log's `prefix grid restore=` label (`grid`, `pow2`, `last_compute`, `last_prefix`, `turn`, `own-output-exact`, `own-output-kv`); `share`, `exact` (grid off: no line) or `none` otherwise |
 | `restore_rows` | u64 | The `rows_saved` of the request's restore log lines, summed: the rows counted by `prefix_grid` (`rows_saved`, `turn_rows_saved`), `own_output` (`restore_exact_rows_saved`, `kv_restore_rows_saved`) and `prefix_share`; 0 for `exact` and `none` |
+| `restore_disk_ms` | f64, absent | The admission restore's disk read, read + checksum (ms): on the scheduler thread, or in a `WW_PREFIX_RESTORE_ASYNC` reader before the admission; absent when the restore read no file (RAM hit, miss, none) |
+| `restore_wait_ms` | f64, absent | `WW_PREFIX_RESTORE_ASYNC`: queue entry to the landing of the request's disk read (ms), the admission wait it caused; absent without an asynchronous read |
 | `client_tag` | string or null | `metadata.user_id`, else `user` (first 64 characters). Null on an open server (no key: `/metrics` answers anyone) unless `WW_METRICS_CLIENT_TAG=1`; a keyed server publishes it unless `WW_METRICS_CLIENT_TAG=0` |
 | `thinking_temperature` | f64 or null | The thinking segment's temperature in effect (the request field, else `WW_THINKING_TEMPERATURE`; see [Thinking temperature](#thinking-temperature)); null when off or when the request does not think |
 | `think_style` | string or null | The reasoning style in effect, `none` or `terse` (the request field, else `WW_THINK_STYLE`; see [Reasoning style](#reasoning-style)); null when the request does not think |
@@ -196,6 +198,20 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `snapshots_legacy`, `snapshots_grid` | u64 | G | Disk files by class (`<hex>.kv`, `g1-*.kv`; both share the LRU) |
 | `restores`, `restore_tokens` | u64 | C | Target snapshots restored at admission (RAM + disk) and their tokens |
 | `stores` | u64 | C | Snapshot entries saved (targets and DSpark sidecars) |
+
+**`prefix_restore_async`** (present when `WW_PREFIX_RESTORE_ASYNC` is set, at boot or at runtime, or a read started; [CONFIGURATION.md](CONFIGURATION.md)):
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `enabled`, `readers` | bool, u64 | G | The flag and `WW_PREFIX_RESTORE_READERS` in effect |
+| `started`, `joined` | u64 | C | Reads started at queue time; requests that joined a read of the same snapshot already started |
+| `landed`, `failed` | u64 | C | Reads that landed verified bytes; reads that failed (size, identity, checksum, I/O): their admissions read synchronously |
+| `consumed`, `unused` | u64 | C | Admissions restored from staged bytes; reads whose bytes no admission used (restored deeper from RAM, cancelled, other candidates) |
+| `full` | u64 | C | Queue-time reads refused because every slot was busy (retried when one frees) |
+| `sync_reads`, `sync_read_ms` | u64, f64 | C | Disk restores still read on the scheduler thread while the flag was on, and their total ms |
+| `read_ms`, `waits`, `wait_ms` | f64, u64, f64 | C | Reader time of the landed reads; admissions that waited for a read and their total wait (queue to landing) |
+| `in_flight`, `peak_in_flight` | u64 | G | Reader threads running now / at most |
+| `staging_bytes`, `peak_staging_bytes` | u64 | G | Landed bytes held for their admission now / at most (bounded by `readers` images) |
 
 **`queue`**: `depth` (u64, G: the waiting list as of the scheduler's last `record()` plus the intake channel read now; a job moving between the two in that gap is counted 0 or 2 times, a transient +-1), `wait_ms_p50`, `wait_ms_max` (f64 or null: arrival to admission over the last 256 admissions).
 

@@ -175,6 +175,12 @@ services:
       # session X, not promoted (idle replay images and the essays' snapshots go to disk first).
       WW_PREFIX_EVICT_BURST_S:
       WW_PREFIX_PROTECT_LAST:
+      # Pass-throughs, context-restore bracket (engine defaults: async restores off, 6 readers, snapshot
+      # checksum xxh3, 32 MiB text cache; all runtime-switchable; benchmarks/harness/plans/context-restore-bracket.md).
+      WW_PREFIX_RESTORE_ASYNC:
+      WW_PREFIX_RESTORE_READERS:
+      WW_PREFIX_CHECKSUM:
+      WW_AGENT_TEXT_CACHE_MIB:
       # Session L (2026-12-11): resident-first cold experts. A wide prompt step runs a cold-plan expert from its VRAM
       # slot when the expert cache holds one, instead of copying it over PCIe; bit-exact (GPU test + every session L
       # hash). 128-1,024-row prompt steps 266 -> 123 ms median (with turn steps). benchmarks/reports/session-l-20261211.md

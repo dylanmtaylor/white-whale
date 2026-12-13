@@ -3,7 +3,6 @@
 use crate::restore_timing::Tier;
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use crate::env;
 use std::{
     fs,
@@ -57,6 +56,10 @@ struct RamImage {
 }
 struct DiskImage {
     file: File,
+    /// `WW_PREFIX_CHECKSUM` at the write (one checksum choice for both tiers,
+    /// `crate::prefix::Checksum`); kept with the image, since the anonymous
+    /// file never outlives the process and carries no header.
+    checksum: crate::prefix::Checksum,
     hash: [u8; 32],
     charge: Reservation,
 }
@@ -212,11 +215,12 @@ impl SwapStore {
                 // the worker crashes. Publish its handle after writeback succeeds.
                 let mut file =
                     tempfile::tempfile_in(dir).context("opening anonymous live KV file")?;
-                let hash = Sha256::digest(&bytes).into();
+                let checksum = crate::prefix::checksum_now();
+                let hash = checksum.digest(&bytes);
                 file.write_all(&bytes).context("writing live KV image")?;
                 file.sync_data().context("flushing live KV image")?;
                 self.0.stats.lock().unwrap().disk_writes += 1;
-                Location::Disk(DiskImage { file, hash, charge })
+                Location::Disk(DiskImage { file, checksum, hash, charge })
             }
         };
         Ok(SwapHandle(image))
@@ -264,7 +268,7 @@ impl DiskImage {
             .read_exact_at(&mut bytes, 0)
             .context("reading live KV image")?;
         ensure!(
-            Sha256::digest(&bytes)[..] == self.hash,
+            self.checksum.digest(&bytes) == self.hash,
             "live disk KV checksum mismatch"
         );
         Ok(bytes)
@@ -341,6 +345,31 @@ mod tests {
         assert_eq!(store.stats().read_failures, 2);
         drop(image);
         assert_eq!(store.stats().disk_bytes, 0);
+        Ok(())
+    }
+
+    /// Every `WW_PREFIX_CHECKSUM` kind (default xxh3) guards a spilled image:
+    /// an intact image reads back, a flipped byte fails closed.
+    #[test]
+    fn every_checksum_kind_guards_a_disk_image() -> Result<()> {
+        use crate::prefix::Checksum;
+        let _g = crate::runtime_flags::test_lock();
+        let temp = tempfile::tempdir()?;
+        let store = SwapStore::new(0, 1 << 20, Some(temp.path().into()))?;
+        for (code, kind) in [(None, Checksum::Xxh3), (Some(0), Checksum::Sha256), (Some(1), Checksum::Blake3), (Some(2), Checksum::Xxh3)] {
+            crate::runtime_flags::PREFIX_CHECKSUM.set(code);
+            if code.is_none() && crate::env::var_os("WW_PREFIX_CHECKSUM").is_some() {
+                continue;
+            }
+            let payload: Vec<u8> = (0..4096u32).map(|i| (i * 31 % 251) as u8).collect();
+            let image = store.put(payload.clone())?;
+            let Location::Disk(d) = &image.0 else { unreachable!() };
+            assert_eq!(d.checksum, kind);
+            assert_eq!(&*image.read()?, &payload[..]);
+            d.file.write_all_at(&[payload[100] ^ 1], 100)?;
+            assert!(image.read().is_err(), "{kind:?}");
+        }
+        crate::runtime_flags::PREFIX_CHECKSUM.set(None);
         Ok(())
     }
 }

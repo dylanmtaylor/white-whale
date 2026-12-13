@@ -834,10 +834,14 @@ pub(crate) struct Restore {
     pub kind: &'static str,
     pub label: &'static str,
     pub rows: u64,
+    /// The admission restore's disk read (read + SHA-256 wall time, us; on
+    /// the scheduler thread, or in a `WW_PREFIX_RESTORE_ASYNC` reader);
+    /// `None` without a disk read.
+    pub disk_us: Option<u64>,
 }
 impl Default for Restore {
     fn default() -> Self {
-        Self { kind: "none", label: "none", rows: 0 }
+        Self { kind: "none", label: "none", rows: 0, disk_us: None }
     }
 }
 impl Restore {
@@ -847,7 +851,7 @@ impl Restore {
         use crate::prefix::grid::Kind;
         match kind {
             None if pos == 0 => Self::default(),
-            None => Self { kind: "exact", label: "exact", rows: 0 },
+            None => Self { kind: "exact", label: "exact", rows: 0, disk_us: None },
             Some(k) => Self {
                 kind: match k {
                     Kind::Grid => "grid",
@@ -858,6 +862,7 @@ impl Restore {
                 },
                 label: k.label(),
                 rows: saved as u64,
+                disk_us: None,
             },
         }
     }
@@ -1963,6 +1968,65 @@ impl Model {
             .map_or(0, |present| boundary.saturating_sub(present))
     }
 
+    /// A foreground prompt's store points, turn clips and restore candidates,
+    /// as `start_request` computes them at admission. `limit` is already
+    /// clamped to the context.
+    fn restore_candidates(&self, ids: &[u32], limit: usize) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        let prompt_len = ids.len();
+        let points = self.foreground_points(prompt_len, limit);
+        // Turn clips: step ends, not store points (`Session::clips`).
+        // `WW_IDLE_OWN_OUTPUT`: assistant ends are clips too.
+        let ends = if self.turn_ends { self.own_tokens.eos } else { None };
+        let clips = match (self.turn, self.assistant) {
+            (Some(gap), Some(assistant)) if !points.is_empty() => {
+                prefix_turn::clips_with(ids, self.chunk, gap, assistant, ends)
+            }
+            _ => Vec::new(),
+        };
+        let candidates = if self.prefix.grid() && !points.is_empty() {
+            let mut candidates = grid_candidates(prompt_len, self.chunk, crate::moe::prompt_full_path);
+            candidates.extend(turn_candidates(prompt_len, &clips, crate::moe::prompt_full_path));
+            candidates.sort_unstable();
+            candidates.dedup();
+            candidates
+        } else {
+            points.clone()
+        };
+        (points, clips, candidates)
+    }
+
+    /// `WW_PREFIX_RESTORE_ASYNC` (src/prefix_restore.rs): when a foreground
+    /// job is queued, start reading the disk snapshot its admission would
+    /// restore, off the scheduler thread. The candidates are `start_request`'s
+    /// (computed with the state of now; if they differ at admission the staged
+    /// bytes are simply not used). Off, warming, a faulted engine or an
+    /// invalid prompt: nothing.
+    pub(crate) fn prefetch_restore(&mut self, ids: &[u32], limit: usize) -> crate::prefix::restore_pool::Prefetch {
+        use crate::prefix::restore_pool::{self, Prefetch};
+        let prompt_len = ids.len();
+        if !restore_pool::async_now()
+            || self.warming
+            || self.gpu_fault.is_some()
+            || prompt_len == 0
+            || prompt_len > self.max_ctx
+        {
+            return Prefetch::NotNeeded;
+        }
+        let limit = limit.min(self.max_ctx - prompt_len);
+        let (_, _, candidates) = self.restore_candidates(ids, limit);
+        cached(
+            self.prefix.prefetch(ids, &candidates, prompt_len.min(128), restore_pool::readers_now()),
+            "async restore",
+        )
+        .unwrap_or(Prefetch::NotNeeded)
+    }
+
+    /// A reader slot is free (`WW_PREFIX_RESTORE_READERS`): the scheduler
+    /// retries the jobs refused with `Prefetch::Full`.
+    pub(crate) fn restore_room(&self) -> bool {
+        self.prefix.restore_room(crate::prefix::restore_pool::readers_now())
+    }
+
     pub(crate) fn start_request(
         &mut self,
         ids: Vec<u32>,
@@ -2012,29 +2076,12 @@ impl Model {
             // it re-sent the predicted rendering (replay or not).
             own_conv = self.own_admission_check(&ids);
         }
-        let mut points = self.foreground_points(prompt_len, limit);
-        // Turn clips: step ends, not store points (`Session::clips`).
-        // `WW_IDLE_OWN_OUTPUT`: assistant ends are clips too.
+        let (mut points, clips, candidates) = self.restore_candidates(&ids, limit);
         let ends = if self.turn_ends { self.own_tokens.eos } else { None };
-        let clips = match (self.turn, self.assistant) {
-            (Some(gap), Some(assistant)) if !points.is_empty() => {
-                prefix_turn::clips_with(&ids, self.chunk, gap, assistant, ends)
-            }
-            _ => Vec::new(),
-        };
         let span = prompt_len.min(128);
         let home = self.rt.home_for(self.homes_assigned);
         self.homes_assigned += 1;
         self.rt.set_home(home);
-        let candidates = if self.prefix.grid() && !points.is_empty() {
-            let mut candidates = grid_candidates(prompt_len, self.chunk, crate::moe::prompt_full_path);
-            candidates.extend(turn_candidates(prompt_len, &clips, crate::moe::prompt_full_path));
-            candidates.sort_unstable();
-            candidates.dedup();
-            candidates
-        } else {
-            points.clone()
-        };
         // `WW_PREFIX_EVICT`: a foreground prompt begins prefilling, so a burst
         // is open from here (its admission restore belongs to it).
         if !self.idle_admission && !self.warming {
@@ -2044,6 +2091,8 @@ impl Model {
             .then(|| cached(self.prefix.restore_at(&ids, &candidates, span), "restore").flatten())
             .flatten()
             .unwrap_or_default();
+        // `requests[].restore_disk_ms`: the disk read of this restore, if any.
+        let restore_disk = if candidates.is_empty() { None } else { self.prefix.last_disk_read() };
         use crate::prefix::grid::Kind;
         // The restore's kind and rows saved, logged once below (after the
         // own-output lookup, which may supersede it).
@@ -2242,7 +2291,10 @@ impl Model {
             own_derived: own_hit.is_some(),
             own_parent: own_hit.and_then(|(_, parent)| parent),
             own_conv,
-            restore: Restore::admission(restore_line.map(|(kind, _)| kind), pos, restore_line.map_or(0, |(_, saved)| saved)),
+            restore: Restore {
+                disk_us: restore_disk.map(|d| d.as_micros() as u64),
+                ..Restore::admission(restore_line.map(|(kind, _)| kind), pos, restore_line.map_or(0, |(_, saved)| saved))
+            },
         })
     }
 

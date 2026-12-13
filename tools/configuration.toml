@@ -509,7 +509,16 @@ default = "0 (off)"
 status = "active"
 source = "src/api.rs"
 doc = "Keeps a per-server cache of tokenized complete ordinary-text spans of chat requests so repeated text is not re-encoded."
-note = "Only 0 or 1 accepted; see src/chat.rs@@/// Belongs to one serving tokenizer. Only complete ordinary-text spans enter this cache.@@. compose.yml and the tp2-prefill profile set 1."
+note = "Only 0 or 1 accepted; see src/chat.rs@@/// Belongs to one serving tokenizer. Only complete ordinary-text spans enter this cache.@@. compose.yml and the tp2-prefill profile set 1. Budget: WW_AGENT_TEXT_CACHE_MIB."
+
+[flags.WW_AGENT_TEXT_CACHE_MIB]
+group = "server"
+kind = "int"
+default = "32 MiB"
+status = "experimental"
+source = "src/chat.rs"
+doc = "With WW_AGENT_TEXT_CACHE=1: the text cache's byte budget in MiB (span text plus its token ids; at most 64 entries, least recently used first out). The tokenizer runs once per merged ordinary-text span of a request, single-threaded (~0.35-0.4 s per MB of text on this host, bound by the pre-tokenizer and BPE, not by SIMD), so a re-sent long message costs its whole tokenization on a miss. One ~401k-token essay span is ~1.4 MB of text + ~1.6 MB of ids: 32 MiB holds about ten, so the essays' pass 1 (6 primes + 12 wave texts) evicts the primes before pass 2 re-sends them; 128 MiB holds all 18. A hit returns the ids of the identical text, so the prompt ids are the same."
+note = "An integer in 1..=1024, else boot fails (src/chat.rs@@pub(crate) fn parse_text_cache_mib(value: Option<&str>) -> Result<usize> {@@). Read at every lookup and insert, so runtime-switchable at any time: a smaller budget evicts at the next insert. Design: docs/notes/context-restore-400k-2026-12-13.md (E2); bracket: benchmarks/harness/plans/context-restore-bracket.md."
 
 [flags.WW_ALLOC_TRACE]
 group = "observability"
@@ -2711,6 +2720,16 @@ source = "src/runtime.rs"
 doc = "Logs a host wall-clock split of each prompt chunk by phase as prefill-timing lines."
 note = "Also gates the WW_DECODE_PHASE_WINDOW decode reports (src/runtime.rs@@/// `WW_DECODE_PHASE_WINDOW=<steps>` (with `WW_PREFILL_TIMING=1`):@@). Each line carries the step's pos, rows, skip_decoder, prompt (length), reused (restored rows), clip (1 = a WW_PREFIX_TURN_STEPS step end) and, on WW_IDLE_OWN_OUTPUT replay steps only, own_output=1, then total_ms, gap_ms and the phases; counts are the *_x1000_ms fields divided by 1000: uploads_x1000 (expert uploads), slot_mallocs_x1000 (slot allocations not refilled in place), slot_evictions_x1000 (slots evicted), cap_reclaimed_x1000. benchmarks/harness/analysis/prefill_timing.py summarises a log."
 
+[flags.WW_PREFIX_CHECKSUM]
+group = "prefix"
+kind = "enum"
+values = "xxh3, sha256, blake3"
+default = "xxh3 (since 2026-12-13; sha256 before)"
+status = "active"
+source = "src/prefix.rs"
+doc = "The payload checksum written into new prefix snapshot files. Every file names its algorithm in its 8-byte magic (DS4KV004: SHA-256, DS4KV4B3: BLAKE3, DS4KV4X3: XXH3-128 as its canonical 16 bytes plus 16 zero bytes; same header size, same key), and every read verifies the file with the algorithm it names: files of every kind restore under every value, and verification is never skipped. The guard is against corruption of our own files (truncation, partial writes, bit rot), not an adversary, so the non-cryptographic 128-bit XXH3 is adequate. Measured on a 722.8 MB payload, one thread, portable build: SHA-256 320.8 ms (2.25 GB/s, ~0.32 s of the 0.42-0.51 s disk restore), BLAKE3 76.3 ms, XXH3-128 (twox-hash, AVX2 picked at run time) 15.5 ms (46.7 GB/s); a native znver5 build adds nothing on this path (gxhash 14.6 ms, the fastest native-only hash)."
+note = "xxh3, sha256, blake3 or unset; other values fail boot (src/prefix.rs@@pub(crate) fn parse_checksum(value: Option<&str>) -> Result<Checksum> {@@). Read at every disk store (src/prefix.rs@@pub(crate) fn checksum_now() -> Checksum {@@), so runtime-switchable at any time: nothing depends on it but the files written while it is in effect, and reads accept every kind. The snapshot key and namespace are unchanged (the namespace still hashes DS4KV004). Spilled live-KV swap images (src/swap.rs) use the same algorithm, with the digest kept in memory (anonymous files, no tag). An image from before this flag discards DS4KV4X3 / DS4KV4B3 files as wrong identity (a cold prefill each) after a rollback. Full table (portable and native, BLAKE3 on threads, chunked SHA-256, CRC32C): docs/notes/context-restore-400k-2026-12-13.md section 8.3; micro-benchmark: benchmarks/micro/checksum. benchmarks/harness/analysis/prefix_snapshot_diff.py verifies every kind (BLAKE3 / XXH3 need the blake3 / xxhash Python packages)."
+
 [flags.WW_PREFIX_DIR]
 group = "prefix"
 kind = "path"
@@ -2801,6 +2820,24 @@ status = "active"
 source = "src/prefix.rs"
 doc = "Byte budget of the prefix cache RAM tier in MiB."
 note = "Parsed by mib_env (src/prefix.rs@@fn mib_env(name: &str, default: usize) -> Result<usize> {@@); a non-integer value fails. Production compose sets 6144."
+
+[flags.WW_PREFIX_RESTORE_ASYNC]
+group = "prefix"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/prefix_restore.rs"
+doc = "Disk prefix restores are read and verified off the scheduler thread, in parallel, starting when the request is queued: the scheduler computes the admission's restore candidates and, when the deepest one present is a disk file (not in RAM), a reader thread runs the synchronous path's own read (size, identity, the whole payload, its checksum). The request is not admitted before its read lands; other requests and resident sessions keep running meanwhile. At admission the restore walks the candidates as before (RAM, then the staged bytes, then the disk file), so the same bytes are restored and the tiers end in the same state. A failed read, or bytes that do not decode, fall back to the synchronous read (which discards a damaged file and continues with the next candidate, down to a cold prefill), as without the flag. Without it every disk restore (0.42-0.51 s at ~401k tokens) runs on the scheduler thread, one after another, with both GPUs idle."
+note = "0, 1 or unset; other values fail boot (src/prefix_restore.rs@@pub(crate) fn parse_async(value: Option<&str>) -> Result<bool> {@@). Read when a request is queued, so runtime-switchable at any time; reads started while it was on finish and are used. Staging is bounded by WW_PREFIX_RESTORE_READERS images. Setting it (any value) adds prefix_restore_async to /metrics (enabled, readers, started, joined, landed, failed, consumed, unused, full, sync_reads, sync_read_ms, read_ms, waits, wait_ms, in_flight, peak_in_flight, staging_bytes, peak_staging_bytes); requests[] rows gain restore_disk_ms (the admission restore's read + checksum, either path) and restore_wait_ms (queue to landing); the log line is 'prefix tier=disk tokens=N async read_ms=M'. Design: docs/notes/context-restore-400k-2026-12-13.md (E1, Built); bracket: benchmarks/harness/plans/context-restore-bracket.md."
+
+[flags.WW_PREFIX_RESTORE_READERS]
+group = "prefix"
+kind = "int"
+default = "6"
+status = "experimental"
+source = "src/prefix_restore.rs"
+doc = "With WW_PREFIX_RESTORE_ASYNC=1: the number of reader slots. A slot is held from a read's start until an admission takes its bytes or every request naming it is gone, so host staging is at most this many snapshot images (0.72 GB each at ~401k tokens: 4.3 GB at 6). A request that finds every slot busy is retried when one frees; admitted before that, it reads synchronously. Each read hashes on its own thread (one core per slot)."
+note = "An integer in 1..=16, else boot fails (src/prefix_restore.rs@@pub(crate) fn parse_readers(value: Option<&str>) -> Result<usize> {@@). Read at each read start, so runtime-switchable at any time; a lower value takes effect as slots free."
 
 [flags.WW_PREFIX_SHARE]
 group = "prefix"
@@ -3552,6 +3589,16 @@ status = "active"
 source = "src/restore_timing.rs"
 doc = "Record host timing samples for KV restores (kv_restore events)."
 note = "compose.yml sets 0."
+
+[flags.WW_TOKENIZER]
+group = "server"
+kind = "enum"
+values = "hf, fast, parallel"
+default = "unset (hf)"
+status = "experimental"
+source = "src/tokenizer_mode.rs"
+doc = "Implementation that encodes a prompt's ordinary text. hf = HF tokenizers (as before). fast = the exact fast path (src/tokenizer_fast.rs: hand-written scanners for the pack's three pre-tokenizer splits plus a port of HF's BPE merge loop with a per-thread word cache). parallel = fast, and a text span of 256 KiB or more is cut at proven split points and encoded on a dedicated pool of 8 threads (created at first use). Every value gives the same token ids; the text cache (WW_AGENT_TEXT_CACHE) is unchanged."
+note = "Read at runtime, once per request when its prompt is encoded; switchable through /admin/flags on a busy engine (ids do not change). The fast path is built at boot from the served tokenizer's own serialization and refuses any tokenizer.json shape it does not reproduce; then a boot with fast or parallel fails and a runtime change to them is refused. Measured 2026-12-13 on CPU (docs/notes/tokenizer-fast-2026-12-13.md): the 1.36 MB essay prompt 337–407 ms (hf) against 7.8–9.1 ms (fast) and 1.8–2.1 ms (parallel); ids identical on every fixture, a 1.1M-string exhaustive edge set and 200,000 random samples."
 
 [flags.WW_TP2_ASYNC_PEER]
 group = "transfer"

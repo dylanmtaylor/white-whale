@@ -24,3 +24,59 @@ nvcc -O2 -std=c++17 -arch=sm_120 -o /tmp/pcie-bw benchmarks/micro/pcie-bandwidth
 CUDA_VISIBLE_DEVICES=$(nvidia-smi -i 1,2 --query-gpu=uuid --format=csv,noheader | paste -sd,) /tmp/pcie-bw | tee pcie-bw.txt
 python3 -I benchmarks/micro/nvme-tier-io-20261213.py all | tee nvme-io.txt
 ```
+
+## Prefix snapshot checksum (CPU)
+
+`checksum/` is a standalone Rust crate (its own workspace, not part of the engine build): SHA-256, BLAKE3, XXH3-128
+(run-time and compile-time dispatch), CRC32C and, in a native build, gxhash over a 722.8 MB payload, in memory and
+end to end from a cold file (sequential and pipelined read + hash). Usage in `checksum/Cargo.toml`; results in
+[the context-restore note, section 8.3](../../docs/notes/context-restore-400k-2026-12-13.md#83-snapshot-checksum-ww_prefix_checksum).
+
+## Tokenizer (2026-12-13)
+
+CPU-only Rust crate for the [exact fast tokenisation note](../../docs/notes/tokenizer-fast-2026-12-13.md): where HF
+`tokenizers` spends its time, the candidates against it, and the exactness suite. It compiles the engine's
+`src/tokenizer_fast.rs` directly; no CUDA, no engine build, safe beside a GPU session. Needs the pack's
+`tokenizer.json` (`WW_PACK`, default `/mnt/models/dsv41-flash-exl3`).
+
+| Command (binary `ww-tokenizer-bench`) | What |
+|---|---|
+| `fixtures.py [DIR]` | write the fixtures (segments as JSON) to DIR, default `/tmp/ww-tok-fixtures` |
+| `segments F...`, `breakdown F...` | segment sizes; HF encode vs pre-tokenizer vs BPE vs the stage-3 regex |
+| `compare F...` | HF, HF over segments on 8 threads, `fast` cold / warm, `parallel`: ms and exactness |
+| `exhaustive [N]`, `corpus [SEED] [N]` | ids and split pieces against HF: all strings up to N characters; N random samples |
+| `classes` | the class table against Oniguruma for every scalar value |
+| `alternatives F...` | tiktoken-rs, bpe, kitoken (build with `--features alternatives`) |
+| `check-ids OUT.json` | ids written by `hf-fancy/` (HF on `fancy-regex`) against the Oniguruma build |
+
+```sh
+python3 benchmarks/micro/tokenizer-20261213/fixtures.py
+CARGO_TARGET_DIR=/tmp/ww-tok-target cargo build --release --manifest-path benchmarks/micro/tokenizer-20261213/Cargo.toml
+cd /tmp/ww-tok-fixtures && /tmp/ww-tok-target/release/ww-tokenizer-bench compare *.json
+/tmp/ww-tok-target/release/ww-tokenizer-bench corpus 1 100000
+```
+
+## Tokenizer fuzzer (review, 2026-12-13)
+
+Independent differential fuzzer of `src/tokenizer_fast.rs` for the
+[review note](../../docs/notes/tokenizer-fast-2026-12-13-review.md). CPU only, no engine build. Reference: HF
+`tokenizers` 0.22.2 on Oniguruma with the added vocabulary removed (the engine's `plain`). Every case compares the
+pre-tokenizer pieces (byte offsets) and the ids of `encode` and `encode_parallel_min` (1- and 7-byte chunks).
+
+| Command (binary `ww-tokenizer-fuzz`) | What |
+|---|---|
+| `classes` | the class table against Oniguruma per scalar value, also inside stage 3's negated and union classes |
+| `scalars` | every scalar value in 24 contexts, plus runs of 3 and 7 (28.9M cases) |
+| `random SEED N` | 1–24 characters: 3/4 over one to six members of every class signature, 1/4 any scalar value |
+| `long SEED N` | 2–62 kB documents, then `encode_parallel` at 256 KiB or more; needs `RUST_MIN_STACK=67108864` (nested rayon steals exhaust 2 MiB worker stacks inside Oniguruma) |
+| `added` | every added-token literal inside text |
+| `stack F...` | HF and fast on a 2 MiB thread (tokio's `spawn_blocking` default) |
+| `bench F...`, `boot` | HF / fast / parallel wall time on the fixtures; class-table and build time |
+
+```sh
+CARGO_TARGET_DIR=/tmp/ww-tokfuzz-target cargo build --release --manifest-path benchmarks/micro/tokenizer-fuzz-20261213/Cargo.toml
+F=/tmp/ww-tokfuzz-target/release/ww-tokenizer-fuzz
+$F classes && $F scalars && $F random 4242 20000000 && $F added
+RUST_MIN_STACK=67108864 $F long 31337 20000
+cd /tmp/ww-tok-fixtures && $F bench *.json
+```

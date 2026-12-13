@@ -40,7 +40,7 @@ fn prepared(thinking: bool, temperature: f32, thinking_temperature: Option<f32>)
 }
 fn job_from(input: Prepared) -> (Job, oneshot::Receiver<Result<Value>>) {
     let (send, recv) = oneshot::channel();
-    let job = Job { input, wire: Wire::OpenAi, reply: Reply::Json(send), track: live::Track::default() };
+    let job = Job { input, wire: Wire::OpenAi, reply: Reply::Json(send), track: live::Track::default(), restore: Default::default() };
     (job, recv)
 }
 fn job(thinking: bool, temperature: f32, thinking_temperature: Option<f32>) -> (Job, oneshot::Receiver<Result<Value>>) {

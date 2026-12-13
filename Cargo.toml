@@ -30,10 +30,17 @@ serde_json = { version="1", features=["preserve_order"] }
 memmap2 = "0.9"
 half = "2"
 tokenizers = "0.22"
+# Unicode class tables of the exact fast tokenizer (src/tokenizer_fast.rs); already in the tree through tokenizers.
+regex = "1"
 rayon = "1"
 rand = "0.8"
 clap = { version = "4.6.10", features = ["derive"] }
 sha2 = "0.10.9"
+# `WW_PREFIX_CHECKSUM=blake3` / `xxh3`: prefix snapshot payload checksums (src/prefix.rs `Checksum`;
+# micro-benchmark: benchmarks/micro/checksum).
+blake3 = "1.8"
+# `WW_PREFIX_CHECKSUM=xxh3` (XXH3-128; picks AVX2 at run time, unlike xxhash-rust, which decides at compile time).
+twox-hash = { version = "2", default-features = false, features = ["std", "xxhash3_128"] }
 tempfile = "3.27.0"
 # `white-whale top`: the CUDA-free dashboard as a library (HTTP + nvidia-smi; docs/dashboard.md).
 ww-top = { path = "ww-top" }
@@ -42,4 +49,6 @@ ww-top = { path = "ww-top" }
 debug = 1
 
 [dev-dependencies]
+# The class-table test compares with Oniguruma, the regex engine HF tokenizers runs (already in the tree).
+onig = { version = "6", default-features = false }
 tower = { version = "0.5", features = ["util"] }
