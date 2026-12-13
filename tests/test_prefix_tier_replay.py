@@ -1,0 +1,52 @@
+"""benchmarks/harness/analysis/prefix_tier_replay.py against session W's raw data (docs/notes/
+burst-ttft-and-share-extents-2026-12-13.md section 9): the replay of the measured rules reproduces every arm's RAM
+bytes, burst counters and wave-1 restore sources, and `WW_PREFIX_EVICT=chain` keeps every last_prefix. CPU only."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "benchmarks" / "harness" / "analysis"))
+import prefix_tier_replay as ptr  # noqa: E402  # type: ignore[import-not-found]
+
+W = ROOT / "benchmarks" / "results" / "agents" / "session-w-20261213"
+
+
+class CheckpointTests(unittest.TestCase):
+    def test_store_points_match_src_model_checkpoints(self):
+        self.assertEqual(ptr.checkpoints(404_000), [12_288, 24_576, 49_152, 98_304, 196_608, 393_216, 403_968])
+        self.assertEqual(ptr.checkpoints(404_170)[-2:], [393_216, 404_160])
+
+
+@unittest.skipUnless((W / "X2a" / "runs" / "server.log.gz").exists(), "session W raw data not present")
+class SessionWReplayTests(unittest.TestCase):
+    def arm(self, name):
+        return ptr.read_arm(str(W / name))
+
+    def test_measured_rules_reproduce_every_arm(self):
+        lost = {}
+        for name in ptr.ARMS:
+            arm = self.arm(name)
+            r = ptr.replay(arm)
+            self.assertEqual(r["prime_bytes"], arm["metrics"]["prime"]["prefix_tier"]["ram_bytes"], name)
+            self.assertEqual(r["c6_bytes"], arm["metrics"]["c6"]["prefix_tier"]["ram_bytes"], name)
+            self.assertEqual(r["warm"], arm["warm"], name)
+            measured = {k: v for k, v in ptr.measured_bursts(arm["metrics"]["c6"]).items() if k[0] <= 5}
+            self.assertEqual(ptr.replayed_bursts(r["counts"]), measured, name)
+            lost[name] = r["lost"]
+        # rr: the prompts that finished a step early; oldest + arrival: the first three; burst + arrival: the
+        # first two, pushed out by the last prompt's stores that landed after the burst closed.
+        self.assertEqual(lost, {"C1": [404155], "C2": [404155, 404160], "X1a": [404170, 404156, 404155],
+                                "X1b": [404151, 404155, 404165], "X2a": [404155, 404160],
+                                "X2b": [404165, 404160]})
+
+    def test_chain_keeps_every_last_prefix_under_both_orders(self):
+        for name in ptr.ARMS:
+            for protect in (False, True):
+                r = ptr.replay(self.arm(name), "chain", protect)
+                self.assertEqual(r["lost"], [], (name, protect))
+                self.assertTrue(all(src == "ram" for _, src in r["warm"]), (name, protect))
+
+
+if __name__ == "__main__":
+    unittest.main()

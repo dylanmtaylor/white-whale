@@ -165,10 +165,11 @@ services:
       # (followers restore last_prefix 25,600, prefill 25 rows instead of 1,049); every hash equals a cold
       # WW_PREFIX_SHARE=0 reference; fallbacks 0; 404k shared fan-out flat. benchmarks/reports/session-w-20261213.md
       WW_PREFIX_SHARE_EXTENT: "${WW_PREFIX_SHARE_EXTENT:-step}"
-      # Pass-throughs, burst-order bracket (engine defaults: oldest, 300 s; runtime-switchable;
+      # Pass-throughs, burst-order bracket (engine defaults: oldest, 300 s, protect off; runtime-switchable;
       # benchmarks/harness/plans/burst-order-bracket.md).
       WW_PREFIX_EVICT:
       WW_PREFIX_EVICT_BURST_S:
+      WW_PREFIX_PROTECT_LAST:
       # Session L (2026-12-11): resident-first cold experts. A wide prompt step runs a cold-plan expert from its VRAM
       # slot when the expert cache holds one, instead of copying it over PCIe; bit-exact (GPU test + every session L
       # hash). 128-1,024-row prompt steps 266 -> 123 ms median (with turn steps). benchmarks/reports/session-l-20261211.md

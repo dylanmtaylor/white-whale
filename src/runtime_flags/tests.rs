@@ -300,7 +300,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", &["0", "1", "50", "100"]),
         ("WW_PREFIX_SHARE_EXTENT", &["chunk", "step"]),
         ("WW_PROMPT_ORDER", &["rr", "arrival", "arrival:4", "arrival:short=32768", "arrival:2:short=32768:burst=3"]),
-        ("WW_PREFIX_EVICT", &["oldest", "burst"]),
+        ("WW_PREFIX_EVICT", &["oldest", "burst", "chain"]),
         ("WW_PREFIX_EVICT_BURST_S", &["10", "300", "3600"]),
     ];
     for flag in &FLAGS {
@@ -327,7 +327,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_PREFIX_SHARE_WINDOW_MS", "0"), ("WW_PREFIX_SHARE_WINDOW_MS", "60001"),
         ("WW_PREFIX_SHARE_MIN_TOKENS", "0"), ("WW_PREFIX_SHARE_MIN_TOKENS", "524289"),
         ("WW_PREFIX_SHARE_EXTENT", "chunks"), ("WW_PROMPT_ORDER", " arrival"), ("WW_PROMPT_ORDER", "arrival:0"),
-        ("WW_PROMPT_ORDER", "fifo"), ("WW_PREFIX_EVICT", "lru"), ("WW_PREFIX_EVICT_BURST_S", "9"),
+        ("WW_PROMPT_ORDER", "fifo"), ("WW_PREFIX_EVICT", "lru"), ("WW_PREFIX_EVICT", "Chain"), ("WW_PREFIX_EVICT_BURST_S", "9"),
         ("WW_PREFIX_EVICT_BURST_S", "3601"), ("WW_PREFIX_EVICT_BURST_S", "0300"),
     ] {
         assert!(s.parse(&set(&[(name, bad)])).is_err(), "{name}={bad:?} accepted");
@@ -363,6 +363,9 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_PREFIX_EVICT", None), 0);
     assert_eq!(code("WW_PREFIX_EVICT", Some("oldest")), 0);
     assert_eq!(code("WW_PREFIX_EVICT", Some("burst")), 1);
+    assert_eq!(code("WW_PREFIX_EVICT", Some("chain")), 2);
+    assert_eq!(code("WW_PREFIX_PROTECT_LAST", None), 0);
+    assert_eq!(code("WW_PREFIX_PROTECT_LAST", Some("1")), 1);
     assert_eq!(code("WW_PREFIX_EVICT_BURST_S", None), 300);
     assert_eq!(code("WW_PREFIX_EVICT_BURST_S", Some("60")), 60);
     assert_eq!(code("WW_PROMPT_ORDER", None), TEXT_UNSET);
@@ -509,7 +512,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
         &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK, &PDL,
         &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING, &DECODE_GRAPH,
-        &PREFIX_SHARE_EXTENT, &PROMPT_ORDER, &PREFIX_EVICT, &PREFIX_EVICT_BURST_S,
+        &PREFIX_SHARE_EXTENT, &PROMPT_ORDER, &PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_PROTECT_LAST,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -1317,6 +1320,15 @@ fn eviction_and_share_extent_flags_switch_at_runtime_and_reset() {
     assert_eq!((mode_now(), burst_limit_now().as_secs(), extent_step()), (Mode::Burst, 60, true));
     adopt_global(&[("WW_PREFIX_EVICT", "oldest"), ("WW_PREFIX_SHARE_EXTENT", "chunk")], true);
     assert_eq!((mode_now(), extent_step()), (Mode::Oldest, false));
+    // `chain` and its protections, on a busy engine.
+    let boot_protect = crate::prefix::evict::protect_now();
+    let out = adopt_global(&[("WW_PREFIX_EVICT", "chain"), ("WW_PREFIX_PROTECT_LAST", "1")], true);
+    assert!(matches!(out, Outcome::Applied { .. }), "{out:?}");
+    assert_eq!((mode_now(), crate::prefix::evict::protect_now()), (Mode::Chain, true));
+    adopt_global(&[("WW_PREFIX_PROTECT_LAST", "0")], true);
+    assert!(!crate::prefix::evict::protect_now());
+    adopt_global(&[("WW_PREFIX_EVICT", "oldest"), ("WW_PREFIX_PROTECT_LAST", "")], true);
+    assert_eq!((mode_now(), crate::prefix::evict::protect_now()), (Mode::Oldest, false));
     // Unset at runtime = the defaults (oldest, 300 s, chunk), as an unset boot value.
     adopt_global(&[("WW_PREFIX_EVICT", ""), ("WW_PREFIX_EVICT_BURST_S", ""), ("WW_PREFIX_SHARE_EXTENT", "")], true);
     assert_eq!((mode_now(), burst_limit_now().as_secs(), extent_step()), (Mode::Oldest, 300, false));
@@ -1326,7 +1338,8 @@ fn eviction_and_share_extent_flags_switch_at_runtime_and_reset() {
     }
     assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!((mode_now(), burst_limit_now(), extent_step()), boot);
-    for cell in [&PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_SHARE_EXTENT] {
+    assert_eq!(crate::prefix::evict::protect_now(), boot_protect);
+    for cell in [&PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_SHARE_EXTENT, &PREFIX_PROTECT_LAST] {
         assert_eq!(cell.get(), None);
     }
 }

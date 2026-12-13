@@ -732,6 +732,7 @@ First run: [vLLM planning reference](../reports/vllm-planning-reference-20261211
 | `nsys_kernel_shapes.py` | nsys sqlite | distinct launch shapes per kernel (CUDA-graph feasibility) |
 | `perf_cuda_api.py` | `perf script` output | engine thread samples per CUDA call vs host code |
 | `prefill_timing.py` | server log with `docker logs -t` timestamps from a `WW_PREFILL_TIMING=1` boot (+ the prime JSONL) | per prompt chunk: time by position bucket, host phase split, inter-chunk gaps (prefix stores), session order (round robin), prefill ends and first-token delays (r78) |
+| `prefix_tier_replay.py` | a session W-style burst arm (`runs/server.log.gz`, `runs/metrics-*-after.json`, `runs/flags-boot.json`, `prefix.ls`) | the RAM prefix tier replayed entry by entry through the prime, C6 wave 0 and wave 1 under `oldest`, `burst` or `chain` (+ protect): which `last_prefix` is lost and why, wave-1 RAM / disk; under the measured rule it checks RAM bytes, burst counters and restore sources against `/metrics` ([note §9](../../docs/notes/burst-ttft-and-share-extents-2026-12-13.md#9-round-2-what-the-ram-tier-held-and-the-chain-rule-2026-12-13-cpu)) |
 | `nsys_prefill.py` | nsys sqlite of a `WW_NVTX=1` prompt capture + the same timestamped log | per prompt chunk: per-GPU busy, both / one / neither busy, kernel families, copies by kind (pinned host → device counted as H2D even when CUPTI says PtoP) with the time no kernel ran, NVTX host ranges (r78) |
 
 ## Kernel microbenchmarks

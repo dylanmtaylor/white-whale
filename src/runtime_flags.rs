@@ -691,6 +691,8 @@ pub(crate) static PREFIX_SHARE_EXTENT: Override = Override::new();
 pub(crate) static PROMPT_ORDER: Override = Override::new();
 pub(crate) static PREFIX_EVICT: Override = Override::new();
 pub(crate) static PREFIX_EVICT_BURST_S: Override = Override::new();
+/// `WW_PREFIX_PROTECT_LAST`: 0 off, 1 on (src/prefix_evict.rs `protect_now`).
+pub(crate) static PREFIX_PROTECT_LAST: Override = Override::new();
 /// `WW_COLD_RESIDENT_FIRST`: 0 off, 1 on, 2 probe (src/moe.rs).
 pub(crate) static COLD_RESIDENT_FIRST: Override = Override::new();
 /// `WW_PDL`: 0 off, 1 on, 2 check (`pdl-check` builds only; src/pdl.rs; read once per decode step).
@@ -861,7 +863,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 80] = [
+pub(crate) static FLAGS: [Flag; 81] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1118,10 +1120,13 @@ pub(crate) static FLAGS: [Flag; 80] = [
            target: Target::Cell(&PROMPT_ORDER), idle_only: false },
     // RAM prefix tier eviction order (src/prefix.rs `evict`): read at every
     // eviction; restored bytes are the same from RAM and disk.
-    Flag { name: "WW_PREFIX_EVICT", accepts: "oldest or burst", valid: crate::prefix::evict::valid_mode,
+    Flag { name: "WW_PREFIX_EVICT", accepts: "oldest, burst or chain", valid: crate::prefix::evict::valid_mode,
            encode: crate::prefix::evict::encode_mode, target: Target::Cell(&PREFIX_EVICT), idle_only: false },
     Flag { name: "WW_PREFIX_EVICT_BURST_S", accepts: "10..=3600", valid: crate::prefix::evict::valid_burst_s,
            encode: crate::prefix::evict::encode_burst_s, target: Target::Cell(&PREFIX_EVICT_BURST_S), idle_only: false },
+    // `chain` protections: read at every durable store and every eviction.
+    Flag { name: "WW_PREFIX_PROTECT_LAST", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&PREFIX_PROTECT_LAST), idle_only: false },
     // Resident-first cold experts (src/moe.rs `cold_resident_first`): read
     // once per wide prompt group, so a prompt step sees one value. Pure
     // dispatch (no state whose layout depends on it), but idle only until the

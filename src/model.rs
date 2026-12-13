@@ -2575,7 +2575,7 @@ impl Model {
             if work == IdleWork::Tool {
                 if before >= last {
                     if before > warm.reused {
-                        self.store_prefill(&warm, true)?;
+                        self.store_replay(&warm)?;
                         self.finish_store_copies();
                     }
                     // Done: the next waiting replay, if any.
@@ -2599,7 +2599,7 @@ impl Model {
             self.own_step = false;
             stepped?;
             if warm.points.get(warm.next_point) == Some(&warm.pos) {
-                self.store_prefill(&warm, true)?;
+                self.store_replay(&warm)?;
                 warm.next_point += 1;
                 self.finish_store_copies();
             }
@@ -3478,6 +3478,16 @@ impl Model {
             }
         }
         None
+    }
+
+    /// An idle own-output or tool replay image: RAM-only, and under
+    /// `WW_PREFIX_EVICT=chain` + `WW_PREFIX_PROTECT_LAST` it supersedes the
+    /// conversation's older entries and takes over their protection (review C1).
+    fn store_replay(&mut self, session: &Session) -> Result<()> {
+        self.prefix.set_replay_store(true);
+        let stored = self.store_prefill(session, true);
+        self.prefix.set_replay_store(false);
+        stored
     }
 
     fn store_prefill(&mut self, session: &Session, ram_only: bool) -> Result<()> {
