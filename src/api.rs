@@ -1390,13 +1390,15 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
         );
     }
     let limits = Limits::configured()?;
-    model.warm_up(limits.resident)?;
-    let mut plain = tokenizer.clone();
-    plain.with_added_vocabulary(AddedVocabulary::new());
+    // Built before warm_up so a WW_TOKENIZER=fast|parallel boot with an unsupported tokenizer.json fails in
+    // milliseconds, not after minutes of warm-up (review M2, docs/notes/tokenizer-fast-2026-12-13-review.md).
     let fast = crate::tokenizer_mode::build(&tokenizer)?.map(Arc::new);
     if let Some(line) = crate::tokenizer_mode::boot_line() {
         eprintln!("{line}");
     }
+    model.warm_up(limits.resident)?;
+    let mut plain = tokenizer.clone();
+    plain.with_added_vocabulary(AddedVocabulary::new());
     let swap = SwapStore::configured()?;
     let (queue, jobs) = mpsc::channel(limits.live.max(QUEUE));
     let metrics = Arc::new(Mutex::new(Metrics {
