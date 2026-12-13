@@ -50,7 +50,7 @@ The setup variables are the same ones the harness and compose use (CONFIGURATION
 | Flag | Default | Notes |
 |---|---|---|
 | `--base URL` | `$WW_BASE`, else `http://127.0.0.1:<port>`: `$WW_PORT`, else (inside a container) the `--port` of the `white-whale serve` process there, else `8001` | Trailing `/` dropped. |
-| `--api-key KEY` | first non-empty of `$WW_API_KEY`, `$LITELLM_MASTER_KEY`, `$DSV41_API_KEY`; then the same names in `$WW_ENV_FILE`, else in the file `deploy/.env` names in its `WW_ENV_FILE` line and in `deploy/.env` | Same order as `tools/ww_env.py api_key()`. `--api-key ""` sends no header (an open engine). The header shows only where the key came from. |
+| `--api-key KEY` | first non-empty of `$WW_API_KEY`, `$LITELLM_MASTER_KEY`, `$DSV41_API_KEY`; then the same names in `$WW_ENV_FILE`, else in the file `deploy/.env` names in its `WW_ENV_FILE` line and in `deploy/.env` | Same order as `tools/ww_env.py api_key()`. `--api-key ""` sends no header (an open engine). `--api-key env:NAME` or `file:PATH` reads the key from a variable or a file's first line; a literal key is visible in the process list. The header shows only where the key came from. |
 | `--interval S` | `1` | 0.1 to 60 s. `+`/`-` change it live (0.25 to 60 s). |
 | `--gpus LIST` | every visible GPU inside a container with an NVIDIA device subset, else `$WW_GPUS`, else `1,2` | Passed to `nvidia-smi -i`: indices or UUIDs. |
 | `--no-gpu` | off; on when `nvidia-smi` is not on `PATH` | Skips `nvidia-smi` (other machines, containers without the tool). |

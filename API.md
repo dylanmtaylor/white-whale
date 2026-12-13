@@ -672,10 +672,13 @@ client = anthropic.Anthropic(base_url="http://127.0.0.1:8001/anthropic", api_key
 ### curl
 
 ```bash
-H=(-H "Authorization: Bearer $WW_API_KEY" -H 'content-type: application/json')   # drop the key for an open server
+# The key goes to a header file (mktemp: mode 0600), never onto curl's command line, which every user can read in ps.
+AUTH=$(mktemp); printf 'Authorization: Bearer %s\n' "$WW_API_KEY" > "$AUTH"
+H=(-H @"$AUTH" -H 'content-type: application/json')   # drop -H @"$AUTH" for an open server
 curl -s localhost:8001/v1/chat/completions "${H[@]}" -d '{"model":"deepseek-flash","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}'
 curl -s localhost:8001/v1/messages "${H[@]}" -d '{"model":"deepseek-flash","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}'
 curl -sN localhost:8001/v1/responses "${H[@]}" -d '{"model":"deepseek-flash","stream":true,"input":"hi","max_output_tokens":64}'
+rm -f "$AUTH"
 ```
 
 ## What LiteLLM adds

@@ -139,7 +139,8 @@ pub fn file_values(text: &str) -> Vec<(String, String)> {
     out
 }
 
-/// `--api-key` (an explicitly empty flag disables the header), else the first non-empty of
+/// `--api-key` (an explicitly empty flag disables the header; `env:NAME` reads the variable NAME and `file:PATH`
+/// the first line of PATH, so the key stays off the process's command line), else the first non-empty of
 /// `KEY_NAMES` in the environment, else each of `KEY_NAMES` in every env file (in lookup order) before the next name.
 pub fn resolve_key(
     flag: Option<&str>,
@@ -147,6 +148,20 @@ pub fn resolve_key(
     files: &[PathBuf],
     read: &dyn Fn(&Path) -> Option<String>,
 ) -> (Option<String>, KeySource) {
+    if let Some(name) = flag.and_then(|k| k.strip_prefix("env:")) {
+        return match env(name).filter(|v| !v.is_empty()) {
+            Some(v) => (Some(v), KeySource::Env(name.into())),
+            None => (None, KeySource::None),
+        };
+    }
+    if let Some(path) = flag.and_then(|k| k.strip_prefix("file:")) {
+        let path = PathBuf::from(path);
+        let first = read(&path).and_then(|t| t.lines().next().map(|l| l.trim().to_string()));
+        return match first.filter(|v| !v.is_empty()) {
+            Some(v) => (Some(v), KeySource::File(path, "--api-key file".into())),
+            None => (None, KeySource::None),
+        };
+    }
     if let Some(k) = flag {
         return if k.is_empty() {
             (None, KeySource::None)
@@ -287,6 +302,27 @@ mod tests {
         );
         assert_eq!(
             resolve_key(Some(""), &env_of(&[("WW_API_KEY", "e")]), &files, &read),
+            (None, KeySource::None)
+        );
+        // env:NAME and file:PATH keep the key off the command line; missing or empty = no header.
+        assert_eq!(
+            resolve_key(Some("env:MY_KEY"), &env_of(&[("MY_KEY", "k1")]), &files, &read),
+            (Some("k1".into()), KeySource::Env("MY_KEY".into()))
+        );
+        assert_eq!(
+            resolve_key(Some("env:MY_KEY"), &env_of(&[("WW_API_KEY", "e")]), &files, &read),
+            (None, KeySource::None)
+        );
+        let read_key = |p: &Path| (p.to_str() == Some("/run/key")).then(|| "k2\n".to_string());
+        assert_eq!(
+            resolve_key(Some("file:/run/key"), &env_of(&[]), &files, &read_key),
+            (
+                Some("k2".into()),
+                KeySource::File("/run/key".into(), "--api-key file".into())
+            )
+        );
+        assert_eq!(
+            resolve_key(Some("file:/missing"), &env_of(&[]), &files, &read_key),
             (None, KeySource::None)
         );
         // Environment in KEY_NAMES order, empty values skipped.

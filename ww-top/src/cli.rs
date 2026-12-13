@@ -22,7 +22,8 @@ pub struct Args {
     base: Option<String>,
     /// Bearer token [default: $WW_API_KEY, $LITELLM_MASTER_KEY, $DSV41_API_KEY, then the same names in
     /// $WW_ENV_FILE, or the file deploy/.env names in its WW_ENV_FILE line and deploy/.env]; an empty value sends
-    /// no header
+    /// no header. `env:NAME` reads the variable NAME, `file:PATH` the first line of PATH: a literal key would be
+    /// visible to every user in the process list
     #[arg(long)]
     api_key: Option<String>,
     /// Seconds between samples (0.1 to 60)

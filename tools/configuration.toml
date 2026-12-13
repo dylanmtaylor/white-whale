@@ -267,7 +267,7 @@ effect = "top (dashboard, docs/dashboard.md; same flags as ww-top): engine URL. 
 
 [cli."top --api-key"]
 default = ""
-effect = "top: bearer token. Unset: the first non-empty of WW_API_KEY, LITELLM_MASTER_KEY, DSV41_API_KEY in the environment (the engine container has the key as LITELLM_MASTER_KEY), then the same names in WW_ENV_FILE, else ~/llm/models/.env and deploy/.env. An empty value sends no header."
+effect = "top: bearer token. Unset: the first non-empty of WW_API_KEY, LITELLM_MASTER_KEY, DSV41_API_KEY in the environment (the engine container has the key as LITELLM_MASTER_KEY), then the same names in WW_ENV_FILE, else ~/llm/models/.env and deploy/.env. An empty value sends no header. env:NAME reads the variable NAME and file:PATH the first line of PATH; prefer them to a literal key, which every user on the host can read in the process list."
 
 [cli."top --interval"]
 default = "1"

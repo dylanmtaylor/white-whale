@@ -61,6 +61,12 @@ dependent launch is the model ([note §9](docs/notes/pdl-decode-2026-12-12.md#9-
 - A release tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) needs a `## vX.Y.Z` CHANGELOG section first. The release
   workflow publishes the image and creates the GitHub Release with that section as its notes.
 
+## Secrets
+
+- Keys never go on a command line (every user can read argv): curl through `ww_curl` / `auth_header_file`
+  (`tools/ww_env.sh`), Python clients read the environment, CLI key options take `env:NAME` or `file:PATH`
+  ([harness key handling](benchmarks/harness/README.md#key-handling); `tests/test_harness_keys.py` enforces it).
+
 ## Documentation
 
 - Follow the [documentation guidelines](docs/documentation-guidelines.md): the document map, the form rules and the

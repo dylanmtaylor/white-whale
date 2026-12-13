@@ -34,6 +34,8 @@ vLLM reference drivers:
   and any machine setup (`WW_GPUS`, `WW_MODEL_DIR`, `WW_PORT`, ...; see `deploy/.env.example`):
   `deploy/.env`, plus the file its `WW_ENV_FILE` line names (that one wins), or only `$WW_ENV_FILE` when the shell
   sets it (`tools/ww_env.sh` `ww_env_files`). Compose reads them with `--env-file`, as `tools/ww` does.
+- Where the key goes ([key handling](#key-handling)): `lib.sh` `load_key` resolves it into `API_KEY`; clients read it
+  from the environment, curl from a private header file. It never appears on a command line.
 - Optional: Nsight Systems (`profile.sh`), `perf` with `kernel.perf_event_paranoid <= 1`
   (`perf_capture.sh`), the vLLM recipe's sandboxed quality probe (`quality.sh`).
 - Run scripts with `env -u SHELLOPTS bash <script>` if your login shell exports `SHELLOPTS`
@@ -54,6 +56,20 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
 | `WW_SESSION_DIR` | `WW_BENCH_OUT` | Holds the `production-stopped` marker that `stop_production` writes; exported, so nested drivers share their caller's. Give every run of a multi-run session the same directory |
 | `NO_RESTORE` | (unset) | `1`: never restore production at the end of the run (only an expired hold with `RESTORE_IF_EXPIRED=1` still does) |
 | `WW_CPUEXP_DIR` | `$WW_MODEL_DIR/recipe/cpuexp/build` | Mounted at `/cpuexp` for `WW_CPU_EXPERTS=1` experiments |
+
+### Key handling
+
+Every process's command line is readable by every user on the host (`ps`, `/proc/<pid>/cmdline`), for as long as
+it runs: a 900 s request would expose the key for 15 minutes. So the key never goes into an argument list.
+
+| Step | How |
+|---|---|
+| Source | `load_key` (`lib.sh`): `API_KEY`, then the first non-empty `WW_API_KEY` / `LITELLM_MASTER_KEY` / `DSV41_API_KEY` from the environment, then from the `WW_ENV_FILE` files (`tools/ww_env.sh` `ww_api_key`); empty for an open server |
+| Python clients | Read `API_KEY` / `WW_API_KEY` from the environment (`tools/ww_env.py`); no `--api-key` options. `mock_engine.py --key` takes `env:NAME` or `file:PATH` |
+| curl | `auth_header_file` (`tools/ww_env.sh`, sourced by `lib.sh`) writes `Authorization: Bearer` and `x-api-key` lines to a mode-0600 file in a private `mktemp -d` directory under `$XDG_RUNTIME_DIR` (else `$TMPDIR`, `/tmp`) and exports `AUTH_HDR`; `ww_curl ARGS...` runs `curl -H @"$AUTH_HDR" ARGS...` (curl 7.55 or newer). Open server: no file, plain curl |
+| Cleanup | `auth_cleanup` in the driver's `EXIT` trap removes the file; a nested driver writes and removes its own |
+| Saved outputs | `scrub_key FILE...` (`lib.sh`) replaces the key with the text `$API_KEY` |
+| Check | `tests/test_harness_keys.py` fails on a key variable in a curl `Authorization` / `x-api-key` header, an `--api-key` / `--key` option or a grep / sed argument, in the scripts and current docs (dated records excluded) |
 
 **Restore rule** (`lib.sh` `restore_at_exit`, since 2026-12-13): at the end of every harness run (normal exit, error
 or signal; the `EXIT` traps of `warm_bracket.sh`, `verify_rows.sh`, `prefix_share.sh`, `prefix_grid.sh`,

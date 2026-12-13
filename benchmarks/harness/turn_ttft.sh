@@ -222,7 +222,7 @@ note() { echo "$(date -Is) $*" | tee -a "$OUT/runner.log"; }
     echo "image_id=$(docker image inspect "$WW_IMAGE" --format '{{.Id}}')"
     echo "revision=$(docker image inspect "$WW_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
     echo "xid_before=$(xid_count)"; echo "home_free_before=$(df -B1 --output=avail "$HOME" | tail -1)"; } > "$OUT/session.meta"
-metrics() { curl -s -m 20 ${API_KEY:+-H "Authorization: Bearer $API_KEY"} "$BASE/metrics"; }
+metrics() { ww_curl -s -m 20 "$BASE/metrics"; }
 mem_available() { awk '/^MemAvailable/ {print $2 * 1024}' /proc/meminfo; }
 held() { [ -f "$OUT/HELD" ] && cat "$OUT/HELD"; }
 running() { docker ps -q -f "name=^$1\$" | grep -q .; }
@@ -265,6 +265,7 @@ on_exit() {
             restore_at_exit || note "RESTORE FAILED: production is not running (restore it by hand)"
         fi
     fi
+    auth_cleanup
     production_postcheck
     exit "$rc"
 }
@@ -351,6 +352,7 @@ pick_field() { # pick_field I FIELD: a field of pick I (1-based) of select-$KIND
 }
 
 trap on_exit EXIT
+auth_header_file || exit 1  # tools/ww_env.sh (via lib.sh): the key for ww_curl, never on a command line
 trap 'exit 130' INT TERM HUP
 case $STEP in
 boot)
@@ -419,7 +421,7 @@ end)
         restore_at_exit || true
         if production_running; then
             for i in $(seq 1 60); do docker logs "${WW_PROD_CONTAINER:-white-whale}" 2>&1 | grep -q '^serving' && break; sleep 5; done
-            smoke=$(curl -s -m 120 -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
+            smoke=$(ww_curl -s -m 120 -H 'Content-Type: application/json' \
                 "${LITELLM_BASE:-$BASE}/v1/chat/completions" \
                 -d "{\"model\":\"${LITELLM_MODEL:-${WW_MODEL_ID:-DeepSeek V4.1 Flash}}\",\"max_tokens\":256,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: pong\"}]}" \
                 | python3 -I -c 'import json,sys; m=json.load(sys.stdin)["choices"][0]["message"]; print("pong" if "pong" in (m.get("content") or "").lower() else "no pong")' 2>/dev/null)
