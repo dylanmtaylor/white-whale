@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Section 10 (2026-12-13, CPU, session Z trace): the drafter's 0.59 ms select is 0.31 ms of the forward's GPU tail plus a 0.28 ms device span (0.22 ms kernels, 0.043 ms round-trip idle); the device-side gate (b4) is worth at most -0.045 ms traced (-0.018 of it already in WW_DRAFT_BATCH_SELECT) and was not built; the drafter gap to vLLM is in the forward (1.50 ms on device), so b1 ranks above b4. Session AA (2026-12-13, section 8): WW_SPEC_VERIFY_PREFETCH=8 promoted (planning C1 T = 1 step -0.20 / -0.15 ms at seeds 1000 / 20261210, identical texts; hoist -0.12 / -0.10 ms, not promoted); g2 killed by the room probe (1.0-1.2 GiB free per GPU, room -1 to -2 GiB); g1 hold-out 35.1 % (screen passes, boot B pending), two-seed cold-planning.json committed. Round 2 of the planning C1 T = 1 gap after PDL and the split verify (ours 168.8 / 166.7 tok/s at 15.77 / 16.35 ms and 2.66 / 2.73 tokens per step, session U; vLLM 188 at 16.9 ms, 3.17 tokens, 6 rows). Closing it at our tokens per step needs a 14.2 ms step (-1.6 ms). Replay of the session H capture with PDL in force: host and launch floor -1.0 ms, of which the per-layer route read-back reset is -0.44; expert-miss fetches on the critical path -0.57 (not in the round-1 ledger; vLLM computes misses on the CPU instead of fetching); exact launch fusion of 1,203 launches per step only -0.21 (PDL already took the gaps; markov fusion -0.002; a fused GEMV loses above 0.55 us of serial sum per projection); the three together -1.30 (model over-predicted PDL by 1.4x on this capture). Ranked: (1) traces first: vLLM per kernel (nsys on its graph replay, <= 25 min, harness added) and our post-PDL step; (2) the split verify's normaliser (q fold hoisted off the path, loads prefetched; exact, T = 1 only, -0.1 to -0.2); (3) expert misses at planning contexts (5.6 per step: planning-aware plan, adaptive capacity; exact, -0.2 to -0.4); (4) exact launch-fusion groups (-0.15); then the drafter dense split, the shared expert on the idle card, a device-side gate; the optimistic resident dispatch (R) after the misses are down; TP decode parked.
+conclusion: Section 11 (2026-12-13, CPU, session Z trace): the drafter forward is 1.50 ms on the device clock, device B busy 1.34 ms: routed experts 0.30, the vocabulary head 0.24 (already split), attention core 0.16, wq_b and wo_b 0.13 (already split: WW_TP_DENSE splits every dense matrix of >= 32M elements, drafter included), unsplit dense projections 0.22 (wo_a, shared expert, wq_a, wkv); a split costs 14-25 us of device-B time beyond its half, more than any unsplit half saves; replay ceiling of halving them all for free -0.046 / -0.059 ms (GPU scale 0.825 / 0.92; the shared expert hides the route read-back), with the measured hop cost +0.16 ms: b1 stopped, not built. Section 10 (2026-12-13, CPU, session Z trace): the drafter's 0.59 ms select is 0.31 ms of the forward's GPU tail plus a 0.28 ms device span (0.22 ms kernels, 0.043 ms round-trip idle); the device-side gate (b4) is worth at most -0.045 ms traced (-0.018 of it already in WW_DRAFT_BATCH_SELECT) and was not built; the drafter gap to vLLM is in the forward (1.50 ms on device), so b1 ranks above b4. Session AA (2026-12-13, section 8): WW_SPEC_VERIFY_PREFETCH=8 promoted (planning C1 T = 1 step -0.20 / -0.15 ms at seeds 1000 / 20261210, identical texts; hoist -0.12 / -0.10 ms, not promoted); g2 killed by the room probe (1.0-1.2 GiB free per GPU, room -1 to -2 GiB); g1 hold-out 35.1 % (screen passes, boot B pending), two-seed cold-planning.json committed. Round 2 of the planning C1 T = 1 gap after PDL and the split verify (ours 168.8 / 166.7 tok/s at 15.77 / 16.35 ms and 2.66 / 2.73 tokens per step, session U; vLLM 188 at 16.9 ms, 3.17 tokens, 6 rows). Closing it at our tokens per step needs a 14.2 ms step (-1.6 ms). Replay of the session H capture with PDL in force: host and launch floor -1.0 ms, of which the per-layer route read-back reset is -0.44; expert-miss fetches on the critical path -0.57 (not in the round-1 ledger; vLLM computes misses on the CPU instead of fetching); exact launch fusion of 1,203 launches per step only -0.21 (PDL already took the gaps; markov fusion -0.002; a fused GEMV loses above 0.55 us of serial sum per projection); the three together -1.30 (model over-predicted PDL by 1.4x on this capture). Ranked: (1) traces first: vLLM per kernel (nsys on its graph replay, <= 25 min, harness added) and our post-PDL step; (2) the split verify's normaliser (q fold hoisted off the path, loads prefetched; exact, T = 1 only, -0.1 to -0.2); (3) expert misses at planning contexts (5.6 per step: planning-aware plan, adaptive capacity; exact, -0.2 to -0.4); (4) exact launch-fusion groups (-0.15); then the drafter dense split, the shared expert on the idle card, a device-side gate; the optimistic resident dispatch (R) after the misses are down; TP decode parked.
 link: ../../benchmarks/harness/plans/planning-gap-round2.md
 -->
 # The planning-decode gap to vLLM, round 2: what is left after PDL and the split verify (2026-12-13)
@@ -886,8 +886,119 @@ Session Z's 0.594 ms is host clock: from the host's launch of the first `markov_
 
 ### 10.5 Next for the drafter
 
-1. **b1, the drafter dense split (plan step 7):** the forward is the gap (§10.2).
+1. **b1, the drafter dense split (plan step 7):** the forward is the gap (§10.2). **Done in §11 (2026-12-13): not
+   built;** the large projections are already split.
 2. **`WW_DRAFT_BATCH_SELECT=1`:** an arm in the next held bracket (§10.3).
 3. **Markov head into L2 before the select (part of b3):** position 1 costs ~30 µs more than the others. This is a
    candidate of at most −0.03 ms, and device B is busy in the forward. Screen it with a microbenchmark first.
+
+## 11. Measured: the drafter forward per kernel; the dense split (b1) not built (2026-12-13)
+
+CPU only: session Z's NT2 capture (`white-whale:7e6a429`, planning C1 T = 1, traced, 219 drafter windows of 9 rows),
+through the new [`nsys_drafter_forward.py`](../../benchmarks/harness/analysis/nsys_drafter_forward.py) and a new
+`W` scenario of [`nsys_host_replay.py`](../../benchmarks/harness/analysis/nsys_host_replay.py). Raw outputs:
+[`drafter-split-20261213/`](../../benchmarks/results/agents/drafter-split-20261213/) (`run_replay.sh` re-runs them,
+~2 min). Plan step 7 (lever b1, §3(b)) asked for this breakdown before any design.
+
+**Answer first:** the large drafter projections are already split over both cards, and what is left on device B is
+not worth splitting. Stopped; nothing built.
+
+### 11.1 The forward per operation
+
+Device clock, from the drafter's `gather_embed` start to the first `markov_parts` start: 1,499 µs per window (all
+219 windows; §10.2's 1.50 ms). Device B (d1) is busy 1,338 µs of it. GPU µs per window, all windows:
+
+| Operation | Device B | Device A | Launches B / A | Kind |
+|---|---:|---:|---:|---|
+| Vocabulary head (BF16, 129,280 × 5,120; **split**) | 239.3 | 232.5 | 3 / 3 | weight read, one half per card |
+| Routed experts (EXL3 3-bit, 5–14 distinct per stage) | 301.9 | 0 | 21 / 0 | weight read, ~1.2 TB/s |
+| Attention core (`attend`, 64 heads × 9 rows) | 157.5 | 0 | 3 / 0 | attention, 52 µs per stage |
+| Hops and gathers (push, poll, signal, interleave, the head's 2.3 MB peer copy) | 92.0 | 537.0 | 20 / 13 | device A: 490 µs of it is `hop_poll_kernel` waiting |
+| `wq_b` (FP8, 32,768 × 1,280; **split**) | 64.5 | 104.1 | 9 / 9 | weight read; device A's sum also writes its half to device B |
+| `wo_b` (FP8, 5,120 × 8,192; **split**) | 62.1 | 64.6 | 9 / 9 | weight read |
+| Shared expert `w1`, `w3` (FP8, 2,304 × 5,120 each) and SwiGLU | 74.4 | 0 | 21 / 0 | weight read |
+| `wo_a` (FP8, 8 groups, 8,192 × 4,096) | 73.3 | 0 | 9 / 0 | weight read, 1.49 TB/s |
+| Hyper-connection (pre dots, mix, expand, readout) | 73.1 | 0 | 25 / 0 | small kernels |
+| Attention norms and RoPE | 47.6 | 0 | 15 / 0 | small kernels |
+| Expert uploads (H2D, ≥ 1 MiB; 0.1 per window) | 44.7 | 0 | 0.1 / 0 | drafter expert misses |
+| Shared expert `w2` (FP8, 5,120 × 2,304) | 35.3 | 0 | 9 / 0 | weight read |
+| `wq_a` (FP8, 1,280 × 5,120) | 24.2 | 0 | 9 / 0 | weight read, 1.09 TB/s |
+| Embedding | 21.9 | 0 | 3 / 0 | |
+| `wkv` (FP8, 512 × 5,120) | 15.5 | 0 | 9 / 0 | weight read |
+| Router (gate dots, sum, route read-back) | 15.5 | 0 | 9 / 0 | |
+| **Total** | **1,343** | **938** | | |
+
+- Projections include their `prepare` (input rounding) and `mx_sum` (split sum) launches.
+- Achieved weight-read rates on device B (FP8 weights): 0.94–1.49 TB/s per GEMV call (`wkv` 2.8 µs, `wq_a` 6.0,
+  shared `w1` / `w3` / `w2` 9.5 / 10.2 / 10.0, `wo_a` 22.5; modal sequence in `NT2.drafter_forward.txt`).
+- Launch-bound work is small: the hyper-connection, norm and RoPE kernels are 121 µs in 40 launches. The forward is
+  weight reads (~0.9 ms on device B) plus the attention core.
+
+### 11.2 What is already split
+
+- **`wq_b`, `wo_b` and the vocabulary head run one output half per card today.** `WW_TP_DENSE=1` (production)
+  splits every dense matrix with one group and at least 32M elements at load (`parallel_dense::eligible`, called
+  from the dense upload in `src/runtime.rs`). The drafter's own projections pass the same rule, so b1's "large MTP
+  projections" are already split the way it proposed.
+- **Correction to §3(b) and §10.2:** "`mx_project` on device B is 0.54 ms in 25 launches" counts those halves: 0.36 ms
+  of it is the device-B half of split projections (head 0.237, `wq_b` 0.060, `wo_b` 0.055).
+  - Device A is not idle in the window: 0.45 ms of its 0.94 ms busy is split work, 0.49 ms is a poller waiting.
+- **Unsplit on device B, all below the 32M-element threshold:** `wo_a` (grouped), the shared expert, `wq_a`, `wkv`.
+  Together 222.7 µs: 17 % of device B's 1,343 µs.
+
+### 11.3 What a split costs on device B
+
+Per call, from the push that feeds the peer to the end of the merge that lands its half (all windows, µs):
+
+| Split | Half GEMV | Push | Poll (waiting for the peer) | Merge | Idle in block | Block span on device B | One card (2 × half + sum, estimate) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `wq_b` | 20.0 | 3.0 | 12.1 | 1.2 | 7.1 | 44.8 | ~41.5 |
+| `wo_b` | 18.9 | 7.9 | 3.8 | 0.8 | 1.3 | 34.5 | ~39.8 |
+| Head | 236.8 | — | — | 2.1 | 61.5 | 302.2 | ~475 |
+
+- A split costs ~14–25 µs of device-B time beyond its half: the push, the wait for the peer's half (for `wq_b`, device
+  A's 13.8 µs sum that writes 590 KB over the link) and the merge.
+- It pays only for large matrices: the head saves ~170 µs and `wo_b` ~5 µs; `wq_b` costs ~3 µs more than one card
+  would (estimates against the last column).
+- Every unsplit projection's half is smaller than that overhead: `wo_a` would save 11.3 µs, `w1` / `w3` / `w2` ~5 µs
+  each, `wq_a` 3 µs, `wkv` 1.4 µs per call.
+
+### 11.4 Modelled saving (replay, scenario `W`)
+
+`W` replays the capture with the matching drafter kernels on device B at a factor of their GPU time plus a fixed
+cost. Read against `untraced` at the same `GPU_SCALE` (ms per planning step):
+
+| Scenario | `GPU_SCALE` 0.825 | 0.92 |
+|---|---:|---:|
+| `untraced` (calibration: 15.77 ms measured) | 15.787 | 16.701 |
+| Ceiling: every unsplit dense projection halved, no hop cost (18 kernels per step) | **−0.046** | **−0.059** |
+| The same, each with `wo_b`'s measured split cost (13.8 µs) | +0.165 | +0.161 |
+| Only `wo_a` and the shared expert, with that cost | +0.095 | +0.091 |
+| Not b1, for the record: the attention core halved (head-parallel), no hop cost | −0.065 | −0.072 |
+
+- The ceiling is about half of the 111 µs of GPU time removed, because the shared expert hides the router read-back:
+  - the router's sum ends; the shared expert ends 39.1 µs later (mean);
+  - the host launches the first routed kernel 24.6–35.0 µs after the sum (p10–p90);
+  - the routed pass starts 37.2–40.9 µs after the sum (p10–p90).
+  - A shorter shared expert (or one moved to device A) turns into device-B idle until the routed launch arrives.
+- **Decision (stop rule):** the forward is not dominated by splittable projections. The ceiling (−0.05 to −0.06 ms)
+  is below the −0.10 ms bar even with free hops, and the measured hop cost makes it a loss. Not built: no
+  `WW_DRAFT_SPLIT`, no GPU plan.
+
+### 11.5 What else the breakdown shows
+
+| Candidate | Ceiling (ms per step, 0.825 / 0.92) | Why not now | Reopen trigger |
+|---|---:|---|---|
+| Head-parallel drafter attention (each card attends its half of the heads, `wo_a` by its groups) | −0.065 / −0.072 without hops | below −0.10 before any hop; needs the drafter's KV window mirrored on device A | a hop below ~5 µs, or a drafter attention above 0.25 ms per step |
+| Drafter routed experts on both cards (`WW_EXPERT_PARALLEL_DRAFT=1`: exists, boot-only, refuses decode arena v2) | not modelled; 302 µs on device B | the MoE decode path is another branch's work; needs the drafter experts resident on device A (VRAM) | after the route read-back work lands |
+| Shared expert on device A (d2, for the drafter) | ~0 | it hides the route read-back today (§11.4) | the route read-back removed: then up to ~37 µs per stage |
+| `wq_b` unsplit in the drafter | ~−0.01 (estimate: 44.8 → ~41.5 µs, 3 per step) | below every bar; the split weights are loaded at boot | — |
+
+- **Not modelled: C6.** Six sessions draft ~36 rows per step (r68), so each GEMV reads the same weights for 4× the
+  rows and every hop carries 4× the bytes. No C6 trace of the drafter exists.
+- **Interplay, for a reopen:**
+  - a new split adds pushes and pollers to the drafter window, which `WW_DECODE_FUSE=hop` (§8) does not fold: it arms
+    only the 40 target layers;
+  - its kernels need the PDL template and the static check;
+  - graph recording must decline it.
 

@@ -138,7 +138,7 @@ flag-mode hops); `/metrics` gets `decode_fused_launches` so the bracket shows th
 |---:|---|---:|---|---|---|---|
 | 5 | Adaptive expert-cache cap (g2) | −0.2 to −0.5, minus what step 3 took | 3–5 d | D4 holds after step 3 | G1–G5; C6 404k VRAM floor ≥ 100 MiB and no `class=out_of_memory` | misses per step at planning not down ≥ 40 % beyond step 3 |
 | 6 | Shared expert on the idle card (d2) | −0.10 to −0.25 | 3–5 d | D1 shows vLLM's MoE entry cheaper | −0.1 ms per step | < −0.06 ms |
-| 7 | Drafter dense split over both cards (b1) | −0.15 to −0.25 | 5–8 d | D2 | −0.12 ms per step | < −0.08 ms |
+| 7 | Drafter dense split over both cards (b1). **Stopped 2026-12-13, not built** ([note §11](../../../docs/notes/planning-gap-round2-2026-12-13.md#11-measured-the-drafter-forward-per-kernel-the-dense-split-b1-not-built-2026-12-13): already split; ceiling −0.05 ms) | −0.15 to −0.25 | 5–8 d | D2 | −0.12 ms per step | < −0.08 ms |
 | 8 | Device-side gate, one read-back (b4) | −0.05 to −0.10 | 2–3 d | the exhaustive sigmoid test passes (all finite f32 logits, device = host bits) | −0.05 ms; T = 1 identical text | < −0.03 ms |
 | 9 | Optimistic resident dispatch (c) | −0.3 to −0.44 | 8–12 d | D5 `PR` ≤ −0.25 after steps 3–5, and a trace of the existing `WW_RESIDENT_NOWAIT=1` path at 50k (boot-only: one cold traced arm) shows ≤ 10 µs of device-side cost per layer | −0.25 ms per step; fills ×≤ 1.05 | > +0 ms on C1 404k or C6; or `PR` < −0.25 |
 

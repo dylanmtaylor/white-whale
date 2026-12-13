@@ -240,6 +240,10 @@ services:
       # draw; bit-identical, runtime-switchable. Session AA: -0.12 / -0.10 ms alone, with the prefetch within 0.03 ms of
       # the prefetch alone, not promoted. benchmarks/harness/plans/verify-normaliser.md
       WW_SPEC_VERIFY_HOIST_Q:
+      # Pass-through, not a production setting (engine default off): the drafter select's ids and confidence logits in
+      # one read-back; bit-identical, runtime-switchable. r68: flat on the 404k coding fixture; now an arm in the next
+      # held planning bracket. benchmarks/harness/plans/drafter-select.md
+      WW_DRAFT_BATCH_SELECT:
       # Pass-through, not a production setting (engine default off): decode CUDA graphs. A boot with 2 turns hop fusion
       # and the upload stream off (their refusal lists); POST /admin/flags then switches it between 0 and 2 for a
       # same-boot bracket. docs/notes/decode-graph-50k-2026-12-12.md

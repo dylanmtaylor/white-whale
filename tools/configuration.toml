@@ -1077,7 +1077,7 @@ default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/draft.rs"
 doc = "Enqueue every request's draft Markov chain and confidence head, then read all ids and confidence logits back in one synchronous copy."
-note = "Not used on probe calls (src/draft.rs@@if !probe && batch_select() {@@). Ledger: flat."
+note = "Not used on probe calls (src/draft.rs@@if !probe && batch_select() {@@). Runtime-switchable (2026-12-13): read once per draft call where the select starts, so a round runs one path whole; both paths are bit-identical and no state crosses a call, so sessions may be resident. Ledger: flat on the 404k coding fixture (r68); an arm in benchmarks/harness/plans/drafter-select.md."
 
 [flags.WW_DRAFT_EXPERT_GROUP]
 group = "draft"

@@ -1,0 +1,15 @@
+== GPU_SCALE 0.92: untraced
+/home/theo/llm/white-whale/benchmarks/results/agents/session-z-20261213/trace/NT2.sqlite: 219 target steps, traced step 18.628 ms; pollers 56182, matched to a producer 46604
+  untraced  step  16.701 ms
+== ceiling: every unsplit dense projection halved, no hop cost
+/home/theo/llm/white-whale/benchmarks/results/agents/session-z-20261213/trace/NT2.sqlite: 219 target steps, traced step 18.628 ms; pollers 56182, matched to a producer 46604
+  W         step  16.642 ms, W kernels changed/step 18.0
+== the same with the wo_b split's measured hop cost per split (push 7.9 + poll 3.8 + merge 0.8 + idle 1.3 = 13.8 us)
+/home/theo/llm/white-whale/benchmarks/results/agents/session-z-20261213/trace/NT2.sqlite: 219 target steps, traced step 18.628 ms; pollers 56182, matched to a producer 46604
+  W         step  16.862 ms, W kernels changed/step 18.0
+== only wo_a and the shared expert (the three largest), wo_b hop cost
+/home/theo/llm/white-whale/benchmarks/results/agents/session-z-20261213/trace/NT2.sqlite: 219 target steps, traced step 18.628 ms; pollers 56182, matched to a producer 46604
+  W         step  16.792 ms, W kernels changed/step 12.0
+== reopen candidate, ceiling: drafter attention core halved (head-parallel), no hop cost
+/home/theo/llm/white-whale/benchmarks/results/agents/session-z-20261213/trace/NT2.sqlite: 219 target steps, traced step 18.628 ms; pollers 56182, matched to a producer 46604
+  W         step  16.629 ms, W kernels changed/step 3.0

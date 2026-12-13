@@ -1,0 +1,325 @@
+drafter forward windows: 219; rows drafted histogram: [(9, 219)]
+modal sequence: 208 kernels/copies, 4 windows with an identical sequence
+device span gather_embed -> markov_parts: mean 1428.2 us, p50 1430.7 us
+  device 0: busy 939.7 us, idle 488.5 us
+  device 1: busy 1284.6 us, idle 143.5 us
+sequence (device start order): idx dev name grid/block stream | mean us  p50 us | idle before on dev us
+    0 d1 gather_embed                 20x9x1/256             s15  |    21.2    21.1 |    0.0
+    1 d1 copy1:864B                   -                      s15  |     0.4     0.4 |    1.6
+    2 d1 stable_dot                   3x20x3/128             s15  |     3.5     3.4 |    1.8
+    3 d1 mx_sum                       1x1x1/256              s15  |     0.9     0.9 |    0.2
+    4 d1 prepare_v2                   9x1x1/256              s15  |     5.0     5.0 |    1.1
+    5 d1 copy1:2304B                  -                      s15  |     0.3     0.3 |    8.5
+    6 d1 prepare                      180x1x1/256            s15  |     0.6     0.6 |    7.5
+    7 d1 mx_project                   20x2x26/128            s15  |     6.0     5.9 |    2.0
+    8 d1 mx_sum                       45x1x1/256             s15  |     1.4     1.4 |    0.2
+    9 d1 normalize_rows               9x1x1/256              s15  |     6.1     6.1 |    0.6
+   10 d1 hop_push_kernel              12x1x1/256             s15  |     2.9     2.9 |    0.3
+   11 d0 hop_poll_kernel              1x1x1/32               s7   |     2.1     2.3 |   71.2
+   12 d0 prepare                      45x1x1/256             s7   |     0.7     0.7 |    2.1
+   13 d0 mx_project                   256x2x1/128            s7   |    19.7    19.7 |    2.6
+   14 d1 prepare                      45x1x1/256             s15  |     0.6     0.6 |   16.4
+   15 d1 mx_project                   256x2x1/128            s15  |    19.9    19.7 |    1.4
+   16 d0 mx_sum                       576x1x1/256            s7   |    13.9    13.9 |    0.2
+   17 d1 mx_sum                       576x1x1/256            s15  |     0.9     0.9 |    0.3
+   18 d1 hop_poll_kernel              1x1x1/32               s15  |     3.4     3.3 |    0.3
+   19 d0 hop_signal_kernel            1x1x1/1                s7   |     1.2     1.2 |    0.2
+   20 d1 hop_interleave_split         576x1x1/256            s15  |     1.2     1.2 |    0.2
+   21 d1 transform_heads              576x1x1/128            s15  |     1.6     1.6 |    0.2
+   22 d1 prepare                      180x1x1/256            s15  |     0.6     0.6 |    0.2
+   23 d1 mx_project                   8x2x64/128             s15  |     2.0     2.0 |    0.3
+   24 d1 mx_sum                       18x1x1/256             s15  |     1.8     1.8 |    0.2
+   25 d1 normalize_rows               9x1x1/256              s15  |     2.4     2.4 |    0.2
+   26 d1 transform_heads              9x1x1/128              s15  |     2.5     2.5 |    0.2
+   27 d1 attend                       64x9x1/256             s15  |    51.4    51.3 |    0.2
+   28 d0 hop_poll_kernel              1x1x1/32               s7   |    74.2    74.3 |   30.1
+   29 d1 transform_heads              576x1x1/128            s15  |     2.7     2.7 |    0.2
+   30 d1 prepare                      1152x1x1/256           s15  |     1.0     1.0 |    0.2
+   31 d1 mx_project                   128x2x4/128            s15  |    23.1    22.9 |    0.2
+   32 d1 mx_sum                       288x1x1/256            s15  |     0.8     0.8 |    0.2
+   33 d1 hop_push_kernel              64x1x1/256             s15  |     7.9     7.9 |    0.2
+   34 d1 prepare                      288x1x1/256            s15  |     0.7     0.7 |    0.2
+   35 d1 mx_project                   40x2x7/128             s15  |    18.0    18.0 |    0.3
+   36 d0 prepare                      288x1x1/256            s7   |     0.7     0.7 |    0.2
+   37 d0 mx_project                   40x2x7/128             s7   |    17.6    17.6 |    0.3
+   38 d1 mx_sum                       90x1x1/256             s15  |     1.1     1.1 |    0.2
+   39 d0 mx_sum                       90x1x1/256             s7   |     2.7     2.8 |    0.2
+   40 d1 hop_poll_kernel              1x1x1/32               s15  |     4.0     4.0 |    0.3
+   41 d0 hop_signal_kernel            1x1x1/1                s7   |     1.0     1.0 |    0.3
+   42 d1 hop_interleave_split         90x1x1/256             s15  |     0.8     0.8 |    0.2
+   43 d1 expand                       20x9x1/256             s15  |     1.1     1.1 |    0.2
+   44 d1 stable_dot                   3x20x3/128             s15  |     3.4     3.4 |    0.3
+   45 d1 mx_sum                       1x1x1/256              s15  |     0.9     0.9 |    0.2
+   46 d1 prepare_v2                   9x1x1/256              s15  |     4.8     4.8 |    0.2
+   47 d1 stable_dot                   16x5x3/128             s15  |     4.1     4.0 |    0.3
+   48 d1 mx_sum                       5x1x1/256              s15  |     0.8     0.8 |    0.2
+   49 d1 prepare                      180x1x1/256            s15  |     0.6     0.6 |    0.2
+   50 d1 mx_project                   36x2x15/128            s15  |     8.9     9.0 |    0.2
+   51 d1 copy2:4608B                  -                      s31  |     0.5     0.4 |    0.0
+   52 d1 mx_sum                       81x1x1/256             s15  |     1.4     1.4 |    0.2
+   53 d1 prepare                      180x1x1/256            s15  |     0.6     0.6 |    0.2
+   54 d1 mx_project                   36x2x15/128            s15  |     8.9     8.9 |    0.3
+   55 d1 mx_sum                       81x1x1/256             s15  |     1.4     1.4 |    0.2
+   56 d1 shared_swiglu                81x1x1/256             s15  |     1.7     1.7 |    0.2
+   57 d1 prepare                      81x1x1/256             s15  |     0.6     0.6 |    0.2
+   58 d1 mx_project                   80x2x7/128             s15  |     9.2     9.2 |    0.2
+   59 d1 mx_sum                       180x1x1/256            s15  |     1.2     1.2 |    0.2
+   60 d1 write_descriptors            1x1x1/64               s15  |     1.2     1.2 |    0.2
+   61 d1 rotate_input                 10x27x2/128            s15  |     1.6     1.6 |    0.5
+   62 d1 project                      36x10x16/128           s15  |    78.5    78.3 |    0.8
+   63 d0 hop_poll_kernel              1x1x1/32               s7   |   112.6   112.8 |  105.0
+   64 d1 prepare_down                 5x27x1/128             s15  |     3.7     3.7 |    0.3
+   65 d1 project                      80x10x8/128            s15  |    38.3    38.2 |    0.3
+   66 d1 rotate_output                10x27x1/128            s15  |     2.4     2.4 |    0.2
+   67 d1 finish                       180x1x1/256            s15  |     1.2     1.2 |    0.3
+   68 d1 expand                       20x9x1/256             s15  |     1.7     1.7 |    0.2
+   69 d1 stable_dot                   3x20x3/128             s15  |     3.8     3.7 |    0.3
+   70 d1 mx_sum                       1x1x1/256              s15  |     1.1     1.0 |    0.3
+   71 d1 prepare_v2                   9x1x1/256              s15  |     5.3     5.3 |    0.2
+   72 d1 prepare                      180x1x1/256            s15  |     0.7     0.7 |    0.3
+   73 d1 mx_project                   20x2x26/128            s15  |     5.9     5.9 |    0.3
+   74 d1 mx_sum                       45x1x1/256             s15  |     1.5     1.5 |    0.2
+   75 d1 normalize_rows               9x1x1/256              s15  |     6.3     6.3 |    0.3
+   76 d1 hop_push_kernel              12x1x1/256             s15  |     3.3     3.3 |    0.2
+   77 d1 prepare                      45x1x1/256             s15  |     0.6     0.6 |    0.2
+   78 d1 mx_project                   256x2x1/128            s15  |    20.2    20.2 |    0.2
+   79 d0 prepare                      45x1x1/256             s7   |     0.6     0.6 |    0.3
+   80 d0 mx_project                   256x2x1/128            s7   |    19.7    19.6 |    0.2
+   81 d1 mx_sum                       576x1x1/256            s15  |     0.9     0.9 |    0.2
+   82 d0 mx_sum                       576x1x1/256            s7   |    13.8    13.9 |    0.2
+   83 d1 hop_poll_kernel              1x1x1/32               s15  |    15.7    15.7 |    0.2
+   84 d0 hop_signal_kernel            1x1x1/1                s7   |     1.0     1.0 |    0.3
+   85 d0 hop_poll_kernel              1x1x1/32               s7   |   108.4   108.5 |    0.3
+   86 d1 hop_interleave_split         576x1x1/256            s15  |     1.2     1.2 |    0.3
+   87 d1 transform_heads              576x1x1/128            s15  |     1.9     1.9 |    0.2
+   88 d1 prepare                      180x1x1/256            s15  |     0.6     0.6 |    0.2
+   89 d1 mx_project                   8x2x64/128             s15  |     3.1     3.1 |    0.2
+   90 d1 mx_sum                       18x1x1/256             s15  |     1.8     1.8 |    0.2
+   91 d1 normalize_rows               9x1x1/256              s15  |     2.8     2.8 |    0.2
+   92 d1 transform_heads              9x1x1/128              s15  |     2.5     2.5 |    0.2
+   93 d1 attend                       64x9x1/256             s15  |    54.3    54.3 |    0.2
+   94 d1 transform_heads              576x1x1/128            s15  |     2.6     2.6 |    0.3
+   95 d1 prepare                      1152x1x1/256           s15  |     1.0     1.0 |    0.3
+   96 d1 mx_project                   128x2x4/128            s15  |    22.5    22.5 |    0.2
+   97 d1 mx_sum                       288x1x1/256            s15  |     0.8     0.8 |    0.3
+   98 d1 hop_push_kernel              64x1x1/256             s15  |     8.0     8.0 |    0.2
+   99 d1 prepare                      288x1x1/256            s15  |     0.7     0.7 |    0.2
+  100 d1 mx_project                   40x2x7/128             s15  |    18.1    18.0 |    0.2
+  101 d0 prepare                      288x1x1/256            s7   |     0.6     0.6 |    0.3
+  102 d0 mx_project                   40x2x7/128             s7   |    19.4    19.5 |    0.2
+  103 d1 mx_sum                       90x1x1/256             s15  |     1.1     1.1 |    0.2
+  104 d1 hop_poll_kernel              1x1x1/32               s15  |     5.8     5.8 |    0.3
+  105 d0 mx_sum                       90x1x1/256             s7   |     2.7     2.8 |    0.2
+  106 d0 hop_signal_kernel            1x1x1/1                s7   |     1.1     1.1 |    0.3
+  107 d1 hop_interleave_split         90x1x1/256             s15  |     0.8     0.8 |    0.2
+  108 d1 expand                       20x9x1/256             s15  |     0.9     0.9 |    0.3
+  109 d1 stable_dot                   3x20x3/128             s15  |     3.3     3.2 |    0.3
+  110 d1 mx_sum                       1x1x1/256              s15  |     0.9     0.9 |    0.3
+  111 d1 prepare_v2                   9x1x1/256              s15  |     4.8     4.8 |    0.2
+  112 d1 stable_dot                   16x5x3/128             s15  |     3.9     3.8 |    0.2
+  113 d1 mx_sum                       5x1x1/256              s15  |     0.8     0.8 |    0.2
+  114 d1 prepare                      180x1x1/256            s15  |     0.8     0.8 |    0.2
+  115 d1 mx_project                   36x2x15/128            s15  |     9.5     9.5 |    0.2
+  116 d1 copy2:4608B                  -                      s31  |     0.5     0.4 |    0.0
+  117 d1 mx_sum                       81x1x1/256             s15  |     1.4     1.4 |    0.2
+  118 d1 prepare                      180x1x1/256            s15  |     0.6     0.6 |    0.2
+  119 d1 mx_project                   36x2x15/128            s15  |     9.9     9.9 |    0.2
+  120 d1 mx_sum                       81x1x1/256             s15  |     1.4     1.3 |    0.2
+  121 d1 shared_swiglu                81x1x1/256             s15  |     1.7     1.7 |    0.2
+  122 d1 prepare                      81x1x1/256             s15  |     0.6     0.6 |    0.2
+  123 d1 mx_project                   80x2x7/128             s15  |    10.6    10.7 |    0.2
+  124 d1 mx_sum                       180x1x1/256            s15  |     1.2     1.2 |    0.2
+  125 d1 write_descriptors            1x1x1/64               s15  |     1.1     1.1 |    0.3
+  126 d1 rotate_input                 10x27x2/128            s15  |     1.5     1.5 |    0.2
+  127 d1 project                      36x9x16/128            s15  |    58.0    58.1 |    0.2
+  128 d0 hop_poll_kernel              1x1x1/32               s7   |    87.4    86.6 |  101.3
+  129 d1 prepare_down                 5x27x1/128             s15  |     3.9     4.0 |    0.3
+  130 d1 project                      80x9x8/128             s15  |    29.3    29.4 |    0.3
+  131 d1 rotate_output                10x27x1/128            s15  |     2.4     2.4 |    0.2
+  132 d1 finish                       180x1x1/256            s15  |     1.0     1.0 |    0.2
+  133 d1 expand                       20x9x1/256             s15  |     1.5     1.5 |    0.2
+  134 d1 stable_dot                   3x20x3/128             s15  |     3.5     3.4 |    0.2
+  135 d1 mx_sum                       1x1x1/256              s15  |     1.0     1.0 |    0.2
+  136 d1 prepare_v2                   9x1x1/256              s15  |     5.1     5.1 |    0.2
+  137 d1 prepare                      180x1x1/256            s15  |     0.7     0.7 |    0.2
+  138 d1 mx_project                   20x2x26/128            s15  |     6.1     6.0 |    0.3
+  139 d1 mx_sum                       45x1x1/256             s15  |     1.4     1.4 |    0.2
+  140 d1 normalize_rows               9x1x1/256              s15  |     6.3     6.3 |    0.2
+  141 d1 hop_push_kernel              12x1x1/256             s15  |     2.9     2.8 |    0.3
+  142 d1 prepare                      45x1x1/256             s15  |     0.6     0.6 |    0.2
+  143 d1 mx_project                   256x2x1/128            s15  |    19.7    19.7 |    0.3
+  144 d0 prepare                      45x1x1/256             s7   |     0.6     0.6 |    0.2
+  145 d0 mx_project                   256x2x1/128            s7   |    21.0    20.9 |    0.3
+  146 d1 mx_sum                       576x1x1/256            s15  |     0.9     0.9 |    0.2
+  147 d1 hop_poll_kernel              1x1x1/32               s15  |    17.6    17.3 |    0.2
+  148 d0 mx_sum                       576x1x1/256            s7   |    13.8    13.8 |    0.3
+  149 d0 hop_signal_kernel            1x1x1/1                s7   |     1.0     1.0 |    0.3
+  150 d0 hop_poll_kernel              1x1x1/32               s7   |   105.5   105.4 |    0.2
+  151 d1 hop_interleave_split         576x1x1/256            s15  |     1.2     1.2 |    0.3
+  152 d1 transform_heads              576x1x1/128            s15  |     1.9     1.9 |    0.2
+  153 d1 prepare                      180x1x1/256            s15  |     0.6     0.6 |    0.2
+  154 d1 mx_project                   8x2x64/128             s15  |     3.2     3.2 |    0.2
+  155 d1 mx_sum                       18x1x1/256             s15  |     1.8     1.8 |    0.2
+  156 d1 normalize_rows               9x1x1/256              s15  |     2.8     2.8 |    0.2
+  157 d1 transform_heads              9x1x1/128              s15  |     2.5     2.5 |    0.3
+  158 d1 attend                       64x9x1/256             s15  |    51.2    51.1 |    0.2
+  159 d1 transform_heads              576x1x1/128            s15  |     2.7     2.7 |    0.2
+  160 d1 prepare                      1152x1x1/256           s15  |     1.0     1.0 |    0.2
+  161 d1 mx_project                   128x2x4/128            s15  |    22.5    22.4 |    0.2
+  162 d1 mx_sum                       288x1x1/256            s15  |     0.8     0.8 |    0.2
+  163 d1 hop_push_kernel              64x1x1/256             s15  |     7.9     7.9 |    0.2
+  164 d1 prepare                      288x1x1/256            s15  |     0.7     0.7 |    0.2
+  165 d1 mx_project                   40x2x7/128             s15  |    19.3    19.3 |    0.2
+  166 d0 prepare                      288x1x1/256            s7   |     0.6     0.6 |    0.2
+  167 d0 mx_project                   40x2x7/128             s7   |    17.8    17.9 |    0.3
+  168 d0 mx_sum                       90x1x1/256             s7   |     2.8     2.8 |    0.2
+  169 d1 mx_sum                       90x1x1/256             s15  |     1.1     1.1 |    0.3
+  170 d1 hop_poll_kernel              1x1x1/32               s15  |     3.2     3.3 |    0.3
+  171 d0 hop_signal_kernel            1x1x1/1                s7   |     1.0     1.0 |    0.2
+  172 d1 hop_interleave_split         90x1x1/256             s15  |     0.8     0.8 |    0.2
+  173 d1 expand                       20x9x1/256             s15  |     0.9     0.9 |    0.3
+  174 d1 stable_dot                   3x20x3/128             s15  |     3.3     3.3 |    0.2
+  175 d1 mx_sum                       1x1x1/256              s15  |     0.9     0.9 |    0.2
+  176 d1 prepare_v2                   9x1x1/256              s15  |     4.8     4.8 |    0.2
+  177 d1 stable_dot                   16x5x3/128             s15  |     3.8     3.8 |    0.2
+  178 d1 mx_sum                       5x1x1/256              s15  |     0.8     0.8 |    0.2
+  179 d1 prepare                      180x1x1/256            s15  |     0.8     0.8 |    0.2
+  180 d1 mx_project                   36x2x15/128            s15  |     9.5     9.5 |    0.2
+  181 d1 copy2:4608B                  -                      s31  |     0.5     0.4 |    0.0
+  182 d1 mx_sum                       81x1x1/256             s15  |     1.4     1.4 |    0.2
+  183 d1 prepare                      180x1x1/256            s15  |     0.6     0.6 |    0.2
+  184 d1 mx_project                   36x2x15/128            s15  |    10.2    10.2 |    0.2
+  185 d1 mx_sum                       81x1x1/256             s15  |     1.3     1.3 |    0.2
+  186 d1 shared_swiglu                81x1x1/256             s15  |     1.8     1.7 |    0.3
+  187 d1 prepare                      81x1x1/256             s15  |     0.6     0.6 |    0.2
+  188 d1 mx_project                   80x2x7/128             s15  |    10.0    10.0 |    0.2
+  189 d1 mx_sum                       180x1x1/256            s15  |     1.2     1.2 |    0.2
+  190 d1 write_descriptors            1x1x1/64               s15  |     1.1     1.1 |    0.2
+  191 d1 rotate_input                 10x27x2/128            s15  |     1.4     1.4 |    0.2
+  192 d1 project                      36x5x16/128            s15  |    38.8    37.8 |    0.3
+  193 d1 prepare_down                 5x27x1/128             s15  |     3.5     3.4 |    0.3
+  194 d1 project                      80x5x8/128             s15  |    20.4    19.3 |    0.3
+  195 d1 rotate_output                10x27x1/128            s15  |     2.3     2.3 |    0.2
+  196 d1 finish                       180x1x1/256            s15  |     0.9     0.9 |    0.2
+  197 d1 expand                       20x9x1/256             s15  |     1.1     1.0 |    0.3
+  198 d1 prepare                      9x1x1/256              s15  |     9.9     9.8 |    0.3
+  199 d1 prepare                      180x1x1/256            s15  |     0.7     0.7 |    0.3
+  200 d1 mx_project                   1010x1x1/128           s15  |   237.4   237.7 |    0.3
+  201 d1 copy10:184320B               -                      s18  |     3.7     3.7 |    0.0
+  202 d0 prepare                      180x1x1/256            s7   |     0.6     0.6 |  155.1
+  203 d0 mx_project                   1010x1x1/128           s7   |   230.4   230.4 |    0.3
+  204 d1 mx_sum                       2273x1x1/256           s15  |     1.8     1.8 |    0.2
+  205 d0 mx_sum                       2273x1x1/256           s7   |     1.8     1.8 |    0.2
+  206 d0 copy10:2327040B              -                      s11  |    41.3    41.3 |    5.6
+  207 d1 interleave                   2273x1x1/256           s15  |     2.1     2.0 |   62.2
+grouped (name, device, grid/block): GPU us per window, launches per window
+  d0 hop_poll_kernel              1x1x1/32                  490.2   6.0
+  d1 mx_project                   1010x1x1/128              237.4   1.0
+  d0 mx_project                   1010x1x1/128              230.4   1.0
+  d1 attend                       64x9x1/256                156.8   3.0
+  d1 mx_project                   128x2x4/128                68.0   3.0
+  d0 mx_project                   256x2x1/128                60.4   3.0
+  d1 mx_project                   256x2x1/128                59.8   3.0
+  d1 mx_project                   36x2x15/128                56.8   6.0
+  d1 mx_project                   40x2x7/128                 55.4   3.0
+  d0 mx_project                   40x2x7/128                 54.8   3.0
+  d1 hop_poll_kernel              1x1x1/32                   49.7   6.0
+  d0 mx_sum                       576x1x1/256                41.5   3.0
+  d0 copy10:2327040B              -                          41.3   1.0
+  d1 project                      36x10x16/128               33.8   0.5
+  d1 mx_project                   80x2x7/128                 29.9   3.0
+  d1 prepare_v2                   9x1x1/256                  29.8   6.0
+  d1 normalize_rows               9x1x1/256                  26.7   6.0
+  d1 project                      36x7x16/128                24.0   0.5
+  d1 hop_push_kernel              64x1x1/256                 23.8   3.0
+  d1 project                      36x14x16/128               22.4   0.2
+  d1 gather_embed                 20x9x1/256                 21.2   1.0
+  d1 project                      36x13x16/128               21.0   0.2
+  d1 stable_dot                   3x20x3/128                 20.7   6.0
+  d1 project                      36x5x16/128                18.9   0.5
+  d1 project                      36x11x16/128               18.2   0.2
+  d1 mx_project                   20x2x26/128                17.9   3.0
+  d1 project                      80x10x8/128                16.5   0.5
+  d1 project                      36x9x16/128                15.3   0.2
+  d1 project                      36x8x16/128                13.7   0.2
+  d1 transform_heads              576x1x1/128                13.4   6.0
+  d1 project                      80x7x8/128                 12.8   0.5
+  d1 stable_dot                   16x5x3/128                 11.7   3.0
+  d1 prepare_down                 5x27x1/128                 11.2   3.0
+  d1 project                      80x14x8/128                10.9   0.2
+  d1 project                      80x13x8/128                10.2   0.2
+  d1 prepare                      9x1x1/256                   9.9   1.0
+  d1 project                      80x5x8/128                  9.7   0.5
+  d1 hop_push_kernel              12x1x1/256                  9.0   3.0
+  d1 project                      80x11x8/128                 8.9   0.2
+  d1 prepare                      180x1x1/256                 8.8  13.0
+  d1 mx_project                   8x2x64/128                  8.3   3.0
+  d0 mx_sum                       90x1x1/256                  8.2   3.0
+  d1 mx_sum                       81x1x1/256                  8.2   6.0
+  d1 project                      36x4x16/128                 8.0   0.2
+  d1 project                      80x9x8/128                  7.7   0.2
+  d1 transform_heads              9x1x1/128                   7.4   3.0
+  d1 expand                       20x9x1/256                  7.1   6.0
+  d1 rotate_output                10x27x1/128                 7.0   3.0
+  d1 project                      80x8x8/128                  7.0   0.2
+  d0 hop_signal_kernel            1x1x1/1                     6.4   6.0
+  d1 mx_sum                       1x1x1/256                   5.6   6.0
+  d1 mx_sum                       18x1x1/256                  5.4   3.0
+  d1 shared_swiglu                81x1x1/256                  5.2   3.0
+  d1 rotate_input                 10x27x2/128                 4.5   3.0
+  d1 mx_sum                       45x1x1/256                  4.3   3.0
+  d1 project                      80x4x8/128                  4.2   0.2
+  d1 copy10:184320B               -                           3.7   1.0
+  d1 hop_interleave_split         576x1x1/256                 3.6   3.0
+  d1 mx_sum                       180x1x1/256                 3.5   3.0
+  d1 write_descriptors            1x1x1/64                    3.5   3.0
+  d1 mx_sum                       90x1x1/256                  3.4   3.0
+  d1 finish                       180x1x1/256                 3.1   3.0
+  d1 prepare                      1152x1x1/256                3.1   3.0
+  d1 mx_sum                       576x1x1/256                 2.6   3.0
+  d1 mx_sum                       288x1x1/256                 2.5   3.0
+  d1 mx_sum                       5x1x1/256                   2.4   3.0
+  d1 hop_interleave_split         90x1x1/256                  2.3   3.0
+  d1 interleave                   2273x1x1/256                2.1   1.0
+  d1 prepare                      288x1x1/256                 2.0   3.0
+  d0 prepare                      45x1x1/256                  2.0   3.0
+  d0 prepare                      288x1x1/256                 2.0   3.0
+  d1 prepare                      81x1x1/256                  1.9   3.0
+  d1 prepare                      45x1x1/256                  1.9   3.0
+  d0 mx_sum                       2273x1x1/256                1.8   1.0
+  d1 mx_sum                       2273x1x1/256                1.8   1.0
+  d1 copy2:4608B                  -                           1.4   3.0
+  d0 prepare                      180x1x1/256                 0.6   1.0
+  d1 copy1:864B                   -                           0.4   1.0
+  d1 copy1:2304B                  -                           0.3   1.0
+sum of GPU time per device (us): d0 939.7, d1 1289.7
+operations, all 219 windows (GPU us per window: device 1, device 0; launches per window d1 / d0):
+  hop, gather              d1    92.0  d0   537.0    20.0 /  13.0
+  head (split)             d1   239.3  d0   232.5     3.0 /   3.0
+  routed experts           d1   301.9  d0     0.0    21.0 /   0.0
+  wq_b (split)             d1    64.5  d0   104.1     9.0 /   9.0
+  attention core           d1   157.5  d0     0.0     3.0 /   0.0
+  wo_b (split)             d1    62.1  d0    64.6     9.0 /   9.0
+  shared w1, w3            d1    74.4  d0     0.0    21.0 /   0.0
+  wo_a (8 groups)          d1    73.3  d0     0.0     9.0 /   0.0
+  hyper-connection         d1    73.1  d0     0.0    25.0 /   0.0
+  attention norms, RoPE    d1    47.6  d0     0.0    15.0 /   0.0
+  expert uploads (H2D)     d1    44.7  d0     0.0     0.1 /   0.0
+  shared w2                d1    35.3  d0     0.0     9.0 /   0.0
+  wq_a                     d1    24.2  d0     0.0     9.0 /   0.0
+  embedding                d1    21.9  d0     0.0     3.1 /   0.0
+  wkv                      d1    15.5  d0     0.0     9.0 /   0.0
+  router                   d1    15.5  d0     0.0     9.0 /   0.0
+  other                    d1     0.1  d0     0.0     0.2 /   0.0
+  total                    d1  1343.0  d0   938.3
+device span, all windows: mean 1499.4 us; device 1 busy 1338.1 us
+split projections on device 1 (us per call, all windows): half GEMV | push | poll | merge | idle in block
+  wq_b    20.0 |   3.0 |  12.1 |   1.2 |   7.1   block span   44.8 (3 per window)
+  wo_b    18.9 |   7.9 |   3.8 |   0.8 |   1.3   block span   34.5 (3 per window)
+  head   236.8 |   0.0 |   0.0 |   2.1 |  61.5   block span  302.2 (1 per window)
+router read-back per MTP stage (us after the router sum ends; all windows):
+  copy end               mean    4.0  p10    1.5  p90    7.8
+  routed launch (host)   mean   50.1  p10   24.6  p90   35.0
+  routed start (GPU)     mean   60.2  p10   37.2  p90   40.9
+  shared expert GPU      mean   37.4  p10   35.2  p90   38.7
+  shared end             mean   39.1  p10   36.9  p90   40.3

@@ -313,6 +313,8 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_DRAFT_BATCH_SELECT`
 
 - Same kernels and host checks, identical proposals; removes 11 of 12 synchronous read-backs per six-request step. Measured 2026-12-05: outputs identical, `draft_ms` −0.15 ms per 404k step, coding flat (302.0 against controls 300.5 / 302.0); not promoted. [Flags report](../benchmarks/reports/candidate-r68-flags-20261205.md) [Notes](notes/drafter-host-time-2026-12-05.md)
+- Runtime-switchable through `/admin/flags` since 2026-12-13: read once per draft call, where the select starts. Next
+  measurement: one arm on a held planning engine ([plan](../benchmarks/harness/plans/drafter-select.md)).
 
 ### `WW_PIN_DRAFTS`
 
