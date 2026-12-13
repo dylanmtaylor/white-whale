@@ -156,7 +156,7 @@ fn an_async_restore_matches_the_synchronous_one_and_failures_fall_back() -> Resu
     assert!(cache.last_disk_read().is_some());
     drop(t);
     // A read that failed (injected for the same key): the synchronous read restores the same bytes.
-    let t = started(cache.readers.start(key, 6, || anyhow::bail!("damaged KV payload")));
+    let t = started(cache.readers.start(key, 6, || -> Result<Vec<u8>> { anyhow::bail!("damaged KV payload") }));
     until("the failed read", || t.ready());
     let (_, again, _) = cache.restore_at(&tokens, &[1], 128)?.expect("synchronous fallback");
     assert_eq!(again.encode_snapshot(1)?, data);

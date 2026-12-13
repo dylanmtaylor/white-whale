@@ -1842,7 +1842,9 @@ impl PrefixCache {
     /// in RAM (or an asynchronous store in flight, which lands in RAM before
     /// the lookup) means the admission restores from RAM, so nothing is read;
     /// the first key with a disk file is read, or the read of it already
-    /// started is joined. `readers`: the slot limit.
+    /// started is joined. `readers`: the slot limit. Tests; `Model` calls
+    /// `prefetch_with` (the same walk, plus `WW_PREFIX_QUEUE_PIN`).
+    #[cfg(test)]
     pub(crate) fn prefetch(
         &self,
         tokens: &[u32],
