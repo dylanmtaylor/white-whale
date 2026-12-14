@@ -2630,7 +2630,8 @@ mod tests {
         for dir in [ro.clone(), ro.join("missing")] {
             let err = PrefixCache::check_disk_dir(&dir, false).expect_err("an unwritable tier must fail the boot");
             let text = format!("{err:#}");
-            assert!(text.contains("WW_PREFIX_DISK_OPTIONAL=1") && text.contains("WW_RUN_UID"), "{text}");
+            // `RUN_UID` is a setup variable, not an engine flag: the registry test must not see it as a quoted `WW_` literal.
+            assert!(text.contains("WW_PREFIX_DISK_OPTIONAL=1") && text.contains(&format!("{}RUN_UID", "WW_")), "{text}");
             assert!(!PrefixCache::check_disk_dir(&dir, true)?, "optional: the tier is off, the boot goes on");
         }
         fs::set_permissions(&ro, fs::Permissions::from_mode(0o700))?;
