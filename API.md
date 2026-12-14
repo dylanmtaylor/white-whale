@@ -52,6 +52,8 @@ Two modes, chosen at boot:
 
 - The 401 body uses the path's wire shape with `type: "authentication_error"`.
 - An open server answers anyone who can reach the port: `serve` binds `0.0.0.0` by default (host networking in the compose files), and the boot log warns `OPEN SERVER on 0.0.0.0:...`. Set a key, or bind `--host 127.0.0.1`.
+- Open server consequences, when `WW_DEFAULT_MAX_TOKENS` is also unset (the engine default): any client can send an OpenAI-wire request without `max_tokens` that generates up to the whole window (~524k tokens), and a few of them hold every GPU slot for hours. The boot warning says which cap applies.
+- Recommended for any host: a key (`WW_API_KEY`) and `WW_DEFAULT_MAX_TOKENS=65536`. `deploy/.env.example` sets the cap and asks for the key; the engine defaults stay unchanged, so existing installations keep their behaviour ([code review M5](docs/notes/code-review-api-2026-12-13.md#m5-open-server-and-unbounded-output-are-the-public-defaults)).
 - `/metrics` (read-only counters) stays reachable without a key on an open server.
 
 ### Admin routes
@@ -306,6 +308,19 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 
 **`errors`**: `http_4xx`, `http_5xx` (u64, C: responses by status, every route), `oom_retries` (= `scratch_recoveries`), `context_length_exceeded` (prompt or output budget over the window), `request_errors` (= `request_errors.total`).
 
+**`tool_call_parse_failures`** (u64, C, top level): tool-call blocks the model wrote malformed or left open, returned as answer text ([Tools](#tools)); not part of `request_errors`.
+
+**`http`** (the connection layer, [Limits](#limits)):
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `connections_open`, `max_connections` | u64 | G | Open connections; the cap (`WW_HTTP_MAX_CONNECTIONS`) |
+| `connections_accepted` | u64 | C | Connections accepted |
+| `closed_header_timeout` | u64 | C | Closed because the request headers did not arrive in time |
+| `closed_idle_timeout` | u64 | C | Kept-alive connections closed after the idle timeout |
+| `closed_body_stalled` | u64 | C | Closed because a request body stopped arriving |
+| `closed_idle_at_cap` | u64 | C | Kept-alive connections with no request in flight, shut down gracefully because every slot was taken |
+
 **`gpu[]`** (absent when no device is visible or with `WW_METRICS_GPU=0`): `index` (engine-visible ordinal), `mem_used`, `mem_total` (bytes, `cudaMemGetInfo` on a short-lived thread, cached 1 s; no NVML, so no UUID, utilisation or power: `ww-top` reads those from `nvidia-smi`).
 
 - Its cost under load is **unmeasured**: before relying on it, the next GPU session runs a decode benchmark with and without a 10 Hz `/metrics` poller (A/B, the usual noise band).
@@ -329,11 +344,11 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 |---|---|---|---|
 | `model` | honoured | required | Served id or alias, else 404 |
 | `stream` | honoured | `false` | Must be a boolean |
-| `temperature` | honoured | `1` | 0 to 2; `0` is greedy |
+| `temperature` | honoured | `1` | 0 to 2; `0` is greedy, and so is any value below 1e-6 ([greedy floor](#sampling)) |
 | `seed` | honoured | none | Non-negative integer (else 400): seeds the request's sampling stream (temperature > 0), with or without `WW_SPEC_SAMPLING`; see [Sampling](#sampling) |
 | `thinking_temperature` (OpenAI, Responses) / `thinking.temperature` (Anthropic) | honoured | none | 0 to 2 (else 400); the thinking segment's temperature, see [Thinking temperature](#thinking-temperature). The other wire's spelling is ignored |
 | `think_style` (all wires) / `thinking.style` (Anthropic) | honoured | `WW_THINK_STYLE` | `"none"` or `"terse"` (else 400): the reasoning-style instruction, see [Reasoning style](#reasoning-style). Anthropic: `thinking.style` wins over a top-level `think_style`; the OpenAI wires ignore `thinking.style` |
-| `stop` / `stop_sequences` | honoured | none | String or array; up to 16, each 1-1024 bytes |
+| `stop` / `stop_sequences` | honoured | none | String or array; up to 16, each 1-1024 bytes. Applies to the visible answer only, see [Stop sequences](#stop-sequences) |
 | `n` | honoured | `1` | Only `1` |
 | `tools` | honoured | none | Function tools only, see [Tools](#tools) |
 | `tool_choice` | honoured | `auto` | `auto` / `none` only |
@@ -368,6 +383,10 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 ### OpenAI Responses
 
 The request is converted to the chat form above (`chat::responses_request`); nothing is stored.
+
+- The [fields common to all wires](#fields-common-to-all-wires) are honoured and validated as on chat completions: `seed`, `stop` / `stop_sequences`, `n`, `chat_template_kwargs`, `reasoning_effort`, `thinking`, `response_format` (since 2026-12-13, [ops review M12](docs/notes/code-review-ops-2026-12-13.md#m12-responses-wire-drops-documented-fields); before, they were dropped without an error).
+- `stop` is an extension: the OpenAI Responses API has no such field.
+- `reasoning.effort` wins over a top-level `reasoning_effort`, and `text.format` over `response_format`.
 
 | Field | Status | Default | Notes |
 |---|---|---|---|
@@ -416,6 +435,7 @@ Input items:
 
 `temperature` > 0 samples every token from the target's softmax(logits / temperature) over the full vocabulary (`top_p` / `top_k` are ignored); `0` is greedy. Speculative drafts never change what is sampled: a draft token is committed only as a valid sample of the target.
 
+- **Greedy floor:** a `temperature` or thinking temperature (request field or `WW_THINKING_TEMPERATURE`) below 1e-6 is treated as `0` (greedy) on every wire. At such a value sampling already picks the argmax except between logits less than ~3e-5 apart (the Gumbel noise is at most 16.6 x the temperature), where greedy now takes the lower id; a tiny positive value used to overflow the `WW_SPEC_SAMPLING` verifier ([code review F2](docs/notes/code-review-native-2026-12-13.md#f2-spec-sampling-verifier-follows-the-drafter-at-a-tiny-temperature)).
 - **Default acceptance:** a draft token x is accepted when the target's own draw equals it (probability p(x)).
 - **`WW_SPEC_SAMPLING=1`** (runtime-switchable, default off): the learned drafter instead *samples* its chain from its own distribution q and each token is accepted with probability min(1, p(x)/q(x)), a rejection committing a draw from norm(max(0, p - q)) (speculative sampling, Leviathan et al. 2023).
   - Tokens are still distributed exactly as p, but a position is accepted with probability sum min(p, q), so more draft tokens survive on high-entropy text (thinking, prose).
@@ -450,9 +470,9 @@ The thinking segment can sample at its own temperature while the visible answer 
 
 | Source | Where | Values |
 |---|---|---|
-| `WW_THINKING_TEMPERATURE` | engine env, runtime-switchable (`POST /admin/flags`) | empty / unset = off; a number in [0, 2] |
-| `thinking_temperature` | OpenAI Chat Completions and Responses, top level | 0 to 2 (else 400 `invalid_request_error`) |
-| `thinking.temperature` | Anthropic Messages | 0 to 2 (else 400 `invalid_request_error`) |
+| `WW_THINKING_TEMPERATURE` | engine env, runtime-switchable (`POST /admin/flags`) | empty / unset = off; a number in [0, 2]; below 1e-6 = 0 ([greedy floor](#sampling)) |
+| `thinking_temperature` | OpenAI Chat Completions and Responses, top level | 0 to 2 (else 400 `invalid_request_error`); below 1e-6 = 0 ([greedy floor](#sampling)) |
+| `thinking.temperature` | Anthropic Messages | 0 to 2 (else 400 `invalid_request_error`); below 1e-6 = 0 ([greedy floor](#sampling)) |
 
 - Precedence: the request field, else the flag, else off (the request `temperature` everywhere).
 - Semantics: while the request's output is still inside its reasoning (before `</think>`), each step samples at the thinking temperature; afterwards at the request temperature. Everything sampled in the step follows: the target draws and, with `WW_SPEC_SAMPLING=1`, its p and its gate (a thinking step at 0 is greedy and drafts the greedy chain; a sampled one draws its chain at that temperature times `WW_SPEC_SAMPLING_DRAFT_TEMP`). `0` makes the reasoning greedy; a greedy request with a sampled thinking temperature gets its random stream (from `seed`, if set) at its first sampled step.
@@ -516,6 +536,12 @@ A request that thinks can get a short instruction in front of its system prompt 
 - Before this server rejected them, Anthropic server tools were rendered as plain functions. Through LiteLLM nothing changes: its web-search interception rewrites `web_search_20250305` into a function tool before the request reaches the engine.
 - Call ids: `call-<response id>-<n>` (`n` counts from 0 per response), e.g. `call-msg-6b191f99-6-0`, `call-chatcmpl-6b191f99-2-0`, `call-resp_6b191f99_4-0`.
 - Streaming: each call is sent whole once its DSML block closes (arguments in one delta, never split).
+- A calls block the model writes malformed (a value that is not JSON, an unbalanced tag) or leaves open at the end of the output is returned as answer text, byte for byte, instead of failing the request (since 2026-12-13, [code review M3](docs/notes/code-review-api-2026-12-13.md#m3-a-model-dsml-slip-fails-the-whole-request)):
+  - OpenAI and DeepSeek routes: the raw text in `content`, no `tool_calls` for that block, `finish_reason: "stop"` (or `"tool_calls"` when an earlier block of the same answer parsed);
+  - Anthropic: a `text` block, `stop_reason: "end_turn"` (or `"tool_use"` when an earlier block parsed); Responses: a `message` item;
+  - the text is answer text for the [stop sequences](#stop-sequences) too: it ends before the first match, with the stop reason;
+  - `/metrics` `tool_call_parse_failures` counts such blocks (not `request_errors`), and the server logs one warning line per request.
+- A calls block cut by the output limit is dropped; the answer ends with the length reason.
 - Tool results are rendered in the order of the assistant's calls, matched by id.
 
 ## Streaming events
@@ -602,6 +628,24 @@ Each frame has `event: <type>`, and `data` carries `type` and a `sequence_number
 | Output limit | `max_tokens` | `length` | `incomplete`, `max_output_tokens` |
 | Stop sequence | `stop_sequence` (+ `stop_sequence`) | `stop` | `completed` |
 
+### Stop sequences
+
+A stop sequence ends only the visible answer (since 2026-12-13, [code review M2](docs/notes/code-review-api-2026-12-13.md#m2-stop-sequences-match-inside-the-reasoning-and-inside-tool-calls)):
+
+| Where the text matches | Effect |
+|---|---|
+| The answer text | Generation ends before the match; the match is not returned. The reasoning is returned complete, and calls made before the match are kept |
+| The reasoning (thinking) | Nothing: the reasoning is not searched |
+| A tool call (its DSML block, including the blank line that opens it) | Nothing: the call is parsed and returned |
+| A calls block that does not parse, returned as text ([Tools](#tools)) | Ends generation, as in the answer: the text ends before the match |
+| Text after a tool-call block | Ends generation, as in the answer |
+
+- This matches what OpenAI and Anthropic clients expect: stops apply to the output they show. vLLM searches the whole detokenized output instead, reasoning included.
+- A match that could still be the start of a tool-call block is held back until the block is complete or ruled out, so streamed text never contains a stop sequence.
+- A match held back when the output ends (end of sequence or the output limit) ends the answer with the stop reason on every wire.
+- `stop_sequences` wins when a request sends both spellings. Two stops matching at the same place: the shorter one is reported.
+- A match that begins in answer text already sent and ends inside a calls block (a stop longer than the text before the block) does not fire.
+
 ## Errors
 
 | Status | When | Anthropic `error.type` | OpenAI / Responses `error` |
@@ -651,9 +695,14 @@ Other request errors (all 400): a final assistant message (`assistant-prefill co
 | Request body | 32 MiB | `BODY_LIMIT` |
 | Stop sequences | 16, each 1-1024 bytes | `prepare` |
 | Slow reader | Stream dropped after 3 s without reading a full buffer | `WRITE_TIMEOUT` |
+| Request headers | 30 s: from the accept on a new connection, from the next request's first byte on a kept-alive one | `WW_HTTP_HEADER_TIMEOUT_S` |
+| Idle connection | 600 s without a request in flight; also a request body that stops arriving for that long | `WW_HTTP_IDLE_TIMEOUT_S` |
+| Open connections | 1024; further clients wait in the kernel's accept queue. While every slot is taken, idle kept-alive connections are shut down within ~1 s to free slots | `WW_HTTP_MAX_CONNECTIONS` |
 
 - 429 `too many pending requests`: every tokenizer slot is busy. 429 `inference queue is full`: the intake queue is full. Neither is retried by the server.
-- With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the benchmark workstation uses 65536).
+- With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the benchmark workstation uses 65536; `deploy/.env.example` sets it).
+- Connection deadlines never cut a request in flight: from its complete headers until its response is written, neither timeout applies. The engine has no request timeout of its own, so a prefill of minutes before the first byte (a 500k-token prompt) and a stream of any length run to the end. Slow readers are handled by the stream's own 3 s limit (since 2026-12-13, [code review M4](docs/notes/code-review-api-2026-12-13.md#m4-no-header-read-timeout-idle-timeout-or-connection-cap)).
+- `0` turns either timeout off. `/metrics` `http` counts the connections each deadline closed.
 
 ### Response headers
 

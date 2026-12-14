@@ -269,3 +269,10 @@ Fixed on branch `fix/api-liveness` (not merged when written); details and tests 
   is installed before serving, so SIGTERM during the load stops the process as before. `tools/ww status` prints
   `starting` (with the phase) and `down` (with the reason) apart. Tests: `api::startup::tests` (2),
   `tests/test_ww.py` `test_status_tells_starting_from_down`.
+
+## Status 2026-12-13: H4 and M12 fixed (branch `fix/api-request-semantics`)
+
+Appended record. Details, tests and behaviour changes: [API review status](code-review-api-2026-12-13.md#status-2026-12-13-m2-m3-m4-fixed-m5-documented-branch-fixapi-request-semantics).
+
+- **H4:** fixed together with the API review's M2 and M3. Stops apply to the answer only, and a malformed calls block is answer text, not a 500. Tests cover a stop in the reasoning, in the answer and in a tool argument, plus malformed and unterminated DSML, on every wire.
+- **M12:** the Responses wire carries and validates `seed`, `stop` / `stop_sequences`, `n`, `chat_template_kwargs`, `reasoning_effort`, `thinking` and `response_format`, as chat completions does. `stop` is documented as an extension; `n: 2` and `seed: -1` get 400.

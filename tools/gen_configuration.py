@@ -39,7 +39,8 @@ GROUPS = [
 ]
 KINDS = {"bool", "int", "float", "string", "path", "list", "enum"}
 STATUSES = {"active", "experimental", "legacy", "test", "build"}
-FLAG_FIELDS = {"group", "kind", "values", "default", "status", "source", "doc", "note", "ambiguous", "example", "example_value"}
+FLAG_FIELDS = {"group", "kind", "values", "default", "status", "source", "doc", "note", "ambiguous", "example", "example_value",
+               "example_mode"}
 SETUP_SCAN = ["compose.yml", "deploy/profiles/*.yml", "deploy/.env.example", "deploy/bundled-cuda.env",
               "deploy/build-image.sh", "benchmarks/harness/override.yml", "benchmarks/harness/lib.sh",
               "benchmarks/harness/production.env", "benchmarks/harness/gen_override.py"]
@@ -238,6 +239,8 @@ def validate(meta, flags, unread, switch):
         bad = set(f) - FLAG_FIELDS
         if bad:
             errors.append(f"{name}: unknown fields {sorted(bad)}")
+        if f.get("example_mode", "commented") not in {"set", "commented"}:
+            errors.append(f"{name}: example_mode {f.get('example_mode')!r} (flags: set or commented)")
         if f.get("group") not in groups:
             errors.append(f"{name}: group {f.get('group')!r}")
         if f.get("kind") not in KINDS:
@@ -485,7 +488,7 @@ def render_example(meta) -> str:
         L.append("")
         for n, f in flags:
             L.append(f"# {f['example']}")
-            L.append(f"#{n}={f.get('example_value', '')}")
+            L.append(f"{'' if f.get('example_mode') == 'set' else '#'}{n}={f.get('example_value', '')}")
             L.append("")
     L.append("# Also recognised (not set in this template):")
     L += mentions

@@ -8,6 +8,7 @@ use crate::{
 mod conformance_tests;
 #[cfg(test)]
 mod context_tests;
+mod http_server;
 #[cfg(test)]
 mod liveness_tests;
 mod live;
@@ -16,6 +17,8 @@ mod request_errors;
 mod scheduler;
 mod startup;
 pub use startup::{StartPhase, Startup};
+#[cfg(test)]
+mod semantics_tests;
 #[cfg(test)]
 mod thinking_temperature_tests;
 use request_errors::{Class as ErrorClass, Phase as ErrorPhase};
@@ -527,6 +530,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
             .filter(|t| (0.0..=2.0).contains(t))
             .context("temperature must be between 0 and 2")? as f32,
     };
+    let temperature = crate::model::spec_sampling::request_temperature(temperature); // review F2
     // Anthropic nests it under `thinking`; the OpenAI wires take it top-level.
     let (field, raw) = match wire {
         Wire::Anthropic => ("thinking.temperature", req["thinking"].get("temperature")),
@@ -540,6 +544,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
                 .with_context(|| format!("{field} must be between 0 and 2"))? as f32,
         ),
     };
+    let thinking_temperature = thinking_temperature.map(crate::model::spec_sampling::request_temperature); // review F2
     let seed = match req.get("seed") {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_u64().context("seed must be a non-negative integer")?),
@@ -1144,6 +1149,13 @@ struct Metrics {
     prompt_rebalance: Option<crate::prompt_rebalance::Stats>,
     /// Requests that ended in an error response, by class (src/api/request_errors.rs).
     request_errors: request_errors::Stats,
+    /// Tool-call blocks the model wrote that did not parse (malformed or
+    /// unterminated) and were returned as answer text instead of an error
+    /// (`chat::Parser`, review M3); not part of `request_errors`.
+    tool_call_parse_failures: u64,
+    /// The HTTP connection layer: open connections, the cap, and the
+    /// connections each deadline closed (src/api/http_server.rs, review M4).
+    http: http_server::Stats,
     /// `scratch_recoveries`, `scratch_recovery_failures` (top level):
     /// evict-and-retry of plain scratch growth (src/scratch_recovery.rs).
     #[serde(flatten)]
@@ -1325,6 +1337,8 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.prompt_rebalance = crate::prompt_rebalance::stats();
     sample.request_errors = request_errors::stats();
     sample.health = s.liveness.health();
+    sample.tool_call_parse_failures = chat::tool_call_parse_failures();
+    sample.http = http_server::stats();
     sample.scratch_recovery = crate::scratch_recovery::stats();
     let store = crate::runtime_flags::global();
     let flags = store.snapshot();
@@ -1501,8 +1515,28 @@ fn router(state: Arc<ServerState>) -> Router {
         .layer(middleware::from_fn(request_id))
         .with_state(state)
 }
+/// The boot warning for an open server on every interface (review M5): who
+/// can use it, and the output a request without a budget may take.
+fn open_server_warning(addr: &str, open: bool, default_max_tokens: Option<u64>) -> Option<String> {
+    if !open || !(addr.starts_with("0.0.0.0") || addr.starts_with("[::]") || addr.starts_with("::")) {
+        return None;
+    }
+    let cap = match default_max_tokens {
+        Some(n) => format!("OpenAI-wire requests without a budget are capped at {n} tokens (WW_DEFAULT_MAX_TOKENS)"),
+        None => "WW_DEFAULT_MAX_TOKENS is unset, so an OpenAI-wire request without max_tokens may generate up to the \
+                 whole context window"
+            .into(),
+    };
+    Some(format!(
+        "warning: OPEN SERVER on {addr}: no API key is set (WW_API_KEY), so every inference route and /metrics \
+         answer anyone who can reach this port; {cap}; set WW_API_KEY (and WW_DEFAULT_MAX_TOKENS=65536) or bind \
+         --host 127.0.0.1"
+    ))
+}
 /// Serve on the listener `Startup::bind` opened before the model load (ops review M7): it answered
-/// 503 `starting` until here; the engine's router takes over once warm-up is done.
+/// 503 `starting` until here; the engine's router takes over once warm-up is done. The connection
+/// layer (`http_server`, review M4: header and idle deadlines, connection cap) runs under both, from
+/// the bind on.
 pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: ApiConfig) -> Result<()> {
     let addr = startup.addr.as_str();
     // Record the boot values of the runtime-switchable flags before serving.
@@ -1529,16 +1563,14 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
     if let Some(line) = crate::thinking_temperature::boot_line() {
         eprintln!("{line}");
     }
-    if open && (addr.starts_with("0.0.0.0") || addr.starts_with("[::]") || addr.starts_with("::")) {
-        eprintln!(
-            "warning: OPEN SERVER on {addr}: no API key is set (WW_API_KEY), so every inference route and /metrics \
-             answer anyone who can reach this port; set WW_API_KEY or bind --host 127.0.0.1"
-        );
+    if let Some(line) = open_server_warning(addr, open, config.default_max_tokens) {
+        eprintln!("{line}");
     }
     let limits = Limits::configured()?;
     // Review H1: exit this long after the engine went down (`liveness`); 0 = only report.
     let fault_exit = liveness::parse_fault_exit(crate::env::var("WW_FAULT_EXIT_SECONDS").ok().as_deref())?;
     let liveness = Arc::new(liveness::Liveness::default());
+    // The HTTP limits (review M4) were read and logged by `Startup::bind`, before the model load.
     // Built before warm_up so a WW_TOKENIZER=fast|parallel boot with an unsupported tokenizer.json fails in
     // milliseconds, not after minutes of warm-up (review M2, docs/notes/tokenizer-fast-2026-12-13-review.md).
     let fast = crate::tokenizer_mode::build(&tokenizer)?.map(Arc::new);
@@ -2125,11 +2157,28 @@ impl<S> Active<'_, S> {
         for delta in self.parser.push("", true)? {
             self.output.append(delta, stream)?;
         }
-        let length = step.finished && !step.eos && !stopped;
-        ensure!(
-            !self.parser.incomplete_call() || length,
-            "model produced an unterminated DSML call"
-        );
+        // The final push can fire a stop the parser held back while a calls
+        // marker was still possible (`Parser::push`): the answer then ended at
+        // that stop, not at the output limit, on every wire (review of
+        // review/api-semantics, F1).
+        let length = step.finished && !step.eos && self.parser.stop.is_none();
+        // A calls block the model left open (or wrote malformed, `Parser::push`)
+        // is answer text, not a server error (review M3). A block cut by the
+        // output limit is dropped as before: `length` says why.
+        if !length {
+            if let Some(delta) = self.parser.abandon_call() {
+                self.output.append(delta, stream)?;
+            }
+        }
+        if let Some(error) = &self.parser.malformed_error {
+            let error: String = error.chars().take(200).collect();
+            eprintln!(
+                "warning: request {}: the model wrote {} tool call block(s) that did not parse, returned as text: {}",
+                self.output.id,
+                self.parser.malformed,
+                error.replace('\n', "\\n")
+            );
+        }
         Ok(Some(self.output.finish(
             stream,
             length,

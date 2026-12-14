@@ -66,7 +66,7 @@ Compose runs `${WW_TP2_IMAGE:-white-whale:latest}` with the TP2 profile (`deploy
 # 1. Image: build this checkout (white-whale:latest), or pull a release and select it (tools/ww switch-image TAG)
 env -u SHELLOPTS bash deploy/build-image.sh source
 #    docker pull ghcr.io/theogravity/white-whale:<version>
-# 2. Setup: set WW_API_KEY, WW_GPUS and WW_MODEL_DIR
+# 2. Setup: set WW_API_KEY (empty = open server on 0.0.0.0), WW_GPUS and WW_MODEL_DIR
 cp deploy/.env.example deploy/.env
 # 3. Start with the TP2 profile (creates the prefix directory, adds deploy/bundled-cuda.env for the self-contained image, waits until healthy)
 tools/ww up

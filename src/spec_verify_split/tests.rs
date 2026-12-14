@@ -88,6 +88,41 @@ fn entry(w: Winner, s: f32, q: Option<f32>, v: usize, row: u32, tp: f32, tq: f32
         }
     }
 }
+/// Review F2: `spec_norm_unusable`.
+fn unusable(a: MaxSum, b: MaxSum) -> bool {
+    !(a.0 < f32::INFINITY && b.0 < f32::INFINITY && a.1.is_finite() && b.1.is_finite())
+}
+/// Review F2: `spec_verify_fallback`, the draw from P with the residual key
+/// (thread t walks v = t, t + 256, ...; `block_best`).
+fn fallback(p: &[f32], row: u32, tp: f32, seed: u64) -> Winner {
+    let mut w = vec![NONE; 256];
+    for (t, wt) in w.iter_mut().enumerate() {
+        for v in (t..p.len()).step_by(256) {
+            let s = p[v];
+            if s.is_nan() || s == f32::INFINITY {
+                *wt = best(*wt, (0., -1));
+                continue;
+            }
+            if s == f32::NEG_INFINITY {
+                continue;
+            }
+            let u = uniform([v as u32, row, 1, 0], seed);
+            let noise = (-u.ln()).ln();
+            let g = if tp >= 1. { s / tp - noise } else { s - tp * noise };
+            *wt = best(*wt, (g, if g.is_finite() { v as i32 } else { -1 }));
+        }
+    }
+    block_best(&w)
+}
+/// Both kernels after their winner reduction: the fallback pick replaces the
+/// residual winner on a draft row with an unusable normaliser.
+fn checked_pick(pick: Winner, r: &Row<'_>, a: MaxSum, b: MaxSum) -> Winner {
+    if r.q.is_some() && unusable(a, b) {
+        fallback(r.p, r.row, r.tp, r.seed)
+    } else {
+        pick
+    }
+}
 /// The acceptance and token (the single block's thread 0, `spec_verify_finish`).
 fn finish(pick: Winner, p: &[f32], q: Option<&[f32]>, x: f32, row: u32, tp: f32, tq: f32, a: MaxSum, b: MaxSum, seed: u64) -> (bool, i32) {
     let mut token = pick.1;
@@ -97,12 +132,12 @@ fn finish(pick: Winner, p: &[f32], q: Option<&[f32]>, x: f32, row: u32, tp: f32,
             let x = x as i32;
             if x < 0 || x as usize >= p.len() || a.0 == f32::NEG_INFINITY || b.0 == f32::NEG_INFINITY {
                 token = -1;
-            } else {
+            } else if !unusable(a, b) {
                 let xs = x as usize;
                 let px = if p[xs].is_finite() { (p[xs] / tp - a.0).exp() / a.1 } else { 0. };
                 let qx = if q[xs].is_finite() { (q[xs] / tq - b.0).exp() / b.1 } else { 0. };
                 let u = uniform([row, 0, 2, 0], seed);
-                accepted = u * qx < px;
+                accepted = px.is_finite() && qx.is_finite() && u * qx < px;
                 if token == i32::MAX {
                     token = x;
                 }
@@ -149,7 +184,7 @@ fn single_block(r: &Row<'_>) -> ((bool, i32), MaxSum, MaxSum, Winner) {
             *wt = entry(*wt, r.p[v], r.q.map(|q| q[v]), v, r.row, r.tp, r.tq, a, b, r.seed);
         }
     }
-    let pick = block_best(&w);
+    let pick = checked_pick(block_best(&w), r, a, b);
     (finish(pick, r.p, r.q, r.x, r.row, r.tp, r.tq, a, b, r.seed), a, b, pick)
 }
 /// The split: `spec_verify_norm` (8 one-warp blocks per row and p / q:
@@ -214,7 +249,7 @@ fn split_from(r: &Row<'_>, parts: usize, a: MaxSum, b: MaxSum) -> ((bool, i32), 
     for (i, &part) in winners.iter().enumerate() {
         w[i % 256] = best(w[i % 256], part);
     }
-    let pick = block_best(&w);
+    let pick = checked_pick(block_best(&w), r, a, b);
     (finish(pick, r.p, r.q, r.x, r.row, r.tp, r.tq, a, b, r.seed), pick)
 }
 
@@ -313,6 +348,39 @@ fn the_normaliser_needs_the_thread_order_not_two_partial_sums() {
     eprintln!("normaliser over {rows} rows: thread-state continuation differs in {continued}, two partial sums in {two}");
     assert_eq!(continued, 0);
     assert!(two > 0, "two partial sums should round differently from the kernel's order on some rows");
+}
+
+/// Review F2: at tp = 1e-40 (and tq = tp x 0.9) s / tp overflows, both
+/// normalisers are unusable. The draft row rejects and commits the target's
+/// argmax, never the draft token; the split agrees bit for bit at every
+/// block count; tp = 1e-30 (finite) still accepts or rejects normally; the
+/// reference (`spec_sampling::reference::verify_row`) gives the same result.
+#[test]
+fn a_tiny_temperature_rejects_the_draft_and_commits_the_target_token() {
+    let mut rng = StdRng::seed_from_u64(1e-40f32.to_bits().into());
+    for case in 0..12usize {
+        let vocab = 4096 + 37 * case;
+        let p: Vec<f32> = (0..vocab).map(|_| rng.gen_range(-6f32..20.)).collect();
+        let q: Vec<f32> = (0..vocab).map(|_| rng.gen_range(-6f32..20.)).collect();
+        let argmax = (0..vocab).fold(0, |m, v| if p[v] > p[m] { v } else { m });
+        let x = ((argmax + 1 + case) % vocab) as f32; // a draft that is not the argmax
+        let seed = rng.gen::<u64>();
+        let (tp, tq) = (1e-40f32, 1e-40f32 * 0.9);
+        let r = Row { p: &p, q: Some(&q), x, row: case as u32, tp, tq, seed };
+        let (want, a, b, _) = single_block(&r);
+        assert!(unusable(a, b), "case {case}: {a:?} {b:?}");
+        assert_eq!(want, (false, argmax as i32), "case {case}: draft {x}");
+        for parts in [1usize, 7, 32, 256] {
+            assert_eq!(split(&r, parts).0, want, "case {case} parts {parts}");
+        }
+        let reference = crate::model::spec_sampling::reference::verify_row(&p, tp, Some((&q, tq, x as u32)), seed, case as u32);
+        assert_eq!(reference, Some((false, argmax as u32)), "reference, case {case}");
+    }
+    // A finite tp / tq: the normalisers stay usable.
+    let p: Vec<f32> = (0..4096).map(|v| (v % 97) as f32 * 0.1).collect();
+    let r = Row { p: &p, q: Some(&p), x: 96., row: 0, tp: 1e-30, tq: 1e-30, seed: 7 };
+    let (_, a, b, _) = single_block(&r);
+    assert!(!unusable(a, b));
 }
 
 #[test]

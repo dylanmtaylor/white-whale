@@ -98,6 +98,9 @@ pub struct Startup {
 impl Startup {
     /// Bind `addr` and serve the starting answers. Fails at once when the port is taken.
     pub fn bind(addr: &str) -> Result<Self> {
+        // The connection limits (review M4) apply from the bind on, to the starting answers too; a
+        // bad value fails the boot before the model load.
+        let limits = super::http_server::HttpLimits::configured()?;
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
         let listener = runtime.block_on(tokio::net::TcpListener::bind(addr)).with_context(|| {
             format!(
@@ -111,10 +114,9 @@ impl Startup {
         let app = Router::new().fallback(gated).with_state(gate.clone());
         let stopped = stop.clone();
         let server = runtime.spawn(async move {
-            axum::serve(listener, app)
-                .with_graceful_shutdown(async move { stopped.notified().await })
-                .await
+            super::http_server::serve(listener, app, limits, async move { stopped.notified().await }).await
         });
+        eprintln!("{}", limits.describe());
         eprintln!("listening on {local} (starting: GET /health answers 503 until the engine serves)");
         Ok(Self { runtime, gate, server, stop, addr: addr.into(), local })
     }
