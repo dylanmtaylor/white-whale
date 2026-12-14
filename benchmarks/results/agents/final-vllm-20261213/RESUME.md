@@ -1,5 +1,7 @@
 # Session V (full vLLM re-comparison): paused 2026-12-13 19:20 PST
 
+**Superseded 2026-12-14:** session V was re-run from scratch as six fresh arms (N1 V1 N2 V2 N3 V3) on `white-whale:4c1fe9e` in [final-vllm-20261214](../final-vllm-20261214/); its report is [final-native-vs-vllm-20261214](../../../reports/final-native-vs-vllm-20261214.md). The resume command and the provisional numbers below are kept as the record of the paused attempt; do not resume it.
+
 Paused by the user after N1 and V1 so that session W (burst ordering + share extents) runs first; resume afterwards on the final production configuration.
 
 | Arm | State |

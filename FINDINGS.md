@@ -875,48 +875,52 @@ Split argmax followed the same path: not promoted in r73, kept in r75 under keep
 
 ## 6. Where vLLM still wins, and what is left
 
-The published comparison is still the 2026-12-08 one in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins).
-Phases H and I moved most rows since. The numbers below come from separate sessions, or from the single N1 / V1 pair
-of the paused re-comparison (N1 ran `white-whale:e2b992d`, before sessions W–AD), so they are **provisional**
-([RESUME](benchmarks/results/agents/final-vllm-20261213/RESUME.md)). The full three-run comparison (session V,
-N1 V1 N2 V2 N3 V3 on the final production image) is the next session and replaces them.
+The published comparison is session V ([BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins),
+[report](benchmarks/reports/final-native-vs-vllm-20261214.md)), measured 2026-12-14 on `white-whale:4c1fe9e` with
+production's flags. It has **two fresh-boot runs per engine (N1 N2 / V1 V2), by the user's decision on 2026-12-14, not
+three**. The numbers below are the means of the two runs; they replace the provisional N1 / V1 numbers of the paused
+attempt ([RESUME](benchmarks/results/agents/final-vllm-20261213/RESUME.md)).
 
-| Measure | White Whale | vLLM | Source |
-|---|---:|---:|---|
-| Planning C1, T = 1 (tok/s) | 170.3 / 168.4 on `a6c6072`'s controls, then +3.5 / +3.4 % with the cold plan; N1 171–174 | 188.2 / 187.7 (2026-12-10 reference); V1 193–195 | [session AC](benchmarks/reports/session-ac-20261213.md), [vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md), RESUME |
-| Planning C3 aggregate, T = 1 (tok/s) | 255 (N1); 239.4–240.1 on 2026-12-10 | 322 (V1); 305.5 on 2026-12-10 | RESUME, [vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md) |
-| Agent turns, median TTFT, tool / user (s) | 0.247 / 0.245 (N1); matched user turns 0.236 / 0.249 (session S) | 0.186 / 0.254 (V1) | RESUME, [session S](benchmarks/reports/session-s-20261213.md) |
-| Six cached ~401k contexts, last first token (s) | **0.82** (session Y), 0.85 (session AD); 2.6 in the 2026-12-08 comparison | 1.45 | [session Y](benchmarks/reports/session-y-20261213.md), [session AD](benchmarks/reports/session-ad-20261213.md) |
-| Six cold 25.6k edits sharing a prefix, slowest first token (s) | 2.63 / 2.63 (session W); 12.36 in the 2026-12-08 comparison | 2.67 median (2.66–3.17) | [session W](benchmarks/reports/session-w-20261213.md) |
-| Six-client 404k burst, first / mean TTFT (s) | 180.0 / 180.7 (round robin, production) | 49.1 / 159.1 | [session W](benchmarks/reports/session-w-20261213.md) |
-| Six-client 404k prime, last first token (s) | 181.5 (N1) | 362.1 (V1) | RESUME |
-| Cold single prompts 60k / 196k / 505k (s) | 4.68 / 15.11 / 41.30 (N1) | 3.98 / 13.17 / 36.73 (V1, vLLM fast mode) | RESUME |
-| C1 / C6 404k coding decode (tok/s) | 331 / 547 (N1) | 273 / 394 (V1) | RESUME |
-| Default (code) set C1, T = 0 (tok/s, 2026-12-10) | 217.8 | 238.5 | [vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md) |
-| C1 404k step / C6 tokens per step per sequence (2026-12-08) | 18.68 ms / 4.62 | 18.32 ms / 4.79 | [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins) |
-| Best single-prompt prefill samples (2026-12-08) | 12.9–13.4k tok/s | 13.4–13.9k tok/s (median 9.4–10.0k) | [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins) |
+| Measure | White Whale | vLLM | Δ |
+|---|---:|---:|---:|
+| Planning C1, T = 0 (tok/s) | 192.4 | 201.0 | −4.3 % |
+| Planning C1, T = 1, seed bases 1000 / 20261210 (tok/s) | 179.5 / 175.3 | 190.1 / 191.8 | −5.5 / −8.6 % |
+| Planning C3 aggregate, T = 1 (tok/s) | 267.9 | 312.3 | −14.2 % |
+| Default (code) set C1, T = 0 (tok/s) | 232.2 | 232.7 | −0.2 % |
+| Agent turns, median TTFT, tool / user (s) | 0.238 / 0.215 | 0.189 / 0.253 | +25.7 / −14.9 % |
+| Six cached ~401k contexts restored (s) | 0.85 | 1.55 | −44.9 % |
+| Six cold 25.6k edits sharing a prefix, slowest first token (s) | 2.64 | 3.07 | −13.8 % |
+| Six-client 404k burst, first / mean / last first token (s) | 183.8 / 183.8 / 183.9 | 69.6 / 241.0 / 413.1 | — |
+| Cold single prompts 60k / 196k / 505k (s)\* | 4.75 / 14.95 / 39.47 | 10.11 / 32.86 / 86.13 | −53 to −55 % |
+| C1 / C6 404k coding decode (tok/s) | 332.4 / 591.2 | 282.3 / 396.4 | +17.8 / +49.2 % |
+| C1 404k step (ms) / tokens per step | 18.31 / 6.10 | 17.89 / 5.07 | +2.4 / +20.4 % |
+| C6 404k tokens per step per sequence | 4.86 | 4.76 | +2.1 % |
+
+\* vLLM's Engram tables were mostly out of the page cache in V1 / V2 (2.4 % cached in V2); with a third cached (V3,
+incomplete, outside the tables) its cold prompts took 5.90 / 19.32 / 52.57 s, the 2026-12-08 slow-mode times. The
+prime and prefill rows therefore overstate White Whale's lead against a warm vLLM
+([BENCHMARKS.md](BENCHMARKS.md#vllm-prefill-depends-on-the-page-cache)).
 
 Where vLLM still leads, and why:
 
-- **Planning decode, C1 and C3.** The drafters accept the same per proposed position (Phase H); vLLM verifies 6 rows
-  per step at 3.17 tokens against White Whale's ~3.4 rows at 2.66–2.73. Its two graph launches and TP keep both cards
-  busy 77 % of a step against 26 % (Phase I, I5).
-- **Burst first-client TTFT.** Round robin finishes all six prompts together. Arrival order reached 30.9 / 107.0 s but
-  cost the first warm C6 wave −3.9 % and was not promoted (§5).
-- **Tool turns** (0.247 against 0.186 s in N1): White Whale restores at the previous request's step end and prefills
-  the tail (median ~500 rows in session J); vLLM restores to the 64-token block
+- **Planning decode, C1 and C3.** The drafters accept the same per proposed position (Phase H); vLLM verifies 5
+  drafts per step and commits 3.0–3.4 tokens against White Whale's 2.8–3.1 (2.9–3.2 proposed) in session V. Its two
+  graph launches and TP keep both cards busy 77 % of a step against 26 % (Phase I, I5).
+- **Burst first-client TTFT.** Round robin finishes all six prompts together (229 s sooner to the last first token in
+  session V). Arrival order reached 30.9 / 107.0 s but cost the first warm C6 wave −3.9 % and was not promoted (§5).
+- **Tool turns** (0.238 against 0.189 s): White Whale restores at the previous request's step end and prefills the
+  tail (median ~500 rows in session J); vLLM restores to the 64-token block
   ([ledger, open items](benchmarks/experiment-ledger.md#open-items-2026-12-09)).
-- **Cold single prompts in V1** (4.68 / 15.11 / 41.30 against 3.98 / 13.17 / 36.73 s): one run in vLLM's fast mode; the
-  2026-12-08 medians had White Whale ahead at 505k (41.45 against 53.47 s, §1). The three-run comparison decides.
+- **The C1 step** (18.31 against 17.89 ms); White Whale still decodes 18 % faster through more tokens per step.
 
-White Whale now leads on cached-context restores (0.82 against 1.45 s), the six-edit fan-out (level) and, in N1, the
-404k decode, the prime and the warm repeats.
+White Whale leads on every other row: the 404k decode, the prime, single prompts, warm repeats, cached-context
+restores, the six-edit fan-out, the 25.6k edits, short decode, the essays and the user turns.
 
 Remaining levers ([open items](benchmarks/experiment-ledger.md#open-items-2026-12-09); none is required):
 
 | Lever | Estimated value | Status |
 |---|---|---|
-| Full three-run re-comparison (session V) | Replaces every provisional number above | Next session; resume commands in RESUME |
+| vLLM prefill at a stated warm Engram page cache | Whether White Whale's prefill lead holds against a warm vLLM (2026-12-13's fast-mode sample: 36.73 s at 505k) | Open; session V ran vLLM cold ([BENCHMARKS.md](BENCHMARKS.md#vllm-prefill-depends-on-the-page-cache)) |
 | Acceptance / tokens per step at planning contexts | 2.66–2.73 against 3.17 tokens per step; at equal depth ~0.06 of the gap is the head, ~0.12–0.18 engine-side ([session I](benchmarks/reports/session-i-20261211.md)) | Open; a cheaper step also lets the gate go deeper |
 | Adaptive expert-cache cap (g2) | −0.2 to −0.5 ms per planning step | Killed by the room probe; reopen when ≥ 4 GiB per GPU can be freed |
 | Shared expert on the idle card (d2) | −0.10 to −0.25 ms per planning step | Open, not built |

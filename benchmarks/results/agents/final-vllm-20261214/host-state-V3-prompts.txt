@@ -1,0 +1,12 @@
+# host state after the V3 cold prompts, seed set a (2026-12-14T10:40:08-08:00), after phase phase_prompts-w
+ 10:40:08 up  8:40,  1 user,  load average: 36.61, 32.82, 23.98
+               total        used        free      shared  buff/cache   available
+Mem:             246         137           1           0         110         109
+Swap:             39           3          36
+--- /proc/pressure/io
+some avg10=30.06 avg60=30.25 avg300=25.37 total=2539804259
+full avg10=27.10 avg60=27.65 avg300=23.30 total=2352803423
+--- page-cache residency of the two Engram shards (fincore -b)
+        RES   PAGES        SIZE FILE
+18627035136 4547616 55454410760 model-00047-of-00048.safetensors
+18611335168 4543783 55455924776 model-00048-of-00048.safetensors

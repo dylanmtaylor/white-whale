@@ -4,3 +4,15 @@
 2026-12-14T07:24:12-08:00 final.sh 2006227: end of run (exit 0): nested under 675147, which applies the restore rule at its end
 2026-12-14T09:03:03-08:00 final.sh 2609715: end of run (exit 0): nested under 675147, which applies the restore rule at its end
 2026-12-14T10:22:10-08:00 final.sh 3288627: end of run (exit 0): nested under 675147, which applies the restore rule at its end
+2026-12-14T11:03:02-08:00 final.sh 3892673: end of run (exit 130): nested under 675147, which applies the restore rule at its end
+2026-12-14T11:03:07-08:00 session.sh 675147: end of run: production DOWN, restoring: production host (/home/theo/llm/white-whale/deploy/.env)
+2026-12-14T11:03:07-08:00 restore_production: /home/theo/llm/white-whale/tools/ww up
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-14T11:04:49-08:00 session.sh 675147: restore outcome: production running
+2026-12-14T11:04:49-08:00 session.sh 675147: post-check production: up
