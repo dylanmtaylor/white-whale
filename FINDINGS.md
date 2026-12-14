@@ -1007,13 +1007,36 @@ and its planning set:
   showed equal drafters, which moved the planning gap from the drafter (a 10–13-day retrain) to the verify-row cost
   ([vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md)).
 
+- **Measure a model's per-item cost before building on it.** Resident dispatch passed four correctness gates, but its
+  model priced an in-pass PCIe read at +0 to +95 µs per miss layer; measured, each host-served route cost ~1 ms and the
+  planning step +3.9 ms ([session AD](benchmarks/reports/session-ad-20261213.md)).
+- **Trace the competitor before ranking levers.** vLLM's per-node trace showed its misses cost more than White Whale's
+  (1.14–1.19 against 0.39 ms) and its lead was both cards busy and two graph launches. It also corrected the round-2
+  model: host floor and fusion 2–4× larger, misses about half ([round-2 note §7](docs/notes/planning-gap-round2-2026-12-13.md)).
+- **Replay models rank, measurements decide.** The replay over-predicted PDL 1.4×, under-predicted the host floor about
+  2.5×, and put `prep` fusion at −0.25 to −0.47 ms where it measured +0.9 ms ([round-2 note §12](docs/notes/planning-gap-round2-2026-12-13.md)).
+- **Many small exact levers add up.** Split verify, PDL, normaliser prefetch, hop fusion and the cold plan were each
+  0.15–0.53 ms per planning step and each bit-identical on the decode path, so they shipped one per bracket on two seed
+  bases (Phase I).
+- **A cache policy is bounded by the tier's capacity.** Protect-last fixed the essays but crowded out own-output
+  images; arrival order needed `chain` eviction to keep its first wave ([session AA](benchmarks/reports/session-aa-20261213.md),
+  [session X](benchmarks/reports/session-x-20261213.md)).
+- **Check what a "slow" path actually spends its time on.** Of the 2.6 s restore, tokenising took ~0.5 s (the regex
+  only 27–37 ms of it) and the copy ~0.05 s ([tokenizer note](docs/notes/tokenizer-fast-2026-12-13.md),
+  [context-restore note](docs/notes/context-restore-400k-2026-12-13.md)).
+- **Review in passes, and fix the tooling, not only the code.** Runtime, native and prefix found nothing new at High
+  or Medium by their second or third pass; ops still found four Medium findings in its eighth, each pass the next
+  tier behind the last fix. The lasting output is the test sandbox, the build wrapper and the GPU lock (Phase I, I6).
+- **Tests must not be able to reach production.** One stub-free CPU test broke a GPU session; deny stubs on `PATH`
+  are the one choke point every path reaches ([ops pass 5](docs/notes/code-review-ops-pass5-2026-12-13.md)).
+
 ## 8. Reading order
 
 1. [BENCHMARKS.md](BENCHMARKS.md): the final numbers and the method.
 2. The [experiment ledger](benchmarks/experiment-ledger.md): start at its [open items](benchmarks/experiment-ledger.md#open-items-2026-12-09),
-   then read from "Round 67" through "Final White Whale vs vLLM comparison" for the December rounds in order, and on
-   through "vLLM reference on the app fixture" for Phase H; the tables below that block are the November history,
-   newest first.
+   then read from "Round 67" through "Final White Whale vs vLLM comparison" for the December rounds in order, on
+   through "vLLM reference on the app fixture" for Phase H, and on through "Session AD" for Phase I; the tables below
+   that block are the November history, newest first.
 3. Method: [idle attribution](docs/notes/idle-attribution-2026-12-06.md), [round 4 design](docs/notes/vllm-gap-round4-2026-12-06.md),
    [kernel roofline r73](docs/notes/kernel-roofline-r73-2026-12-07.md), [harness README](benchmarks/harness/README.md).
 4. The big decode moves: [decode arena v2](docs/notes/decode-arena-v2-2026-12-05.md), [early staging](docs/notes/early-staging-2026-12-06.md),
@@ -1026,7 +1049,20 @@ and its planning set:
    [prefix grid](docs/notes/prefix-grid-2026-12-09.md), [identity under concurrency](benchmarks/reports/identity-concurrency-20261211.md),
    [head-parallel mixed](benchmarks/reports/head-parallel-mixed-20261211.md), [shared-prefix dedup](docs/notes/shared-prefix-dedup-2026-12-10.md),
    [vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md).
-7. Faults: the [LSE stride fix](docs/notes/flash-mla-lse-stride-fix-2026-12-05.md) and its
+7. Planning decode and prompt side (Phase I): [planning-gap ledger](docs/notes/planning-gap-ledger-2026-12-12.md),
+   [round 2](docs/notes/planning-gap-round2-2026-12-13.md), [PDL](docs/notes/pdl-decode-2026-12-12.md),
+   [resident dispatch](docs/notes/resident-dispatch-2026-12-13.md), [own-output reuse](docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md),
+   [burst order and share extents](docs/notes/burst-ttft-and-share-extents-2026-12-13.md),
+   [context restore](docs/notes/context-restore-400k-2026-12-13.md), [fast tokenizer](docs/notes/tokenizer-fast-2026-12-13.md),
+   [PCIe / NVMe audit](docs/notes/pcie-nvme-bandwidth-audit-2026-12-13.md); the reports of
+   [session Z](benchmarks/reports/session-z-20261213.md) (both engines traced) and
+   [session AD](benchmarks/reports/session-ad-20261213.md) (review fixes validated).
+8. Review and tooling (Phase I): the first passes of the [API](docs/notes/code-review-api-2026-12-13.md),
+   [runtime](docs/notes/code-review-runtime-2026-12-13.md), [native](docs/notes/code-review-native-2026-12-13.md),
+   [prefix](docs/notes/code-review-prefix-2026-12-13.md) and [ops](docs/notes/code-review-ops-2026-12-13.md) reviews,
+   [testing and the sandbox](docs/testing.md), [nvcc build cache](docs/notes/nvcc-build-cache-2026-12-13.md),
+   [dashboard guide](docs/dashboard.md).
+9. Faults: the [LSE stride fix](docs/notes/flash-mla-lse-stride-fix-2026-12-05.md) and its
    [core analysis](benchmarks/reports/release-trace-core-20261205.md).
-8. Everything else: the [notes index](docs/notes/README.md), with a status and conclusion per note, and the
+10. Everything else: the [notes index](docs/notes/README.md), with a status and conclusion per note, and the
    [reports](benchmarks/reports/) that the ledger links.
