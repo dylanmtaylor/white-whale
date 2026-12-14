@@ -1,0 +1,8 @@
+start 2026-12-14T10:22:10-08:00 label=V3 engine=vllm
+image=dsv41-flash-1017-exl3-3bpw-sm120-lmcache image_id=sha256:3689a42b8a151bf85d72d03b733ec6f353dba5936ff2558b577687c4f5908aa0 compose=/home/theo/llm/models/dsv41-flash-exl3.yml sha256=047bd9b4fa55b758 lmcache_dir=/root/.cache/lmcache-final-V3
+xid_before=0
+boot_start 2026-12-14T10:22:10-08:00 home_free=175G
+ Container dsv41-flash-exl3 Creating 
+ Container dsv41-flash-exl3 Created 
+ Container dsv41-flash-exl3 Starting 
+ Container dsv41-flash-exl3 Started 
