@@ -1,6 +1,6 @@
 # Resident dispatch (`WW_RESIDENT_DISPATCH`): GPU tests and held bracket (plan, 2026-12-13)
 
-**Status: built, not run** (branch `feature/resident-dispatch`, [note](../../../docs/notes/resident-dispatch-2026-12-13.md)).
+**Status: built, not run** (branch `feature/resident-dispatch`, [note](../../../docs/notes/resident-dispatch-2026-12-13.md)). **2026-12-13: run in [session AD](../../reports/session-ad-20261213.md): steps 1–2 and 4 (guards warm on the bracket boot) run, step 3 (miss-heavy) dropped; gates 1–4 pass; rejected at +3.88 / +4.07 ms per planning step (C6 404k +34 ms, C1 404k +7.5 ms), ~1.0–1.2 ms per host-served route.**
 GPU plan for step 9 of the [round-2 plan](planning-gap-round2.md): prove the dispatched decode MoE layer bit-exact on the
 GPU, measure what its upper-bound grid and its PCIe-read misses cost, then measure it on one held engine with runtime
 flips, alone and on top of the fusion groups. Nothing here has used a GPU.

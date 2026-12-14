@@ -1,0 +1,2 @@
+Error: invalid environment (1 setting(s)):
+  WW_FAULT_EXIT_SECONDS must be a whole number of seconds from 0 to 86400, got "30s"

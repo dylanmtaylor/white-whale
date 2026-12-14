@@ -1,0 +1,2 @@
+Error: invalid environment (1 setting(s)):
+  WW_HOT_PIN="true" is invalid: accepted 0, 1, 2 or "" (unset)

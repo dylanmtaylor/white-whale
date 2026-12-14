@@ -1,0 +1,10 @@
+flags compared: 45 differ: {} not reported: 132
+http present {"connections_open": 2, "max_connections": 1024, "connections_accepted": 211, "closed_header_timeout": 0, "closed_idle_timeout": 0, "closed_body_stalled": 0, "closed_idle_at_cap": 0, "closed_write_stalled": 0, "closed_at_shutdown": 0}
+prefix_disk_io present {"persist_threads": 2, "persist_queue": 8, "persist_budget_bytes": 2147483648, "disk_touch_s": 60, "persist_accepted": 0, "persist_finished": 0, "persist_refused": 0, "persist_panicked": 0, "persist_failed": 0, "persist_given_up": 0, "persist_overflow": 0, "persist_abandoned": 0, "trim_skipped": 0, 
+prefix_restore_async present {"enabled": true, "readers": 6, "started": 0, "joined": 0, "landed": 0, "failed": 0, "consumed": 0, "unused": 0, "full": 0, "stale": 0, "panicked": 0, "sync_reads": 0, "sync_read_ms": 0.0, "read_ms": 0.0, "waits": 0, "wait_ms": 0.0, "in_flight": 0, "peak_in_flight": 0, "staging_bytes": 0, "peak_stag
+step_hang_s present 300
+hop_fusion_aborts present 0
+last_step_age_s present null
+step_stall_s present 0.0
+decode_fuse keys: ['decode_fuse_declined_capture', 'decode_fuse_declined_grid', 'decode_fuse_declined_path', 'decode_fuse_entry_last_step', 'decode_fuse_entry_launches', 'decode_fuse_hop_last_step', 'decode_fuse_hop_launches', 'decode_fuse_mode', 'decode_fuse_prep_last_step', 'decode_fuse_prep_launches', 'decode_fuse_steps']
+health: {"status": 200, "ok": true}

@@ -1,0 +1,15 @@
+
+boot C: end counters {'hop_fusion_timeouts': 0, 'hop_fusion_aborts': None, 'hop_fusion_order_violations': 0}
+  seed 1000 #0 W  tok/s 171.50 step 15.495 ms tok/step 2.657 misses/step 3.911 spec (21001, 59482, 35791, 12834, 0, 21001, 21001) timed 0 draft/fwd/finish 0.000/0.000/0.000 text a00d51ba1188 ad56ecebb841 583255b1e98f 23101452df48
+  seed 1000 #1 C  tok/s 174.92 step 15.216 ms tok/step 2.662 misses/step 3.555 spec (21001, 59482, 35791, 12834, 0, 21001, 21001) timed 0 draft/fwd/finish 0.000/0.000/0.000 text a00d51ba1188 ad56ecebb841 583255b1e98f 23101452df48
+  seed 20261210 #2 C  tok/s 169.67 step 16.049 ms tok/step 2.723 misses/step 3.554 spec (31362, 91223, 55531, 19179, 0, 31362, 31362) timed 0 draft/fwd/finish 0.000/0.000/0.000 text d7830b52e464 b5664005cd11 c4a358ce880c d8386ce87f1e
+
+boot X: end counters {'hop_fusion_timeouts': 0, 'hop_fusion_aborts': 0, 'hop_fusion_order_violations': 0}
+  seed 1000 #0 W  tok/s 170.60 step 15.577 ms tok/step 2.657 misses/step 3.848 spec (21001, 59482, 35791, 12834, 0, 21001, 21001) timed 0 draft/fwd/finish 0.000/0.000/0.000 text a00d51ba1188 ad56ecebb841 583255b1e98f 23101452df48
+  seed 1000 #1 X  tok/s 176.01 step 15.123 ms tok/step 2.662 misses/step 3.551 spec (21001, 59482, 35791, 12834, 0, 21001, 21001) timed 0 draft/fwd/finish 0.000/0.000/0.000 text a00d51ba1188 ad56ecebb841 583255b1e98f 23101452df48
+  seed 20261210 #2 X  tok/s 169.59 step 16.056 ms tok/step 2.723 misses/step 3.511 spec (31362, 91223, 55531, 19179, 0, 31362, 31362) timed 0 draft/fwd/finish 0.000/0.000/0.000 text d7830b52e464 b5664005cd11 c4a358ce880c d8386ce87f1e
+
+| Seed | C step ms | X step ms | Δ ms | C tok/s | X tok/s | Δ tok/s | finish ms/timed step C / X | texts equal | spec equal |
+|---|---:|---:|---:|---:|---:|---:|---|---|---|
+| 1000 | 15.216 | 15.123 | -0.094 | 174.92 | 176.01 | +0.62 % | 0.000 / 0.000 | True | True |
+| 20261210 | 16.049 | 16.056 | +0.007 | 169.67 | 169.59 | -0.04 % | 0.000 / 0.000 | True | True |

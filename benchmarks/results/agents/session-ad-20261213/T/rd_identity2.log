@@ -1,0 +1,166 @@
+
+running 1 test
+test model::tests::cuda_resident_dispatch_identity ... speculation width: WW_SPEC_K_SOLO=9 when one session verifies in a step, WW_SPEC_K=7 when two or more do (drafter width up to 9)
+confidence policy: fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 (solo steps: fixed:0.4+survival:0.2; multi-session steps: fixed:0.5+survival:0.2 (replaces WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA)); traced as policy=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2
+spec sampling: on for temperature > 0 (exact rule on learned drafts, draft temperature x1)
+spec sampling verification: split, 64 residual blocks per row (bit-identical), normaliser prefetch 8
+prefix grid: on (restore at chunk multiples; idle tool prefill on the grid)
+meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait
+split argmax: on (greedy and sampled rows select from per-half candidates)
+pdl: on (programmatic dependent launch on the decode step's same-stream chains)
+decode fuse: hop (exact launch-fusion groups on the decode step)
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)
+cold plan: 4900 experts (60.8 GiB) pinned in 28 s from /home/theo/llm/white-whale/plans/cold-planning.json
+hot set: 10460 experts loaded and pinned in 40 s; device 0: 5236 pinned (64.9 GiB), device 1: 5224 pinned (64.8 GiB)
+cuBLAS workspace: engine-owned, tracked, legacy 32 MiB / side 32 MiB per context; cuBLAS default pool CUBLAS_WORKSPACE_CONFIG=:64:1 (WW_CUBLAS_WORKSPACE_MIB)
+dense context: device=0 role=legacy cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=legacy cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+fused residual boundaries: hyper-connection projection and mix update on a side stream (WW_HC_SIDE_STREAM=1)
+dense context: device=0 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+hop fusion: staging,tp,collect (mode flag, rows <= 48, landing 11.1 MiB per GPU incl. collect 5.6 MiB, collect push, spin bound 10000 ms)
+upload stream: attn,route (ring 96 x 32 KiB pinned + device per GPU, non-blocking copy stream)
+embedding table pinned: 1.23 GiB in 0.3 s
+prefix tier: disk off, ram 1024 MiB
+prefix share: on (followers wait up to 2000 ms per leader chunk; at least 2048 shared tokens; chunk 2048)
+prefix turn steps: on (cold prefill also ends a step at assistant starts in the last chunk, min gap 1024 rows; snapshots in the turn-step namespace)
+own-output replay: end clips on (cold prefill also ends a step at assistant ends; prompts store there; finished responses are prefilled at idle up to their end block; snapshots in the end-clip namespace)
+own-output reuse: idle replay 1 (max rows 24576); decode-KV snapshots off
+prompt rebalance: WW_PREFIX_STORE_ASYNC=1
+prompt buffer release: on, buffers above 128 MiB are freed after 1 step(s) with no prompt in progress
+prompt rebalance: WW_PROMPT_PEER_WORK=1
+prompt rebalance: WW_ENGRAM_RETURN_SLICED=1
+prompt index v2: score mode 8, 48 MiB per tile
+prefill tokens=3576 reused=0 seconds=1.716
+prompt buffers released: tp_staging=256 dense=411 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=214 MiB (total 0.86 GiB)
+meminfo cache: device=1 new max underestimate 121634816 bytes (estimate below the driver at a resync)
+decode MoE entry: route/x staging before the shared expert, on the link's stage stream (WW_EARLY_STAGING=1)
+resident dispatch arm on false misses false fuse  (3576 prompt tokens): 2400 tokens, 482 steps, pos 5975, 0 slots evicted; dispatched layers 0 (0.0 per step), host-served routes 0, promotions 0, unserved 0
+speculative source=learned rounds=424 proposed=2061 accepted=1629 solo_width=9 solo_rounds=424 solo_proposed=2061 solo_accepted=1629
+speculative source=lookup rounds=58 proposed=466 accepted=288
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.075
+meminfo cache: device=0 new max cross-step underestimate 88080384 bytes (estimate below the driver at a resync)
+meminfo cache: device=0 new max underestimate 58720256 bytes (estimate below the driver at a resync)
+decode arena v2: device=0 step_high_water_bytes=39129344 step_live_peak_bytes=36203520 limit_bytes=134217728
+decode arena v2: device=1 step_high_water_bytes=42164480 step_live_peak_bytes=39198464 limit_bytes=134217728
+meminfo cache: device=1 new max cross-step underestimate 35651584 bytes (estimate below the driver at a resync)
+meminfo cache: device=0 new max underestimate 83886080 bytes (estimate below the driver at a resync)
+resident dispatch arm on false misses false fuse  (3576 prompt tokens): 2400 tokens, 620 steps, pos 5975, 0 slots evicted; dispatched layers 0 (0.0 per step), host-served routes 0, promotions 0, unserved 0
+speculative source=learned rounds=611 proposed=1908 accepted=1208 solo_width=9 solo_rounds=611 solo_proposed=1908 solo_accepted=1208
+speculative source=lookup rounds=9 proposed=656 accepted=571
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.068
+resident dispatch arm on true misses false fuse  (3576 prompt tokens): 2400 tokens, 620 steps, pos 5975, 0 slots evicted; dispatched layers 24560 (39.6 per step), host-served routes 396, promotions 384, unserved 0
+speculative source=learned rounds=611 proposed=1908 accepted=1208 solo_width=9 solo_rounds=611 solo_proposed=1908 solo_accepted=1208
+speculative source=lookup rounds=9 proposed=656 accepted=571
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.239
+meminfo cache: device=1 new max cross-step underestimate 2885681152 bytes (estimate below the driver at a resync)
+meminfo cache: device=0 new max cross-step underestimate 4831838208 bytes (estimate below the driver at a resync)
+meminfo cache: device=0 new max underestimate 4194304000 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max underestimate 2483027968 bytes (estimate below the driver at a resync)
+resident dispatch arm on true misses true fuse  (3576 prompt tokens): 2400 tokens, 620 steps, pos 5975, 13882 slots evicted; dispatched layers 24560 (39.6 per step), host-served routes 24056, promotions 9953, unserved 0
+speculative source=learned rounds=611 proposed=1908 accepted=1208 solo_width=9 solo_rounds=611 solo_proposed=1908 solo_accepted=1208
+speculative source=lookup rounds=9 proposed=656 accepted=571
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.164
+meminfo cache: device=0 new max cross-step underestimate 5133828096 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max cross-step underestimate 3019898880 bytes (estimate below the driver at a resync)
+meminfo cache: device=0 new max underestimate 4664066048 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max underestimate 2751463424 bytes (estimate below the driver at a resync)
+resident dispatch arm on false misses true fuse  (3576 prompt tokens): 2400 tokens, 620 steps, pos 5975, 16866 slots evicted; dispatched layers 0 (0.0 per step), host-served routes 11, promotions 7, unserved 0
+speculative source=learned rounds=611 proposed=1908 accepted=1208 solo_width=9 solo_rounds=611 solo_proposed=1908 solo_accepted=1208
+speculative source=lookup rounds=9 proposed=656 accepted=571
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.165
+resident dispatch arm on true misses true fuse hop (3576 prompt tokens): 2400 tokens, 620 steps, pos 5975, 11684 slots evicted; dispatched layers 24560 (39.6 per step), host-served routes 24173, promotions 9896, unserved 0
+speculative source=learned rounds=611 proposed=1908 accepted=1208 solo_width=9 solo_rounds=611 solo_proposed=1908 solo_accepted=1208
+speculative source=lookup rounds=9 proposed=656 accepted=571
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.160
+resident dispatch arm on true misses false fuse prep,hop,entry (3576 prompt tokens): 2400 tokens, 620 steps, pos 5975, 0 slots evicted; dispatched layers 24560 (39.6 per step), host-served routes 1725, promotions 1566, unserved 0
+speculative source=learned rounds=611 proposed=1908 accepted=1208 solo_width=9 solo_rounds=611 solo_proposed=1908 solo_accepted=1208
+speculative source=lookup rounds=9 proposed=656 accepted=571
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.057
+resident dispatch arm on false misses false fuse  (3576 prompt tokens): 2400 tokens, 620 steps, pos 5975, 0 slots evicted; dispatched layers 0 (0.0 per step), host-served routes 1, promotions 1, unserved 0
+speculative source=learned rounds=611 proposed=1908 accepted=1208 solo_width=9 solo_rounds=611 solo_proposed=1908 solo_accepted=1208
+speculative source=lookup rounds=9 proposed=656 accepted=571
+prefix tier=ram tokens=2048
+prefix grid restore=pow2 tokens=2048 prompt=34706 rows_saved=0
+prefix DSpark tokens=2048
+TP2 prompt index active on owner 0 and peer 1
+prefill tokens=34706 reused=2048 seconds=2.838
+prompt buffers released: tp_staging=200 dense=411 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=214 MiB (total 0.81 GiB)
+resident dispatch arm on false misses false fuse  (34706 prompt tokens): 2400 tokens, 734 steps, pos 37105, 0 slots evicted; dispatched layers 0 (0.0 per step), host-served routes 0, promotions 0, unserved 0
+speculative source=learned rounds=724 proposed=2430 accepted=1595 solo_width=9 solo_rounds=724 solo_proposed=2430 solo_accepted=1595
+speculative source=lookup rounds=10 proposed=103 accepted=70
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.042
+resident dispatch arm on false misses false fuse  (34706 prompt tokens): 2400 tokens, 734 steps, pos 37105, 0 slots evicted; dispatched layers 0 (0.0 per step), host-served routes 0, promotions 0, unserved 0
+speculative source=learned rounds=724 proposed=2430 accepted=1595 solo_width=9 solo_rounds=724 solo_proposed=2430 solo_accepted=1595
+speculative source=lookup rounds=10 proposed=103 accepted=70
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.041
+resident dispatch arm on true misses false fuse  (34706 prompt tokens): 2400 tokens, 734 steps, pos 37105, 0 slots evicted; dispatched layers 29360 (40.0 per step), host-served routes 668, promotions 643, unserved 0
+speculative source=learned rounds=724 proposed=2430 accepted=1595 solo_width=9 solo_rounds=724 solo_proposed=2430 solo_accepted=1595
+speculative source=lookup rounds=10 proposed=103 accepted=70
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.168
+resident dispatch arm on true misses true fuse  (34706 prompt tokens): 2400 tokens, 734 steps, pos 37105, 15326 slots evicted; dispatched layers 29360 (40.0 per step), host-served routes 34345, promotions 12930, unserved 0
+speculative source=learned rounds=724 proposed=2430 accepted=1595 solo_width=9 solo_rounds=724 solo_proposed=2430 solo_accepted=1595
+speculative source=lookup rounds=10 proposed=103 accepted=70
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.092
+resident dispatch arm on false misses true fuse  (34706 prompt tokens): 2400 tokens, 734 steps, pos 37105, 21521 slots evicted; dispatched layers 0 (0.0 per step), host-served routes 54, promotions 2, unserved 0
+speculative source=learned rounds=724 proposed=2430 accepted=1595 solo_width=9 solo_rounds=724 solo_proposed=2430 solo_accepted=1595
+speculative source=lookup rounds=10 proposed=103 accepted=70
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.099
+resident dispatch arm on true misses true fuse hop (34706 prompt tokens): 2400 tokens, 734 steps, pos 37105, 13261 slots evicted; dispatched layers 29360 (40.0 per step), host-served routes 34364, promotions 12825, unserved 0
+speculative source=learned rounds=724 proposed=2430 accepted=1595 solo_width=9 solo_rounds=724 solo_proposed=2430 solo_accepted=1595
+speculative source=lookup rounds=10 proposed=103 accepted=70
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.086
+resident dispatch arm on true misses false fuse prep,hop,entry (34706 prompt tokens): 2400 tokens, 734 steps, pos 37105, 0 slots evicted; dispatched layers 29360 (40.0 per step), host-served routes 2556, promotions 2136, unserved 0
+speculative source=learned rounds=724 proposed=2430 accepted=1595 solo_width=9 solo_rounds=724 solo_proposed=2430 solo_accepted=1595
+speculative source=lookup rounds=10 proposed=103 accepted=70
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.038
+resident dispatch arm on false misses false fuse  (34706 prompt tokens): 2400 tokens, 734 steps, pos 37105, 0 slots evicted; dispatched layers 0 (0.0 per step), host-served routes 3, promotions 2, unserved 0
+speculative source=learned rounds=724 proposed=2430 accepted=1595 solo_width=9 solo_rounds=724 solo_proposed=2430 solo_accepted=1595
+speculative source=lookup rounds=10 proposed=103 accepted=70
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 347.90s
+

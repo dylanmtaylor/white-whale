@@ -1,0 +1,65 @@
+ww_build: 18:41:29 running in scope ww-build-1325317-1797216089.scope (MemoryHigh 24G, MemoryMax 32G) target <checkout>/target
+   Compiling generic-array v0.14.7
+   Compiling typenum v1.20.1
+   Compiling cfg-if v1.0.5
+   Compiling cpufeatures v0.2.17
+   Compiling ww-top v0.1.0 (/home/theo/llm/white-whale/ww-top)
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling digest v0.10.7
+   Compiling sha2 v0.10.9
+   Compiling white-whale v0.1.0 (/home/theo/llm/white-whale)
+warning: method `encode` is never used
+   --> src/chat.rs:157:12
+    |
+130 | impl Prompt {
+    | ----------- method in this implementation
+...
+157 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:242:18
+    |
+242 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: variable does not need to be mutable
+    --> src/chat.rs:1386:13
+     |
+1386 |         let mut feed = |events: Vec<Delta>, out: &mut Parsed| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+warning: `white-whale` (bin "white-whale" test) generated 1 warning (run `cargo fix --bin "white-whale" -p white-whale --tests` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 40.84s
+  Executable unittests src/main.rs (target/release/build/white-whale/e19cfc8a03f4a595/out/white_whale-e19cfc8a03f4a595)
+  Executable tests/engine_top.rs (target/release/build/white-whale/dd9d756805cc1daf/out/engine_top-dd9d756805cc1daf)
+  Executable tests/hop_fusion_stage0.rs (target/release/build/white-whale/ed45cfe792232730/out/hop_fusion_stage0-ed45cfe792232730)
+  Executable tests/nvcc_cache.rs (target/release/build/white-whale/efa84d5e0bc9c750/out/nvcc_cache-efa84d5e0bc9c750)

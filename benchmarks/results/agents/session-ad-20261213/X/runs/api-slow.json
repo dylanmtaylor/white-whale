@@ -1,0 +1,133 @@
+[
+ {
+  "first_bytes": "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nrequest-id: req_6b1f71d60017a5\r\nx-request-id:",
+  "samples": [
+   {
+    "t": 15,
+    "closed_write_stalled": 0,
+    "connections_open": 3,
+    "live": 1,
+    "out_tokens": [
+     null
+    ]
+   },
+   {
+    "t": 30,
+    "closed_write_stalled": 0,
+    "connections_open": 3,
+    "live": 1,
+    "out_tokens": [
+     null
+    ]
+   },
+   {
+    "t": 45,
+    "closed_write_stalled": 0,
+    "connections_open": 3,
+    "live": 1,
+    "out_tokens": [
+     null
+    ]
+   },
+   {
+    "t": 60,
+    "closed_write_stalled": 0,
+    "connections_open": 3,
+    "live": 1,
+    "out_tokens": [
+     null
+    ]
+   },
+   {
+    "t": 75,
+    "closed_write_stalled": 0,
+    "connections_open": 3,
+    "live": 1,
+    "out_tokens": [
+     null
+    ]
+   },
+   {
+    "t": 90,
+    "closed_write_stalled": 0,
+    "connections_open": 3,
+    "live": 1,
+    "out_tokens": [
+     null
+    ]
+   },
+   {
+    "t": 105,
+    "closed_write_stalled": 0,
+    "connections_open": 3,
+    "live": 0,
+    "out_tokens": []
+   },
+   {
+    "t": 120,
+    "closed_write_stalled": 0,
+    "connections_open": 3,
+    "live": 0,
+    "out_tokens": []
+   },
+   {
+    "t": 135,
+    "closed_write_stalled": 0,
+    "connections_open": 3,
+    "live": 0,
+    "out_tokens": []
+   },
+   {
+    "t": 150,
+    "closed_write_stalled": 0,
+    "connections_open": 3,
+    "live": 0,
+    "out_tokens": []
+   },
+   {
+    "t": 165,
+    "closed_write_stalled": 1,
+    "connections_open": 2,
+    "live": 0,
+    "out_tokens": []
+   }
+  ],
+  "closed_after_s": 165.0150008201599,
+  "http_before": {
+   "connections_open": 2,
+   "max_connections": 1024,
+   "connections_accepted": 3393,
+   "closed_header_timeout": 0,
+   "closed_idle_timeout": 0,
+   "closed_body_stalled": 0,
+   "closed_idle_at_cap": 0,
+   "closed_write_stalled": 0,
+   "closed_at_shutdown": 0
+  },
+  "http_after": {
+   "connections_open": 2,
+   "max_connections": 1024,
+   "connections_accepted": 3427,
+   "closed_header_timeout": 0,
+   "closed_idle_timeout": 0,
+   "closed_body_stalled": 0,
+   "closed_idle_at_cap": 0,
+   "closed_write_stalled": 1,
+   "closed_at_shutdown": 0
+  },
+  "pass": true
+ },
+ {
+  "http_idle_after": {
+   "connections_open": 2,
+   "max_connections": 1024,
+   "connections_accepted": 3431,
+   "closed_header_timeout": 0,
+   "closed_idle_timeout": 0,
+   "closed_body_stalled": 0,
+   "closed_idle_at_cap": 0,
+   "closed_write_stalled": 1,
+   "closed_at_shutdown": 0
+  }
+ }
+]

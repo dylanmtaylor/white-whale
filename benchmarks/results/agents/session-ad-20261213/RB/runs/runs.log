@@ -1,0 +1,79 @@
+2026-12-13T21:34:10-08:00 RB holding; /home free  153G
+2026-12-13T21:34:10-08:00 flip s1000-0-W ok (try 1)
+2026-12-13T21:34:11-08:00 start t1-A-s1000-0-W
+2026-12-13T21:36:42-08:00 end t1-A-s1000-0-W rc=0
+2026-12-13T21:36:43-08:00 t1-A-s1000-0-W tok/s 180.89 app_steps 8293 metric_steps 8293 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 37966 misses/step 4.578 fetch_split/step 3.741 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2474 :: steps 8293 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T21:36:43-08:00 start t1-B-s1000-0-W
+2026-12-13T21:40:41-08:00 end t1-B-s1000-0-W rc=0
+2026-12-13T21:40:41-08:00 t1-B-s1000-0-W tok/s 161.95 app_steps 13508 metric_steps 13508 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 59145 misses/step 4.379 fetch_split/step 3.734 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2288 :: steps 13508 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T21:40:42-08:00 flip s1000-1-C ok (try 1)
+2026-12-13T21:40:42-08:00 start t1-A-s1000-1-C
+2026-12-13T21:43:05-08:00 end t1-A-s1000-1-C rc=0
+2026-12-13T21:43:05-08:00 t1-A-s1000-1-C tok/s 187.59 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 34400 misses/step 4.157 fetch_split/step 3.456 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2086 :: steps 8275 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T21:43:05-08:00 start t1-B-s1000-1-C
+2026-12-13T21:46:50-08:00 end t1-B-s1000-1-C rc=0
+2026-12-13T21:46:50-08:00 t1-B-s1000-1-C tok/s 167.76 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 57395 misses/step 4.254 fetch_split/step 3.664 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2080 :: steps 13491 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T21:46:51-08:00 flip s1000-2-DH ok (try 1)
+2026-12-13T21:46:51-08:00 start t1-A-s1000-2-DH
+2026-12-13T21:49:46-08:00 end t1-A-s1000-2-DH rc=0
+2026-12-13T21:49:46-08:00 t1-A-s1000-2-DH tok/s 150.11 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 31183 misses/step 3.768 fetch_split/step 0.009 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2104 :: steps 8275 {'ready': 0, 'layers': 330160, 'miss_layers': 25891, 'miss_routes': 32162, 'promotions': 26885, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.9
+2026-12-13T21:49:46-08:00 start t1-B-s1000-2-DH
+2026-12-13T21:54:25-08:00 end t1-B-s1000-2-DH rc=0
+2026-12-13T21:54:25-08:00 t1-B-s1000-2-DH tok/s 133.93 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 49880 misses/step 3.697 fetch_split/step 0.005 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2096 :: steps 13491 {'ready': 0, 'layers': 538920, 'miss_layers': 42917, 'miss_routes': 52957, 'promotions': 44823, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.95
+2026-12-13T21:54:25-08:00 flip s1000-3-D ok (try 1)
+2026-12-13T21:54:25-08:00 start t1-A-s1000-3-D
+2026-12-13T21:57:20-08:00 end t1-A-s1000-3-D rc=0
+2026-12-13T21:57:20-08:00 t1-A-s1000-3-D tok/s 150.88 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 30157 misses/step 3.644 fetch_split/step 0.009 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2088 :: steps 8275 {'ready': 0, 'layers': 330160, 'miss_layers': 25050, 'miss_routes': 30916, 'promotions': 26128, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.9
+2026-12-13T21:57:20-08:00 start t1-B-s1000-3-D
+2026-12-13T22:01:56-08:00 end t1-B-s1000-3-D rc=0
+2026-12-13T22:01:57-08:00 t1-B-s1000-3-D tok/s 134.95 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 47489 misses/step 3.52 fetch_split/step 0.005 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2076 :: steps 13491 {'ready': 0, 'layers': 538920, 'miss_layers': 41007, 'miss_routes': 50117, 'promotions': 42992, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.95
+2026-12-13T22:01:57-08:00 flip s1000-4-C ok (try 1)
+2026-12-13T22:01:57-08:00 start t1-A-s1000-4-C
+2026-12-13T22:04:19-08:00 end t1-A-s1000-4-C rc=0
+2026-12-13T22:04:19-08:00 t1-A-s1000-4-C tok/s 188.49 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 30536 misses/step 3.69 fetch_split/step 3.103 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2086 :: steps 8275 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:04:19-08:00 start t1-B-s1000-4-C
+2026-12-13T22:08:02-08:00 end t1-B-s1000-4-C rc=0
+2026-12-13T22:08:02-08:00 t1-B-s1000-4-C tok/s 168.99 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 47379 misses/step 3.512 fetch_split/step 3.076 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2074 :: steps 13491 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:08:02-08:00 identity ok: plan-configurator-state=a00d51ba1188 plan-rust-async=23101452df48
+2026-12-13T22:08:02-08:00 identity ok: plan-dashboard-spec=ad56ecebb841 plan-fastapi-review=583255b1e98f
+2026-12-13T22:08:03-08:00 flip s20261210-0-W ok (try 1)
+2026-12-13T22:08:03-08:00 start t1-A-s20261210-0-W
+2026-12-13T22:11:46-08:00 end t1-A-s20261210-0-W rc=0
+2026-12-13T22:11:46-08:00 t1-A-s20261210-0-W tok/s 168.3 app_steps 12826 metric_steps 12826 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 54628 misses/step 4.259 fetch_split/step 3.581 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2638 :: steps 12826 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:11:46-08:00 start t1-B-s20261210-0-W
+2026-12-13T22:17:21-08:00 end t1-B-s20261210-0-W rc=0
+2026-12-13T22:17:21-08:00 t1-B-s20261210-0-W tok/s 167.79 app_steps 19627 metric_steps 19627 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 64386 misses/step 3.28 fetch_split/step 2.846 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 4582 :: steps 19627 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:17:21-08:00 flip s20261210-1-C ok (try 1)
+2026-12-13T22:17:21-08:00 start t1-A-s20261210-1-C
+2026-12-13T22:20:51-08:00 end t1-A-s20261210-1-C rc=0
+2026-12-13T22:20:51-08:00 t1-A-s20261210-1-C tok/s 174.14 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 55689 misses/step 4.346 fetch_split/step 3.643 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2080 :: steps 12814 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:20:51-08:00 start t1-B-s20261210-1-C
+2026-12-13T22:26:07-08:00 end t1-B-s20261210-1-C rc=0
+2026-12-13T22:26:07-08:00 t1-B-s20261210-1-C tok/s 172.83 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 74533 misses/step 3.8 fetch_split/step 3.326 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2082 :: steps 19613 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:26:08-08:00 flip s20261210-2-D ok (try 1)
+2026-12-13T22:26:08-08:00 start t1-A-s20261210-2-D
+2026-12-13T22:30:35-08:00 end t1-A-s20261210-2-D rc=0
+2026-12-13T22:30:35-08:00 t1-A-s20261210-2-D tok/s 135.68 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 53716 misses/step 4.192 fetch_split/step 0.002 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2074 :: steps 12814 {'ready': 0, 'layers': 512040, 'miss_layers': 44627, 'miss_routes': 58068, 'promotions': 46101, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 40, 'declined_coverage': 0} layers/step 39.96
+2026-12-13T22:30:35-08:00 start t1-B-s20261210-2-D
+2026-12-13T22:37:10-08:00 end t1-B-s20261210-2-D rc=0
+2026-12-13T22:37:10-08:00 t1-B-s20261210-2-D tok/s 137.83 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 69975 misses/step 3.568 fetch_split/step 0.004 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2086 :: steps 19613 {'ready': 0, 'layers': 783920, 'miss_layers': 60913, 'miss_routes': 74439, 'promotions': 63635, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.97
+2026-12-13T22:37:10-08:00 flip s20261210-3-DH ok (try 1)
+2026-12-13T22:37:10-08:00 start t1-A-s20261210-3-DH
+2026-12-13T22:41:36-08:00 end t1-A-s20261210-3-DH rc=0
+2026-12-13T22:41:36-08:00 t1-A-s20261210-3-DH tok/s 136.52 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 52643 misses/step 4.108 fetch_split/step 0.002 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2098 :: steps 12814 {'ready': 0, 'layers': 512040, 'miss_layers': 43758, 'miss_routes': 56744, 'promotions': 45131, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 40, 'declined_coverage': 0} layers/step 39.96
+2026-12-13T22:41:36-08:00 start t1-B-s20261210-3-DH
+2026-12-13T22:48:08-08:00 end t1-B-s20261210-3-DH rc=0
+2026-12-13T22:48:08-08:00 t1-B-s20261210-3-DH tok/s 138.76 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 68505 misses/step 3.493 fetch_split/step 0.003 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2092 :: steps 19613 {'ready': 0, 'layers': 783920, 'miss_layers': 59608, 'miss_routes': 72707, 'promotions': 62151, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.97
+2026-12-13T22:48:09-08:00 flip s20261210-4-C ok (try 1)
+2026-12-13T22:48:09-08:00 start t1-A-s20261210-4-C
+2026-12-13T22:51:38-08:00 end t1-A-s20261210-4-C rc=0
+2026-12-13T22:51:38-08:00 t1-A-s20261210-4-C tok/s 174.5 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 54168 misses/step 4.227 fetch_split/step 3.545 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2080 :: steps 12814 {'ready': 0, 'layers': 0, 'miss_layers': 15, 'miss_routes': 30, 'promotions': 4, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:51:38-08:00 start t1-B-s20261210-4-C
+2026-12-13T22:56:53-08:00 end t1-B-s20261210-4-C rc=0
+2026-12-13T22:56:53-08:00 t1-B-s20261210-4-C tok/s 173.17 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 70039 misses/step 3.571 fetch_split/step 3.131 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2078 :: steps 19613 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:56:53-08:00 identity ok: plan-configurator-state=d7830b52e464 plan-rust-async=d8386ce87f1e
+2026-12-13T22:56:53-08:00 identity ok: plan-dashboard-spec=b5664005cd11 plan-fastapi-review=c4a358ce880c
+2026-12-13T22:56:53-08:00 miss-heavy skipped
+2026-12-13T22:56:54-08:00 flip end ok (try 1)
+2026-12-13T22:56:54-08:00 RB fatal-grep lines: 1; xid=519
+2026-12-13T22:56:54-08:00 release: all runs done

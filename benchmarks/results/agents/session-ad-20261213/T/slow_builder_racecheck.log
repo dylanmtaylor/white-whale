@@ -1,0 +1,8 @@
+========= COMPUTE-SANITIZER
+
+running 1 test
+test moe::tests::cuda_slow_builder_counts_every_missing_route ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 51.89s
+
+========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)

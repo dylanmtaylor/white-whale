@@ -1,0 +1,3 @@
+2026-12-13T18:43:37-08:00 boot A: Xid 519; production: white-whale white-whale:latest
+2026-12-13T18:43:46-08:00 production ww down rc=0
+2026-12-13T18:43:47-08:00 ww up --no-wait rc=0 ( Container white-whale Started )

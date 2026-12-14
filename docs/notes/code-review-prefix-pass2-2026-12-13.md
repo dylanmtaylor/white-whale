@@ -326,3 +326,10 @@ Each fix has a test that fails with the fix reverted (checked by reverting all f
 - Python suite (`python3 -m unittest discover -s tests -p 'test_*.py'`): 429 tests, OK (5 skipped). Docs checks pass.
 - Not run: a GPU session. The fixes change no prompt arithmetic; the key change makes the first boot of the new
   image miss the existing tier once.
+
+### 6.7 GPU run (appended 2026-12-13, [session AD](../../benchmarks/reports/session-ad-20261213.md))
+
+On `white-whale:4c1fe9e`, scratch tiers: no persist failure, give-up, overflow, panic or abandoned write in any boot
+(essays, C6, two cold bursts); the forced-refusal burst wrote its 4 refused persists through the retry. The first
+boot on each scratch tier was cold by construction, so the epoch's one-time miss was not observed separately; the
+production tier was not touched.

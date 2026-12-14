@@ -86,3 +86,15 @@ table.
 | 3 | Identity: `cuda_resident_dispatch_identity` | every arm's tokens and target snapshot equal the control. Arms: off / on / on + forced misses / off + forced misses / **on + forced misses + `WW_DECODE_FUSE=hop`** / on + all groups / off. The host map is consistent after every arm (exercises H1's on → off flip) | any difference or inconsistency |
 | 4 | 10-minute C6 stress, evictions forced (plan step 1, review gate) | `unserved_routes` 0, promotions and miss routes > 0, no "missing LRU slot" / Xid, resident bytes flat; the flag flipped at two idle points | any of those |
 | 5 | Held bracket (plan steps 2–4) | the plan's promotion bar | the plan's kill rules |
+
+## 6. GPU gates run (appended 2026-12-13, [session AD](../../benchmarks/reports/session-ad-20261213.md))
+
+On `white-whale:4c1fe9e` (the merge with these fixes); Xid 519 throughout.
+
+| # | Result |
+|---:|---|
+| 1 | `cuda_resident_dispatch_kernels` pass: the unified-addressing premise holds on both devices |
+| 2 | padding cost at 3 tokens, parity 0: **−0.0 µs** per pass (stop line 4 µs) |
+| 3 | `cuda_resident_dispatch_identity` pass with `WW_TEST_PDL_TOKENS=2400` (the default 1,200 tripped the test's ≥ 200-step precondition: the restored control repeat took 199 steps); every arm equal incl. forced misses + `WW_DECODE_FUSE=hop`; residency map consistent after every arm |
+| 4 | 10-minute C6 stress (`WW_MOE_CACHE_GIB=70`, 12.3 min dispatched, flips off / on at idle): unserved 0, 70,813 promotions, 887,637 miss routes, no `missing LRU slot`, `above_budget` 0, `resident_experts` = capacity, every C6 wave = the r82 digests |
+| 5 | held bracket: **rejected**: `WW_RESIDENT_DISPATCH=1` (with production hop) +3.88 / +4.07 ms per planning C1 T = 1 step at seeds 1000 / 20261210 (bar −0.15), C6 404k +34 ms, C1 404k +7.5 ms per step, identity intact. Cause: ~1.0–1.2 ms per host-served route (the in-pass PCIe read); see the [design note §10](resident-dispatch-2026-12-13.md#10-measured-rejected-2026-12-13-session-ad) |

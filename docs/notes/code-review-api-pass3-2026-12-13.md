@@ -216,3 +216,9 @@ Tests (CPU, no model):
 - Python suite: 456 tests, OK (5 skipped).
 - Limit: the fault-during-drain test exercises the order (state read after the drain), not `serve` itself, which needs
   a model.
+
+## 6. GPU check (appended 2026-12-13, [session AD](../../benchmarks/reports/session-ad-20261213.md))
+
+On `white-whale:4c1fe9e`: `/metrics` `step_hang_s` 300, `step_stall_s` 0.0 and `last_step_age_s` present in every
+boot; the watchdog never fired across the session's workloads (six cold 404k prompts per step, 401k essays, a stalled
+reader, forced-eviction stress). A graceful stop took 10 s (exit 0) twice, well inside the bounded 175 s.

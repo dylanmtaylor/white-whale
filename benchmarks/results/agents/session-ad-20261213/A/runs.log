@@ -1,0 +1,14 @@
+2026-12-13T18:45:33-08:00 boot A: Xid 519; production: white-whale white-whale:latest
+2026-12-13T18:45:40-08:00 production ww down rc=0
+2026-12-13T18:45:41-08:00 ww up --no-wait rc=0 ( Container white-whale Started )
+2026-12-13T18:46:57-08:00 healthy after 77.2 s; phases seen:      13 "phase":"loading"       1 "phase":"warming" 
+2026-12-13T18:46:58-08:00 env-grep lines: 0
+2026-12-13T18:46:58-08:00 order: 2:2026-12-14T02:45:41.307928703Z http: header timeout 30 s, idle timeout 600 s, write timeout 60 s, max connections 1024 (no header or idle timeout while a requ|3:2026-12-14T02:45:41.307958723Z listening on 0.0.0.0:8001 (starting: GET /health answers 503 until the engine serves)|30:2026-12-14T02:46:49.737751570Z Opened checkpoint in 68.33s|
+2026-12-13T18:46:58-08:00 checks: flags compared: 45 differ: {} not reported: 132|http present {"connections_open": 2, "max_connections": 1024, "connections_accepted": 211, "closed_header_timeout": 0, "closed_idle_timeout": 0, "closed_body_stalled": 0, "closed_idle_at_cap": 0, "closed_write_stalled": 0, "closed_at_shutdown": 0}|prefix_disk_io present {"persist_threads": 2, "persist_queue": 8, "persist_budget_bytes": 2147483648, "disk_touch_s": 60, "persist_accepted": 0, "persist_finished": 0, "persist_refused": 0, "persist_panicked": 0, "persist_failed": 0, "persist_given_up": 0, "persist_overflow": 0, "persist_abandoned": 0, "trim_skipped": 0, |prefix_restore_async present {"enabled": true, "readers": 6, "started": 0, "joined": 0, "landed": 0, "failed": 0, "consumed": 0, "unused": 0, "full": 0, "stale": 0, "panicked": 0, "sync_reads": 0, "sync_read_ms": 0.0, "read_ms": 0.0, "waits": 0, "wait_ms": 0.0, "in_flight": 0, "p
+2026-12-13T18:46:58-08:00 chat: {"usage": {"prompt_tokens": 36, "completion_tokens": 64, "total_tokens": 100, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 64}, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 36}, "text": ""}
+2026-12-13T18:47:08-08:00 ww down rc=0 in 10 s; 'engine down' lines: 0; flush line: 0; tail: 2026-12-14T02:46:58.243461218Z prefill tokens=36 reused=0 seconds=0.102|2026-12-14T02:46:58.611577280Z speculative source=learned rounds=20 proposed=60 accepted=43 solo_width=9 solo_rounds=20 solo_proposed=60 solo_accepted=43|
+2026-12-13T18:47:08-08:00 Xid after boot A: 519
+2026-12-13T18:47:08-08:00 G-1 hotpin (WW_HOT_PIN=true): exit 1 after 0.5 s; listeners on :8001 now 0; opened checkpoint: 0; line: Error: invalid environment (1 setting(s)):|  WW_HOT_PIN="true" is invalid: accepted 0, 1, 2 or "" (unset)|
+2026-12-13T18:47:09-08:00 G-1 faultexit (WW_FAULT_EXIT_SECONDS=30s): exit 1 after 0.5 s; listeners on :8001 now 0; opened checkpoint: 0; line: Error: invalid environment (1 setting(s)):|  WW_FAULT_EXIT_SECONDS must be a whole number of seconds from 0 to 86400, got "30s"|
+2026-12-13T18:47:09-08:00 Xid after G-1: 519
+2026-12-13T18:47:09-08:00 boot A done

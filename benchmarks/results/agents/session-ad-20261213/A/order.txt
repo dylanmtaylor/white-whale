@@ -1,0 +1,3 @@
+2:2026-12-14T02:45:41.307928703Z http: header timeout 30 s, idle timeout 600 s, write timeout 60 s, max connections 1024 (no header or idle timeout while a request is in flight)
+3:2026-12-14T02:45:41.307958723Z listening on 0.0.0.0:8001 (starting: GET /health answers 503 until the engine serves)
+30:2026-12-14T02:46:49.737751570Z Opened checkpoint in 68.33s

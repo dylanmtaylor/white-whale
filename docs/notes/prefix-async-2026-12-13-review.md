@@ -146,3 +146,13 @@ Run on a scratch tier: P1 changes the namespace, so the first boot misses every 
 | Forced refusals | Same burst with `WW_PREFIX_PERSIST_MIB=1` and `WW_PREFIX_PERSIST_QUEUE=1` through `/admin/flags` | Writes still complete through the retry; restores from disk after a RAM wipe (restart) return the same bytes |
 | Identity | Pass 2 against pass 1 on every arm | Hash-identical greedy outputs |
 | Touch | A hot shared prefix restored from RAM for over 60 s | `disk_touches` rises about once per minute per hot key |
+
+## 8. GPU gates run (appended 2026-12-13, [session AD](../../benchmarks/reports/session-ad-20261213.md))
+
+| Gate (§7) | Result |
+|---|---|
+| Restore with pins | pass: pass-2 last TTFT 0.85 s (session Y 0.82 s, session AC 0.77 / 0.83 s with the pin), `stale` 0, `panicked` 0, `sync_reads` 0 |
+| Persist pool, cold burst | six new ~401k contexts: `persist_refused` 0, `deferred_written` 0, `deferred_dropped` 0, peak pending 1.46 GB; every agent's next turn restored (TTFT 1.88–1.95 s) |
+| Forced refusals (`WW_PREFIX_PERSIST_MIB=1`, `_QUEUE=1` at runtime) | pass: 4 refused, 4 written through the retry, 0 dropped, nothing pending after 30 s; the restart-and-restore half not run |
+| Identity | pass 2 = pass 1 per client; C6 = the r82 digests |
+| Touch | not run |

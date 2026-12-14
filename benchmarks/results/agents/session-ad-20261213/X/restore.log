@@ -1,0 +1,12 @@
+2026-12-13T19:42:53-08:00 stop_production: stopping white-whale; session marker /home/theo/llm/white-whale/benchmarks/results/agents/session-ad-20261213/production-stopped
+2026-12-13T20:37:50-08:00 warm_bracket.sh 1984158: end of run: production DOWN, restoring: hold expired, RESTORE_IF_EXPIRED=1
+2026-12-13T20:37:50-08:00 restore_production: /home/theo/llm/white-whale/tools/ww up
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-13T20:39:11-08:00 warm_bracket.sh 1984158: restore outcome: production running
+2026-12-13T20:39:12-08:00 warm_bracket.sh 1984158: post-check production: up
