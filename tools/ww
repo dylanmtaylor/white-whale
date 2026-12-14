@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ww: run and use a White Whale server from this checkout (Python 3 standard library only).
 
-    ww up [--profile tp2|base] [--bundled-cuda] [-f FILE]... [--no-wait] [--timeout S]
+    ww up [--profile tp2|base] [--bundled-cuda] [-f FILE]... [--no-wait] [--timeout S] [--force]
     ww down [--timeout S]
     ww status [--json]
     ww logs [-f] [--tail N]
@@ -44,11 +44,33 @@ PROFILES = {"tp2": [REPO / "deploy" / "profiles" / "tp2-prefill.yml"], "base": [
 DEPLOY_ENV = REPO / "deploy" / ".env"
 BUNDLED_CUDA = REPO / "deploy" / "bundled-cuda.env"
 CHANGELOG = REPO / "CHANGELOG.md"
-# The image white-whale:latest named before its last move (`LATEST=1 deploy/build-image.sh promote|host|source` tags it
-# first; a host-wide docker tag, no file record): what `ww rollback` reads first while production follows latest
+# The image production ran before white-whale:latest's last move (`LATEST=1 deploy/build-image.sh promote|host|source`
+# tags it, by id, right before the moving tags move: the pinned image when a pin was set, else latest; ops review pass 8,
+# W2): what `ww rollback` reads first while production follows latest. A host-wide docker tag, no file record
 PREVIOUS = "white-whale:previous"
 # Container name of the pre-rename deployment (rename note, stage 2): stopped by `ww up`, one release cycle.
 LEGACY_CONTAINERS = ("dsv41-flash-rust",)
+# The harness engine (benchmarks/harness/lib.sh SERVICE): `ww up` never starts production beside it (ops review pass 8,
+# W4); both bind the engine port on the host network and load onto the same cards
+HARNESS_CONTAINER = "white-whale-bench"
+EX_TEMPFAIL = 75   # another GPU job runs: the harness's refusal status (benchmarks/harness/README.md, GPU job lock)
+# The compose call of `ww up` runs under the GPU job lock (WW_GPU_LOCK, default in tools/ww_env.sh), taken by the
+# harness's own rule (tools/ww_env.sh ww_gpu_lock: non-blocking, reentrant for a harness restore, whose driver holds
+# it) in the shell that then execs compose, so the lock is held exactly while compose runs. A lock file that does not
+# exist is held by nobody (not created: a root `ww up` would leave a root-owned file the harness cannot open).
+LOCKED = r'''source "$1"; f=${2:-$WW_GPU_LOCK_DEFAULT}; shift 2
+if [ -e "$f" ]; then
+    ww_gpu_lock "$f"; rc=$?
+    if [ "$rc" = 1 ]; then
+        echo "ww: refused: $WW_GPU_LOCK_WHY: one GPU job at a time (benchmarks/harness/README.md, GPU job lock);" \
+             "production was not started. Wait for that job, or pass --force" >&2
+        exit 75
+    fi
+    [ "$rc" = 0 ] || echo "ww: warning: $WW_GPU_LOCK_WHY: starting without the GPU job lock" >&2
+fi
+unset WW_GPU_LOCK_FD
+exec "$@"
+'''
 # Compose defaults of the setup variables ww reports (compose.yml / deploy/profiles/tp2-prefill.yml).
 DEFAULTS = {
     "WW_PORT": "8001",
@@ -260,6 +282,10 @@ def cmd_up(a):
             "another with `ww switch-image TAG` (docs/setup.md)")
     # The self-contained image (deploy/Dockerfile.source) bundles CUDA: label io.whitewhale.cuda=bundled-*.
     bundled = a.bundled_cuda or (not a.host_cuda and (info.split("|") + [""])[1].startswith("bundled"))
+    if not a.force and docker_out("ps", "-q", "-f", f"name=^{HARNESS_CONTAINER}$"):
+        die(f"refused: the harness engine {HARNESS_CONTAINER} is running (a benchmark run, or one left behind): "
+            "production would share its GPUs and port. Let the run end, or take it down (`docker compose -p "
+            f"{HARNESS_CONTAINER} down`), then `ww up`; --force starts beside it", EX_TEMPFAIL)
     prefix = Path(ww_env.expand_home(setting("WW_HOST_PREFIX_DIR")))
     prepare_prefix_dir(prefix)
     for c in LEGACY_CONTAINERS:
@@ -270,7 +296,12 @@ def cmd_up(a):
     cmd = compose_cmd(a.profile, bundled, a.file) + ["up", "--no-build", "-d"]
     if not a.no_wait:
         cmd += ["--wait", "--wait-timeout", str(a.timeout)]
-    r = run(cmd, env=os.environ | compose_overrides(prefix))
+    if not a.force:
+        cmd = ["bash", "-c", LOCKED, "ww-up", str(TOOLS / "ww_env.sh"), os.environ.get("WW_GPU_LOCK", "")] + cmd
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WW_GPU_LOCK")}   # lock names never reach compose
+    r = run(cmd, env=env | compose_overrides(prefix))
+    if r.returncode == EX_TEMPFAIL and not a.force:
+        sys.exit(EX_TEMPFAIL)   # the lock refusal above (stderr); compose itself never exits 75
     if r.returncode:
         _, container = compose_names()
         die(f"compose up failed (exit {r.returncode}); `ww logs` or `docker logs {container}` shows why", r.returncode)
@@ -679,8 +710,8 @@ def changelog_images():
 
 
 def previous_image():
-    """The image white-whale:previous names (tagged by every move of white-whale:latest: deploy/build-image.sh
-    promote and LATEST=1 builds; ops review pass 7, V4): (tag, note). The tag is a stable name of that image
+    """The image white-whale:previous names (the image production ran before the last move of white-whale:latest:
+    deploy/build-image.sh promote and LATEST=1 builds; ops review pass 7, V4; pass 8, W2): (tag, note). The tag is a stable name of that image
     (white-whale:<sha> preferred, never a moving tag), or None with a note when there is nothing to go back to."""
     prev = docker_out("image", "inspect", "-f", "{{.Id}} {{join .RepoTags \",\"}}", PREVIOUS)
     if prev is None:
@@ -700,8 +731,8 @@ def previous_image():
 
 def rollback_target():
     """(tag, how): what production ran before. Pinned: the last `# ww: previous` line of the pin file. Following
-    white-whale:latest: the image white-whale:previous names (its last move; ops review pass 7, V4), else the pin
-    file's history. Else the CHANGELOG entry after the current one."""
+    white-whale:latest: the image white-whale:previous names (what production ran before latest's last move; ops review
+    pass 7, V4; pass 8, W2), else the pin file's history. Else the CHANGELOG entry after the current one."""
     path = pin_file()
     lines = path.read_text().splitlines() if path.exists() else []
     hist = [m.group(1) for line in lines for m in [HISTORY.match(line)] if m]
@@ -709,7 +740,7 @@ def rollback_target():
     if current == LATEST:
         tag, why = previous_image()
         if tag:
-            return tag, f"{PREVIOUS}: the image {LATEST} named before its last move"
+            return tag, f"{PREVIOUS}: the image production ran before the last move of {LATEST}"
         if why:
             if "no other tag" in why:
                 return None, why
@@ -755,6 +786,9 @@ def main(argv=None):
     p.add_argument("--no-env-file", action="store_true",
                    help="start even without deploy/.env or WW_ENV_FILE (compose defaults, no key)")
     p.add_argument("--timeout", type=int, default=900, help="seconds to wait for a healthy container (default 900)")
+    p.add_argument("--force", action="store_true",
+                   help=f"start even while the harness engine {HARNESS_CONTAINER} runs or another GPU job holds the "
+                        "GPU job lock (both refuse with exit 75 otherwise)")
     p.set_defaults(fn=cmd_up)
     p = sub.add_parser("down", help="docker compose down (graceful, up to 4 min for in-flight requests)")
     p.add_argument("--timeout", type=int, default=240)
@@ -786,7 +820,7 @@ def main(argv=None):
     p = sub.add_parser("unpin", help="same as `switch-image latest`: production follows white-whale:latest")
     p.set_defaults(fn=lambda a: cmd_switch_image(argparse.Namespace(tag="latest")))
     p = sub.add_parser("rollback", help="select the previous image (pinned: the pin file's history; following "
-                       "latest: white-whale:previous, the image latest named before its last move; else CHANGELOG.md)")
+                       "latest: white-whale:previous, the image production ran before latest's last move; else CHANGELOG.md)")
     p.add_argument("--dry-run", action="store_true", help="print the target only")
     p.set_defaults(fn=cmd_rollback)
     argv = sys.argv[1:] if argv is None else argv

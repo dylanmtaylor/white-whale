@@ -187,12 +187,14 @@ class Runtime(unittest.TestCase):
                         _sandbox.blocked_since(mark))
 
     def test_production_env_keeps_the_sandbox_marker(self):
-        # lib.sh production_env strips every WW_* name before tools/ww, except the sandbox's (the second belt)
+        # lib.sh production_env strips every WW_* name before tools/ww, except the sandbox's (the second belt) and the
+        # GPU job lock file (`tools/ww up` takes the run's own lock; ops review pass 8, W4): the sandbox's private one
         r = subprocess.run(["bash", "-c", f'source {REPO / "benchmarks/harness/lib.sh"} >/dev/null 2>&1; '
                                           'production_env env | grep "^WW_" | cut -d= -f1 | sort'],
                            env=_sandbox.env(WW_BENCH_OUT=str(_sandbox.DIR / "out"), WW_GPUS="0,1"),
                            capture_output=True, text=True)
-        self.assertEqual(r.stdout.split(), ["WW_TEST_SANDBOX", "WW_TEST_SANDBOX_BASE", "WW_TEST_SANDBOX_DIR"])
+        self.assertEqual(r.stdout.split(), ["WW_GPU_LOCK", "WW_TEST_SANDBOX", "WW_TEST_SANDBOX_BASE",
+                                            "WW_TEST_SANDBOX_DIR"])
 
 
 if __name__ == "__main__":

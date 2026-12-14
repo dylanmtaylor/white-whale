@@ -498,7 +498,7 @@ class GpuJobLock(StubFixture):
                                     f"{p.name}:{n}")
         self.assertIn("gpu_lock_take || exit 75", (HARNESS / "lib.sh").read_text())
 
-    # Ops review pass 7, V1: the ancestor rule reads the kernel's lock table (/proc/locks), never the owner line.
+    # Ops review pass 7, V1: the ancestor rule reads the kernel (pass 8, W5: the holders' fdinfo), never the owner line.
     def test_a_stale_owner_line_never_admits_a_boot_beside_another_holder(self):
         # probe_ancestor.py A: the session took the lock (its owner line stays) and released it; an unrelated flock(1)
         # holder has it now; the session's driver is refused, the holder named, production untouched
@@ -547,6 +547,123 @@ class GpuJobLock(StubFixture):
         self.assertIn(f"held by pid {pid} (sleep)", r.stderr)
         self.assertNotIn("another process", r.stderr)
 
+
+    # Ops review pass 8, W5 (test_harness_measuring's WrapperFreeze flake on CI): the ancestor rule read the pid
+    # /proc/locks records, which is only the process that TOOK the lock. Here the test process takes it and passes the
+    # open file description to a sibling, then closes its own descriptor: the sibling holds the lock, and a child of
+    # the test process used to count its (lock-less) parent as the holder and proceed beside the sibling.
+    def lock_probe(self, *pre):
+        """`ww_gpu_lock` in a child bash (after the shell lines `pre`): its stdout `rc=… how=…` and `why=…`."""
+        script = 'source "$1"; ' + "".join(pre) + 'ww_gpu_lock "$2"; echo "rc=$? how=$WW_GPU_LOCK_HOW"; echo "why=$WW_GPU_LOCK_WHY"'
+        return subprocess.run(["bash", "-c", script, "probe", str(REPO / "tools" / "ww_env.sh"), str(self.lock)],
+                              env=self.env, capture_output=True, text=True, timeout=60).stdout
+
+    def test_a_lock_taker_that_closed_its_descriptor_is_no_holder(self):
+        import fcntl
+        with open(self.lock, "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            sib = subprocess.Popen(["bash", "-c", "echo ready; exec sleep 120"], pass_fds=[fh.fileno()],
+                                   stdout=subprocess.PIPE, text=True)
+            self.addCleanup(sib.stdout.close)
+            self.addCleanup(sib.wait)
+            self.addCleanup(sib.kill)
+            self.assertEqual(sib.stdout.readline().strip(), "ready")
+        # /proc/locks still names this (live, ancestor) test process; the lock is the sibling's now
+        out = self.lock_probe()
+        self.assertIn("rc=1", out)
+        self.assertIn(f"pid {sib.pid} (sleep)", out)
+        self.assertNotIn(f"pid {os.getpid()} ", out)
+        sib.kill()
+        sib.wait()
+        self.assertIn("rc=0 how=taken", self.lock_probe())
+
+    def test_an_exited_flock_child_leaves_the_ancestor_rule_deterministic(self):
+        # `exec 9>>FILE; flock 9`: /proc/locks records the flock(1) child, gone at once; the session shell holds the
+        # lock through fd 9 and a child without the descriptor (closed here, as Python's subprocess does) proceeds;
+        # a process that only opened the file without the lock (fd 8 of the session) is never a holder
+        out = subprocess.run(
+            ["bash", "-c", 'exec 9>>"$2"; flock 9; exec 8>>"$2"; for i in 1 2 3 4 5; do '
+             'bash -c \'source "$1"; exec 9>&- 8>&-; ww_gpu_lock "$2"; echo "rc=$? how=$WW_GPU_LOCK_HOW"\' x "$1" "$2"; '
+             'done; bash -c \'exec 9>&- 8>&-; source "$1"; echo "holders=$(ww_gpu_lock_holders "$2" | tr "\\n" " ")"\' x "$1" "$2"; '
+             'echo "self=$$"',
+             "session", str(REPO / "tools" / "ww_env.sh"), str(self.lock)],
+            env=self.env, capture_output=True, text=True, timeout=60).stdout
+        self.assertEqual(out.count("rc=0 how=ancestor"), 5, out)
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[-2].removeprefix("holders=").split(), [lines[-1].removeprefix("self=")], out)
+
+    # Ops review pass 8, W3 (probe_sampler.py): a background loop started under the lock used to keep the lock
+    # descriptor, so a driver killed by pid (SIGKILL: no trap) left the lock held by a `while true` loop forever.
+    def killed_driver(self, start):
+        """A lib.sh driver takes the lock, starts vram_sampler with `start`, and is SIGKILLed once the sampler wrote
+        a sample. Returns (sampler pid, `ww_gpu_lock` status and how/why of a fresh unrelated process)."""
+        import signal
+        import time
+        vram = self.d / "vram"
+        vram.unlink(missing_ok=True)
+        drv = self.d / "drv.sh"
+        drv.write_text(f'#!/bin/bash\nsource "{LIB}"\ngpu_lock_take || exit 75\n{start}\necho "bg=$sampler"\n'
+                       'exec sleep 120\n')   # exec: the driver's pid is the one killed, no child keeps the lock
+        p = subprocess.Popen(["bash", str(drv)], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        sampler = int(p.stdout.readline().strip().removeprefix("bg="))
+        self.addCleanup(lambda: subprocess.run(["kill", "-9", str(sampler)], capture_output=True))
+        deadline = time.monotonic() + 30
+        while not (vram.exists() and vram.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(vram.read_text(), "the sampler wrote nothing")
+        os.kill(p.pid, signal.SIGKILL)
+        p.wait(timeout=30)
+        self.assertTrue(Path(f"/proc/{sampler}").exists(), "the orphaned sampler should still run")
+        r = subprocess.run(["bash", "-c", 'source "$1"; ww_gpu_lock "$2"; echo "rc=$? how=$WW_GPU_LOCK_HOW"; '
+                            'echo "why=$WW_GPU_LOCK_WHY"', "probe", str(REPO / "tools" / "ww_env.sh"), str(self.lock)],
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        return sampler, r.stdout
+
+    def test_a_killed_driver_leaves_no_background_helper_holding_the_lock(self):
+        sampler, out = self.killed_driver('harness_bg vram_sampler "$STUB_DIR/../vram"; sampler=$HARNESS_BG_PID')
+        self.assertIn("rc=0 how=taken", out)
+        # the reviewer's probe, the bare `&` the helper replaces: the orphaned loop holds the lock
+        sampler, out = self.killed_driver('vram_sampler "$STUB_DIR/../vram" & sampler=$!')
+        self.assertIn("rc=1", out)
+        self.assertIn(f"pid {sampler} (bash)", out)
+
+    def test_no_harness_script_backgrounds_a_loop_with_a_bare_ampersand(self):
+        # every background loop goes through lib.sh harness_bg (closes the inherited descriptors, registers the pid):
+        # a function whose body has a loop, or an inline `while/for ... done`, may not be followed by a bare `&`
+        files = sorted(HARNESS.rglob("*.sh"))
+        loops = set()
+        for p in files:
+            lines = p.read_text().splitlines()
+            for i, line in enumerate(lines):
+                m = re.match(r"\s*([A-Za-z_][\w-]*)\s*\(\)\s*\{(.*)", line)
+                if not m:
+                    continue
+                body, j = [m.group(2)], i + 1
+                if not m.group(2).rstrip().endswith("}"):
+                    while j < len(lines) and not re.match(r"\s*\}\s*$", lines[j]):
+                        body.append(lines[j])
+                        j += 1
+                if re.search(r"\b(while|until|for)\b", "\n".join(body)):
+                    loops.add(m.group(1))
+        self.assertIn("vram_sampler", loops)
+        self.assertIn("poller", loops)
+        bare = re.compile(r"(?<![&>|])&(?![&>])\s*(\S+=\$!)?\s*(;|#|$)")
+        bad = []
+        for p in files:
+            for n, line in code_lines(p):
+                if not bare.search(line) or re.match(r"\s*harness_bg\b", line):
+                    continue
+                words = set(re.findall(r"[A-Za-z_][\w-]*", line.split("&")[0]))
+                if words & loops or re.search(r"\bdone\b", line):
+                    bad.append(f"{p.relative_to(HARNESS)}:{n}: {line.strip()}")
+        self.assertEqual(bad, [], "start background loops with lib.sh harness_bg")
+        for rel, call in (("decode.sh", "harness_bg vram_sampler"), ("vllm_reference.sh", "harness_bg vram_sampler"),
+                          ("verify_rows.sh", "harness_bg poller")):
+            self.assertIn(call, (HARNESS / rel).read_text(), rel)
 
 # Ops review pass 6, U3: WW_TEST_SANDBOX=1 leaked into a real shell (no live sandbox directory) refuses the run first;
 # with a sandbox directory, a refused `tools/ww down` ends the run before the docker fallback.

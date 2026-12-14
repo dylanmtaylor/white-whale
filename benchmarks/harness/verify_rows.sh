@@ -123,7 +123,7 @@ client() { # client DIR TAG CMD...
 }
 greedy() { # greedy DIR: planning C1 greedy + poller + identity gate
     local d=$1 r=0 sha
-    poller "$d/poll-greedy.jsonl" & POLLER=$!
+    harness_bg poller "$d/poll-greedy.jsonl"; POLLER=$HARNESS_BG_PID   # lib.sh: without the lock descriptor
     client "$d" greedy "${APP[@]}" --tasks planning --transcripts "$d/transcripts-greedy" || r=$?
     kill "$POLLER" 2>/dev/null; wait "$POLLER" 2>/dev/null; POLLER=""
     [ $r = 0 ] || return $r

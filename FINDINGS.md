@@ -716,7 +716,10 @@ its fixes merged, until a pass found no new High or Medium finding; the loop clo
 - Session AD validated the fixes on the GPU and `white-whale:4c1fe9e` became production at 23:20 PST, settings and
   outputs unchanged ([session AD](benchmarks/reports/session-ad-20261213.md)).
 - Ops pass 8's four Medium findings (W1–W4: the `previous` tag, the lock kept by helper loops, `tools/ww up` beside a
-  running harness engine) have no fix on `main` yet.
+  running harness engine) and a fifth found by CI (W5: the lock's holder list trusted `/proc/locks`, which names only
+  the process that took the lock, so a taker that closed its descriptor still counted; holders are now the live
+  processes whose `fdinfo` shows the lock) were fixed on 2026-12-14 ([pass 8 §6](docs/notes/code-review-ops-pass8-2026-12-13.md)),
+  the last merge of the loop.
 
 **The incident.** On 2026-12-13 at 19:35, a CPU test (`test_turn_ttft.py`) ran a refused step without stubs, from a
 worktree, and reached the production checkout's `tools/ww up` and the real docker. Session AD was booting its own

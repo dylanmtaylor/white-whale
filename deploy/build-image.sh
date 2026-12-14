@@ -12,8 +12,8 @@
 #           container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda). With CARGO_TARGET_DIR set (the
 #           shared target directory of tools/ww_build.sh, the way to build on the workstation), the binary built there
 #           is copied to target/release/white-whale first.
-#   TAG     the image name. Default: the release scheme white-whale:<short sha>. The moving tags are
-#           white-whale:latest (the tp2-prefill.yml and tools/ww default) and ds4-flash-rs:ww-env-latest (deprecated
+#   TAG     the image name, never a moving tag or white-whale:previous (refused). Default: the release scheme
+#           white-whale:<short sha>. The moving tags are white-whale:latest (the tp2-prefill.yml and tools/ww default) and ds4-flash-rs:ww-env-latest (deprecated
 #           alias of white-whale:latest, kept for one release cycle; docs/notes/rename-white-whale-2026-12-09.md).
 #           Tag rule (since 2026-12-13, ops review pass 4, S1): the moving tags move ONLY with LATEST=1, whatever the
 #           checkout, its state or the production pin. Without it the build gets TAG (default white-whale:<short sha>)
@@ -26,11 +26,16 @@
 #           docker tag commands (the existence check still runs). Warns when a pin is active (production follows the
 #           pin, not latest) and when this is not the production checkout (no deploy/.env, or a linked worktree): the
 #           pin check reads this checkout's env files.
-#   Previous image (ops review pass 6, U4; pass 7, V4): every move of white-whale:latest (promote, and a LATEST=1 host
-#           or source build) first tags the image it names white-whale:previous, a host-wide docker tag that `tools/ww
-#           rollback` reads first while production follows white-whale:latest. One mechanism for every path and every
-#           checkout; there is no file record. A rebuild that reproduces the current image leaves white-whale:previous
-#           equal to white-whale:latest, which rollback ignores (it says so).
+#   Previous image (ops review pass 6, U4; pass 7, V4; pass 8, W1 / W2): every move of white-whale:latest (promote,
+#           and a LATEST=1 host or source build) is one ordered step, move_latest: first white-whale:previous moves to
+#           the image production runs (the pin, WW_TP2_IMAGE from the shell or the env files, when one is set; else
+#           white-whale:latest), by image id, then the moving tags move. A build moves them only after it succeeded
+#           (it tags TAG alone), so a failed build moves nothing. white-whale:previous is a host-wide docker tag that
+#           `tools/ww rollback` reads first while production follows white-whale:latest: the image production ran
+#           before latest's last move. One mechanism for every path and every checkout; there is no file record. A
+#           rebuild that reproduces the image production runs leaves white-whale:previous unchanged.
+#           promote refuses white-whale:previous and the moving tags as its source (name the stable tag; the rollback
+#           is `tools/ww rollback`), and tags the image id it resolved first, never a name resolved again later.
 #
 # Test sandbox: with WW_TEST_SANDBOX=1 (tests/_sandbox.py) every mode except DRY_RUN=1 refuses with exit 3.
 #
@@ -72,20 +77,37 @@ here=$(pwd -P)
 MOVING_TAGS=(white-whale:latest ds4-flash-rs:ww-env-latest)
 PREVIOUS_TAG=white-whale:previous
 case ${LATEST:-} in ""|0|1) ;; *) die "LATEST=1 moves the moving tags; LATEST=$LATEST is not a value" ;; esac
-# keep_previous [NEW_ID]: before white-whale:latest moves, tag the image it names white-whale:previous (header,
-# "Previous image"). NEW_ID (promote: the image latest will name) equal to the current one: nothing to keep.
+# production_image: the image production runs (header, "Previous image"): the pin when one is set, else white-whale:latest
+production_image() {
+    case ${WW_TP2_IMAGE:-} in
+    ""|white-whale:latest|ds4-flash-rs:ww-env-latest) echo white-whale:latest ;;
+    *) echo "$WW_TP2_IMAGE" ;;
+    esac
+}
+# keep_previous [NEW_ID]: right before white-whale:latest moves, tag the image production runs white-whale:previous, by
+# its id (header, "Previous image"). NEW_ID (the image latest will name; unknown in a dry-run build) equal to it:
+# nothing to keep.
 keep_previous() {
-    local new=${1:-} prev
-    prev=$(docker image inspect -f '{{.Id}}' white-whale:latest 2>/dev/null) || {
-        echo "build-image: white-whale:latest did not exist: $PREVIOUS_TAG unchanged (nothing for tools/ww rollback)" >&2
+    local new=${1:-} prod prev
+    prod=$(production_image)
+    prev=$(docker image inspect -f '{{.Id}}' "$prod" 2>/dev/null) || {
+        echo "build-image: $prod (the image production runs) is not present locally: $PREVIOUS_TAG unchanged" \
+             "(nothing for tools/ww rollback)" >&2
         return 0; }
     if [[ -n $new && $prev == "$new" ]]; then
-        echo "build-image: white-whale:latest already names that image: $PREVIOUS_TAG unchanged" >&2
+        echo "build-image: production already runs that image ($prod): $PREVIOUS_TAG unchanged" >&2
         return 0
     fi
-    run docker tag white-whale:latest "$PREVIOUS_TAG"
-    echo "build-image: $PREVIOUS_TAG now names the image white-whale:latest named before (id ${prev#sha256:}):" \
+    run docker tag "$prev" "$PREVIOUS_TAG"
+    echo "build-image: $PREVIOUS_TAG now names the image production runs ($prod, id ${prev#sha256:}):" \
          "\`tools/ww rollback\` goes back to it" >&2
+}
+# move_latest REF [NEW_ID]: the one ordered step of every move of the moving tags: keep_previous, then the moving tags
+# to REF (an image id, or in a dry-run build the new TAG)
+move_latest() {
+    keep_previous "${2:-}"
+    local t
+    for t in "${MOVING_TAGS[@]}"; do run docker tag "$1" "$t"; done
 }
 
 # promote IMAGE: the roll moves the moving tags to the image a session tested; nothing is built (header, "promote")
@@ -96,14 +118,15 @@ if [[ $mode == promote ]]; then
     for t in "${MOVING_TAGS[@]}"; do
         [[ $src != "$t" ]] || die "promote: $src is a moving tag; name the tested image (white-whale:<sha>)"
     done
+    [[ $src != "$PREVIOUS_TAG" ]] || die "promote: $src is the rollback record, not a tested image: \`tools/ww" \
+        "rollback\` goes back to it (a pin), or promote its stable tag (docker image inspect -f '{{.RepoTags}}' $src)"
     info=$(docker image inspect -f '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$src" \
         2>/dev/null) || die "promote: image $src is not present locally (build or pull it; nothing was tagged)"
     id=${info%% *}; label=${info#* }
     echo "build-image: promoting $src (id ${id#sha256:}, revision ${label:-<no revision label>})"
-    keep_previous "$id"
-    for t in "${MOVING_TAGS[@]}"; do run docker tag "$src" "$t"; done
+    move_latest "$id" "$id"   # by id: the source is never resolved again after a tag moved (pass 8, W1)
     if [[ ${DRY_RUN:-0} != 1 ]]; then
-        [[ $(docker image inspect -f '{{.Id}}' "$src" "${MOVING_TAGS[@]}" | sort -u | wc -l) == 1 ]] \
+        [[ $(docker image inspect -f '{{.Id}}' "$id" "${MOVING_TAGS[@]}" | sort -u | wc -l) == 1 ]] \
             || die "tags disagree: $src ${MOVING_TAGS[*]}"
         echo "build-image: white-whale:latest and ds4-flash-rs:ww-env-latest now name $src"
     fi
@@ -126,11 +149,14 @@ if [[ $mode == promote ]]; then
     exit 0
 fi
 tag=${2:-white-whale:$(git rev-parse --short=7 HEAD 2>/dev/null || echo local)}
+for t in "${MOVING_TAGS[@]}" "$PREVIOUS_TAG"; do
+    [[ $tag != "$t" ]] || die "TAG $tag is a moving tag or the rollback record: name the image (white-whale:<name>);" \
+        "LATEST=1 moves the moving tags"
+done
+# the build tags TAG alone; LATEST=1 moves the moving tags after it succeeded (move_latest below)
 names=("$tag")
-if [[ ${LATEST:-0} == 1 ]]; then for t in "${MOVING_TAGS[@]}"; do [[ $t == "$tag" ]] || names+=("$t"); done; fi
-tags=(); for t in "${names[@]}"; do tags+=(-t "$t"); done
-# the build moves white-whale:latest itself (-t): keep the image it names first (header, "Previous image")
-[[ ${LATEST:-0} == 1 ]] && keep_previous
+if [[ ${LATEST:-0} == 1 ]]; then names+=("${MOVING_TAGS[@]}"); fi
+tags=(-t "$tag")
 # The image is labelled with HEAD's revision: name what it carries that HEAD does not (build.rs compiles every
 # native/*.cu, tracked or not). A warning only (tag rule in the header).
 dirty=$(git status --porcelain 2>/dev/null | cut -c4- | awk 'NR <= 20' | paste -sd' ' -) || dirty=""
@@ -176,6 +202,11 @@ host)
     ;;
 *) die "unknown mode $mode (source, host or promote)" ;;
 esac
+# the build succeeded (set -e): move the moving tags, previous first (header, "Previous image")
+if [[ ${LATEST:-0} == 1 ]]; then
+    if [[ ${DRY_RUN:-0} == 1 ]]; then move_latest "$tag"
+    else new=$(docker image inspect -f '{{.Id}}' "$tag"); move_latest "$new" "$new"; fi
+fi
 # How to run this build (the tag rule in the header). A production pin (WW_TP2_IMAGE in the env files or the shell)
 # wins over white-whale:latest: name it. Information only; it changes no tag.
 switch_hint() {

@@ -282,10 +282,12 @@ apply_env() {
 # WW_* name (and legacy-prefix name) is removed (the production compose would otherwise pick them up over the env
 # files). WW_ENV_FILE stays: it names the env files (and the key) production starts with, not a server setting. So do
 # the test sandbox's WW_TEST_SANDBOX* names (tests/_sandbox.py): tools/ww refuses up / down under WW_TEST_SANDBOX=1.
+# And WW_GPU_LOCK: `tools/ww up` takes the lock this run holds (reentrant: the run is its ancestor), never another
+# file; it drops the name before compose (ops review pass 8, W4).
 production_env() {
     local unset=(-u SHELLOPTS) n
     for n in "${SETUP_VARS[@]}" $(compgen -e); do
-        case $n in WW_ENV_FILE|WW_TEST_SANDBOX|WW_TEST_SANDBOX_*) ;; WW_*|DS4_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac  # ww-env: legacy (exported legacy names are stripped too)
+        case $n in WW_ENV_FILE|WW_GPU_LOCK|WW_TEST_SANDBOX|WW_TEST_SANDBOX_*) ;; WW_*|DS4_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac  # ww-env: legacy (exported legacy names are stripped too)
     done
     env "${unset[@]}" "$@"
 }
@@ -308,8 +310,8 @@ require_ww_image() {
 # drivers that boot otherwise (warm_bracket.sh, vllm_reference.sh) or hold it for a whole session (prefix_grid.sh,
 # verify_rows.sh, prefix_share.sh, gate.sh, clear_mode3_hang.sh) call gpu_lock_take themselves. Reentrant within a
 # session (tools/ww_env.sh ww_gpu_lock): a descriptor inherited from the caller (WW_GPU_LOCK_FD; a session script's
-# `exec 9>>"$WW_GPU_LOCK"; flock 9; export WW_GPU_LOCK_FD=9`), or a holder in the kernel's lock table (/proc/locks)
-# that is an ancestor of this process, counts as held, so a session takes it once and every driver and
+# `exec 9>>"$WW_GPU_LOCK"; flock 9; export WW_GPU_LOCK_FD=9`), or a process that holds the lock (its descriptor's
+# /proc fdinfo shows the FLOCK; ops review pass 8, W5) and is an ancestor of this process, counts as held, so a session takes it once and every driver and
 # tools/test_gpu.sh it runs proceeds (the owner line in the file is informational). Held by an unrelated process: the
 # run is refused with that process's pid and command name; it stops nothing, takes no harness engine down and
 # restores nothing (HARNESS_REFUSED; harness_on_exit, _restore_at_exit).
@@ -595,6 +597,18 @@ harness_on_exit() {
     exit "$rc"
 }
 
-vram_sampler() { # vram_sampler <file> &: free VRAM of the inference GPUs every 2 s
+# harness_bg CMD [ARG...]: the one way the harness starts a background helper (a sampler, a poller, any `while` loop
+# beside a run). CMD runs in a subshell that first closes every descriptor above 2 it inherited (tools/ww_env.sh
+# ww_close_inherited_fds: never the GPU job lock, so a driver killed by pid leaves no helper holding the lock; ops
+# review pass 8, W3); its pid goes to HARNESS_BG_PID and is added to HARNESS_BG_PIDS, which the exit trap kills. CMD
+# writes its output itself (the helpers below take a file) or through fds 0-2 of the call. tests/test_harness_restore.py
+# checks that no harness script backgrounds a loop with a bare `&`.
+harness_bg() {
+    ( ww_close_inherited_fds; "$@" ) &
+    HARNESS_BG_PID=$!
+    HARNESS_BG_PIDS="${HARNESS_BG_PIDS:+$HARNESS_BG_PIDS }$HARNESS_BG_PID"
+}
+
+vram_sampler() { # harness_bg vram_sampler <file>: free VRAM of the inference GPUs every 2 s
     while true; do nvidia-smi --query-gpu=index,memory.free --format=csv,noheader,nounits -i "${WW_GPUS:-1,2}" | tr '\n' ' '; echo; sleep 2; done > "$1"
 }
