@@ -58,7 +58,7 @@ example = "Static expert placement plans (relative to the repo root)."
 [setup.WW_HOST_PREFIX_DIR]
 default = "${HOME}/.cache/ds4-flash-rs/prefix"
 effect = "Host directory mounted at /prefix: the prefix tier (WW_PREFIX_DIR=/prefix) and the live KV swap (WW_SWAP_DIR=/prefix/live)."
-notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID; NVMe, ~192 GiB (64 GiB prefix tier + 128 GiB live swap). Not split per image: wipe its *.kv files after an image or prompt-path flag change (docs/operate.md, Prefix tier and live swap). Harness runs use a private tier under WW_BENCH_OUT instead (lib.sh creates it). The default stays the pre-rename path for one release cycle, because existing tiers live there; the next release defaults to ${HOME}/.cache/white-whale/prefix. Migration steps (server down, move only the prefix subdirectory, then set WW_HOST_PREFIX_DIR): docs/notes/rename-white-whale-2026-12-09.md, stage 3. The boot log line `prefix tier: /prefix (N snapshots, ...)` shows whether the mounted tier holds snapshots."
+notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID; NVMe, ~192 GiB (64 GiB prefix tier + 128 GiB live swap). Not split per image: snapshot keys cover the prompt-path epoch and the prompt-numerics flags, so a tier of other arithmetic misses; a wipe (its *.kv and .tmp* files) only frees space, or follows a rollback to an image older than the epoch (docs/operate.md, Prefix tier and live swap). Harness runs use a private tier under WW_BENCH_OUT instead (lib.sh creates it). The default stays the pre-rename path for one release cycle, because existing tiers live there; the next release defaults to ${HOME}/.cache/white-whale/prefix. Migration steps (server down, move only the prefix subdirectory, then set WW_HOST_PREFIX_DIR): docs/notes/rename-white-whale-2026-12-09.md, stage 3. The boot log line `prefix tier: /prefix (N snapshots, ...)` shows whether the mounted tier holds snapshots."
 example = "Prefix tier + live KV swap, ~192 GiB on NVMe; must exist (install -d -m 700). Default $HOME/.cache/ds4-flash-rs/prefix; no ~ here."
 example_value = "/home/you/.cache/ds4-flash-rs/prefix"
 
@@ -83,7 +83,7 @@ example = "HTTP port (host networking)."
 [setup.WW_TP2_IMAGE]
 default = "white-whale:latest"
 effect = "Image deploy/profiles/tp2-prefill.yml runs."
-notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha> and moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle); when WW_TP2_IMAGE is set it tags that name instead. A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
+notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha> and moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle) while WW_TP2_IMAGE is unset or one of those two; when WW_TP2_IMAGE pins another image it never retags it (white-whale:<short sha> only, plus a switch-image hint; since 2026-12-13, ops review M10). A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
 example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
 
 [setup.WW_TARGET_CPU]
@@ -456,6 +456,58 @@ meaning = "warm_bracket.sh: extra session-wide boot env on top of production.env
 [harness.CORES]
 default = "1"
 meaning = "warm_bracket.sh: GPU core dumps (core-compose.yml)."
+
+[harness.HOLD_MEASURE]
+default = "1"
+meaning = "warm_bracket.sh HOLD=1: the whole hold is a timed window (builds through tools/ww_build.sh stay frozen). 0 for callers that mark their own windows (turn_ttft.sh boots)."
+
+[harness.WW_MEASURING_FILE]
+default = "/tmp/ww-measuring"
+meaning = "Timed-window marker: one line per process with an open window (lib.sh measure_begin / measure_end, tools/ww_measure.py). tools/ww_build.sh freezes its build while a live line exists."
+
+[harness.WW_MEASURING_PROTOCOL]
+default = "/tmp/ww-measuring-protocol"
+meaning = "One line per running driver that marks its windows (lib.sh writes it at a driver's start). Without a live line, a running harness engine makes tools/ww_build.sh wait as before the protocol."
+
+[harness.WW_MEASURE_ACK_S]
+default = "30"
+meaning = "measure_begin waits at most this long for every running build to report frozen, then measures anyway with a stderr line."
+
+[harness.WW_BUILD_TARGET]
+default = "$HOME/.cache/white-whale-target"
+meaning = "tools/ww_build.sh: shared CARGO_TARGET_DIR (dependencies compiled once for every worktree; one build at a time per directory). Empty: the checkout's own target/. A different checkout than the last one cleans the workspace's own packages first."
+
+[harness.WW_BUILD_MEM_HIGH]
+default = "24G"
+meaning = "tools/ww_build.sh: MemoryHigh of the build scope and of ww-build.slice (all concurrent builds together)."
+
+[harness.WW_BUILD_MEM_MAX]
+default = "32G"
+meaning = "tools/ww_build.sh: MemoryMax of the build scope and of ww-build.slice."
+
+[harness.WW_BUILD_CPUS]
+default = "12-23,36-47"
+meaning = "tools/ww_build.sh: CPUs of the build (AllowedCPUs and taskset). Empty: no restriction."
+
+[harness.WW_BUILD_SCOPE]
+default = "1"
+meaning = "tools/ww_build.sh: 1 = transient user scope (memory cap, cgroup v2 freezer); 0 or no user systemd = no cap, frozen with SIGSTOP / SIGCONT of the process group."
+
+[harness.WW_BUILD_LOCK]
+default = "/tmp/ww-cargo.lock"
+meaning = "tools/ww_build.sh: the pre-wrapper build lock, honoured for a transition period: builds wait while another process holds it exclusively and hold it shared while they run."
+
+[harness.WW_BUILD_BLOCK_CONTAINERS]
+default = "white-whale-bench dsv41-flash-exl3"
+meaning = "tools/ww_build.sh: containers that make builds wait while no running driver marks its windows (WW_MEASURING_PROTOCOL)."
+
+[harness.WW_BUILD_POLL_S]
+default = "2"
+meaning = "tools/ww_build.sh: poll interval of the markers and containers."
+
+[harness.WW_BUILD_THAW_GRACE_S]
+default = "10"
+meaning = "tools/ww_build.sh: a frozen build thaws this long after the last window closed (back-to-back phases do not thaw it)."
 [flags.WW_ACT_TRACE]
 group = "observability"
 kind = "bool"
@@ -636,7 +688,7 @@ default = "unset (no cold plan)"
 status = "active"
 source = "src/runtime.rs"
 doc = "JSON cold-expert plan; listed experts are copied once into pinned host memory at startup, then the hot set and CPU experts are initialised."
-note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-local.json. Boot-only: the listed experts are copied into pinned host memory and every other expert is loaded and pinned in VRAM (WW_HOT_PIN=1) at startup, so a different plan is a different boot; select it with WW_COLD_PLAN=/plans/<file> (WW_PLANS_DIR is mounted at /plans). Build plans with tools/make_plan.py from one or more WW_EXPERT_STATS files with weights; plans/cold-planning.json weights the coding stats and the planning stats equally (lever g1, docs/notes/planning-gap-round2-2026-12-13.md; tools/expert_cache_sim.py predicts the misses per step of a plan)."
+note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-planning.json since 2026-12-13 (session AC: the planning-weighted plan, coding stats x 1 + planning seeds 1000 / 20261210 x 0.5 each, 4,900 cold; planning C1 T = 1 expert misses per step -44.5 / -42.0 %, step -0.53 / -0.52 ms, identical texts and prompt hashes; C6 coding misses per step 98.4 -> 70.5 after planning; benchmarks/reports/session-ac-20261213.md); /plans/cold-local.json before (the Nov 29 coding stats). Boot-only: the listed experts are copied into pinned host memory and every other expert is loaded and pinned in VRAM (WW_HOT_PIN=1) at startup, so a different plan is a different boot; select it with WW_COLD_PLAN=/plans/<file> (WW_PLANS_DIR is mounted at /plans). Build plans with tools/make_plan.py from one or more WW_EXPERT_STATS files with weights; plans/cold-planning.json weights the coding stats and the planning stats equally (lever g1, docs/notes/planning-gap-round2-2026-12-13.md; tools/expert_cache_sim.py predicts the misses per step of a plan)."
 
 [flags.WW_COLD_PROMPT]
 group = "prefill"
@@ -2433,8 +2485,8 @@ kind = "path"
 default = "/mnt/models/dsv41-flash-exl3"
 status = "test"
 source = "src/chat.rs"
-doc = "Checkpoint pack directory whose tokenizer.json the ignored tokenizer golden test loads."
-note = "Read only in #[cfg(test)] code (#[ignore] test checkpoint_goldens_and_plain_control_spelling)."
+doc = "Checkpoint pack directory whose tokenizer.json the tokenizer golden tests load (src/chat.rs, src/tokenizer_mode.rs)."
+note = "Read in #[cfg(test)] code and by build.rs: when its tokenizer.json is absent at build time, the build sets no cfg ww_pack and those tests are compiled as ignored with the reason (since 2026-12-13, ops review M13), never passed."
 
 [flags.WW_PACKED_DENSE]
 group = "decode"
@@ -2774,7 +2826,7 @@ default = "unset (no disk prefix tier)"
 status = "active"
 source = "src/prefix.rs"
 doc = "Directory for the prefix cache disk tier, created with mode 0700; ignored when empty or WW_PREFIX_DISK_MIB is 0."
-note = "If the directory cannot be created the disk tier is disabled with a log line. src/swap.rs@@env::var_os(\"WW_PREFIX_DIR\")@@ uses <dir>/live as the live-swap directory when WW_SWAP_DIR is unset. Several GPU tests require it unset."
+note = "A directory that cannot be created or written fails the boot with the reason (since 2026-12-13, ops review M9: src/prefix.rs@@fn check_disk_dir(dir: &Path, optional: bool) -> Result<bool> {@@); WW_PREFIX_DISK_OPTIONAL=1 restores the old behaviour (log line, disk tier off). The container runs as WW_RUN_UID:WW_RUN_GID, so the host directory must be writable by that user (tools/ww up creates it for them). src/swap.rs@@env::var_os(\"WW_PREFIX_DIR\")@@ uses <dir>/live as the live-swap directory when WW_SWAP_DIR is unset. Several GPU tests require it unset."
 
 [flags.WW_PREFIX_DISK_MIB]
 group = "prefix"
@@ -2784,6 +2836,24 @@ status = "active"
 source = "src/prefix.rs"
 doc = "Byte budget of the prefix cache disk tier in MiB; 0 disables the disk tier."
 note = "Parsed by mib_env (src/prefix.rs@@fn mib_env(name: &str, default: usize) -> Result<usize> {@@); a non-integer value fails."
+
+[flags.WW_PREFIX_DISK_OPTIONAL]
+group = "prefix"
+kind = "bool"
+default = "unset (off: an unusable disk tier fails the boot)"
+status = "active"
+source = "src/prefix.rs"
+doc = "1: a WW_PREFIX_DIR that cannot be created, written or locked only logs a line and turns the disk tier off. Unset: the boot fails with the reason, so the tier is never lost silently."
+note = "Only \"1\" enables (src/prefix.rs@@fn disk_optional() -> bool {@@). Boot-only: read once when the prefix tier opens at boot. Added 2026-12-13 (ops review M9, docs/notes/code-review-ops-2026-12-13.md); before it the lenient behaviour was the only one."
+
+[flags.WW_PREFIX_DISK_TOUCH_S]
+group = "prefix"
+kind = "int"
+default = "60"
+status = "active"
+source = "src/prefix_persist.rs"
+doc = "A snapshot served from the RAM prefix tier refreshes its disk file's modification time, at most once per this many seconds per snapshot; 0 = off. The disk tier trims by oldest modification time, so without the touch a prefix served from RAM for hours (a shared system prompt, a re-sent context) is the first file trimmed, and its next lookup after a RAM eviction prefills cold (code review P3, docs/notes/code-review-prefix-2026-12-13.md). One utimensat per touch on the scheduler thread; RAM hits of target snapshots, DSpark sidecars and own-output parents, and durable stores of a snapshot already on disk, all touch."
+note = "An integer in 0..=86400, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_touch_s(value: Option<&str>) -> Result<u64> {@@). Read at each RAM hit, so runtime-switchable at any time. /metrics prefix_disk_io.disk_touches counts the touches."
 
 [flags.WW_PREFIX_EVICT]
 group = "prefix"
@@ -2840,6 +2910,33 @@ source = "src/prompt_order.rs"
 doc = "Keeps a finished prompt's last checkpoint pinned in the RAM prefix tier while other prompts are still prefilling."
 note = "Accepts 0, 1 or empty; other values fail boot (parse_pending_pin, src/prompt_order.rs@@pub(crate) fn parse_pending_pin(value: Option<&str>, order: Order) -> Result<bool> {@@). Default depends on WW_PROMPT_ORDER."
 
+[flags.WW_PREFIX_PERSIST_MIB]
+group = "prefix"
+kind = "int"
+default = "2048"
+status = "active"
+source = "src/prefix_persist.rs"
+doc = "Byte budget in MiB of the snapshot images waiting for or in their disk write. A disk store that would exceed it is not written at once: the snapshot stays in the RAM tier only (counted in /metrics prefix_disk_io.persist_refused) and its write is retried from the RAM bytes when the pool has room, and at exit (persist_deferred_written; persist_deferred_dropped when the entry left RAM first). One image larger than the budget is accepted when no other write is pending. Before the bound every disk store held its image in its own thread, outside the RAM tier's budget, for as long as the writes queued on the directory lock (code review P6, docs/notes/code-review-prefix-2026-12-13.md). At ~401k tokens an image is ~0.72 GB, so the default holds two."
+note = "An integer in 1..=1048576, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_mib(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time; writes already accepted finish. Its bytes come on top of WW_PREFIX_RAM_MIB only for images the RAM tier no longer holds."
+
+[flags.WW_PREFIX_PERSIST_QUEUE]
+group = "prefix"
+kind = "int"
+default = "8"
+status = "active"
+source = "src/prefix_persist.rs"
+doc = "The most disk snapshot writes accepted and not finished (waiting or writing). A store beyond it stays in the RAM tier only (counted in /metrics prefix_disk_io.persist_refused) and is written from its RAM bytes once there is room, as long as the RAM tier still holds it."
+note = "An integer in 1..=64, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_queue(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time."
+
+[flags.WW_PREFIX_PERSIST_THREADS]
+group = "prefix"
+kind = "int"
+default = "2"
+status = "active"
+source = "src/prefix_persist.rs"
+doc = "Worker threads that hash and write disk prefix snapshots off the serving thread. They start when a write is queued and end when the queue is empty. Every write still takes the tier directory's lock for its trim and write, so writes to one tier stay serialised; the checksum is computed before the lock, so a second worker hashes while the first writes."
+note = "An integer in 1..=8, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_threads(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time; a lower value takes effect as workers end."
+
 [flags.WW_PREFIX_PROTECT_LAST]
 group = "prefix"
 kind = "bool"
@@ -2865,7 +2962,7 @@ default = "off; only \"1\" enables"
 status = "active"
 source = "src/prefix_restore.rs"
 doc = "Disk prefix restores are read and verified off the scheduler thread, in parallel, starting when the request is queued: the scheduler computes the admission's restore candidates and, when the deepest one present is a disk file (not in RAM), a reader thread runs the synchronous path's own read (size, identity, the whole payload, its checksum). The request is not admitted before its read lands; other requests and resident sessions keep running meanwhile. At admission the restore walks the candidates as before (RAM, then the staged bytes, then the disk file), so the same bytes are restored and the tiers end in the same state. A failed read, or bytes that do not decode, fall back to the synchronous read (which discards a damaged file and continues with the next candidate, down to a cold prefill), as without the flag. Without it every disk restore (0.42-0.51 s at ~401k tokens) runs on the scheduler thread, one after another, with both GPUs idle."
-note = "0, 1 or unset; other values fail boot (src/prefix_restore.rs@@pub(crate) fn parse_async(value: Option<&str>) -> Result<bool> {@@). Read when a request is queued, so runtime-switchable at any time; reads started while it was on finish and are used. Staging is bounded by WW_PREFIX_RESTORE_READERS images. Setting it (any value) adds prefix_restore_async to /metrics (enabled, readers, started, joined, landed, failed, consumed, unused, full, sync_reads, sync_read_ms, read_ms, waits, wait_ms, in_flight, peak_in_flight, staging_bytes, peak_staging_bytes); requests[] rows gain restore_disk_ms (the admission restore's read + checksum, either path) and restore_wait_ms (queue to landing); the log line is 'prefix tier=disk tokens=N async read_ms=M'. Design: docs/notes/context-restore-400k-2026-12-13.md (E1, Built); bracket: benchmarks/harness/plans/context-restore-bracket.md. This installation: 1 since 2026-12-13, session Y (deploy/profiles/tp2-prefill.yml, production.env, the workstation's rotation template): the 400k essays' second pass (six cached ~401k contexts) 2.46 / 2.95 s (synchronous SHA-256 restores) -> 1.64 / 0.82 s (async; 0.82 s with WW_TOKENIZER=fast, vLLM 1.45 s); every essay, C6 (r82 digests), prime, C1 and plan1 hash unchanged (benchmarks/reports/session-y-20261213.md)."
+note = "0, 1 or unset; other values fail boot (src/prefix_restore.rs@@pub(crate) fn parse_async(value: Option<&str>) -> Result<bool> {@@). Read when a request is queued, so runtime-switchable at any time; reads started while it was on finish and are used. Staging is bounded by WW_PREFIX_RESTORE_READERS images. Setting it (any value) adds prefix_restore_async to /metrics (enabled, readers, started, joined, landed, failed, consumed, unused, full, stale, panicked, sync_reads, sync_read_ms, read_ms, waits, wait_ms, in_flight, peak_in_flight, staging_bytes, peak_staging_bytes); requests[] rows gain restore_disk_ms (the admission restore's read + checksum, either path) and restore_wait_ms (queue to landing); the log line is 'prefix tier=disk tokens=N async read_ms=M'. Design: docs/notes/context-restore-400k-2026-12-13.md (E1, Built); bracket: benchmarks/harness/plans/context-restore-bracket.md. This installation: 1 since 2026-12-13, session Y (deploy/profiles/tp2-prefill.yml, production.env, the workstation's rotation template): the 400k essays' second pass (six cached ~401k contexts) 2.46 / 2.95 s (synchronous SHA-256 restores) -> 1.64 / 0.82 s (async; 0.82 s with WW_TOKENIZER=fast, vLLM 1.45 s); every essay, C6 (r82 digests), prime, C1 and plan1 hash unchanged (benchmarks/reports/session-y-20261213.md)."
 
 [flags.WW_PREFIX_RESTORE_READERS]
 group = "prefix"
@@ -2907,10 +3004,10 @@ note = "An integer in 1..=16, else boot fails (src/prefix_direct.rs@@pub(crate) 
 group = "prefix"
 kind = "bool"
 default = "off; only \"1\" enables"
-status = "experimental"
+status = "active"
 source = "src/prefix_restore.rs"
 doc = "When a request is queued and the deepest snapshot its admission would restore is in the RAM prefix tier (or an asynchronous store in flight to it), that entry and its DSpark sidecar are pinned until the request is admitted or dropped: no store and no other admission's disk restore evicts them meanwhile (under every WW_PREFIX_EVICT order; a pinned entry is simply not a victim). Without it, session Y's A1 arm lost two such RAM hits to the images of earlier admissions' disk restores and read them back synchronously. At most one pin per queued request; the queue pins hold at most 3/4 of the RAM tier (a pin beyond that is refused and counted; a snapshot whose store is still in flight counts at its bound, 6 MiB + 2 KiB per token). The cap is the queue pins' own: WW_PREFIX_PENDING_PIN's pins (3/4) and the WW_PREFIX_SHARE pins (1/2) have separate caps, so pins of different kinds together can cover the whole tier; while pins cover every entry a new durable entry stays out of RAM (its disk copy exists)."
-note = "0, 1 or unset; other values fail boot (src/prefix_restore.rs@@pub(crate) fn parse_queue_pin(value: Option<&str>) -> Result<bool> {@@). Read when a request is queued, so runtime-switchable at any time; pins already taken stay until their request is admitted or dropped. Works with or without WW_PREFIX_RESTORE_ASYNC. Setting it (any value) adds prefix_queue_pin to /metrics (enabled, taken, released, capped, evictions_refused, held, peak_held). Design and the unit test of the A1 case: docs/notes/context-restore-400k-2026-12-13.md section 10; GPU arms: benchmarks/harness/plans/context-restore-bracket.md, round 3."
+note = "0, 1 or unset; other values fail boot (src/prefix_restore.rs@@pub(crate) fn parse_queue_pin(value: Option<&str>) -> Result<bool> {@@). Read when a request is queued, so runtime-switchable at any time; pins already taken stay until their request is admitted or dropped. Works with or without WW_PREFIX_RESTORE_ASYNC. Setting it (any value) adds prefix_queue_pin to /metrics (enabled, taken, released, capped, evictions_refused, held, peak_held). Design and the unit test of the A1 case: docs/notes/context-restore-400k-2026-12-13.md section 10; GPU arms: benchmarks/harness/plans/context-restore-bracket.md, round 3. Production: 1 since 2026-12-13 (session AC, deploy/profiles/tp2-prefill.yml): on the essays two-pass fixture (two pairs, held cold boots) synchronous fallbacks 1 / 0 (control) -> 0 / 0, pass-2 last TTFT 0.77 / 0.83 s against 0.81 / 0.81, hashes and prompt tokens equal to pass 1, C6 flat (benchmarks/reports/session-ac-20261213.md)."
 
 [flags.WW_PREFIX_SHARE]
 group = "prefix"
@@ -3717,7 +3814,7 @@ default = "unset (off); only \"1\" enables"
 status = "active"
 source = "src/moe/tp2.rs"
 doc = "TP2 prompt MoE broadcast and collect use event-ordered direct-peer pushes from the source stream instead of host-synchronized copies."
-note = "Takes effect only with direct peer DMA and WW_TP2_PACKED_INPUT=1 (src/moe/tp2.rs@@let use_async = direct && local_cache.tp2_packed_input && async_peer();@@). compose.yml defaults 1, production profile defaults 0 (profile comment: safe only with WW_RANK_RECLAIM=0)."
+note = "Takes effect only with direct peer DMA and WW_TP2_PACKED_INPUT=1 (src/moe/tp2.rs@@let use_async = direct && local_cache.tp2_packed_input && async_peer();@@). compose.yml and the production profile both default 0 (base compose was 1 until 2026-12-13, ops review M6; profile comment: safe only with WW_RANK_RECLAIM=0)."
 
 [flags.WW_TP2_GROUP_ROWS]
 group = "prefill"

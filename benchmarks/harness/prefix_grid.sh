@@ -207,10 +207,12 @@ run_arm() {
         metrics > "$d/metrics-before.json"
         local t0; t0=$(date +%s)
         note "$name: app_build first pass"
+        measure_begin "$name:app"   # lib.sh: timed window (tools/ww_build.sh freezes builds)
         # shellcheck disable=SC2046
         python3 -I "$ROOT/tools/app_build.py" --base "$BASE" ${APP_TASKS:+--tasks "$APP_TASKS"} \
             --transcripts "$d/transcripts" --log-cmd "docker logs -t --since {since} $SERVICE" $(arm_args "$name") \
             > "$d/app.jsonl" 2> "$d/app.err" || rc=$?
+        measure_end
         echo "app_s=$(( $(date +%s) - t0 ))" >> "$d/meta"
         metrics > "$d/metrics-after.json"
         note "$name: app rc=$rc, $(tail -1 "$d/app.err" 2>/dev/null)"

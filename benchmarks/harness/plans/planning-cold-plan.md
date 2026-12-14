@@ -1,6 +1,6 @@
 # Expert misses at planning contexts: stats, planning-weighted plan (g1), adaptive cache cap (g2) (plan, 2026-12-13)
 
-**Status: steps 1 and 2.1 run in session AA (2026-12-13, [report](../../reports/session-aa-20261213.md)): hold-out screen 35.1 % (g1 continues; two-seed `plans/cold-planning.json` committed), room probe −1.0 to −2.0 GiB per GPU (g2 killed); boot B (step 3) not run. Earlier: not run.** Built on `feature/planning-cold-plan` (CPU tests only; the flags default off, the plan file is
+**Status: step 3 (boot B) run in [session AC](../../reports/session-ac-20261213.md) (2026-12-13): measured planning misses per step −44.5 / −42.0 %, step −0.53 / −0.52 ms, identical texts and prompt hashes, C6 coding misses 98.4 → 70.5 per step; g1 promoted (`WW_COLD_PLAN=/plans/cold-planning.json`).** Earlier: steps 1 and 2.1 run in session AA (2026-12-13, [report](../../reports/session-aa-20261213.md)): hold-out screen 35.1 % (g1 continues; two-seed `plans/cold-planning.json` committed), room probe −1.0 to −2.0 GiB per GPU (g2 killed); boot B (step 3) not run. Earlier: not run.** Built on `feature/planning-cold-plan` (CPU tests only; the flags default off, the plan file is
 provisional). Design, simulation and kill rules:
 [round-2 note, "g1 and g2 built"](../../../docs/notes/planning-gap-round2-2026-12-13.md#g1-and-g2-built-2026-12-13).
 

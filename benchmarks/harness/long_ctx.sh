@@ -10,7 +10,7 @@
 source "$(dirname "$0")/lib.sh"
 label=$1; shift
 before=$(xid_count)
-if [ "${SERVER:-}" = external ]; then load_key || exit 1; else server_up "$@" || exit 1; fi
+if [ "${SERVER:-}" = external ]; then load_key || exit 1; else install_restore_trap; server_up "$@" || exit 1; fi
 if [ -n "${SAMPLE:-}" ]; then
 BASE="$BASE" python3 - > "$OUT/$label.sample" 2>&1 <<'PY'
 import json, os, time
@@ -23,8 +23,10 @@ for topic in ["the history of the printing press", "how a garbage collector work
     print(json.dumps(dict(s=round(time.time() - t, 1), usage=out.get("usage"), text=out["choices"][0]["message"].get("content"))))
 PY
 fi
+measure_begin "$label"   # lib.sh: timed window (tools/ww_build.sh freezes builds)
 python3 "$REPO/tools/long_ctx_decode.py" --base "$BASE" --seed "${SEED:-4242}" --clients "${CLIENTS:-6}" --words "${WORDS:-127000}" \
     --waves "${WAVES:-2}" > "$OUT/$label.jsonl" 2> "$OUT/$label.err"
+measure_end
 after=$(xid_count)
 [ "${SERVER:-}" = external ] || { save_log "$label"; [ -n "${KEEP:-}" ] || server_down; }
 echo "$label prime=$(grep -o '"seconds": [0-9.]*' "$OUT/$label.jsonl" | head -1 | cut -d' ' -f2)s" \

@@ -70,11 +70,37 @@ dependent launch is the model ([note §9](docs/notes/pdl-decode-2026-12-12.md#9-
   `pdl-check` (nvcc gets `-DWW_PDL_CHECK`). Production builds refuse `check` at boot and through `/admin/flags`.
   GPU identity and racecheck runs use `tools/test_gpu.sh --pdl-check`.
 
+## Prefix-tier epoch
+
+Rule (2026-12-13, [review P1](docs/notes/code-review-prefix-2026-12-13.md#p1-the-namespace-misses-the-engine-build-and-most-prompt-path-flags-high)):
+**a change that can alter the KV bytes a prompt chunk writes bumps `PROMPT_PATH_EPOCH` (`src/prefix.rs`) in the same
+commit.** The epoch and the boot values of `PROMPT_NUMERICS_FLAGS` are part of every snapshot key, so a tier written
+under other arithmetic is a miss (a cold prefill), never a restore. The build itself is not hashed: a docs-only or
+decode-only roll keeps the tier warm.
+
+Checklist for a change on the prompt path (prefill kernels in `native/`, `src/attention*.rs`, `src/moe*.rs` prompt
+groups, `src/residual.rs`, `src/model.rs` chunk handling):
+
+- **Kernel or arithmetic change** (a new kernel, a different reduction order or tile split, a precision, a fused
+  epilogue) on the prompt path: bump `PROMPT_PATH_EPOCH` and add a row to its table, even when the change is gated
+  by a flag that is off by default (the flag's default path may still move).
+- **New flag** that selects a prompt-path kernel, precision, row split or expert placement: add it to
+  `PROMPT_NUMERICS_FLAGS` (sorted). A flag that only moves I/O, staging, memory, threads or decode stays out.
+- **New default** of a listed flag: bump the epoch (the key hashes the raw value, so an unset flag whose default
+  changed would otherwise keep its key).
+- **Runtime-switchable** prompt-numerics flag: list it in `RUNTIME_PROMPT_NUMERICS` (the test
+  `prompt_numerics_flags_are_registered_and_the_runtime_ones_listed` enforces it) and say in its `note` that a
+  runtime flip is not in the key. Prefer boot-only for new ones.
+- **Bit-identical by construction** (shown by the identity gate on the cold path, with the same KV bytes): no bump;
+  say so in the commit message.
+
+When unsure, bump: the cost is one cold prefill per conversation, the alternative is restored KV of other arithmetic.
+
 ## Production promotions
 
 - A promoted setting goes into `deploy/profiles/tp2-prefill.yml` (the production settings); roll it out with
-  `tools/ww down`, the prefix-tier wipe when the prompt path changed, and `tools/ww up`
-  ([docs/operate.md](docs/operate.md#upgrade-and-rollback)).
+  `tools/ww down` and `tools/ww up` ([docs/operate.md](docs/operate.md#upgrade-and-rollback)). A change to the
+  prompt path's arithmetic bumps the prefix-tier epoch ([below](#prefix-tier-epoch)) instead of a manual wipe.
 - Repo scripts and docs use only public tools: `tools/ww`, Docker Compose with this repo's compose files, the HTTP
   API. When a host-private tool (such as a workstation's model rotation) offers something the repo needs, add it to
   `tools/ww` (or another tool in this repo) and use that; host integrations are described only in
@@ -84,11 +110,36 @@ dependent launch is the model ([note §9](docs/notes/pdl-decode-2026-12-12.md#9-
 - A release tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) needs a `## vX.Y.Z` CHANGELOG section first. The release
   workflow publishes the image and creates the GitHub Release with that section as its notes.
 
+## Builds and harness drivers
+
+Rule (2026-12-13): builds run beside GPU sessions, so measurements must say when they are timed.
+
+- **Builds.** Run cargo and image builds through `tools/ww_build.sh` (memory cap, shared target directory, frozen
+  during timed windows; [AGENTS.md, "Build and test"](AGENTS.md#build-and-test)). Scripts that build call it too
+  (`tools/test_all.sh` does).
+- **Timed windows.** A harness driver that measures calls `measure_begin <label>` / `measure_end` (`lib.sh`) around
+  every client run whose times, rates or step costs are results; Python drivers use `ww_measure.window()`
+  (`tools/ww_measure.py`). Boots, primes, identity-only runs and analysis stay outside, so builds can use that time.
+- **Check.** `tests/test_harness_measuring.py` fails on a driver that sources `lib.sh` without a window (unless it is
+  listed with its reason in `EXEMPT`), on unpaired calls, and on a boot or build inside a window. The windows per
+  driver: [harness README](benchmarks/harness/README.md#builds-beside-a-gpu-session).
+
 ## Secrets
 
 - Keys never go on a command line (every user can read argv): curl through `ww_curl` / `auth_header_file`
   (`tools/ww_env.sh`), Python clients read the environment, CLI key options take `env:NAME` or `file:PATH`
   ([harness key handling](benchmarks/harness/README.md#key-handling); `tests/test_harness_keys.py` enforces it).
+
+## Tests, CI and harness drivers
+
+- Every push and pull request runs `.github/workflows/ci.yml` (Python suite, docs checks, `bash -n`, `ww-top` tests);
+  a release publishes only when it passes. The engine crate's tests run on the GPU host
+  ([testing, Continuous integration](docs/testing.md#continuous-integration)).
+- A test that needs the model pack or local data skips visibly (Rust: `#[cfg_attr(not(ww_pack), ignore = "...")]`;
+  Python: `skipTest` / `skipUnless` with the reason); it never returns early and passes.
+- A harness driver that can stop production (`server_up`, `stop_production`) calls `install_restore_trap` (`lib.sh`)
+  before the first of them, or has its own `EXIT` handler that calls `restore_at_exit`
+  (`tests/test_harness_restore.py` enforces it; [restore rule](benchmarks/harness/README.md#configuration)).
 
 ## Documentation
 

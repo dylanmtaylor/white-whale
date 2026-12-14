@@ -131,7 +131,10 @@ class ImageTags(unittest.TestCase):
         self.assertEqual(self.dry("source", "white-whale:cand"), ["white-whale:cand"])
         self.assertEqual(self.dry("host", "white-whale:cand", LATEST="1"),
                          ["white-whale:cand", "white-whale:latest", "ds4-flash-rs:ww-env-latest"])
-        self.assertEqual(self.dry("source", WW_TP2_IMAGE="mine:x"), ["mine:x"])
+        # WW_TP2_IMAGE is the production selection, never retagged by a default build (ops review M10)
+        sha = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=7", "HEAD"], capture_output=True,
+                             text=True).stdout.strip()
+        self.assertEqual(self.dry("source", WW_TP2_IMAGE="mine:x"), [f"white-whale:{sha}"])
 
     def test_alias_script_tags_the_pre_rename_alias_from_white_whale(self):
         r = subprocess.run(["bash", str(REPO / "deploy/tag-alias.sh")], env=clean_env(DRY_RUN="1"),

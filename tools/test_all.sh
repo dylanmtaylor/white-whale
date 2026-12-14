@@ -9,7 +9,9 @@
 # CONFIGURATION.md staleness checks, the Python unittest suite, cargo test --release without features,
 # cargo test --release with recipe-prefill,flashinfer-prefill (the production feature set), the
 # warm-bracket harness in --dry-run and --mock mode, and cargo test (debug, no features).
-# Every step runs with CUDA_VISIBLE_DEVICES= (no GPU). The feature build needs WW_FLASHINFER_DIR (FlashInfer
+# Every step runs with CUDA_VISIBLE_DEVICES= (no GPU). The cargo steps run through tools/ww_build.sh (memory cap,
+# shared target directory, frozen during benchmark windows; WW_BUILD_TARGET= keeps the checkout's own target/), so
+# they also wait while a GPU session measures. The feature build needs WW_FLASHINFER_DIR (FlashInfer
 # 946200de checkout) and the model pack's recipe/ (WW_RECIPE_DIR, default /mnt/models/dsv41-flash-exl3/recipe);
 # without them that step is reported SKIP, not FAIL. Prints a summary; exits 1 if any step failed.
 # GPU-gated tests: tools/test_gpu.sh (docs/testing.md).
@@ -21,11 +23,12 @@ quick=0
 for a in "$@"; do
     case $a in
     --quick) quick=1 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "test_all: unknown option $a" >&2; exit 64 ;;
     esac
 done
 export CUDA_VISIBLE_DEVICES=
+BUILD=(env -u SHELLOPTS bash tools/ww_build.sh)   # cargo steps: AGENTS.md "Build and test"
 logdir=$(mktemp -d /tmp/ww-test-all.XXXXXX)
 declare -a names=() results=() notes=()
 failed=0
@@ -65,15 +68,20 @@ step env-prefix python3 tools/env_rename.py --check .
 step names python3 tools/check_names.py .
 step configuration-md python3 tools/gen_configuration.py --check
 step python-unittest python3 -m unittest discover -s tests -p 'test_*.py'
-step cargo-release cargo test --release --locked
+step cargo-release "${BUILD[@]}" cargo test --release --locked
 recipe=${WW_RECIPE_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}/recipe}
+# the wrapper's default when unset (deploy/.env, else the workstation's checkout)
+if [[ -z ${WW_FLASHINFER_DIR:-} ]]; then
+    WW_FLASHINFER_DIR=$("${BUILD[@]}" --dry-run true | sed -n 's/^flashinfer: //p' | grep -v '^<unset>$')
+    [[ -n $WW_FLASHINFER_DIR ]] && export WW_FLASHINFER_DIR
+fi
 if [[ -z ${WW_FLASHINFER_DIR:-} || ! -d ${WW_FLASHINFER_DIR:-/nonexistent}/csrc ]]; then
     skip cargo-release-features "WW_FLASHINFER_DIR is not a FlashInfer 946200de checkout"
 elif [[ ! -f $recipe/kernels/xmoe_do_i8/dof_gemm.cu ]]; then
     skip cargo-release-features "no recipe kernel under $recipe (set WW_RECIPE_DIR or WW_MODEL_DIR)"
 else
     step cargo-release-features env WW_RECIPE_DIR="$recipe" \
-        cargo test --release --locked --features recipe-prefill,flashinfer-prefill
+        "${BUILD[@]}" cargo test --release --locked --features recipe-prefill,flashinfer-prefill
 fi
 step warm-bracket-dry env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --dry-run C X1:WW_FOO=1 C
 step warm-bracket-mock env -u SHELLOPTS WW_BENCH_OUT="$logdir/warm-mock" \
@@ -81,7 +89,7 @@ step warm-bracket-mock env -u SHELLOPTS WW_BENCH_OUT="$logdir/warm-mock" \
 if [[ $quick == 1 ]]; then
     skip cargo-debug "--quick"
 else
-    step cargo-debug cargo test --locked
+    step cargo-debug "${BUILD[@]}" cargo test --locked
 fi
 
 echo

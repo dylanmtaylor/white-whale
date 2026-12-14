@@ -1512,18 +1512,21 @@ mod tests {
     }
 
     /// CPU only (~1 s). Needs the model pack's tokenizer and `encoding/tests`
-    /// goldens (`WW_PACK`, default `/mnt/models/dsv41-flash-exl3`); without the
-    /// pack it prints a skip note and passes.
+    /// goldens (`WW_PACK`, default `/mnt/models/dsv41-flash-exl3`). Built without
+    /// the pack it is ignored with the reason (build.rs `ww_pack`), never passed;
+    /// run with `--include-ignored` and no pack it fails saying so.
     #[test]
+    #[cfg_attr(not(ww_pack), ignore = "needs the model pack's tokenizer.json (WW_PACK); absent at build time")]
     fn checkpoint_goldens_and_plain_control_spelling() {
         use std::{fs, path::PathBuf};
         let pack = PathBuf::from(
             crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into()),
         );
-        if !pack.join("tokenizer.json").is_file() {
-            eprintln!("skipped: no checkpoint tokenizer at {} (set WW_PACK)", pack.display());
-            return;
-        }
+        assert!(
+            pack.join("tokenizer.json").is_file(),
+            "no checkpoint tokenizer at {} (set WW_PACK): this test needs the model pack",
+            pack.display()
+        );
         let t = Tokenizer::from_file(pack.join("tokenizer.json")).unwrap();
         let mut plain = t.clone();
         plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());

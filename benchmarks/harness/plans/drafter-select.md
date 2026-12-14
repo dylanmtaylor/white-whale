@@ -1,6 +1,6 @@
 # Drafter select in one read-back (`WW_DRAFT_BATCH_SELECT`): held planning arm (plan, 2026-12-13)
 
-**Status: written, not run.** GPU plan for the free part of the drafter select: one arm in the next held planning
+**Status: run in [session AC](../../reports/session-ac-20261213.md) (2026-12-13, alone on a held engine, `W C S C` at both seeds): −0.0094 / −0.0087 ms per step, identical texts; above the −0.01 bar, kept off.** Earlier: written, not run. GPU plan for the free part of the drafter select: one arm in the next held planning
 bracket. For whoever runs the next held engine ([round-2 note §10.3](../../../docs/notes/planning-gap-round2-2026-12-13.md#103-what-a-device-side-gate-could-remove)).
 
 | Flag (runtime, default off) | What it changes |

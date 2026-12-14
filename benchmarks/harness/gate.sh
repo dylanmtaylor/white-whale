@@ -5,10 +5,9 @@
 #   the ~505k prompt, the mixed sequence, the essay -> 6 x 100k out-of-memory check,
 #   and C1 / C4 / C6 decode. Results: $OUT/summary.log; then restores production.
 H="$(dirname "$0")"; source "$H/lib.sh"
-# end of run, also on error or signal: harness engine down, lib.sh restore_at_exit (NO_RESTORE=1 skips), then the
-# `production: up|DOWN` line
-trap 'server_down; restore_at_exit; production_postcheck' EXIT
-trap 'exit 130' INT TERM HUP
+# end of run, also on error or signal (lib.sh install_restore_trap): harness engine down, restore_at_exit
+# (NO_RESTORE=1 skips), then the `production: up|DOWN` line
+install_restore_trap
 label=$1; shift
 echo "=== gate $label $(date +%F' '%T) image=$WW_IMAGE $*" | tee -a "$OUT/summary.log"
 before=$(xid_count)
