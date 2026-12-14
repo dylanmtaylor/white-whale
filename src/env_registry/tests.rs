@@ -14,7 +14,7 @@ fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Source files that read flags: Rust, native, the build script, the test programs.
+/// Source files that read flags: Rust, native, the build script (and its `build_support/` modules), the test programs.
 fn sources() -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap() {
@@ -27,7 +27,7 @@ fn sources() -> Vec<PathBuf> {
         }
     }
     let mut out = vec![root().join("build.rs")];
-    for d in ["src", "native", "tests"] {
+    for d in ["src", "native", "tests", "build_support"] {
         walk(&root().join(d), &mut out);
     }
     for e in std::fs::read_dir(root().join("tools")).unwrap() {

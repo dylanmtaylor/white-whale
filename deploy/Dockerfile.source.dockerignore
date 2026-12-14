@@ -5,6 +5,7 @@
 # Workspace member and engine dependency: the dashboard library behind `white-whale top`.
 !ww-top
 !build.rs
+!build_support
 !src
 !native
 !tools

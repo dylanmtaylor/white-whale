@@ -59,6 +59,23 @@ The production image is always built with both native features: `deploy/build-im
 - **Result:** the full-feature build therefore compiles exactly the production code.
 - **Warnings:** without both features the crate allows `dead_code` (feature-only helpers are unused there); the full-feature build keeps every warning on, and both builds are warning-free.
 
+### Native build cache
+
+`build.rs` runs nvcc in parallel and reuses objects from the shared cache ([Native build](setup.md#native-build)).
+
+- `tests/nvcc_cache.rs` (no GPU) covers the cache key (every flag, define, header byte, dependency path and toolchain
+  change misses; another `OUT_DIR` hits), the `tmpxft` normalisation, the settings and the LRU eviction. With nvcc
+  present it also compiles a small unit: a cache hit equals a fresh compile byte for byte, a touched but unchanged
+  source hits, a changed header byte or define misses, and a failing unit names its file.
+- To build without the cache (a fresh compile of every unit), set `WW_NVCC_CACHE=`; `WW_NVCC_JOBS=1` is the serial
+  build. Both give the same `libwhitewhale.a`:
+
+```sh
+WW_NVCC_JOBS=1 WW_NVCC_CACHE= CARGO_TARGET_DIR=/tmp/serial cargo build --release --locked --features recipe-prefill,flashinfer-prefill
+CARGO_TARGET_DIR=/tmp/parallel cargo build --release --locked --features recipe-prefill,flashinfer-prefill
+sha256sum /tmp/serial/release/build/white-whale/*/out/libwhitewhale.a /tmp/parallel/release/build/white-whale/*/out/libwhitewhale.a
+```
+
 ## Ignored tests
 
 102 `#[ignore]` attributes, all with a reason string; all need hardware or local data except one offline helper. With both features 101 library tests plus 1 integration test are ignored (some are compiled only with a feature).

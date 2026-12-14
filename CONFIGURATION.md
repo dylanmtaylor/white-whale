@@ -59,9 +59,9 @@ Retired names: still set in some deploy files, read by nothing in the engine (`U
 
 ## Engine variables
 
-394 names (`FLAGS` in `src/env_registry.rs`), every one read through `crate::env` (Rust), `ds_getenv_flag` (native) or `build_var` (build.rs). Columns: **Runtime** = switchable through `/admin/flags` (with the accepted values), else boot-only; **Production** = value in `compose.yml` + `deploy/profiles/tp2-prefill.yml` (blank = not set there; `(unset)` = listed without a value, so passed through from the shell only); **Source** = the primary read site. Tags: *experimental* (default off, an experiment arm), *legacy* (keeps an old path), *ambiguous default* (read sites disagree; see the note).
+397 names (`FLAGS` in `src/env_registry.rs`), every one read through `crate::env` (Rust), `ds_getenv_flag` (native) or `build_var` (build.rs). Columns: **Runtime** = switchable through `/admin/flags` (with the accepted values), else boot-only; **Production** = value in `compose.yml` + `deploy/profiles/tp2-prefill.yml` (blank = not set there; `(unset)` = listed without a value, so passed through from the shell only); **Source** = the primary read site. Tags: *experimental* (default off, an experiment arm), *legacy* (keeps an old path), *ambiguous default* (read sites disagree; see the note).
 
-[Server, scheduler and API](#server-scheduler-and-api) (17) · [Prefill and prompt path](#prefill-and-prompt-path) (46) · [Decode, MoE and expert cache](#decode-moe-and-expert-cache) (82) · [Attention and indexer](#attention-and-indexer) (33) · [Drafter and speculation](#drafter-and-speculation) (40) · [Prefix tier and live KV swap](#prefix-tier-and-live-kv-swap) (37) · [TP2 transfers, hop fusion and streams](#tp2-transfers-hop-fusion-and-streams) (35) · [Memory, arena and allocation](#memory-arena-and-allocation) (38) · [Observability, tracing and verification](#observability-tracing-and-verification) (38) · [Build-time (build.rs)](#build-time-buildrs) (3) · [Test hooks (test programs only)](#test-hooks-test-programs-only) (25)
+[Server, scheduler and API](#server-scheduler-and-api) (17) · [Prefill and prompt path](#prefill-and-prompt-path) (46) · [Decode, MoE and expert cache](#decode-moe-and-expert-cache) (82) · [Attention and indexer](#attention-and-indexer) (33) · [Drafter and speculation](#drafter-and-speculation) (40) · [Prefix tier and live KV swap](#prefix-tier-and-live-kv-swap) (37) · [TP2 transfers, hop fusion and streams](#tp2-transfers-hop-fusion-and-streams) (35) · [Memory, arena and allocation](#memory-arena-and-allocation) (38) · [Observability, tracing and verification](#observability-tracing-and-verification) (38) · [Build-time (build.rs)](#build-time-buildrs) (6) · [Test hooks (test programs only)](#test-hooks-test-programs-only) (25)
 
 ### Server, scheduler and API
 
@@ -478,9 +478,12 @@ Retired names: still set in some deploy files, read by nothing in the engine (`U
 
 | Name | Type | Default | Runtime | Production | Effect | Source |
 |---|---|---|---|---|---|---|
-| `WW_CUDA_ARCH` | enum: sm_120, sm_120f, sm_120a | `sm_120f` | no |  | CUDA ISA target for compiling the native kernels. Other values fail the build assertion. | `build.rs:52` |
-| `WW_FLASHINFER_DIR` | path | `unset (build fails when the flashinfer-prefill feature is on)` | no |  | Path to FlashInfer's csrc and include directories, compiled in when building with the flashinfer-prefill feature. Read by build.rs:89 via build_var (also accepts the legacy-prefix name); file list from tools/flashinfer-sm120.sha256. | `build.rs:89` |
-| `WW_RECIPE_DIR` | path | `/mnt/models/dsv41-flash-exl3/recipe` | no |  | Root of the Diffbot recipe checkout whose kernels/xmoe_do_i8/dof_gemm.cu and kernels/xmoe are compiled in with the recipe-prefill cargo feature. Only used when the recipe-prefill feature is enabled (build.rs:61). | `build.rs:59` |
+| `WW_CUDA_ARCH` | enum: sm_120, sm_120f, sm_120a | `sm_120f` | no |  | CUDA ISA target for compiling the native kernels. Other values fail the build assertion. | `build.rs:104` |
+| `WW_FLASHINFER_DIR` | path | `unset (build fails when the flashinfer-prefill feature is on)` | no |  | Path to FlashInfer's csrc and include directories, compiled in when building with the flashinfer-prefill feature. Read by build.rs:141 via build_var (also accepts the legacy-prefix name); file list from tools/flashinfer-sm120.sha256. | `build.rs:141` |
+| `WW_NVCC_CACHE` | path | `$HOME/.cache/white-whale-nvcc (no HOME = off)` | no |  | Directory of the content-addressed nvcc object cache shared by every checkout; empty = off (every unit is compiled). Entry <sha256>.o; the key covers nvcc (path, --version, nvcc.profile), the host compiler, NVCC_PREPEND_FLAGS / NVCC_APPEND_FLAGS / NVCC_CCBIN, every nvcc argument and every file nvcc -M lists (path and bytes), with OUT_DIR as a placeholder. A hit is byte-identical to a fresh compile (docs/setup.md, Native build). Read by build.rs:55. | `build.rs:55` |
+| `WW_NVCC_CACHE_MIB` | int | `4096` | no |  | Size limit of the nvcc object cache; after each build the least recently used objects (by mtime) are evicted down to it. One full-feature build stores ~20 objects (see docs/setup.md, Native build). Read by build.rs:54. | `build.rs:54` |
+| `WW_NVCC_JOBS` | int | `min(cargo's job count (-j / CARGO_BUILD_JOBS), or the CPU count, 8)` | no |  | Number of nvcc processes build.rs runs at once; 1 = the serial build. Objects, archive and binary are the same for every value (members archived in sorted file order). Read by build.rs:52. | `build.rs:52` |
+| `WW_RECIPE_DIR` | path | `/mnt/models/dsv41-flash-exl3/recipe` | no |  | Root of the Diffbot recipe checkout whose kernels/xmoe_do_i8/dof_gemm.cu and kernels/xmoe are compiled in with the recipe-prefill cargo feature. Only used when the recipe-prefill feature is enabled (build.rs:113). | `build.rs:111` |
 
 ### Test hooks (test programs only)
 
@@ -521,7 +524,7 @@ Other process variables the engine reads (no `WW_` prefix):
 | `LITELLM_MASTER_KEY` | (none) | Last fallback for the server API key; when every key variable is unset or empty the server is open (no auth). | `src/api.rs:149` |
 | `CUBLAS_WORKSPACE_CONFIG` | unset | When WW_CUBLAS_WORKSPACE_MIB is set and this is unset, the engine sets it to shrink cuBLAS's default pool; an explicit value wins. | `src/dense_contexts.rs:129` |
 | `XDG_CACHE_HOME` | unset | Live-swap directory fallback ($XDG_CACHE_HOME/white-whale/live) when neither WW_SWAP_DIR nor WW_PREFIX_DIR is set; then $HOME/.cache. | `src/swap.rs:115` |
-| `CUDA_HOME` | /usr/local/cuda | Build time: the CUDA toolkit build.rs compiles the native code with. | `build.rs:46` |
+| `CUDA_HOME` | /usr/local/cuda | Build time: the CUDA toolkit build.rs compiles the native code with. | `build.rs:98` |
 
 ## Runtime flags endpoint
 

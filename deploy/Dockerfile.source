@@ -43,7 +43,8 @@ COPY --from=flashinfer-src /flashinfer/include /include
 FROM toolchain AS builder
 WORKDIR /src
 COPY . .
-# CARGO_BUILD_JOBS empty = all cores; WW_CUDA_ARCH defaults to sm_120f in build.rs.
+# CARGO_BUILD_JOBS empty = all cores (build.rs runs min(jobs, 8) nvcc processes); WW_CUDA_ARCH defaults to sm_120f in build.rs.
+# WW_NVCC_CACHE= (off): the published image compiles every native unit; the object cache is for host builds.
 # TARGET_CPU empty = portable x86-64 (the published image); else -C target-cpu=<value> (opt-in native build, build-image.sh WW_TARGET_CPU).
 ARG CARGO_BUILD_JOBS=
 ARG TARGET_CPU=
@@ -52,7 +53,7 @@ RUN --mount=type=bind,from=recipe,target=/recipe \
     --mount=type=cache,target=/opt/cargo/registry \
     test -f /recipe/kernels/xmoe_do_i8/dof_gemm.cu \
       || { echo "pass the model pack's recipe directory: --build-context recipe=<pack>/recipe" >&2; exit 1; } \
- && export CUDA_HOME=/usr/local/cuda WW_RECIPE_DIR=/recipe WW_FLASHINFER_DIR=/flashinfer \
+ && export CUDA_HOME=/usr/local/cuda WW_RECIPE_DIR=/recipe WW_FLASHINFER_DIR=/flashinfer WW_NVCC_CACHE= \
  && if [ -n "$CARGO_BUILD_JOBS" ]; then export CARGO_BUILD_JOBS; else unset CARGO_BUILD_JOBS; fi \
  && if [ -n "$TARGET_CPU" ]; then export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=$TARGET_CPU"; fi \
  && cargo build --release --locked --features recipe-prefill,flashinfer-prefill \

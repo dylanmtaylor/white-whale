@@ -52,3 +52,7 @@ debug = 1
 # The class-table test compares with Oniguruma, the regex engine HF tokenizers runs (already in the tree).
 onig = { version = "6", default-features = false }
 tower = { version = "0.5", features = ["util"] }
+
+[build-dependencies]
+# build.rs: SHA-256 keys of the nvcc object cache (build_support/nvcc.rs); the same crate the engine uses.
+sha2 = "0.10.9"

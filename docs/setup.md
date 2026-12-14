@@ -52,6 +52,40 @@ WW_FLASHINFER_DIR=/tmp/flashinfer env -u SHELLOPTS bash deploy/build-image.sh ho
 
 Why two Dockerfiles, what the self-contained image bundles and why `bundled-cuda.env` moves the CUDA bind instead of removing it: [portability note, Image build](notes/portability-2026-12-09.md#image-build).
 
+## Native build
+
+`build.rs` compiles the CUDA units in `native/` with nvcc and archives them into `libwhitewhale.a`. Two things make
+repeated builds fast without changing their output (measurements: [nvcc build cache note](notes/nvcc-build-cache-2026-12-13.md)):
+
+- **Parallel nvcc.** `WW_NVCC_JOBS` processes at once; default `min(cargo's job count, 8)` (cargo's `-j` or
+  `CARGO_BUILD_JOBS`, else the CPU count). Every unit keeps its own flags; members are archived in sorted file order.
+- **Shared object cache.** Every compiled object is stored under `WW_NVCC_CACHE` (default
+  `$HOME/.cache/white-whale-nvcc`, one directory for every checkout and worktree). A unit whose inputs match an entry
+  is copied instead of compiled.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `WW_NVCC_JOBS` | `min(cargo jobs, 8)` | Concurrent nvcc processes; `1` = serial |
+| `WW_NVCC_CACHE` | `$HOME/.cache/white-whale-nvcc` | Cache directory; empty (`WW_NVCC_CACHE=`) = off, every unit is compiled |
+| `WW_NVCC_CACHE_MIB` | `4096` | Size limit; after each build the least recently used entries (by mtime) are evicted |
+
+Cache layout and key:
+
+- One file per object: `<key>.o`, `key` = SHA-256 of the toolchain identity, the full nvcc argument list and every
+  file `nvcc -M` lists for the unit (its path and its bytes; system and CUDA headers included).
+- Toolchain identity: nvcc's resolved path, `nvcc --version`, `nvcc.profile`, the host compiler nvcc runs
+  (`NVCC_CCBIN` or `gcc`: `--version` and its `cc1plus` path) and `NVCC_PREPEND_FLAGS` / `NVCC_APPEND_FLAGS`.
+- So another `WW_CUDA_ARCH`, cargo feature (`-D` defines, the FlashInfer and recipe include paths), nvcc or header
+  byte is a miss. The build's `OUT_DIR` is written as a placeholder, so other checkouts hit; units whose flags or
+  generated headers could embed that path (`-g`, `-lineinfo`, `__FILE__`) keep it literal.
+- Entries are written atomically (temporary file, then rename); concurrent builds can share the directory.
+- nvcc writes its temporary file name with the process id into each object's symbol table (`tmpxft_<pid>_...`);
+  `build.rs` zeroes those eight digits, which makes objects, the archive and the binary reproducible. A cache hit is
+  byte-identical to a fresh compile.
+- `cargo build -vv` (or `target/<profile>/build/white-whale-*/output`) shows one summary line per build:
+  `white-whale nvcc: 20 units, 8 jobs, 0 compiled, 20 cache hits, ...`.
+- The self-contained image build (`deploy/Dockerfile.source`) sets `WW_NVCC_CACHE=`; it compiles every unit.
+
 ## Pull a published image
 
 Release tags are built by [`.github/workflows/release-image.yml`](../.github/workflows/release-image.yml) from `deploy/Dockerfile.source` (the self-contained image; no GPU is used by the build) and pushed to the GitHub container registry with build provenance and an SBOM.

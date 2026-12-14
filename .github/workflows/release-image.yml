@@ -2,7 +2,7 @@
 # runtime libraries) to ghcr.io/theogravity/white-whale when a release tag v* is pushed. No GPU is needed: the build
 # only compiles (nvcc targets sm_120 without a device); nothing in the Dockerfile runs the engine.
 # Cost estimate (standard ubuntu-latest runner, 4 vCPU / 16 GB / ~14 GB free disk before cleanup): 30-50 min cold
-# (pull the ~9 GB CUDA devel base, rustup, cargo + nvcc; build.rs runs nvcc one file at a time, the FlashInfer prefill
+# (pull the ~9 GB CUDA devel base, rustup, cargo + nvcc; build.rs runs min(CARGO_BUILD_JOBS, 8) = 2 nvcc processes, the FlashInfer prefill
 # kernels dominate), less with a warm GHA cache. Risks: disk (base image + target/ + BuildKit layers need ~35-40 GB,
 # hence the cleanup step; a "no space left on device" failure means more must be removed or a larger runner) and
 # memory (CARGO_BUILD_JOBS=2 keeps rustc + nvcc inside 16 GB).
@@ -139,7 +139,7 @@ jobs:
           context: .
           file: deploy/Dockerfile.source
           build-contexts: recipe=${{ runner.temp }}/pack/recipe
-          # CARGO_BUILD_JOBS=2: memory on the 16 GB runner (nvcc already runs one file at a time in build.rs)
+          # CARGO_BUILD_JOBS=2: memory on the 16 GB runner (also caps build.rs at 2 concurrent nvcc processes)
           build-args: |
             REVISION=${{ steps.v.outputs.revision }}
             CARGO_BUILD_JOBS=2
