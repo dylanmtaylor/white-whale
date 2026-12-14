@@ -383,6 +383,59 @@ class TurnTtftEndOfStep(StubFixture):
                 self.assertEqual(self.restores(), 0)
                 self.assertFalse((self.d / "out" / "last-step").exists())
 
+    # Ops review pass 4, S3: every exit prints the production line; a refused step after CHAIN=1 keeps production
+    # down and says so; STEP=end needs no WW_IMAGE and restores even when refused.
+    def test_a_refused_step_after_chain_says_production_is_down(self):
+        (self.d / "state" / "serving").touch()   # the end smoke's wait for `serving`
+        r = self.step("STEP=release", "CHAIN=1")
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "production: DOWN (CHAIN=1)")
+        self.assertTrue((self.d / "out" / "CHAIN-DOWN").exists())
+        for args, extra in ((("STEP=release",), {"WW_IMAGE": ""}),        # no image
+                            (("STEP=release",),                           # no session directory
+                             {"WW_IMAGE": "", "WW_BENCH_OUT": "", "TMPDIR": str(self.d)}),
+                            (("STEP=g1",), {}),                           # no held boot
+                            (("STEP=release", "BAD"), {}),               # a bad argument
+                            (("STEP=release", "CHAIN=1"), {"WW_IMAGE": ""}),
+                            (("STEP=report",), {})):
+            with self.subTest(args=args, extra=extra):
+                r = self.step(*args, **extra)
+                if args != ("STEP=report",):
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                last = r.stdout.strip().splitlines()[-1]
+                self.assertEqual(self.restores(), 0, self.restore_log())   # a refused step never starts production
+                if "WW_BENCH_OUT" in extra:   # no session directory: no CHAIN-DOWN to read, the bare state
+                    self.assertEqual(last, "production: DOWN")
+                    self.assertEqual(list(self.d.glob("turn_ttft-refused.*")), [])   # and nothing written
+                    continue
+                self.assertEqual(last, "production: DOWN (CHAIN=1 from the previous step)")
+                self.assertEqual(self.restores(), 0, self.restore_log())
+                self.assertNotIn(self.SECRET, r.stdout + r.stderr)
+        # STEP=end without WW_IMAGE: not refused, restores once, CHAIN-DOWN gone
+        r = self.step("STEP=end", WW_IMAGE="")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.restores(), 1, self.restore_log())
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "production: up")
+        self.assertFalse((self.d / "out" / "CHAIN-DOWN").exists())
+        self.assertNotIn(self.SECRET, r.stdout + r.stderr)
+
+    def test_a_refused_step_never_starts_production(self):
+        # production down for another reason (another session's boot): a refused step must not restore it
+        for args, extra in ((("STEP=release",), {"WW_IMAGE": ""}), (("STEP=g1",), {}), (("STEP=nope",), {})):
+            with self.subTest(args=args):
+                r = self.step(*args, **extra)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertEqual(self.restores(), 0, self.restore_log())
+                self.assertEqual(r.stdout.strip().splitlines()[-1], "production: DOWN")
+
+    def test_a_refused_end_still_restores(self):
+        self.step("STEP=release", "CHAIN=1")
+        r = self.step("STEP=end", "BAD")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("unknown argument BAD", r.stderr)
+        self.assertEqual(self.restores(), 1, self.restore_log())
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "production: up")
+        self.assertFalse((self.d / "out" / "CHAIN-DOWN").exists())
+
     def test_dry_run_states_the_rule(self):
         r = self.run_sh([HARNESS / "turn_ttft.sh", "--dry-run", "STEP=guard", "ARM=B", "PHASE=c1", "CHAIN=1"])
         self.assertIn("CHAIN=1: production stays down (next step or tools/ww up)", r.stdout)

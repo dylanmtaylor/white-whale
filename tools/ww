@@ -8,7 +8,8 @@
     ww env [--json]
     ww client claude|codex|pi|omp|opencode [--base URL] [--model ID] [--json]
     ww top [ARGS...]
-    ww switch-image TAG
+    ww switch-image TAG|latest
+    ww unpin
     ww rollback [--dry-run]
 
 Every subcommand wraps Docker Compose with this checkout's compose.yml (plus deploy/profiles/tp2-prefill.yml for the
@@ -244,6 +245,7 @@ def cmd_up(a):
     if not env_files() and not a.no_env_file:
         die(f"no env file: copy deploy/.env.example to {DEPLOY_ENV} and set it up (docs/setup.md), or pass "
             "--no-env-file to start on the compose defaults alone (an open server)")
+    refuse_misplaced_pin()   # the image pin has one place (pin rule, "image selection" below)
     profile_image = setting("WW_TP2_IMAGE") if a.profile == "tp2" else "white-whale:local"
     info = docker_out("image", "inspect", "-f", '{{.Id}}|{{index .Config.Labels "io.whitewhale.cuda"}}', profile_image)
     if info is None:
@@ -307,7 +309,25 @@ def status_doc():
             doc["models"] = "unparsable"
     else:
         doc["models"] = f"HTTP {status}" if status else "unreachable"
+    doc["pin"] = pin_doc()
     return doc
+
+
+def pin_doc():
+    """Where the image `ww up` starts comes from (pin rule, "image selection" below): value, source (a file, the
+    shell environment, or default = no pin), the pin file, and the refusal text of a misplaced deploy/.env pin."""
+    value, source = resolve("WW_TP2_IMAGE")
+    return {"image": value, "source": source, "pin_file": str(pin_file()), "conflict": misplaced_pin()}
+
+
+def pin_text(pin):
+    if pin["conflict"]:
+        return f"CONFLICT: {pin['conflict']}"
+    if pin["source"] == "default":
+        return f"none: follows {pin['image']} (pin file {pin['pin_file']})"
+    if pin["source"] == "environment":
+        return f"{pin['image']} from the shell environment (WW_TP2_IMAGE; overrides the pin file {pin['pin_file']})"
+    return f"{pin['image']} from {pin['source']}"
 
 
 def health_state(status, body):
@@ -342,6 +362,7 @@ def cmd_status(a):
         print(f"/health    {doc['base']}/health: {doc['health_endpoint']}{detail}")
         models = doc["models"]
         print(f"/v1/models {', '.join(models) if isinstance(models, list) else models} (key: {doc['key']})")
+        print(f"pin        {pin_text(doc['pin'])}")
     return 0 if doc["health_endpoint"] == 200 else 1
 
 
@@ -356,13 +377,14 @@ ENV_NAMES = ("WW_PORT", "WW_GPUS", "WW_MODEL_DIR", "WW_HOST_PREFIX_DIR", "WW_PLA
 
 
 def cmd_env(a):
+    refuse_misplaced_pin()   # the image pin has one place (pin rule, "image selection" below)
     project, container = compose_names()
     rows = [(n, *resolve(n)) for n in ENV_NAMES]
     key, where = key_source()
     doc = {"repo": str(REPO), "project": project, "container": container,
            "env_files": env_files(), "WW_ENV_FILE": ww_env.bridge_file(),
            "settings": {n: {"value": v, "source": s} for n, v, s in rows},
-           "key": {"set": key is not None, "source": where}, "base": base_url()}
+           "key": {"set": key is not None, "source": where}, "base": base_url(), "pin_file": str(pin_file())}
     if a.json:
         print(json.dumps(doc, indent=2))
         return 0
@@ -372,6 +394,7 @@ def cmd_env(a):
         print(f"{n:<20} {v}  [{s}]")
     print(f"{'API key':<20} {'set' if key else 'not set'}  [{where}]")
     print(f"{'base URL':<20} {doc['base']}")
+    print(f"{'image pin':<20} {pin_text(pin_doc())}")
     if ww_env.missing_bridge():
         note(f"warning: the bridged env file {ww_env.missing_bridge()} does not exist (`ww up` refuses to start)")
     return 0
@@ -510,60 +533,131 @@ def cmd_top(args):
 
 
 # ------------------------------------------------------------------------------------------------ image selection
+# Pin rule (since 2026-12-13, ops review pass 4, S2; docs/operate.md "Image selection"): the production image pin
+# (WW_TP2_IMAGE) lives in ONE file, the pin file: the env file deploy/.env bridges (WW_ENV_FILE, from the shell or
+# deploy/.env's own line) when there is one, else deploy/.env. With a bridge, deploy/.env never carries WW_TP2_IMAGE
+# (every command that resolves the image refuses until it is gone). No pin: production follows white-whale:latest.
+# switch-image / unpin / rollback edit the pin file only, atomically, with a `# ww: previous` history line.
 HISTORY = re.compile(r"^# ww: previous WW_TP2_IMAGE=(\S*)")
+PIN_LINE = re.compile(r"^\s*(export\s+)?WW_TP2_IMAGE\s*=")
+LATEST = DEFAULTS["WW_TP2_IMAGE"]
 
 
-def write_image(tag, previous):
-    lines = DEPLOY_ENV.read_text().splitlines() if DEPLOY_ENV.exists() else []
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    out, done = [], False
-    for line in lines:
-        if re.match(r"^\s*WW_TP2_IMAGE\s*=", line):
-            if not done:
-                out += [f"# ww: previous WW_TP2_IMAGE={previous} ({stamp})", f"WW_TP2_IMAGE={tag}"]
-                done = True
-            continue
-        out.append(line)
-    if not done:
-        out += [f"# ww: previous WW_TP2_IMAGE={previous} ({stamp})", f"WW_TP2_IMAGE={tag}"]
-    DEPLOY_ENV.parent.mkdir(parents=True, exist_ok=True)
-    if not DEPLOY_ENV.exists():
-        DEPLOY_ENV.touch(mode=0o600)  # it will usually hold the key (deploy/.env.example)
-    DEPLOY_ENV.write_text("\n".join(out) + "\n")
+def pin_file(environ=None):
+    """The file that holds the image pin: the bridged env file when there is one, else deploy/.env."""
+    bridge = ww_env.bridge_file(environ)
+    return Path(ww_env.expand_home(bridge, environ)) if bridge else DEPLOY_ENV
 
 
-def pin_bridge(tag):
-    """Write WW_TP2_IMAGE=tag into the env file deploy/.env bridges (its WW_ENV_FILE line), which wins over deploy/.env
-    and which a host's own launcher may read too (docs/workstation.md); ops review pass 3, R1. Returns the note."""
-    named = read_env_file(DEPLOY_ENV).get("WW_ENV_FILE")
-    if not named:
-        return "no WW_ENV_FILE bridge in deploy/.env: only tools/ww (and the harness restore) follow this pin"
-    bridge = Path(ww_env.expand_home(named))
-    if not bridge.is_file():
-        return f"the bridged env file {bridge} does not exist: not pinned there (`ww up` refuses until it exists)"
-    lines = [line for line in bridge.read_text().splitlines() if not re.match(r"^\s*WW_TP2_IMAGE\s*=", line)]
-    bridge.write_text("\n".join(lines + [f"WW_TP2_IMAGE={tag}"]) + "\n")
-    return f"also WW_TP2_IMAGE={tag} in the bridged env file {bridge} (WW_ENV_FILE), so every launcher that reads it agrees"
+def file_pin(path):
+    """WW_TP2_IMAGE of one env file (None: no such line, or no file)."""
+    return read_env_file(path).get("WW_TP2_IMAGE")
 
 
-def warn_if_overridden(tag):
-    """deploy/.env loses to the shell and to the bridged env file (Compose order): say so when either sets another
-    image, or the next `ww up` (and the harness restore) silently starts that one."""
+def misplaced_pin(environ=None):
+    """The refusal text when deploy/.env carries WW_TP2_IMAGE although a bridge holds the pin, else None. A bridge
+    set in the shell (WW_ENV_FILE) makes Compose skip deploy/.env altogether: no conflict then."""
+    if ww_env.get("WW_ENV_FILE", environ=environ):
+        return None
+    pin = pin_file(environ)
+    if pin == DEPLOY_ENV or not DEPLOY_ENV.exists():
+        return None
+    if not any(PIN_LINE.match(line) for line in DEPLOY_ENV.read_text().splitlines()):
+        return None
+    return (f"WW_TP2_IMAGE is in {DEPLOY_ENV} ({file_pin(DEPLOY_ENV) or 'empty'}), but deploy/.env bridges {pin}, "
+            f"which holds the image pin ({file_pin(pin) or 'none'}): delete the WW_TP2_IMAGE line from {DEPLOY_ENV}, "
+            "then `tools/ww switch-image TAG` if production should stay pinned (docs/operate.md, Image selection)")
+
+
+def refuse_misplaced_pin():
+    why = misplaced_pin()
+    if why:
+        die(why)
+
+
+def writable_target(path):
+    """The real file behind `path` when ww may rewrite it (temp file + rename in its directory); refuses BEFORE any
+    change: a root-owned or read-only file, a directory without write access, a missing bridged file."""
+    p = Path(os.path.realpath(path))
+    if p.exists():
+        st = p.stat()
+        if st.st_uid == 0 and os.geteuid() != 0:
+            die(f"{p} is owned by root: the image pin was not changed. Give it back to its user "
+                f"(`sudo chown $(id -u):$(id -g) {p}`) or edit WW_TP2_IMAGE there by hand")
+        if not os.access(p, os.W_OK):
+            die(f"{p} is read-only for this user (mode {st.st_mode & 0o777:o}): the image pin was not changed")
+    elif p != Path(os.path.realpath(DEPLOY_ENV)):
+        die(f"the bridged env file {p} does not exist (WW_ENV_FILE): the image pin was not changed "
+            "(`ww up` refuses too); fix the path")
+    if not os.access(p.parent, os.W_OK | os.X_OK):
+        die(f"cannot create a file in {p.parent} (needed for an atomic rewrite of {p.name}): the image pin was "
+            "not changed")
+    return p
+
+
+def atomic_write(p, lines):
+    """Rewrite p as `lines` through a temp file in the same directory and a rename: mode (and, as root, owner) kept;
+    a new deploy/.env is 0600 (it usually holds the key)."""
+    st = p.stat() if p.exists() else None
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.parent / f".{p.name}.ww-{os.getpid()}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(lines) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, (st.st_mode & 0o7777) if st else 0o600)
+        if st and os.geteuid() == 0:
+            os.chown(tmp, st.st_uid, st.st_gid)
+        os.replace(tmp, p)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def write_pin(tag, consume_history=False):
+    """Set (tag) or remove (tag None) WW_TP2_IMAGE in the pin file. A history line records the previous pin, or
+    with consume_history=True (rollback) the last history line is dropped instead. Returns (file, previous)."""
+    path = writable_target(pin_file())
+    lines = path.read_text().splitlines() if path.exists() else []
+    previous = file_pin(path) or LATEST
+    if consume_history:
+        idx = [i for i, line in enumerate(lines) if HISTORY.match(line)]
+        if idx:
+            del lines[idx[-1]]
+    lines = [line for line in lines if not PIN_LINE.match(line)]
+    if not consume_history:
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        lines.append(f"# ww: previous WW_TP2_IMAGE={previous} ({stamp})")
+    if tag:
+        lines.append(f"WW_TP2_IMAGE={tag}")
+    atomic_write(path, lines)
+    return path, previous
+
+
+def is_latest(tag):
+    return tag in ("latest", LATEST)
+
+
+def report_pin(tag, path, previous, how=""):
+    apply = "Apply: `ww down`, then `ww up` (docs/operate.md, Image selection)"
+    if tag:
+        print(f"WW_TP2_IMAGE={tag} in {path} (was {previous}{how}): production is pinned to it. {apply}")
+    else:
+        print(f"WW_TP2_IMAGE removed from {path} (was {previous}{how}): production follows {LATEST}. {apply}")
     value, source = resolve("WW_TP2_IMAGE")
-    if value != tag:
-        note(f"WW_TP2_IMAGE still resolves to {value} ({source}), which overrides deploy/.env: change or remove it "
-             "there, or `ww up` starts that image")
+    if source == "environment" and value != (tag or LATEST):
+        note(f"WW_TP2_IMAGE={value} in the shell environment overrides {path}: unset it, or `ww up` starts {value}")
 
 
 def cmd_switch_image(a):
-    previous = setting("WW_TP2_IMAGE")
-    if docker_out("image", "inspect", "-f", "{{.Id}}", a.tag) is None:
-        note(f"{a.tag} is not present locally: pull or build it before `ww up`")
-    write_image(a.tag, previous)
-    print(f"WW_TP2_IMAGE={a.tag} in {DEPLOY_ENV} (was {previous}). Apply: `ww down`, wipe the prefix tier "
-          "(docs/operate.md, Prefix tier and live swap), `ww up`")
-    print(pin_bridge(a.tag))
-    warn_if_overridden(a.tag)
+    refuse_misplaced_pin()
+    tag = None if is_latest(a.tag) else a.tag
+    if tag and docker_out("image", "inspect", "-f", "{{.Id}}", tag) is None:
+        note(f"{tag} is not present locally: pull or build it before `ww up`")
+    path, previous = write_pin(tag)
+    report_pin(tag, path, previous)
     return 0
 
 
@@ -578,41 +672,33 @@ def changelog_images():
 
 
 def rollback_target():
-    """(tag, how): the last `# ww: previous` line of deploy/.env, else the CHANGELOG entry after the current one."""
-    if DEPLOY_ENV.exists():
-        prev = [m.group(1) for m in map(HISTORY.match, DEPLOY_ENV.read_text().splitlines()) if m]
+    """(tag, how): the last `# ww: previous` line of the pin file, else the CHANGELOG entry after the current one."""
+    path = pin_file()
+    if path.exists():
+        prev = [m.group(1) for m in map(HISTORY.match, path.read_text().splitlines()) if m]
         if prev and prev[-1]:
-            return prev[-1], "deploy/.env history"
-    current = setting("WW_TP2_IMAGE")
+            return prev[-1], f"{path} history"
+    current = file_pin(path) or LATEST
     images = changelog_images()
-    for i, (tag, is_latest) in enumerate(images):
-        if tag == current or (is_latest and current == "white-whale:latest"):
+    for i, (tag, is_latest_row) in enumerate(images):
+        if tag == current or (is_latest_row and current == LATEST):
             if i + 1 < len(images):
                 return images[i + 1][0], "CHANGELOG.md"
             return None, f"{current} is the oldest image in CHANGELOG.md"
-    return None, f"{current} is not in CHANGELOG.md and deploy/.env has no history: use `ww switch-image TAG`"
+    return None, f"{current} is not in CHANGELOG.md and {path} has no history: use `ww switch-image TAG`"
 
 
 def cmd_rollback(a):
+    refuse_misplaced_pin()
     tag, how = rollback_target()
     if tag is None:
         die(f"no rollback target: {how}")
     if a.dry_run:
         print(f"{tag} (from {how})")
         return 0
-    if DEPLOY_ENV.exists() and how == "deploy/.env history":
-        # consume the history line: a second rollback goes one image further back
-        lines = DEPLOY_ENV.read_text().splitlines()
-        idx = max(i for i, line in enumerate(lines) if HISTORY.match(line))
-        del lines[idx]
-        lines = [line for line in lines if not re.match(r"^\s*WW_TP2_IMAGE\s*=", line)] + [f"WW_TP2_IMAGE={tag}"]
-        DEPLOY_ENV.write_text("\n".join(lines) + "\n")
-    else:
-        write_image(tag, setting("WW_TP2_IMAGE"))
-    print(f"WW_TP2_IMAGE={tag} in {DEPLOY_ENV} (from {how}). Apply: `ww down`, wipe the prefix tier "
-          "(docs/operate.md, Prefix tier and live swap), `ww up`")
-    print(pin_bridge(tag))
-    warn_if_overridden(tag)
+    # a history target consumes its line: a second rollback goes one image further back
+    path, previous = write_pin(None if is_latest(tag) else tag, consume_history=how.endswith(" history"))
+    report_pin(None if is_latest(tag) else tag, path, previous, f"; from {how}")
     return 0
 
 
@@ -656,10 +742,13 @@ def main(argv=None):
     p = sub.add_parser("top", help="live dashboard: white-whale top (host binary, else in the container); every "
                        "further argument goes to it")
     p.set_defaults(fn=lambda a: cmd_top([]))
-    p = sub.add_parser("switch-image", help="set WW_TP2_IMAGE in deploy/.env for the next `ww up`")
-    p.add_argument("tag")
+    p = sub.add_parser("switch-image", help="pin the image (WW_TP2_IMAGE in the pin file: the bridged env file, "
+                       "else deploy/.env) for the next `ww up`; `latest` removes the pin")
+    p.add_argument("tag", help="image to pin, or `latest` (also white-whale:latest): follow white-whale:latest")
     p.set_defaults(fn=cmd_switch_image)
-    p = sub.add_parser("rollback", help="select the previous image (deploy/.env history, else CHANGELOG.md)")
+    p = sub.add_parser("unpin", help="same as `switch-image latest`: production follows white-whale:latest")
+    p.set_defaults(fn=lambda a: cmd_switch_image(argparse.Namespace(tag="latest")))
+    p = sub.add_parser("rollback", help="select the previous image (the pin file's history, else CHANGELOG.md)")
     p.add_argument("--dry-run", action="store_true", help="print the target only")
     p.set_defaults(fn=cmd_rollback)
     argv = sys.argv[1:] if argv is None else argv

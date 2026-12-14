@@ -192,3 +192,102 @@ restore, `production: up` last. A `local trap` variable does not touch the funct
 - Whether in-flight requests on a hung engine end when it is marked down was read, not measured: `mark_down` only sets
   the state (`src/api/liveness.rs:72-85`), so the clients keep waiting and the watchdog's capture is not raced by the
   driver's own teardown.
+
+## 7. Fixed (2026-12-13, branch `fix/ops-pass4`)
+
+Rule for this round: the image-tag and pin rules caused findings in three passes in a row because each fix added a
+condition. Each is now one explicit rule, and the conditions are gone. The rules' one place:
+[Operate, Image selection](../operate.md#image-selection).
+
+| Rule | Now |
+|---|---|
+| Tag | `white-whale:latest` (and the alias) moves only with `LATEST=1`, from any checkout. Otherwise a build is `white-whale:<sha7>` (or its TAG) and nothing else |
+| Pin | `WW_TP2_IMAGE` lives in one file: the bridged env file (`WW_ENV_FILE`) when there is one, else `deploy/.env`. Only `tools/ww switch-image <image>`, `switch-image latest` (`ww unpin`) and `rollback` change it |
+
+| Finding | Change | Removed |
+|---|---|---|
+| S1 | `deploy/build-image.sh` applies the tag rule; prints the two ways to run a build; a dirty checkout only warns and names the paths; a pin is named, never a reason | Clean-checkout, production-checkout, follows-latest and selected-name conditions; `FORCE`; `WW_PROD_REPO` from the env files |
+| S2 | `tools/ww` writes one pin file atomically, refuses before any change, refuses a `deploy/.env` pin next to a bridge; `status` / `env` name the pin's source | The double write (`write_image` + `pin_bridge`); the hand edit in `docs/workstation.md` |
+| S3 | `turn_ttft.sh` installs its `EXIT` trap before every check; a refused step prints the `production:` line and never stops or starts production; `STEP=end` needs no image and restores even when refused | The `exec` of `report`; the pre-trap `die` paths; the restore after an in-step refusal (no held boot, ...) |
+| S4 | `restore_at_exit` removes the protocol line last; the GPU check runs as the wrapper's test gate, after its session wait | The GPU check before the wrapper call |
+
+### S1 details
+
+- Without `LATEST=1` the build prints `LATEST=1 deploy/build-image.sh <mode>` (production follows `latest`) and
+  `tools/ww switch-image white-whale:<sha7>` (a pin).
+- A dirty checkout prints one warning with up to 20 changed or untracked paths (the image carries them under HEAD's
+  revision label).
+- A pin in the env files or the shell adds a note (`tools/ww switch-image latest` to follow `latest`).
+- `LATEST` other than empty, 0 or 1 is refused.
+
+### S2 details
+
+- `pin_file`: the bridge from the shell or from `deploy/.env`'s `WW_ENV_FILE` line, else `deploy/.env`.
+- Atomic rewrite: temp file in the same directory, fsync, rename; mode and other lines kept, owner kept as root,
+  symlinks resolved. History lines live in the pin file; `rollback` consumes them there.
+- Refused before any change: a root-owned file (non-root caller), a read-only file, a directory without write access,
+  a missing bridged file. No traceback.
+- A `WW_TP2_IMAGE` line in `deploy/.env` next to a `deploy/.env` bridge: `up`, `env`, `switch-image`, `unpin` and
+  `rollback` refuse with one stderr line that names both values and the fix; `status` shows `pin  CONFLICT: …`.
+- `status` prints `pin  <image> from <file>` (or `none: follows white-whale:latest`); `env` adds `image pin` and
+  `pin_file`.
+- Docs: `docs/operate.md` (Image selection), `docs/setup.md`, `docs/workstation.md`, `README.md`, `AGENTS.md` (image
+  rules; a "roll production" row in the benchmarking rules), `CONTRIBUTING.md`, `tools/configuration.toml`.
+
+### S3 details
+
+- Argument errors are collected and reported after the trap.
+- A refused step (exit 2) or `report` that stopped nothing changes nothing: no stop, no restore (another session may
+  hold production down). After a `CHAIN=1` step (`<out>/CHAIN-DOWN`, removed once production runs) its last line is
+  `production: DOWN (CHAIN=1 from the previous step)`; otherwise `production: up|DOWN`.
+- Without `WW_BENCH_OUT` a refused step prints production's state from a read-only `docker ps` and writes nothing.
+- `STEP=end` skips the image checks and applies the restore rule even when refused (without `WW_BENCH_OUT` its
+  `restore.log` goes to `$TMPDIR/turn_ttft-refused.*`).
+- Before this fix an in-step refusal (`STEP=g1` with no held boot) applied the restore rule. A first version of this
+  fix extended that to every refusal. See "Incident" below.
+
+### S4 details
+
+- `lib.sh`: `measure_close_windows` (windows only); `restore_at_exit` closes the windows, decides and restores, then
+  removes the protocol line; `turn_ttft.sh` `on_exit` the same.
+- `tools/ww_build.sh`: `WW_BUILD_TEST_GATE` runs after `wait_until_clear tests`, right before the tests (also in a
+  nested call); a non-zero exit ends the wrapper with that status.
+- `tools/test_gpu.sh`: every target runs with `WW_BUILD_NO_FREEZE_TESTS=1` and its GPU-free check
+  (`test_gpu.sh --gpus-free`) as the gate.
+
+### Tests
+
+| File | Cases |
+|---|---|
+| `tests/test_ww.py` `BuildImage` | Sha only without `LATEST=1` (clean, production, non-production, pinned); `LATEST=1` moves from any checkout and with a TAG; `LATEST=yes` refused; untracked session results, untracked `native/new.cu` and a modified file only warn; pins named, never a reason |
+| `tests/test_ww.py` `Images` | Switch and rollback (new inode, mode kept, no temp file); `latest` / `white-whale:latest` / `unpin`; the bridged file (via a symlink) as pin file, `deploy/.env` untouched, key never printed, `status` pin line; a shell bridge; the four refusals; both files pinned: five commands refuse with one line |
+| `tests/test_ww.py` `Env` | Resolution: shell, then pin file, then `white-whale:latest`, with and without a bridge |
+| `tests/test_harness_restore.py` `TurnTtftEndOfStep` | After `CHAIN=1`: refused steps and `report` print `DOWN (CHAIN=1 from the previous step)`, 0 restores; with production down for another reason three refused steps restore nothing; `STEP=end` without `WW_IMAGE` restores once; a refused `STEP=end` restores once |
+| `tests/test_turn_ttft.py` | The real-mode refusal without `WW_BENCH_OUT` ends with a `production:` line |
+| `tests/test_harness_measuring.py` | A session driver (real `lib.sh`) ends while `test_gpu.sh` waits: the gate sees production on the cards and refuses, no test runs (fails with the old marker order); the pass-3 R5 case now ends at the gate |
+| `tests/test_names.py` | Dry runs on the real checkout follow the tag rule |
+
+Checks run for the fix:
+
+| Command | Result |
+|---|---|
+| `bash -n` on the five changed scripts; `ast.parse` of `tools/ww` | clean |
+| `python3 -m unittest discover -s tests -p "test_*.py"` | `Ran 491 tests`, `OK (skipped=5)` |
+| `check_links.py`, `check_names.py`, `gen_configuration.py --check`, `gen_notes_index.py --check` | clean |
+
+- CPU stub tests and no real build; one unintended production start by a test (Incident, below).
+- Migration on the workstation: if the production checkout's `deploy/.env` still carries `WW_TP2_IMAGE` next to its
+  bridge, `tools/ww up` (and so every harness restore) refuses until the line is deleted. Checked at 19:40: the
+  production checkout's `deploy/.env` and its bridged file carry no `WW_TP2_IMAGE` line: nothing to migrate.
+
+### Incident during the fix (2026-12-13, 19:35)
+
+- A first version of the S3 change applied the restore rule to every refused step. The CPU suite's
+  `tests/test_turn_ttft.py` `test_real_run_requires_the_session_dir` runs a real-mode `STEP=g1` without
+  `WW_BENCH_OUT` and without stubs, so it ran the production checkout's `tools/ww up` at 19:35:02.
+- Session AD was booting its stage X engine (19:34:42). That boot ended "server exited during boot" at 19:37:22 (hold
+  rc 3; AD moved the rest of its queue to `queue.held` and wrote `ATTENTION`). Production's first boot failed with
+  CUDA out of memory on device 1, restarted, and was healthy at about 19:39.
+- The test process was killed at 19:37, after `compose up` had already run. No other test reaches production.
+- The final rule (S3 details above): a refused step never stops or starts production. The test now asserts the
+  read-only `production:` line, and `test_a_refused_step_never_starts_production` covers the case.

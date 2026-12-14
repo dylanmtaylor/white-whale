@@ -34,7 +34,9 @@
 #      then the tests themselves, never frozen. The test phase starts only when no GPU session is in progress at all
 #      (ops review pass 3, R5): no open window, no live protocol driver (WW_MEASURING_PROTOCOL; a gap between two
 #      windows of a session does not count), no pre-protocol session; bounded by WW_BUILD_MAX_WAIT_S. A session that
-#      starts during the tests is logged; its first window waits up to WW_MEASURE_ACK_S for them.
+#      starts during the tests is logged; its first window waits up to WW_MEASURE_ACK_S for them. A driver removes its
+#      protocol line only once production is up or known DOWN (lib.sh restore_at_exit), so the wait also covers
+#      production's boot at a session's end; then WW_BUILD_TEST_GATE runs (ops review pass 4, S4).
 #   4. Backward compatibility: while a container of WW_BUILD_BLOCK_CONTAINERS runs and no driver that marks its
 #      windows is running (WW_MEASURING_PROTOCOL has no live entry; lib.sh writes one at driver start), it waits /
 #      freezes as before the protocol. While another process holds the old lock WW_BUILD_LOCK exclusively, it waits;
@@ -71,6 +73,8 @@
 #   WW_BUILD_SLICE [ww-build.slice]
 #   WW_BUILD_MAX_WAIT_S [7200]: longest wait before a start (0: no limit)
 #   WW_BUILD_NO_FREEZE_TESTS [1]: 0 = a `cargo test` runs as one freezable build
+#   WW_BUILD_TEST_GATE: a shell command run after the test phase's wait and right before the tests (two-phase `cargo
+#     test` only); a non-zero exit ends the wrapper with that status (tools/test_gpu.sh: its GPU-free check)
 # Exit status: COMMAND's; 130 / 143 when interrupted (the build is stopped first); 2 for a usage error or a wait
 # longer than WW_BUILD_MAX_WAIT_S.
 # A login SHELLOPTS with onecmd / posix would run only the next line: re-exec without it (one command, on purpose).
@@ -114,10 +118,22 @@ while [ $# -gt 0 ]; do
     esac
 done
 case $MODE in status|wait) ;; *) [ $# -gt 0 ] || die "no command (see --help)" ;; esac
+# test_gate: WW_BUILD_TEST_GATE (a shell command line), run right before the test phase, after the wait for the end
+# of any GPU session; a non-zero exit ends the wrapper with that status and the tests never start. tools/test_gpu.sh
+# passes its GPU-free check (ops review pass 4, S4: the check must follow the wait, which ends when a session's
+# driver has restored production).
+test_gate() {
+    [ -n "${WW_BUILD_TEST_GATE:-}" ] || return 0
+    local rc=0
+    env -u SHELLOPTS bash -c "$WW_BUILD_TEST_GATE" || rc=$?
+    [ $rc = 0 ] && return 0
+    say "the test gate refused the test phase (exit $rc): $WW_BUILD_TEST_GATE"
+    exit $rc
+}
 # Nested call (a test suite run through this wrapper calls it again per cargo step): the outer build's scope,
 # locks and freezing already cover it.
 if [ -n "${WW_BUILD_INSIDE:-}" ] && [ -d "/proc/$WW_BUILD_INSIDE" ]; then
-    [ $MODE = run ] && exec "$@"
+    [ $MODE = run ] && { test_gate; exec "$@"; }
     [ $MODE = wait ] && exit 0
 fi
 
@@ -427,6 +443,7 @@ if [ $MODE = dry ]; then
     r=$(reason); echo "now: ${r:-may run}$(legacy_held && echo "; old lock $LEGACY_LOCK held")"
     if [ ${#TEST_COMPILE[@]} -gt 0 ]; then
         echo "test run: compile first (frozen in windows), then the tests unfrozen once no GPU session is in progress"
+        [ -z "${WW_BUILD_TEST_GATE:-}" ] || echo "test gate (after the wait, before the tests): $WW_BUILD_TEST_GATE"
         mk_cmd "${TEST_COMPILE[@]}"; printf '+'; printf ' %q' "${CMD[@]}"; echo
         UNIT=$UNIT-tests; mk_cmd "$@"
     fi
@@ -549,6 +566,7 @@ if [ ${#TEST_COMPILE[@]} -gt 0 ]; then
     UNIT=$UNIT-tests
     set_state waiting
     wait_until_clear tests
+    test_gate   # WW_BUILD_TEST_GATE: after the wait, right before the tests
     run_phase 0 "$@"; exit $?
 fi
 run_phase 1 "$@"

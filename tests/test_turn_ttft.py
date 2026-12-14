@@ -727,9 +727,11 @@ class Driver(unittest.TestCase):
             self.assertNotEqual(self.sh("--dry-run", *args).returncode, 0, args)
 
     def test_real_run_requires_the_session_dir(self):
+        # refused without touching production (read-only docker ps for the last line; ops review pass 4, S3)
         r = self.sh("STEP=g1", WW_IMAGE="white-whale:test")
         self.assertEqual(r.returncode, 2)
         self.assertIn("WW_BENCH_OUT", r.stderr)
+        self.assertRegex(r.stdout.strip().splitlines()[-1], r"^production: (up|DOWN)$")
 
     def test_warm_bracket_prime_none(self):
         wb = str(HARNESS / "warm_bracket.sh")

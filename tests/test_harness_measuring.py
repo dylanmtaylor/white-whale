@@ -471,9 +471,10 @@ class WrapperFreeze(unittest.TestCase):
                '"target":{"kind":["%s"],"name":"%s"}}')
         (bin_ / "cargo").write_text(
             f'#!/bin/bash\necho "cargo $*" >> {calls}\n'
-            f'case " $* " in *" --no-run "*) rm -f {busy}\n'   # the GPUs come free during the compile
+            f'case " $* " in *" --message-format=json "*) rm -f {busy}\n'   # the GPUs come free during the compile
             f"  echo '{art % ('a', 'lib', 'white_whale')}'\n"
             f"  echo '{art % ('b', 'test', 'hop_fusion_stage0')}'; exit 0 ;;\n"
+            f'*" --no-run "*) exit 0 ;;\n'   # a target's own (already compiled) compile phase
             f'*" --lib "*) echo "1234, engine" > {busy} ;; esac\nexit 0\n')   # the first target's run takes a card
         (bin_ / "nvidia-smi").write_text(
             f'#!/bin/bash\ncase " $* " in *query-gpu=uuid*) echo GPU-a; echo GPU-b ;; '
@@ -488,8 +489,51 @@ class WrapperFreeze(unittest.TestCase):
         self.assertEqual(calls.read_text().splitlines(), [
             "cargo test --release --locked --no-run --message-format=json",
             "cargo test --no-run --release --locked --lib flt",
-            "cargo test --release --locked --lib flt -- --include-ignored --test-threads=1"])
+            "cargo test --release --locked --lib flt -- --include-ignored --test-threads=1",
+            "cargo test --no-run --release --locked --test hop_fusion_stage0 flt"])
         self.assertIn("the inference GPUs are in use (before cargo test --test hop_fusion_stage0)", r.stderr)
+        self.assertIn("the test gate refused the test phase (exit 1)", r.stderr)
+
+    # Ops review pass 4, S4: a session's end (its driver restoring production) still holds the test phase until
+    # production is up; the GPU check runs after that wait, so the tests never start on cards production boots on.
+    def test_gpu_suite_waits_for_a_session_end_then_checks_the_gpus(self):
+        bin_ = self.t / "bin"; bin_.mkdir()
+        busy, calls, names = self.t / "busy", self.t / "cargo.calls", self.t / "names"
+        art = ('{"reason":"compiler-artifact","executable":"/x/a","profile":{"test":true},'
+               '"target":{"kind":["lib"],"name":"white_whale"}}')
+        (bin_ / "cargo").write_text(f'#!/bin/bash\necho "cargo $*" >> {calls}\n'
+                                    f'case " $* " in *" --message-format=json "*) echo \'{art}\' ;; esac\nexit 0\n')
+        (bin_ / "nvidia-smi").write_text(
+            f'#!/bin/bash\ncase " $* " in *query-gpu=uuid*) echo GPU-a; echo GPU-b ;; '
+            f'*query-compute-apps*) cat {busy} 2>/dev/null ;; esac\nexit 0\n')
+        # docker for lib.sh: production is running once the restore command wrote its name
+        (bin_ / "docker").write_text(f'#!/bin/bash\n[ "$1" = ps ] && cat {names}\nexit 0\n')
+        # the restore command: production boots (takes the cards) for 3 s, then serves
+        (bin_ / "restore").write_text(f'#!/bin/bash\nsleep 1; echo "4242, white-whale" > {busy}; sleep 2\n'
+                                      f'echo white-whale > {names}\n')
+        for f in ("cargo", "nvidia-smi", "docker", "restore"):
+            (bin_ / f).chmod(0o755)
+        env = dict(self.env, PATH=f"{bin_}:{os.environ['PATH']}")
+        # a session driver: its protocol line is live, the cards are free between its boots; then it ends and
+        # restores production (restore_at_exit)
+        driver = subprocess.Popen(
+            ["bash", "-c", f'source {HARNESS / "lib.sh"}; measure_protocol_start; touch {self.t}/started; sleep 3; '
+                           'restore_at_exit; echo "rc=$?"'],
+            env=dict(env, WW_BENCH_OUT=str(self.t / "out"), WW_RESTORE_CMD=str(bin_ / "restore"),
+                     STOP_PRODUCTION="1", WW_PROD_REPO=str(self.t / "prod")),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.wait_for(lambda: (self.t / "started").exists(), "the driver's protocol line")
+        self.assertTrue((self.t / "proto").exists())
+        r = subprocess.run(["bash", str(REPO / "tools" / "test_gpu.sh"), "--no-features", "flt"], env=env,
+                           capture_output=True, text=True, timeout=120)
+        out, err = driver.communicate(timeout=60)
+        self.assertIn("rc=0", out, err)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("a GPU session is in progress", r.stderr)   # the wrapper waited for the session's end
+        self.assertIn("the inference GPUs are in use (before cargo test --lib)", r.stderr)
+        self.assertIn("4242, white-whale", r.stderr)
+        self.assertNotIn("--include-ignored", calls.read_text())   # no test ran
+        self.assertFalse((self.t / "proto").exists())   # the line went once production was up
 
     def test_pre_protocol_container_waits_and_protocol_line_releases(self):
         (self.t / "names").write_text("litellm_proxy\nwhite-whale-bench\n")

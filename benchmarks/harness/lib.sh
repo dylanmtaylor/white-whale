@@ -153,10 +153,16 @@ measure_end() { # measure_end: close the window of the matching measure_begin
     return 0
 }
 measure_protocol_start() { _ww_marker "$WW_MEASURING_PROTOCOL" add "$(_ww_marker_line protocol)"; }
-# measure_clear: close every window of this process and remove its protocol line (exit traps; restore_at_exit)
-measure_clear() {
+# measure_close_windows: close every window of this process (its protocol line stays: the session is not over)
+measure_close_windows() {
     _WW_MEASURE_DEPTH=0
     _ww_marker "$WW_MEASURING_FILE" del
+    return 0
+}
+# measure_clear: close every window of this process and remove its protocol line (exit traps; restore_at_exit, which
+# removes the protocol line only once production's state is decided: ops review pass 4, S4)
+measure_clear() {
+    measure_close_windows
     _ww_marker "$WW_MEASURING_PROTOCOL" del
     return 0
 }
@@ -368,9 +374,18 @@ restore_production() {
 # whatever production's state at the run's start (the old rule, "only when it was up at the start", left production
 # down for 2 h 10 min in session T: a later boot of the session found it already down). Decision and outcome go to
 # <out>/restore.log; a failed restore writes <out>/RESTORE-FAILED and a stderr line and returns 1.
+# Markers (ops review pass 4, S4): the timed windows close first; the protocol line (WW_MEASURING_PROTOCOL) goes LAST,
+# once production is up or known DOWN, so tools/ww_build.sh's test phase (and tools/test_gpu.sh through it) keeps
+# waiting while production boots on the inference cards.
 restore_at_exit() {
+    local rc=0
+    measure_close_windows   # the run is over: no open window
+    _restore_at_exit "$@" || rc=$?
+    measure_clear           # production is up or known DOWN: the protocol line goes last
+    return $rc
+}
+_restore_at_exit() {
     local force=${1:-} why="" log="$OUT/restore.log"
-    measure_clear   # the run is over: no open window, no protocol line
     _rlog() { echo "$(date -Is) $(basename "$0") $$: $*" >> "$log"; }
     if production_running; then _rlog "end of run: production running, no restore needed"; return 0; fi
     if [ -n "$force" ]; then why=$force

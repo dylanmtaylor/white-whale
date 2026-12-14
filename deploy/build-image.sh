@@ -14,26 +14,21 @@
 #   TAG     the image name. Default: the release scheme white-whale:<short sha>. The moving tags are
 #           white-whale:latest (the tp2-prefill.yml and tools/ww default) and ds4-flash-rs:ww-env-latest (deprecated
 #           alias of white-whale:latest, kept for one release cycle; docs/notes/rename-white-whale-2026-12-09.md).
-#           A tag-less build moves them only when all of these hold (since 2026-12-13, ops review pass 2 N4):
-#             - production follows them (WW_TP2_IMAGE unset, white-whale:latest or ds4-flash-rs:ww-env-latest);
-#             - the checkout is clean (no uncommitted change, no untracked file);
-#             - it is the production checkout (WW_PROD_REPO when set, else a checkout with deploy/.env, as the
-#               harness decides; a linked worktree has none), or FORCE=1.
-#           Otherwise the build gets white-whale:<short sha> only and prints how to run it (tools/ww switch-image).
-#           When WW_TP2_IMAGE pins another image (tools/ww switch-image / rollback), that name is never retagged
-#           (ops review M10). An explicit TAG gets only that tag. LATEST=1 moves the moving tags to the build (any
-#           TAG; a checkout with uncommitted changes needs FORCE=1); LATEST=0 never moves them. Building the selected
-#           name itself from a checkout with uncommitted changes needs FORCE=1.
+#           Tag rule (since 2026-12-13, ops review pass 4, S1): the moving tags move ONLY with LATEST=1, whatever the
+#           checkout, its state or the production pin. Without it the build gets TAG (default white-whale:<short sha>)
+#           and nothing else, and prints the two ways to run it: `LATEST=1 deploy/build-image.sh host` (production
+#           follows white-whale:latest) or `tools/ww switch-image white-whale:<short sha>` (a pin). A checkout with
+#           uncommitted changes or untracked files only prints a warning that names them.
 #
 # Environment: WW_MODEL_DIR (default /mnt/models/dsv41-flash-exl3), WW_RECIPE_DIR (default
 # $WW_MODEL_DIR/recipe), WW_FLASHINFER_DIR (host: required; source: optional offline copy, else fetched),
-# WW_CUDA_DIR (host: toolkit, default /usr/local/cuda), CARGO_BUILD_JOBS, CARGO_TARGET_DIR (host), LATEST=0|1,
-# FORCE=1, WW_PROD_REPO, DRY_RUN=1 (print the commands),
+# WW_CUDA_DIR (host: toolkit, default /usr/local/cuda), CARGO_BUILD_JOBS, CARGO_TARGET_DIR (host), LATEST=1,
+# DRY_RUN=1 (print the commands),
 # WW_TARGET_CPU (empty = the portable x86-64 build, the default and the published image; a value such as znver5, native or
 # x86-64-v4 adds -C target-cpu=<value> to RUSTFLAGS: an opt-in native build that only runs on hosts with that CPU, labelled
 # io.whitewhale.target-cpu on the image; use it only for a measured gain, see docs/setup.md).
 # Unset WW_* names above are also read from the env files (tools/ww_env.sh ww_env_files: the file deploy/.env bridges
-# with its WW_ENV_FILE line first, then deploy/.env), so a production pin in the bridged file counts too.
+# with its WW_ENV_FILE line first, then deploy/.env); WW_TP2_IMAGE from there (the production pin) only adds a note.
 # Run with `env -u SHELLOPTS bash deploy/build-image.sh ...` on hosts that export SHELLOPTS.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -45,57 +40,26 @@ die() { echo "build-image: $*" >&2; exit 1; }
 while IFS= read -r envf; do
     [[ -f $envf ]] || continue
     while IFS='=' read -r k v; do
-        [[ $k =~ ^WW_(MODEL_DIR|RECIPE_DIR|FLASHINFER_DIR|CUDA_DIR|TP2_IMAGE|PROD_REPO)$ && -z ${!k:-} && -n $v ]] && export "$k=$v"
+        [[ $k =~ ^WW_(MODEL_DIR|RECIPE_DIR|FLASHINFER_DIR|CUDA_DIR|TP2_IMAGE)$ && -z ${!k:-} && -n $v ]] && export "$k=$v"
     done < "$envf"
 done < <(ww_env_files)
 run() { if [[ ${DRY_RUN:-0} == 1 ]]; then printf '+'; printf ' %q' "$@"; echo; else "$@"; fi; }
 
 mode=${1:-source}
 rev=$(git rev-parse HEAD 2>/dev/null || echo unknown)
-# Primary name white-whale (stage 2 of the rename); the moving tags follow a default build or LATEST=1.
-MOVING_TAGS=(white-whale:latest ds4-flash-rs:ww-env-latest)
-# WW_TP2_IMAGE is the production SELECTION (tools/ww switch-image / rollback write it to deploy/.env), never the name
-# of a new build: retagging it would put an unqualified build under the name production and the rollback history
-# trust (ops review M10). Without a TAG argument the build is white-whale:<short sha>; the moving tags follow it only
-# when production follows them (selection unset or a moving tag).
-selected=${WW_TP2_IMAGE:-}
-follows_latest=1
-if [[ -n $selected ]]; then
-    follows_latest=0; for t in "${MOVING_TAGS[@]}"; do [[ $t == "$selected" ]] && follows_latest=1; done
-fi
-# clean: no uncommitted change and no untracked file (build.rs compiles every native/*.cu, tracked or not)
-clean=1; [[ -z $(git status --porcelain 2>/dev/null | head -1) ]] && git rev-parse -q --verify HEAD >/dev/null 2>&1 || clean=0
-# production checkout: WW_PROD_REPO (environment or env files), else a checkout with deploy/.env (benchmarks/harness/lib.sh)
 here=$(pwd -P)
-if [[ -n ${WW_PROD_REPO:-} ]]; then
-    prod=0; [[ $(cd "$WW_PROD_REPO" 2>/dev/null && pwd -P) == "$here" ]] && prod=1
-else
-    prod=0; [[ -f deploy/.env ]] && prod=1
-fi
-tag=${2:-}
-latest_note=""
-if [[ -z $tag ]]; then
-    tag=white-whale:$(git rev-parse --short=7 HEAD 2>/dev/null || echo local)
-    if [[ $follows_latest == 1 && -z ${LATEST:-} ]]; then
-        if [[ $clean == 0 ]]; then latest_note="the checkout has uncommitted changes or untracked files"
-        elif [[ $prod == 0 && ${FORCE:-0} != 1 ]]; then
-            why=${WW_PROD_REPO:+WW_PROD_REPO is $WW_PROD_REPO}; why=${why:-no deploy/.env}
-            latest_note="$here is not the production checkout ($why; FORCE=1 overrides)"
-        else LATEST=1; fi
-    fi
-fi
-if [[ ${LATEST:-0} == 1 && $clean == 0 && ${FORCE:-0} != 1 ]]; then
-    die "LATEST=1 from a checkout with uncommitted changes or untracked files would put an unqualified build under" \
-        "white-whale:latest, which production follows. Commit first, or FORCE=1"
-fi
-if [[ $tag == "$selected" && $follows_latest == 0 && ${FORCE:-0} != 1 ]] && ! git diff --quiet HEAD -- 2>/dev/null; then
-    die "$tag is the production selection (WW_TP2_IMAGE) and the checkout has uncommitted changes: building it would" \
-        "change what that name runs. Commit first, pass another TAG, or FORCE=1"
-fi
+# Primary name white-whale (stage 2 of the rename); the moving tags follow LATEST=1 only (header, "Tag rule").
+MOVING_TAGS=(white-whale:latest ds4-flash-rs:ww-env-latest)
+case ${LATEST:-} in ""|0|1) ;; *) die "LATEST=1 moves the moving tags; LATEST=$LATEST is not a value" ;; esac
+tag=${2:-white-whale:$(git rev-parse --short=7 HEAD 2>/dev/null || echo local)}
 names=("$tag")
 if [[ ${LATEST:-0} == 1 ]]; then for t in "${MOVING_TAGS[@]}"; do [[ $t == "$tag" ]] || names+=("$t"); done; fi
 tags=(); for t in "${names[@]}"; do tags+=(-t "$t"); done
-git diff --quiet HEAD -- 2>/dev/null || echo "build-image: warning: the checkout has uncommitted changes (revision label $rev)" >&2
+# The image is labelled with HEAD's revision: name what it carries that HEAD does not (build.rs compiles every
+# native/*.cu, tracked or not). A warning only (tag rule in the header).
+dirty=$(git status --porcelain 2>/dev/null | cut -c4- | awk 'NR <= 20' | paste -sd' ' -) || dirty=""
+[[ -z $dirty ]] || echo "build-image: warning: uncommitted changes or untracked files (the image is labelled" \
+    "revision $rev): $dirty" >&2
 recipe=${WW_RECIPE_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}/recipe}
 [[ -f $recipe/kernels/xmoe_do_i8/dof_gemm.cu ]] \
     || die "$recipe/kernels/xmoe_do_i8/dof_gemm.cu not found: set WW_MODEL_DIR (model pack) or WW_RECIPE_DIR"
@@ -136,16 +100,19 @@ host)
     ;;
 *) die "unknown mode $mode (source or host)" ;;
 esac
-# production pinned to another image, or the moving tags held back: say so, and how to run this build
+# How to run this build (the tag rule in the header). A production pin (WW_TP2_IMAGE in the env files or the shell)
+# wins over white-whale:latest: name it. Information only; it changes no tag.
 switch_hint() {
-    if [[ -n $latest_note ]]; then
-        echo "build-image: white-whale:latest not moved: $latest_note. To run this build: tools/ww switch-image $tag," \
-             "then tools/ww down && tools/ww up (docs/operate.md, Upgrade and rollback)" >&2
+    local pin=${WW_TP2_IMAGE:-}
+    [[ $pin == white-whale:latest || $pin == ds4-flash-rs:ww-env-latest ]] && pin=""
+    local unpin="${pin:+; production is pinned to $pin (WW_TP2_IMAGE) and follows white-whale:latest only after \`tools/ww switch-image latest\`}"
+    if [[ ${LATEST:-0} == 1 ]]; then
+        [[ -z $pin ]] || echo "build-image: white-whale:latest moved$unpin" >&2
         return 0
     fi
-    [[ $follows_latest == 0 && $tag != "$selected" ]] || return 0
-    echo "build-image: production selects $selected (WW_TP2_IMAGE); it is unchanged. To run this build:" \
-         "tools/ww switch-image $tag, then tools/ww down && tools/ww up (docs/operate.md, Upgrade and rollback)" >&2
+    echo "build-image: white-whale:latest not moved (only LATEST=1 moves it). To run $tag: either" \
+         "\`LATEST=1 deploy/build-image.sh $mode\` (production follows white-whale:latest$unpin)," \
+         "or \`tools/ww switch-image $tag\` (pins it); then tools/ww down && tools/ww up (docs/operate.md, Image selection)" >&2
 }
 [[ ${DRY_RUN:-0} == 1 ]] && { switch_hint; exit 0; }
 docker image inspect -f '{{index .Config.Labels "io.whitewhale.env-prefix"}} {{index .Config.Labels "io.whitewhale.image"}}' "$tag"
