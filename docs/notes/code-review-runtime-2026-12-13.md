@@ -159,3 +159,11 @@ harness gains one.
   and racecheck, not the error and timeout paths.
 - R5, R7 and R8 have unit-test homes next to the existing cache tests in `src/moe.rs` and
   `src/moe/dispatch_tests.rs`.
+
+## 7. Status (2026-12-13)
+
+| Id | Status | Change | Tests |
+|---|---|---|---|
+| R1 | Fixed on `fix/runtime-step-checks` | `decode_group` checks again after the `finish_decode` loop (`hop::StepCheck::Late`) and turns the group's results into the step error; the early check stays for fast failure. Semantics: [decode-fuse review §8](decode-fuse-2026-12-13-review.md#8-timeout-check-placement-addition-2026-12-13) | CPU: `model::tests::hop_timeout_in_a_last_poller_fails_its_own_step`. GPU (not yet run): `model::tests::cuda_hop_late_timeout_fails_its_own_step` with the test hook `ds_hop_test_stall_wait` |
+
+The other findings are unchanged by this branch.

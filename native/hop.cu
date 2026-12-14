@@ -97,6 +97,9 @@ struct HopState {
     u64 violations = 0;             // waits refused because no producer was enqueued
     u64 skipped_waits = 0;          // test hook only
     int skip_kind = -1;             // test hook only: the next wait of this kind enqueues nothing
+    int stall_kind = -1;            // test hook only: a wait of this kind spins to its bound
+    u64 stall_after = 0;            // test hook only: waits of `stall_kind` to let through first
+    u64 stalled_waits = 0;          // test hook only
 };
 HopState *g = nullptr;
 
@@ -541,6 +544,22 @@ extern "C" int ds_hop_signal(int consumer, int kind) {
     return 0;
 }
 
+// Test hook (`ds_hop_test_stall_wait`): the sequence number a flag-mode wait
+// of `kind` spins for. The armed wait asks for a number its producer never
+// publishes (2^62 ahead: the cyclic `>=` stays false), so it spins to its
+// bound and records a timeout exactly as for a lost signal, while the
+// producer's data lands as usual. Unarmed: `want` unchanged.
+static u64 test_want(int kind, u64 want) {
+    if (g->stall_kind != kind) return want;
+    if (g->stall_after) {
+        --g->stall_after;
+        return want;
+    }
+    g->stall_kind = -1;
+    ++g->stalled_waits;
+    return want + (1ull << 62);
+}
+
 // Consumer side of hop (consumer, kind), on the consumer's legacy stream: a
 // one-CTA poller for the sequence number of the producer enqueued last (flag
 // mode) or a wait on the producer's event (event mode). Refused (and
@@ -557,7 +576,7 @@ extern "C" int ds_hop_wait(int consumer, int kind) {
         g->skip_kind = -1;
         ++g->skipped_waits;
     } else if (g->flag_mode) {
-        ww_launch(WW_PDL_KERNEL(hop_poll_kernel<Pdl>), 1, 32, 0, ds_stream(), g->dev[c].flags + kind * FLAG_STRIDE, want, g->timeout_ns,
+        ww_launch(WW_PDL_KERNEL(hop_poll_kernel<Pdl>), 1, 32, 0, ds_stream(), g->dev[c].flags + kind * FLAG_STRIDE, test_want(kind, want), g->timeout_ns,
                   kind, g->dev[c].accum, g->dev[c].status_dev, g->timing, g->epoch.load(std::memory_order_relaxed));
         HOP_TRY(cudaGetLastError());
     } else {
@@ -631,7 +650,7 @@ extern "C" int ds_hop_wait_take(int consumer, int kind, HopSpin *out, int *taken
         ++g->skipped_waits;
     } else {
         out->flag = g->dev[c].flags + kind * FLAG_STRIDE;
-        out->want = want;
+        out->want = test_want(kind, want);
         out->timeout_ns = g->timeout_ns;
         out->accum = g->dev[c].accum;
         out->status = g->dev[c].status_dev;
@@ -819,6 +838,15 @@ extern "C" int ds_hop_test_stale_waits(int consumer, int kind, int pollers, int 
 }
 extern "C" void ds_hop_test_skip_next_wait(int kind) { if (g) g->skip_kind = kind; }
 extern "C" unsigned long long ds_hop_test_skipped_waits() { return g ? g->skipped_waits : 0; }
+// Arm (`kind` >= 0) or disarm (-1) `test_want`: let `after` waits of `kind`
+// through, then stall the next one to its bound.
+extern "C" void ds_hop_test_stall_wait(int kind, unsigned long long after) {
+    if (g) {
+        g->stall_kind = kind;
+        g->stall_after = after;
+    }
+}
+extern "C" unsigned long long ds_hop_test_stalled_waits() { return g ? g->stalled_waits : 0; }
 extern "C" unsigned long long ds_hop_test_pending(int consumer, int kind) {
     return valid(consumer, kind) ? g->pending[index_of(consumer)][kind] : 0;
 }

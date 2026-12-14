@@ -110,6 +110,12 @@
 #   the armed groups). Needs the production decode path, as for the PDL test:
 #     env $(grep -E '^WW_' benchmarks/harness/production.env | grep -vE '^WW_(COLD_PLAN|SWAP_DIR|PREFIX_DIR)=' | xargs) \
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_decode_fuse_identity -- --nocapture
+#   late hop timeout (checkpoint, review R1 in docs/notes/code-review-runtime-2026-12-13.md): the last MoE collect
+#   wait of one decode step spins to its bound (test hook ds_hop_test_stall_wait); that step must fail with no tokens,
+#   found by the late check, and the next request must complete on the fallback path. Production decode path plus a
+#   short spin bound:
+#     env $(grep -E '^WW_' benchmarks/harness/production.env | grep -vE '^WW_(COLD_PLAN|SWAP_DIR|PREFIX_DIR)=' | xargs) \
+#     WW_HOP_FUSION_TIMEOUT_MS=200 env -u SHELLOPTS bash tools/test_gpu.sh cuda_hop_late_timeout_fails_its_own_step -- --nocapture
 #
 # Resident dispatch (WW_RESIDENT_DISPATCH=1, docs/notes/resident-dispatch-2026-12-13.md):
 #   kernels (no checkpoint; one GPU, the gather part needs both): every device maps a cold-plan allocation at its host

@@ -646,9 +646,31 @@ impl Drop for SideJoin {
     }
 }
 
-/// Step end (after the step's results were read back, no new sync): a poller
-/// timeout recorded on either GPU fails the step and turns fusion off.
-pub(crate) fn check_step() -> Result<()> {
+/// Where a decode step's timeout check runs (`decode_group`, src/model.rs).
+/// Both read the pinned status pages; neither adds a host synchronization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StepCheck {
+    /// Right after the target forward was enqueued, before any read-back: the
+    /// fast failure. It sees a timeout of a poller that ended before the
+    /// forward's last host wait (layer 39's route read-back). A poller queued
+    /// after that wait (layer 39's collect, the peer's last waits) may still
+    /// be spinning: a poller writes its count only when its bound expires.
+    Early,
+    /// After the group's results were read back (`finish_decode`), before
+    /// `step_batch` returns them to the scheduler, which streams only after
+    /// that. The read-back is ordered after every poller of the step on both
+    /// devices: each consumer waits on its legacy stream, and the
+    /// tensor-parallel head reads both devices' last layer. A timeout anywhere
+    /// in the step is therefore counted by now and fails this step, never the
+    /// next one (review R1, docs/notes/code-review-runtime-2026-12-13.md).
+    Late,
+}
+
+/// A poller timeout recorded on either GPU since the last check fails the
+/// current step and turns fusion off for the process. Each timeout fails
+/// exactly one step: the one whose early or late check first sees it, which
+/// is the step it happened in (`StepCheck`).
+pub(crate) fn check_step(at: StepCheck) -> Result<()> {
     if config().is_none() {
         return Ok(());
     }
@@ -656,12 +678,21 @@ pub(crate) fn check_step() -> Result<()> {
     if unsafe { ds_hop_counters(out.as_mut_ptr()) } != 0 {
         return Ok(());
     }
-    let seen = SEEN_TIMEOUTS.load(Relaxed);
-    if out[0] > seen {
-        SEEN_TIMEOUTS.store(out[0], Relaxed);
-        disable("poller timeout");
+    judge(&SEEN_TIMEOUTS, &out, at).inspect_err(|_| disable("poller timeout"))
+}
+
+/// `check_step`'s decision over one read of the counters (the
+/// `ds_hop_counters` layout: total timeouts, refused waits, last kind / seq /
+/// observed flag). A total above `seen` is new: it is recorded and reported.
+pub(crate) fn judge(seen: &AtomicU64, out: &[u64; 5], at: StepCheck) -> Result<()> {
+    if out[0] > seen.load(Relaxed) {
+        seen.store(out[0], Relaxed);
+        let when = match at {
+            StepCheck::Early => "",
+            StepCheck::Late => ", found after the read-back",
+        };
         bail!(
-            "hop fusion: poller timeout (kind {}, waited for seq {}, flag held {}); step failed, fusion disabled",
+            "hop fusion: poller timeout (kind {}, waited for seq {}, flag held {}{when}); step failed, fusion disabled",
             out[2],
             out[3],
             out[4]
@@ -899,6 +930,9 @@ pub(crate) mod test_ffi {
         pub safe fn ds_hop_landing(consumer: i32, kind: i32) -> *mut c_void;
         pub safe fn ds_hop_test_skip_next_wait(kind: i32);
         pub fn ds_hop_test_skipped_waits() -> u64;
+        pub safe fn ds_hop_test_stall_wait(kind: i32, after: u64);
+        pub safe fn ds_hop_test_stalled_waits() -> u64;
+        pub safe fn ds_hop_test_seq(consumer: i32, kind: i32) -> u64;
         pub fn ds_hop_debug_spin(device: i32, ns: u64) -> i32;
         pub fn ds_hop_join_side(producer: i32) -> i32;
         pub fn ds_hop_counters(out: *mut u64) -> i32;
