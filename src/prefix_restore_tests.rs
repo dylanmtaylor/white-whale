@@ -468,3 +468,100 @@ fn queue_pins_on_in_flight_stores_count_toward_the_cap() -> Result<()> {
     drop(senders);
     Ok(())
 }
+
+/// A fake slow reader returning `len` bytes of `fill` when the sender sends.
+fn gated_bytes(fill: u8, len: usize) -> (mpsc::Sender<()>, impl FnOnce() -> Result<Vec<u8>> + Send + 'static) {
+    let (tx, rx) = mpsc::channel::<()>();
+    (tx, move || {
+        let _ = rx.recv();
+        Ok(vec![fill; len])
+    })
+}
+
+/// Review P2 (docs/notes/code-review-prefix-2026-12-13.md): a job cancelled
+/// during its read, then the same prompt queued again. The old reader must
+/// not fill the new read's slot (its bytes are dropped), and every counter
+/// returns to zero once the new read's bytes are taken and its ticket drops.
+/// Repeated past the reader limit: before the fix each round leaked one
+/// `staged`, so after six rounds every prefetch was `Full` and every restore
+/// was read on the scheduler thread.
+#[test]
+fn a_re_read_after_a_cancelled_read_lands_its_own_bytes_and_leaks_no_slot() {
+    let pool = Pool::default();
+    let key = [4u8; 32];
+    let limit = READERS_DEFAULT;
+    for round in 0..7 {
+        // J1 queues and starts reading; the client disconnects.
+        let (old_go, old_read) = gated_bytes(1, 100);
+        let j1 = started(pool.start(key, limit, old_read));
+        drop(j1);
+        // The retry queues before the old read ends: a new read.
+        let main = std::thread::current().id();
+        let (new_go, new_read) = gated_bytes(2, 200);
+        let off_thread = Arc::new(Mutex::new(None));
+        let seen = off_thread.clone();
+        let j2 = match pool.start(key, limit, move || {
+            *seen.lock().unwrap() = Some(std::thread::current().id() != main);
+            new_read()
+        }) {
+            Prefetch::Started(t) => t,
+            _ => panic!("round {round}: the retry's read did not start (a leaked slot makes it Full)"),
+        };
+        // The old read ends first: J2 must not become ready on its bytes.
+        old_go.send(()).unwrap();
+        until("the old reader", || pool.counts().0 == 1);
+        assert!(!j2.ready(), "round {round}: the old read landed in the new slot");
+        assert_eq!(pool.counts(), (1, 0, 0, 1), "round {round}");
+        new_go.send(()).unwrap();
+        until("the new read", || j2.ready());
+        assert_eq!(pool.counts(), (0, 1, 200, 1), "round {round}");
+        let (bytes, _) = pool.take(&key).unwrap().unwrap();
+        assert_eq!(&bytes[..], &[2u8; 200][..], "round {round}: the new read's own bytes");
+        drop(j2);
+        assert_eq!(pool.counts(), (0, 0, 0, 0), "round {round}: a slot leaked");
+        assert!(pool.has_room(limit));
+        assert_eq!(*off_thread.lock().unwrap(), Some(true), "round {round}: the read ran on a reader thread");
+    }
+}
+
+/// Review P10: a panic inside a read lands as a failed read. The job becomes
+/// runnable (its admission reads synchronously), the slot and the reader
+/// count are released, and the panic is counted.
+#[test]
+fn a_panicking_read_lands_as_a_failure_and_releases_its_slot() {
+    let pool = Pool::default();
+    let key = [6u8; 32];
+    let before = stats::PANICKED.load(Relaxed);
+    let t = started(pool.start(key, 1, || -> Result<Vec<u8>> { panic!("injected reader panic") }));
+    until("the panicked read", || t.ready());
+    let error = pool.take(&key).unwrap().unwrap_err();
+    assert!(error.contains("injected reader panic"), "{error}");
+    assert!(stats::PANICKED.load(Relaxed) > before);
+    drop(t);
+    assert_eq!(pool.counts(), (0, 0, 0, 0));
+    // The slot is free again: the next read runs.
+    let (go, read) = gated(true);
+    let t = started(pool.start(key, 1, read));
+    go.send(()).unwrap();
+    until("the next read", || t.ready());
+    assert!(pool.take(&key).unwrap().is_ok());
+}
+
+/// Review P10 at the tier: a panicking reader falls back to the synchronous
+/// read, which restores the same bytes.
+#[test]
+fn a_panicking_reader_falls_back_to_the_synchronous_restore() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let (data, state) = snapshot()?;
+    let tokens = [23u32, 34];
+    PrefixCache::disk_for_tests(d.path(), 0).store(&tokens, 1, 128, &state, false)?;
+    let mut cache = PrefixCache::disk_for_tests(d.path(), 0);
+    let key = cache.keys(&tokens, 1, 128)?[0].1;
+    let t = started(cache.readers.start(key, 6, || -> Result<Vec<u8>> { panic!("injected reader panic") }));
+    until("the panicked read", || t.ready());
+    let (_, restored, _) = cache.restore_at(&tokens, &[1], 128)?.expect("synchronous fallback");
+    assert_eq!(restored.encode_snapshot(1)?, data);
+    drop(t);
+    assert_eq!(cache.readers.counts(), (0, 0, 0, 0));
+    Ok(())
+}

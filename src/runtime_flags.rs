@@ -717,6 +717,13 @@ pub(crate) static PREFIX_RESTORE_CHUNK_MIB: Override = Override::new();
 pub(crate) static PREFIX_RESTORE_HASH_THREADS: Override = Override::new();
 /// `WW_PREFIX_QUEUE_PIN`: 0 off, 1 on (src/prefix_restore.rs; read when a job is queued).
 pub(crate) static PREFIX_QUEUE_PIN: Override = Override::new();
+/// `WW_PREFIX_PERSIST_THREADS`, `_QUEUE`, `_MIB`: the persist pool bounds;
+/// `WW_PREFIX_DISK_TOUCH_S`: the RAM-hit mtime touch interval, 0 = off
+/// (src/prefix_persist.rs; read at each disk store / RAM hit).
+pub(crate) static PREFIX_PERSIST_THREADS: Override = Override::new();
+pub(crate) static PREFIX_PERSIST_QUEUE: Override = Override::new();
+pub(crate) static PREFIX_PERSIST_MIB: Override = Override::new();
+pub(crate) static PREFIX_DISK_TOUCH_S: Override = Override::new();
 /// `WW_PREFIX_CHECKSUM`: 0 sha256, 1 blake3, 2 xxh3 (src/prefix.rs; read at each disk store).
 pub(crate) static PREFIX_CHECKSUM: Override = Override::new();
 /// `WW_AGENT_TEXT_CACHE_MIB`: the text cache budget in MiB (src/chat.rs; read at each insert).
@@ -901,7 +908,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 98] = [
+pub(crate) static FLAGS: [Flag; 102] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1210,6 +1217,22 @@ pub(crate) static FLAGS: [Flag; 98] = [
     // is queued; pins already taken stay until their job's admission.
     Flag { name: "WW_PREFIX_QUEUE_PIN", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&PREFIX_QUEUE_PIN), idle_only: false },
+    // Persist pool bounds and the RAM-hit disk touch (src/prefix_persist.rs):
+    // read at each disk store / RAM hit; persists already accepted finish.
+    // Which bytes are restored never depends on them (a refused persist
+    // keeps its snapshot in RAM only).
+    Flag { name: "WW_PREFIX_PERSIST_THREADS", accepts: "1..=8", valid: crate::prefix::persist::valid_threads,
+           encode: crate::prefix::persist::encode_threads,
+           target: Target::Cell(&PREFIX_PERSIST_THREADS), idle_only: false },
+    Flag { name: "WW_PREFIX_PERSIST_QUEUE", accepts: "1..=64", valid: crate::prefix::persist::valid_queue,
+           encode: crate::prefix::persist::encode_queue,
+           target: Target::Cell(&PREFIX_PERSIST_QUEUE), idle_only: false },
+    Flag { name: "WW_PREFIX_PERSIST_MIB", accepts: "1..=1048576", valid: crate::prefix::persist::valid_mib,
+           encode: crate::prefix::persist::encode_mib,
+           target: Target::Cell(&PREFIX_PERSIST_MIB), idle_only: false },
+    Flag { name: "WW_PREFIX_DISK_TOUCH_S", accepts: "0..=86400", valid: crate::prefix::persist::valid_touch_s,
+           encode: crate::prefix::persist::encode_touch_s,
+           target: Target::Cell(&PREFIX_DISK_TOUCH_S), idle_only: false },
     // Snapshot file checksum (src/prefix.rs `Checksum`): read at each disk
     // store; every file names its algorithm, and reads accept both.
     Flag { name: "WW_PREFIX_CHECKSUM", accepts: "sha256, blake3 or xxh3", valid: crate::prefix::valid_checksum,

@@ -280,8 +280,13 @@ Checked and found sound (no finding):
 |---|---|---|---|
 | P1 | fixed 2026-12-13 | `fix/prefix-durability` | Prompt-path epoch and prompt-numerics flags in the key ([5.1](#51-p1-the-epoch-and-the-flags-in-the-key)) |
 | P4 | fixed 2026-12-13 | `fix/prefix-durability` | Orphaned temp files removed at boot and at every trim, counted ([5.2](#52-p4-orphaned-temp-files)) |
+| P2 | fixed 2026-12-13 | `fix/prefix-async-eviction` | Generation-checked reader slots ([5.3](#53-p2-p3-p5-p6-and-p10)) |
+| P3 | fixed 2026-12-13 | `fix/prefix-async-eviction` | RAM hits touch the disk file's mtime ([5.3](#53-p2-p3-p5-p6-and-p10)) |
+| P5 | fixed 2026-12-13 | `fix/prefix-async-eviction` | RAM-only entries tracked; durable upgrade ([5.3](#53-p2-p3-p5-p6-and-p10)) |
+| P6 | fixed 2026-12-13 | `fix/prefix-async-eviction` | Bounded persist pool ([5.3](#53-p2-p3-p5-p6-and-p10)) |
+| P10 | fixed 2026-12-13 | `fix/prefix-async-eviction` | Reader panics land as failed reads ([5.3](#53-p2-p3-p5-p6-and-p10)) |
 
-The other findings are not touched by this branch.
+P7–P9 and P11–P14 are open.
 
 ### 5.1 P1: the epoch and the flags in the key
 
@@ -341,3 +346,21 @@ disk tier is on. Until then, flip them only on a scratch tier (the harness's pri
 - **Test:** `opening_the_tier_removes_temp_files_of_interrupted_stores` (two planted temp files removed and counted,
   the snapshot, a `.tmp` directory and other files stay, the boot line counts only `.kv`, a later temp file goes at
   the next trim).
+
+### 5.3 P2, P3, P5, P6 and P10
+
+Fixed on branch `fix/prefix-async-eviction` (CPU tests only; no GPU run). Each fix has a test that fails without it.
+Independent review and merge with P1/P4: [prefix-async-2026-12-13-review.md](prefix-async-2026-12-13-review.md).
+
+| Id | Fix | Test |
+|---|---|---|
+| P2 | Each reader slot carries the generation of the read that created it. A reader lands only in its own slot; otherwise it drops its bytes (`/metrics` `prefix_restore_async.stale`). Its thread count is released on every path | `a_re_read_after_a_cancelled_read_lands_its_own_bytes_and_leaks_no_slot` (`src/prefix_restore_tests.rs`): seven cancel-and-requeue rounds at the default 6 readers, counters back to zero, reads still on a reader thread |
+| P10 | A panic inside a read is caught and lands as a failed read: the job is admitted and reads synchronously, the slot is released (`prefix_restore_async.panicked`) | `a_panicking_read_lands_as_a_failure_and_releases_its_slot`, `a_panicking_reader_falls_back_to_the_synchronous_restore` |
+| P3 | A RAM hit (target restore, DSpark sidecar, own-output parent) and a durable store of a snapshot already on disk touch the file's mtime, at most once per `WW_PREFIX_DISK_TOUCH_S` (default 60 s, 0 = off) per key (`prefix_disk_io.disk_touches`) | `a_ram_hot_snapshot_survives_the_disk_trim` (`src/prefix.rs`, RAM tier on; with the touch off the hot file goes first) |
+| P5 | The tier tracks its RAM-only entries. A durable store of a key held RAM-only writes the RAM bytes to disk (`prefix_disk_io.durable_upgrades`), the sidecar likewise; `forget_share_point` drops only RAM-only entries | `a_durable_store_of_a_ram_only_key_is_written_and_survives_forget` |
+| P6 | One persist pool (`src/prefix_persist.rs`): `WW_PREFIX_PERSIST_THREADS` workers (default 2), at most `WW_PREFIX_PERSIST_QUEUE` writes pending (default 8) and `WW_PREFIX_PERSIST_MIB` of image bytes (default 2048; one larger image alone is accepted). A store that does not fit stays RAM-only and is counted (`prefix_disk_io.persist_refused`). The directory lock is unchanged | `the_persist_queue_and_budget_are_bounded_and_released`, `a_large_image_alone_is_accepted_and_a_panic_releases_its_slot` (`src/prefix_persist_tests.rs`), `a_full_persist_pool_keeps_the_store_in_ram_only` |
+
+- P6 behaviour change: at ~401k tokens an image is ~0.72 GB, so the default budget holds two pending writes. A burst
+  beyond that keeps the extra checkpoints in RAM only; a later durable store of the same key writes it (P5 path).
+  Whether production should raise the budget is not measured.
+- All four new variables are runtime flags (`/admin/flags`).

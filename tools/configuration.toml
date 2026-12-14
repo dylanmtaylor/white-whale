@@ -2794,6 +2794,15 @@ source = "src/prefix.rs"
 doc = "1: a WW_PREFIX_DIR that cannot be created, written or locked only logs a line and turns the disk tier off. Unset: the boot fails with the reason, so the tier is never lost silently."
 note = "Only \"1\" enables (src/prefix.rs@@fn disk_optional() -> bool {@@). Boot-only: read once when the prefix tier opens at boot. Added 2026-12-13 (ops review M9, docs/notes/code-review-ops-2026-12-13.md); before it the lenient behaviour was the only one."
 
+[flags.WW_PREFIX_DISK_TOUCH_S]
+group = "prefix"
+kind = "int"
+default = "60"
+status = "active"
+source = "src/prefix_persist.rs"
+doc = "A snapshot served from the RAM prefix tier refreshes its disk file's modification time, at most once per this many seconds per snapshot; 0 = off. The disk tier trims by oldest modification time, so without the touch a prefix served from RAM for hours (a shared system prompt, a re-sent context) is the first file trimmed, and its next lookup after a RAM eviction prefills cold (code review P3, docs/notes/code-review-prefix-2026-12-13.md). One utimensat per touch on the scheduler thread; RAM hits of target snapshots, DSpark sidecars and own-output parents, and durable stores of a snapshot already on disk, all touch."
+note = "An integer in 0..=86400, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_touch_s(value: Option<&str>) -> Result<u64> {@@). Read at each RAM hit, so runtime-switchable at any time. /metrics prefix_disk_io.disk_touches counts the touches."
+
 [flags.WW_PREFIX_EVICT]
 group = "prefix"
 kind = "enum"
@@ -2849,6 +2858,33 @@ source = "src/prompt_order.rs"
 doc = "Keeps a finished prompt's last checkpoint pinned in the RAM prefix tier while other prompts are still prefilling."
 note = "Accepts 0, 1 or empty; other values fail boot (parse_pending_pin, src/prompt_order.rs@@pub(crate) fn parse_pending_pin(value: Option<&str>, order: Order) -> Result<bool> {@@). Default depends on WW_PROMPT_ORDER."
 
+[flags.WW_PREFIX_PERSIST_MIB]
+group = "prefix"
+kind = "int"
+default = "2048"
+status = "active"
+source = "src/prefix_persist.rs"
+doc = "Byte budget in MiB of the snapshot images waiting for or in their disk write. A disk store that would exceed it is not written at once: the snapshot stays in the RAM tier only (counted in /metrics prefix_disk_io.persist_refused) and its write is retried from the RAM bytes when the pool has room, and at exit (persist_deferred_written; persist_deferred_dropped when the entry left RAM first). One image larger than the budget is accepted when no other write is pending. Before the bound every disk store held its image in its own thread, outside the RAM tier's budget, for as long as the writes queued on the directory lock (code review P6, docs/notes/code-review-prefix-2026-12-13.md). At ~401k tokens an image is ~0.72 GB, so the default holds two."
+note = "An integer in 1..=1048576, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_mib(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time; writes already accepted finish. Its bytes come on top of WW_PREFIX_RAM_MIB only for images the RAM tier no longer holds."
+
+[flags.WW_PREFIX_PERSIST_QUEUE]
+group = "prefix"
+kind = "int"
+default = "8"
+status = "active"
+source = "src/prefix_persist.rs"
+doc = "The most disk snapshot writes accepted and not finished (waiting or writing). A store beyond it stays in the RAM tier only (counted in /metrics prefix_disk_io.persist_refused) and is written from its RAM bytes once there is room, as long as the RAM tier still holds it."
+note = "An integer in 1..=64, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_queue(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time."
+
+[flags.WW_PREFIX_PERSIST_THREADS]
+group = "prefix"
+kind = "int"
+default = "2"
+status = "active"
+source = "src/prefix_persist.rs"
+doc = "Worker threads that hash and write disk prefix snapshots off the serving thread. They start when a write is queued and end when the queue is empty. Every write still takes the tier directory's lock for its trim and write, so writes to one tier stay serialised; the checksum is computed before the lock, so a second worker hashes while the first writes."
+note = "An integer in 1..=8, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_threads(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time; a lower value takes effect as workers end."
+
 [flags.WW_PREFIX_PROTECT_LAST]
 group = "prefix"
 kind = "bool"
@@ -2874,7 +2910,7 @@ default = "off; only \"1\" enables"
 status = "active"
 source = "src/prefix_restore.rs"
 doc = "Disk prefix restores are read and verified off the scheduler thread, in parallel, starting when the request is queued: the scheduler computes the admission's restore candidates and, when the deepest one present is a disk file (not in RAM), a reader thread runs the synchronous path's own read (size, identity, the whole payload, its checksum). The request is not admitted before its read lands; other requests and resident sessions keep running meanwhile. At admission the restore walks the candidates as before (RAM, then the staged bytes, then the disk file), so the same bytes are restored and the tiers end in the same state. A failed read, or bytes that do not decode, fall back to the synchronous read (which discards a damaged file and continues with the next candidate, down to a cold prefill), as without the flag. Without it every disk restore (0.42-0.51 s at ~401k tokens) runs on the scheduler thread, one after another, with both GPUs idle."
-note = "0, 1 or unset; other values fail boot (src/prefix_restore.rs@@pub(crate) fn parse_async(value: Option<&str>) -> Result<bool> {@@). Read when a request is queued, so runtime-switchable at any time; reads started while it was on finish and are used. Staging is bounded by WW_PREFIX_RESTORE_READERS images. Setting it (any value) adds prefix_restore_async to /metrics (enabled, readers, started, joined, landed, failed, consumed, unused, full, sync_reads, sync_read_ms, read_ms, waits, wait_ms, in_flight, peak_in_flight, staging_bytes, peak_staging_bytes); requests[] rows gain restore_disk_ms (the admission restore's read + checksum, either path) and restore_wait_ms (queue to landing); the log line is 'prefix tier=disk tokens=N async read_ms=M'. Design: docs/notes/context-restore-400k-2026-12-13.md (E1, Built); bracket: benchmarks/harness/plans/context-restore-bracket.md. This installation: 1 since 2026-12-13, session Y (deploy/profiles/tp2-prefill.yml, production.env, the workstation's rotation template): the 400k essays' second pass (six cached ~401k contexts) 2.46 / 2.95 s (synchronous SHA-256 restores) -> 1.64 / 0.82 s (async; 0.82 s with WW_TOKENIZER=fast, vLLM 1.45 s); every essay, C6 (r82 digests), prime, C1 and plan1 hash unchanged (benchmarks/reports/session-y-20261213.md)."
+note = "0, 1 or unset; other values fail boot (src/prefix_restore.rs@@pub(crate) fn parse_async(value: Option<&str>) -> Result<bool> {@@). Read when a request is queued, so runtime-switchable at any time; reads started while it was on finish and are used. Staging is bounded by WW_PREFIX_RESTORE_READERS images. Setting it (any value) adds prefix_restore_async to /metrics (enabled, readers, started, joined, landed, failed, consumed, unused, full, stale, panicked, sync_reads, sync_read_ms, read_ms, waits, wait_ms, in_flight, peak_in_flight, staging_bytes, peak_staging_bytes); requests[] rows gain restore_disk_ms (the admission restore's read + checksum, either path) and restore_wait_ms (queue to landing); the log line is 'prefix tier=disk tokens=N async read_ms=M'. Design: docs/notes/context-restore-400k-2026-12-13.md (E1, Built); bracket: benchmarks/harness/plans/context-restore-bracket.md. This installation: 1 since 2026-12-13, session Y (deploy/profiles/tp2-prefill.yml, production.env, the workstation's rotation template): the 400k essays' second pass (six cached ~401k contexts) 2.46 / 2.95 s (synchronous SHA-256 restores) -> 1.64 / 0.82 s (async; 0.82 s with WW_TOKENIZER=fast, vLLM 1.45 s); every essay, C6 (r82 digests), prime, C1 and plan1 hash unchanged (benchmarks/reports/session-y-20261213.md)."
 
 [flags.WW_PREFIX_RESTORE_READERS]
 group = "prefix"
