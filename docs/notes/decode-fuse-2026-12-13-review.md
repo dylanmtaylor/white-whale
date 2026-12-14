@@ -124,3 +124,31 @@ Tests: see §7.
 | `python3 -m unittest discover -s tests -p 'test_*.py'` | 371 OK (5 skipped) |
 | Docs checks | clean |
 | Engine `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (host lock) on `ef27450a` | 774 passed, 124 ignored; integration 6 + 14 passed (1 ignored). The new special-input arms are GPU-only (ignored here; they compile) |
+
+## 8. Timeout check placement (addition, 2026-12-13)
+
+Runtime review R1 ([code review §3.1](code-review-runtime-2026-12-13.md#31-r1-hop-fusion-timeout-check-runs-too-early))
+found that a timeout of a step's last pollers failed the next step. `hop` is in production, so the fix applies to it.
+Fixed on `fix/runtime-step-checks`:
+
+| Check | Where (`decode_group`, `src/model.rs`) | Sees |
+|---|---|---|
+| Early (`hop::StepCheck::Early`) | After the target forward is enqueued, before any read-back | Timeouts of pollers that ended before the forward's last host wait (layer 39's route read-back): the fast failure |
+| Late (`hop::StepCheck::Late`) | After the group's results were read back (`finish_decode`), before `step_batch` returns | Every poller of the step, on both GPUs |
+
+- **Why the late check is complete:** each consumer waits on its own legacy stream, folded or not, and the
+  tensor-parallel head reads both GPUs' last layer. The read-back is therefore ordered after every poller of the step.
+- **What a late timeout does:** every result of the group becomes the step error ("found after the read-back" in the
+  message). The scheduler streams only after `step_batch` returns and drops a failed session without storing its
+  prefix, so no token of the step leaves the engine. Fusion is then off for the process, as before.
+- **Semantics:** each timeout fails exactly one step, the one it happened in. Cost: one more read of the pinned status
+  pages per decode group; no host synchronization.
+- **Not covered:** a target forward that fails before its read-back (the step already fails). A poller enqueued
+  before that error may still be spinning, so its timeout can also fail the next step. Unchanged by this fix.
+- **Tests:**
+  - `model::tests::hop_timeout_in_a_last_poller_fails_its_own_step`: CPU model of the step sequence. A late timeout in
+    step 2 fails step 2 and leaves steps 1 and 3 healthy. The early check alone fails step 3.
+  - `model::tests::cuda_hop_late_timeout_fails_its_own_step`: GPU, checkpoint, production decode path. The test hook
+    `ds_hop_test_stall_wait` makes the step's last collect wait spin to its bound. The test asserts that this step
+    fails through the late check with no tokens, and that the next request completes
+    ([tools/test_gpu.sh](../../tools/test_gpu.sh), decode-fuse section). Not yet run on the GPUs.
