@@ -1,15 +1,15 @@
 # White Whale
 
+![white-whale top: the live dashboard's overview page, generation and prompt-processing rates, active requests, efficiency gauges and both GPUs](docs/images/dashboard-overview.png)
+
+*`white-whale top`, the built-in terminal dashboard ([docs/dashboard.md](docs/dashboard.md)), on production `white-whale:4c1fe9e` with one 196k-token coding session generating.*
+
 White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs.
 
 - **APIs:** it serves the Anthropic Messages, OpenAI Chat Completions and OpenAI Responses APIs plus DeepSeek-compatible paths directly to harnesses ([API.md](API.md)).
 - **Features:** long contexts, concurrent sessions, prefix caching, and RAM/disk KV offload.
 - **Where the numbers come from:** it was built and tuned on one system, the [benchmark workstation](#benchmark-workstation), and every published number comes from it. Other systems that meet the [requirements](#requirements) can run it but may not reach the same performance.
 - **Names:** the crate, binary and image are `white-whale` ([names](docs/names.md)).
-
-![white-whale top: the live dashboard's overview page, generation and prompt-processing rates, active requests, efficiency gauges and both GPUs](docs/images/dashboard-overview.png)
-
-*`white-whale top`, the built-in terminal dashboard ([docs/dashboard.md](docs/dashboard.md)), on production `white-whale:4c1fe9e` with one 196k-token coding session generating.*
 
 ## Headline benchmarks
 
