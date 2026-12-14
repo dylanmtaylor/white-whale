@@ -1,5 +1,5 @@
 <!-- status: record
-conclusion: Second read-only review of the HTTP API, scheduler liveness, startup gate and connection layer on main f64c21e5 (CPU only; cargo test 867 + 6 + 17 + 9 passed). Every first-pass fix (H1/R2, R3, M1-M4, M6, M7, M12, L4) and the liveness and semantics review fixes (F1-F6, F10; F1-F5) do what their status claims, and the two branches compose correctly: one connection layer from the bind on, an atomic handoff, a clean stop never marked down. Three new medium findings, no high: the graceful stop still has no drain deadline and the new connection layer has no write deadline, so a client that stops reading holds the stop until Docker's SIGKILL and the prefix tier is never flushed (F1's guarantee is conditional on ops M8); WW_FAULT_EXIT_SECONDS and five other serve settings are validated only after the multi-minute model load (the M7 restart loop through another door); the fault exit with a still-busy inference thread returns from main and runs process-exit teardown under a thread stuck in the CUDA driver (suspected hang, no restart). Prefix pass-2 N2: the fault-exit half is fixed on main by the bounded worker wait; the idle half is unchanged. No fixes made.
+conclusion: Second read-only review of the HTTP API, scheduler liveness, startup gate and connection layer on main f64c21e5 (CPU only; cargo test 867 + 6 + 17 + 9 passed). Every first-pass fix (H1/R2, R3, M1-M4, M6, M7, M12, L4) and the liveness and semantics review fixes (F1-F6, F10; F1-F5) do what their status claims, and the two branches compose correctly: one connection layer from the bind on, an atomic handoff, a clean stop never marked down. Three new medium findings, no high: the graceful stop still has no drain deadline and the new connection layer has no write deadline, so a client that stops reading holds the stop until Docker's SIGKILL and the prefix tier is never flushed (F1's guarantee is conditional on ops M8); WW_FAULT_EXIT_SECONDS and five other serve settings are validated only after the multi-minute model load (the M7 restart loop through another door); the fault exit with a still-busy inference thread returns from main and runs process-exit teardown under a thread stuck in the CUDA driver (suspected hang, no restart). Prefix pass-2 N2: the fault-exit half is fixed on main by the bounded worker wait; the idle half is unchanged. No fixes made. Status 2026-12-13: N1-N3 and L1 fixed on branch fix/api-pass2 (section 5).
 link: code-review-api-2026-12-13.md
 -->
 # Code review, pass 2: HTTP API, liveness and server after the 2026-12-13 fixes
@@ -188,3 +188,55 @@ branch where the worker finished keeps the normal return.
 | L6 | EOS is counted when a held stop fires on the final push of an EOS step: `stopped` is read before that push (`src/api.rs:2153-2154`); one extra completion token |
 | L7 | No `TCP_NODELAY` on accepted sockets (axum set none either): Nagle plus delayed ACK can batch small SSE events on a non-loopback path |
 | L8 | Up to `WW_HTTP_MAX_CONNECTIONS` x 32 MiB request bodies can be buffered at once (32 GiB at the defaults; authenticated, or anyone on an open server). The cap bounds what was unbounded before M4 |
+
+## 5. Status 2026-12-13: N1, N2, N3 and L1 fixed (branch `fix/api-pass2`)
+
+Appended record; the findings above are unchanged. Not merged when written. L2–L8 are out of scope.
+
+| Id | Status | Change |
+|---|---|---|
+| N1 | fixed | Write deadline `WW_HTTP_WRITE_TIMEOUT_S` (default 60 s, 0 = off): a response write pending that long closes the connection, in flight or not (`/metrics` `http.closed_write_stalled`). Drain deadline `WW_SHUTDOWN_DRAIN_S` (default 120 s, 0 = none): then the remaining connections close (`http.closed_at_shutdown`), the router is released and the worker joined; exit code 0. A second SIGTERM or SIGINT shortens the rest to 5 s |
+| N2 | fixed | The boot check runs the readers' own parses before the model loads (`env_registry::PARSED`, `src/api/boot_env.rs`). It covers the six serve-time names and the swap budgets, plus the load-time integers with a pure parser. Three more load-time names joined `env::INTS`. A registry test fails for any `kind = "int"` setting without a boot-time check |
+| N3 | fixed | Fault exit with the inference thread still busy after `FLUSH_WAIT`: log, flush stdout and stderr, then `_exit(1)` (no exit handlers, no CUDA teardown). The finished branch returns normally. API.md "Health" |
+| L1 | fixed | `compose.yml` passes `WW_FAULT_EXIT_SECONDS` (default 30), and the two new names |
+
+Design notes:
+
+- The two slow-reader limits are independent and both stay:
+  - the per-event 3 s limit (`WRITE_TIMEOUT`) cancels the generation;
+  - the write deadline frees the connection, which the cancellation cannot do while the socket's send buffer is
+    full.
+- The write clock restarts at every accepted byte, so a stream that keeps reading is never cut.
+- Defaults sum below the Compose `stop_grace_period` (4 min): 120 s drain, 5 s close wait, then the worker's prefix
+  flush.
+- N2 boot checks cover these load-time names:
+  - with a pure reader parse (`PARSED`): decode arena, hop fusion, meminfo cache, peer output ring, prompt buffer
+    release, scratch recovery margin, `WW_SPEC_K` / `WW_SPEC_K_SOLO`, `WW_TP2_PRELOAD_LAYERS`,
+    `WW_TRANSIENT_POOL_MIB`;
+  - in `env::INTS`: `WW_PREFILL_SHARD_MIN_REMAINING` (now read through `env::int_or`), and `WW_PREFIX_RAM_MIB` /
+    `WW_PREFIX_DISK_MIB` (`src/prefix.rs` keeps its own read; the file belongs to the prefix pass-2 fix).
+- Two of these readers used to log and switch their feature off on a bad value (`WW_MEMINFO_CACHE_*`,
+  `WW_PROMPT_BUFFER_RELEASE_*`); such a value now fails the boot (CONTRIBUTING.md, "Reading the environment").
+- Empty values: `WW_SPEC_K`, `WW_MAX_SEQS`, `WW_MAX_LIVE_SEQS`, `WW_SWAP_QUANTUM_STEPS`, `WW_PREFIX_WAIT_MS` and the
+  swap budgets now read an empty value as the default (the convention), where they failed before.
+- Exempt integers (`INT_NO_BOOT_CHECK`, each with its reason): `WW_DEFAULT_MAX_TOKENS` (parsed before the bind), the
+  `WW_HOP_STAGE0_*` test variables, `WW_NVCC_*` (build only), `WW_TEST_CUDA_DEVICE`. The test also checks that
+  `serve`, the scheduler, `liveness`, `shutdown` and `swap` read none of them.
+
+Tests (all over real sockets where a socket is involved):
+
+| Finding | Test |
+|---|---|
+| N1 | `api::http_server::tests::a_stalled_write_expires_in_flight_too`, `a_client_that_stops_reading_is_closed_by_the_write_deadline` (4 KiB receive buffer, 200 ms deadline), `the_close_trigger_ends_a_stop_that_a_stalled_client_holds` |
+| N1 | `api::shutdown::tests::a_client_that_stops_reading_cannot_hold_the_stop_and_the_worker_is_joined`: stop sequence without a model; drain 400 ms, then close, queue release, worker join |
+| N1 | `the_drain_ends_early_when_idle_and_a_second_signal_shortens_it`, `drain_parses_default_zero_and_rejects_garbage` |
+| N2 | `env_registry::tests::serve_settings_fail_before_the_load` (the note's scenarios, among them `WW_FAULT_EXIT_SECONDS=30s`, `WW_MAX_LIVE_SEQS=0` and `32x`), `every_integer_setting_is_checked_before_the_load` |
+| N3 | `api::shutdown::tests::a_busy_worker_after_the_fault_wait_chooses_the_hard_exit` (the decision, without exiting) |
+
+- Failing first: with the write-stall check or the `PARSED` refusals disabled, `a_stalled_write_expires_in_flight_too`,
+  `a_client_that_stops_reading_is_closed_by_the_write_deadline` and `serve_settings_fail_before_the_load` fail.
+- `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 876 passed, 130 ignored; 6; 17; 9
+  (2026-12-13; 9 new tests).
+- Python suite: 429 tests, OK (5 skipped).
+- Not run: the GPU gate for N3 (a spinning test kernel plus a sticky fault); `_exit` is exercised only by its decision.
+

@@ -28,6 +28,14 @@ services:
       WW_HTTP_HEADER_TIMEOUT_S: ${WW_HTTP_HEADER_TIMEOUT_S:-30}
       WW_HTTP_IDLE_TIMEOUT_S: ${WW_HTTP_IDLE_TIMEOUT_S:-600}
       WW_HTTP_MAX_CONNECTIONS: ${WW_HTTP_MAX_CONNECTIONS:-1024}
+      # A response write stalled this long (the client stopped reading) closes its connection (0 = off).
+      WW_HTTP_WRITE_TIMEOUT_S: ${WW_HTTP_WRITE_TIMEOUT_S:-60}
+      # A stop lets open requests finish this long, then closes them, so the prefix tier flushes before
+      # stop_grace_period's SIGKILL (0 = no deadline; keep it below the 4m grace).
+      WW_SHUTDOWN_DRAIN_S: ${WW_SHUTDOWN_DRAIN_S:-120}
+      # Seconds the engine keeps answering 503 down before it exits for a restart (API.md "Health";
+      # 0 = report only, never exit).
+      WW_FAULT_EXIT_SECONDS: ${WW_FAULT_EXIT_SECONDS:-30}
       # 1 = drop server/built-in tools (web_search, custom, mcp) instead of answering 400.
       WW_DROP_UNSUPPORTED_TOOLS: ${WW_DROP_UNSUPPORTED_TOOLS:-0}
       # Reasoning style for thinking requests (API.md "Reasoning style"): terse prepends tools/think_styles/terse.txt

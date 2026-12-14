@@ -1430,7 +1430,7 @@ default = "30"
 status = "active"
 source = "src/api.rs"
 doc = "Seconds the engine keeps answering after it went down (inference thread panicked or exited, lasting GPU fault, sticky CUDA error) before the listener stops and the process exits non-zero, so restart: always restarts it. While down, GET /health answers 503 {\"status\":\"down\",\"reason\":...} and every generation request 503. 0 = report only, never exit."
-note = "Boot-only: read once when serve starts its shutdown watcher (src/api.rs@@let fault_exit = liveness::parse_fault_exit(crate::env::var(\"WW_FAULT_EXIT_SECONDS\").ok().as_deref())?;@@); a whole number from 0 to 86400, else the boot fails. Review H1 (docs/notes/code-review-api-2026-12-13.md)."
+note = "Boot-only: read once when serve starts its shutdown watcher (src/api.rs@@let fault_exit = liveness::parse_fault_exit(crate::env::var(\"WW_FAULT_EXIT_SECONDS\").ok().as_deref())?;@@); a whole number from 0 to 86400, else the boot fails before the model loads (src/env_registry.rs PARSED, API pass 2 N2). Review H1 (docs/notes/code-review-api-2026-12-13.md)."
 
 [flags.WW_FETCH_EARLY]
 group = "decode"
@@ -2015,6 +2015,15 @@ status = "active"
 source = "src/api/http_server.rs"
 doc = "Open HTTP connections the server accepts at once; further clients wait in the kernel's accept queue until one closes. While every slot is taken, kept-alive connections with no request in flight are shut down gracefully within ~1 s (/metrics http.closed_idle_at_cap), so idle clients cannot hold the slots for the idle timeout (the boot log warns at most once a minute when the cap is reached; /metrics http.connections_open)."
 note = "Integer 1..=65536, else boot fails (src/api/http_server.rs@@pub(super) const MAX_CONNECTIONS: usize = 1024;@@). Boot-only: the connection slots are created when the listener starts (server limits, class B6 of docs/notes/runtime-flags-2026-12-11.md)."
+
+[flags.WW_HTTP_WRITE_TIMEOUT_S]
+group = "server"
+kind = "int"
+default = "60 s"
+status = "active"
+source = "src/api/http_server.rs"
+doc = "Seconds a response write may make no progress (the client stopped reading, so the socket stays full) before the connection is closed, in flight or not (/metrics http.closed_write_stalled). 0 = off. The connection-level backstop of the 3 s per-event stream limit, which cancels the generation but cannot free the connection (API.md, Limits)."
+note = "Integer 0..=86400, else boot fails (src/api/http_server.rs@@pub(super) const WRITE_TIMEOUT_S: u64 = 60;@@). Boot-only: the connection layer is built when the listener starts (server limits, class B6 of docs/notes/runtime-flags-2026-12-11.md). Code review API pass 2, N1 (docs/notes/code-review-api-pass2-2026-12-13.md)."
 
 [flags.WW_H_BF16]
 group = "prefill"
@@ -3469,6 +3478,15 @@ status = "active"
 source = "src/moe/tp2.rs"
 doc = "Compares the first N GPU-built rank shards byte for byte with host-built references and logs mismatches."
 note = "Other values fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they fell back silently). Read once."
+
+[flags.WW_SHUTDOWN_DRAIN_S]
+group = "server"
+kind = "int"
+default = "120 s"
+status = "active"
+source = "src/api.rs"
+doc = "Seconds a graceful stop (SIGTERM, SIGINT: tools/ww down, docker stop) lets open requests finish; then the remaining connections are closed, the inference thread is joined and the prefix tier flushes its pending persists. A second signal during the drain shortens the rest to 5 s. The exit code stays 0. 0 = no deadline (a client that stops reading can then hold the stop until the container's SIGKILL). Keep it below the Compose stop_grace_period (4 min)."
+note = "Integer 0..=86400, else boot fails (src/api/shutdown.rs@@pub(super) const DEFAULT_DRAIN_S: u64 = 120;@@). Boot-only: read once when serve starts. Code review API pass 2, N1 (docs/notes/code-review-api-pass2-2026-12-13.md)."
 
 [flags.WW_SLOT_ASYNC_ALLOC]
 group = "memory"

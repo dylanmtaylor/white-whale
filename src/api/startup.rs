@@ -91,6 +91,8 @@ pub struct Startup {
     pub(super) server: tokio::task::JoinHandle<std::io::Result<()>>,
     /// Starts the listener's graceful shutdown (`notify_one` keeps the permit).
     pub(super) stop: Arc<Notify>,
+    /// After `stop`: closes every connection still open (the drain deadline, review pass 2 N1).
+    pub(super) force: Arc<Notify>,
     /// The address as given (`--host`:`--port`) and as bound.
     pub(super) addr: String,
     pub(super) local: std::net::SocketAddr,
@@ -110,15 +112,16 @@ impl Startup {
         })?;
         let local = listener.local_addr()?;
         let gate = Arc::new(Gate { phase: AtomicU8::new(0), app: RwLock::new(None) });
-        let stop = Arc::new(Notify::new());
+        let (stop, force) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         let app = Router::new().fallback(gated).with_state(gate.clone());
-        let stopped = stop.clone();
+        let (stopped, forced) = (stop.clone(), force.clone());
         let server = runtime.spawn(async move {
-            super::http_server::serve(listener, app, limits, async move { stopped.notified().await }).await
+            let (shutdown, close) = (async move { stopped.notified().await }, async move { forced.notified().await });
+            super::http_server::serve(listener, app, limits, shutdown, close).await
         });
         eprintln!("{}", limits.describe());
         eprintln!("listening on {local} (starting: GET /health answers 503 until the engine serves)");
-        Ok(Self { runtime, gate, server, stop, addr: addr.into(), local })
+        Ok(Self { runtime, gate, server, stop, force, addr: addr.into(), local })
     }
     /// The `/health` phase from now on.
     pub fn set_phase(&self, phase: StartPhase) {

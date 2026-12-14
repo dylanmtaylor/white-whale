@@ -15,7 +15,9 @@ mod live;
 mod liveness;
 mod request_errors;
 mod scheduler;
+mod shutdown;
 mod startup;
+pub(crate) mod boot_env;
 pub use startup::{StartPhase, Startup};
 #[cfg(test)]
 mod semantics_tests;
@@ -1569,6 +1571,8 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
     let limits = Limits::configured()?;
     // Review H1: exit this long after the engine went down (`liveness`); 0 = only report.
     let fault_exit = liveness::parse_fault_exit(crate::env::var("WW_FAULT_EXIT_SECONDS").ok().as_deref())?;
+    // Review pass 2, N1: how long a graceful stop waits for open requests (0 = no deadline).
+    let shutdown_drain = shutdown::parse_drain(crate::env::var("WW_SHUTDOWN_DRAIN_S").ok().as_deref())?;
     let liveness = Arc::new(liveness::Liveness::default());
     // The HTTP limits (review M4) were read and logged by `Startup::bind`, before the model load.
     // Built before warm_up so a WW_TOKENIZER=fast|parallel boot with an unsupported tokenizer.json fails in
@@ -1624,7 +1628,7 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
         liveness: liveness.clone(),
     });
     let tokenizer = state.tokenizer.clone();
-    let Startup { runtime, gate, mut server, stop, local, .. } = startup;
+    let Startup { runtime, gate, mut server, stop, force, local, .. } = startup;
     let app = router(state);
     let handle = runtime.handle().clone();
     let mut engine = ServingModel { model, swap };
@@ -1671,7 +1675,16 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
         let finished = if fault {
             tokio::time::timeout(liveness::DRAIN, &mut server).await.ok()
         } else {
-            Some((&mut server).await)
+            // Review pass 2, N1: a graceful stop waits `WW_SHUTDOWN_DRAIN_S` (a second signal: 5 s
+            // more at most), then closes the remaining connections, so the worker below is joined
+            // (prefix flush) before the container's SIGKILL.
+            let again = async {
+                tokio::select! {
+                    _ = terminate.recv() => {}
+                    _ = interrupt.recv() => {}
+                }
+            };
+            shutdown::drain(&mut server, shutdown_drain, again, || force.notify_one()).await.0
         };
         // Dropping the router (its state holds the job queue's sender) lets the worker finish.
         gate.release();
@@ -1687,20 +1700,27 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
     // thread still stuck after the wait leaves that to `persist::flush_process` (review N2).
     if let Err(down) = liveness::exit_result(down_at_stop.as_deref(), fault_exit) {
         runtime.shutdown_timeout(Duration::from_secs(5));
-        let deadline = Instant::now() + liveness::FLUSH_WAIT;
-        while !worker.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if worker.is_finished() {
-            match worker.join() {
+        match shutdown::wait_for_worker(|| worker.is_finished(), liveness::FLUSH_WAIT, Duration::from_millis(100)) {
+            shutdown::AfterFault::Join => match worker.join() {
                 Ok(()) => eprintln!("inference thread ended (prefix tier flushed)"),
                 Err(_) => eprintln!("inference thread ended with a panic (prefix tier flush not confirmed)"),
+            },
+            shutdown::AfterFault::HardExit => {
+                // Prefix review pass 2, N2: the engine drop that flushes the prefix tier never runs on
+                // a stuck thread; its parked and pending writes need no GPU, so they are written here
+                // first (bounded by PERSIST_FLUSH_WAIT).
+                let flushed = crate::prefix::persist::flush_process(liveness::PERSIST_FLUSH_WAIT);
+                eprintln!("{}", liveness::stuck_flush_line(flushed));
+                // API review pass 2, N3: returning from `main` would run the C exit handlers and the
+                // CUDA runtime's teardown under a thread stuck in the driver, which can hang the
+                // process so the restart policy never fires. `_exit(1)` skips them.
+                eprintln!(
+                    "inference thread still busy after {} s: exiting at once without exit handlers (persists \
+                     not flushed above are lost; their temporary files are removed at the next boot)\nError: {down:?}",
+                    liveness::FLUSH_WAIT.as_secs()
+                );
+                shutdown::hard_exit(1);
             }
-        } else {
-            // Review N2: the engine drop that flushes the prefix tier never runs on a stuck thread;
-            // its parked and pending writes need no GPU, so they are written here.
-            let flushed = crate::prefix::persist::flush_process(liveness::PERSIST_FLUSH_WAIT);
-            eprintln!("{}", liveness::stuck_flush_line(flushed));
         }
         return served.and(Err(down));
     }

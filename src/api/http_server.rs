@@ -19,6 +19,14 @@
 //!   is shut down gracefully at its next deadline check (within a second), so
 //!   idle clients cannot make monitoring or inference clients wait for the
 //!   idle timeout.
+//! - **Write timeout** (`WW_HTTP_WRITE_TIMEOUT_S`, 60 s; code review API pass 2, N1): a response
+//!   write that makes no progress for that long closes the connection, in flight or not: the
+//!   client stopped reading (a suspended process, a dead path) and the socket stays full. It is
+//!   the connection-level backstop of the per-event stream limit (`WRITE_TIMEOUT` in `api.rs`,
+//!   3 s), which cancels the generation but cannot free the connection.
+//! - **Stop:** `shutdown` starts a graceful stop (no new connections; idle ones close, open
+//!   requests finish); `force` then closes every remaining connection (the drain deadline,
+//!   `WW_SHUTDOWN_DRAIN_S`, in `api::serve`).
 //!
 //! `0` turns a timeout off. axum 0.8's `serve` sets no hyper timer, so hyper's
 //! own 30 s header timeout never applied (review M4); this layer replaces it.
@@ -47,6 +55,7 @@ use tokio::{
 pub(super) const HEADER_TIMEOUT_S: u64 = 30;
 pub(super) const IDLE_TIMEOUT_S: u64 = 600;
 pub(super) const MAX_CONNECTIONS: usize = 1024;
+pub(super) const WRITE_TIMEOUT_S: u64 = 60;
 const MAX_TIMEOUT_S: u64 = 86_400;
 const MAX_CONNECTIONS_LIMIT: usize = 65_536;
 
@@ -56,6 +65,8 @@ pub(super) struct HttpLimits {
     pub header_timeout: Option<Duration>,
     pub idle_timeout: Option<Duration>,
     pub max_connections: usize,
+    /// A response write pending this long closes the connection (review pass 2, N1).
+    pub write_timeout: Option<Duration>,
 }
 
 impl Default for HttpLimits {
@@ -64,6 +75,7 @@ impl Default for HttpLimits {
             header_timeout: Some(Duration::from_secs(HEADER_TIMEOUT_S)),
             idle_timeout: Some(Duration::from_secs(IDLE_TIMEOUT_S)),
             max_connections: MAX_CONNECTIONS,
+            write_timeout: Some(Duration::from_secs(WRITE_TIMEOUT_S)),
         }
     }
 }
@@ -81,8 +93,8 @@ fn seconds(name: &str, value: Option<&str>, default: u64) -> Result<Option<Durat
 
 impl HttpLimits {
     /// `WW_HTTP_HEADER_TIMEOUT_S`, `WW_HTTP_IDLE_TIMEOUT_S`,
-    /// `WW_HTTP_MAX_CONNECTIONS`; an invalid value fails the boot.
-    pub(super) fn parse(header: Option<&str>, idle: Option<&str>, max: Option<&str>) -> Result<Self> {
+    /// `WW_HTTP_MAX_CONNECTIONS`, `WW_HTTP_WRITE_TIMEOUT_S`; an invalid value fails the boot.
+    pub(super) fn parse(header: Option<&str>, idle: Option<&str>, max: Option<&str>, write: Option<&str>) -> Result<Self> {
         let max_connections = match max.map(str::trim) {
             None | Some("") => MAX_CONNECTIONS,
             Some(v) => match v.parse::<usize>() {
@@ -94,29 +106,36 @@ impl HttpLimits {
             header_timeout: seconds("WW_HTTP_HEADER_TIMEOUT_S", header, HEADER_TIMEOUT_S)?,
             idle_timeout: seconds("WW_HTTP_IDLE_TIMEOUT_S", idle, IDLE_TIMEOUT_S)?,
             max_connections,
+            write_timeout: seconds("WW_HTTP_WRITE_TIMEOUT_S", write, WRITE_TIMEOUT_S)?,
         })
     }
     pub(super) fn configured() -> Result<Self> {
-        let var = |name| crate::env::var(name).ok();
+        Self::from_lookup(&|name| crate::env::var(name).ok())
+    }
+    /// [`Self::parse`] over a lookup (the process environment, or the boot check's variables).
+    pub(super) fn from_lookup(var: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
         Self::parse(
             var("WW_HTTP_HEADER_TIMEOUT_S").as_deref(),
             var("WW_HTTP_IDLE_TIMEOUT_S").as_deref(),
             var("WW_HTTP_MAX_CONNECTIONS").as_deref(),
+            var("WW_HTTP_WRITE_TIMEOUT_S").as_deref(),
         )
     }
     /// The boot log line.
     pub(super) fn describe(&self) -> String {
         let s = |d: Option<Duration>| d.map_or("off".to_string(), |d| format!("{} s", d.as_secs()));
         format!(
-            "http: header timeout {}, idle timeout {}, max connections {} (no timeout while a request is in flight)",
+            "http: header timeout {}, idle timeout {}, write timeout {}, max connections {} (no header or idle \
+             timeout while a request is in flight)",
             s(self.header_timeout),
             s(self.idle_timeout),
+            s(self.write_timeout),
             self.max_connections
         )
     }
     /// How often a connection checks its deadlines.
     fn tick(&self) -> Duration {
-        [self.header_timeout, self.idle_timeout]
+        [self.header_timeout, self.idle_timeout, self.write_timeout]
             .into_iter()
             .flatten()
             .map(|d| d / 4)
@@ -139,12 +158,17 @@ pub(super) struct Stats {
     pub closed_body_stalled: u64,
     /// C: idle kept-alive connections shut down because every slot was taken.
     pub closed_idle_at_cap: u64,
+    /// C: connections closed because a response write made no progress for
+    /// `WW_HTTP_WRITE_TIMEOUT_S` (the client stopped reading).
+    pub closed_write_stalled: u64,
+    /// C: connections still open when a stop's drain deadline passed (`WW_SHUTDOWN_DRAIN_S`).
+    pub closed_at_shutdown: u64,
 }
 
 static OPEN: AtomicU64 = AtomicU64::new(0);
 static CAP: AtomicU64 = AtomicU64::new(0);
 static ACCEPTED: AtomicU64 = AtomicU64::new(0);
-static CLOSED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static CLOSED: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
 pub(super) fn stats() -> Stats {
     Stats {
@@ -155,6 +179,8 @@ pub(super) fn stats() -> Stats {
         closed_idle_timeout: CLOSED[Close::Idle as usize].load(Relaxed),
         closed_body_stalled: CLOSED[Close::BodyStalled as usize].load(Relaxed),
         closed_idle_at_cap: CLOSED[Close::IdleAtCap as usize].load(Relaxed),
+        closed_write_stalled: CLOSED[Close::WriteStalled as usize].load(Relaxed),
+        closed_at_shutdown: CLOSED[Close::Shutdown as usize].load(Relaxed),
     }
 }
 
@@ -166,6 +192,10 @@ enum Close {
     BodyStalled = 2,
     /// Not a deadline: idle while every connection slot is taken (graceful).
     IdleAtCap = 3,
+    /// A response write pending longer than the write timeout.
+    WriteStalled = 4,
+    /// Not a deadline: still open when the stop's drain deadline passed.
+    Shutdown = 5,
 }
 
 const NONE: u64 = u64::MAX;
@@ -185,6 +215,8 @@ struct Conn {
     bodies_open: AtomicUsize,
     /// Requests finished on this connection.
     served: AtomicU64,
+    /// Since when the socket has refused a write (`NONE`: the last write progressed).
+    write_pending_since: AtomicU64,
 }
 
 impl Conn {
@@ -197,6 +229,7 @@ impl Conn {
             in_flight: AtomicUsize::new(0),
             bodies_open: AtomicUsize::new(0),
             served: AtomicU64::new(0),
+            write_pending_since: AtomicU64::new(NONE),
         }
     }
     fn now(&self) -> u64 {
@@ -212,6 +245,15 @@ impl Conn {
             let _ = self.head_since.compare_exchange(NONE, now, Relaxed, Relaxed);
         }
     }
+    /// Records a write attempt: `Pending` starts the stall clock (once), progress or an error stops it.
+    fn wrote<T>(&self, polled: &Poll<io::Result<T>>) {
+        match polled {
+            Poll::Pending => {
+                let _ = self.write_pending_since.compare_exchange(NONE, self.now(), Relaxed, Relaxed);
+            }
+            Poll::Ready(_) => self.write_pending_since.store(NONE, Relaxed),
+        }
+    }
     /// The deadline this connection passed at `now`, if any; `full`: every
     /// connection slot is taken, so a kept-alive connection with nothing in
     /// flight yields its slot now.
@@ -219,6 +261,11 @@ impl Conn {
         let past = |since: u64, limit: Option<Duration>| {
             limit.is_some_and(|d| now.saturating_sub(since) > d.as_millis() as u64)
         };
+        // A response the client stopped reading (review pass 2, N1), in flight or not.
+        let pending = self.write_pending_since.load(Relaxed);
+        if pending != NONE && past(pending, limits.write_timeout) {
+            return Some(Close::WriteStalled);
+        }
         if self.in_flight.load(Relaxed) > 0 {
             // The server owns the request: only a body that stopped arriving counts.
             let stalled = self.bodies_open.load(Relaxed) > 0 && past(self.last_read.load(Relaxed), limits.idle_timeout);
@@ -242,7 +289,7 @@ impl Conn {
     }
 }
 
-/// The socket, recording reads on its connection.
+/// The socket, recording reads and write stalls on its connection.
 struct TrackedIo {
     io: TcpStream,
     conn: Arc<Conn>,
@@ -262,7 +309,10 @@ impl AsyncRead for TrackedIo {
 
 impl AsyncWrite for TrackedIo {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().io).poll_write(cx, buf)
+        let this = self.get_mut();
+        let polled = Pin::new(&mut this.io).poll_write(cx, buf);
+        this.conn.wrote(&polled);
+        polled
     }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.get_mut().io).poll_flush(cx)
@@ -275,7 +325,10 @@ impl AsyncWrite for TrackedIo {
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().io).poll_write_vectored(cx, bufs)
+        let this = self.get_mut();
+        let polled = Pin::new(&mut this.io).poll_write_vectored(cx, bufs);
+        this.conn.wrote(&polled);
+        polled
     }
     fn is_write_vectored(&self) -> bool {
         self.io.is_write_vectored()
@@ -359,17 +412,29 @@ impl<B: HttpBody + Unpin, G: Unpin> HttpBody for Tracked<B, G> {
     }
 }
 
+/// What the open connections are asked to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    Serving,
+    /// Finish the request in flight, then close (graceful).
+    Drain,
+    /// Close now (the drain deadline passed).
+    Close,
+}
+
 /// Serves `router` on `listener` until `shutdown` resolves, then lets the open
-/// connections finish (as axum's graceful shutdown does).
+/// connections finish (as axum's graceful shutdown does) until `force`
+/// resolves, which closes the remaining ones at once.
 pub(super) async fn serve(
     listener: TcpListener,
     router: Router,
     limits: HttpLimits,
     shutdown: impl Future<Output = ()>,
+    force: impl Future<Output = ()>,
 ) -> io::Result<()> {
     CAP.store(limits.max_connections as u64, Relaxed);
     let slots = Arc::new(Semaphore::new(limits.max_connections));
-    let (stop, stopping) = watch::channel(false);
+    let (stop, stopping) = watch::channel(Stop::Serving);
     tokio::pin!(shutdown);
     let mut warned_full = None::<Instant>;
     // Open connections of this server. The slot semaphore cannot tell: the
@@ -408,8 +473,19 @@ pub(super) async fn serve(
         tokio::spawn(connection(stream, router.clone(), limits, stopping.clone(), active.clone(), open, permit));
     }
     drop(listener);
-    let _ = stop.send(true);
-    let _ = slots.acquire_many(limits.max_connections as u32).await;
+    let _ = stop.send(Stop::Drain);
+    let all = slots.clone().acquire_many_owned(limits.max_connections as u32);
+    tokio::pin!(all, force);
+    tokio::select! {
+        _ = &mut all => return Ok(()),
+        () = &mut force => {}
+    }
+    let open = active.load(Relaxed);
+    if open > 0 {
+        eprintln!("http: drain deadline passed: closing {open} open connection(s)");
+    }
+    let _ = stop.send(Stop::Close);
+    let _ = all.await;
     Ok(())
 }
 
@@ -417,7 +493,7 @@ async fn connection(
     stream: TcpStream,
     router: Router,
     limits: HttpLimits,
-    mut stopping: watch::Receiver<bool>,
+    mut stopping: watch::Receiver<Stop>,
     active: Arc<AtomicUsize>,
     _open: Open,
     _slot: OwnedSemaphorePermit,
@@ -460,7 +536,11 @@ async fn connection(
     let deadline = deadline(true);
     tokio::pin!(deadline, deadline_at_cap);
     let mut yielded = false;
-    let mut draining = *stopping.borrow();
+    let now = *stopping.borrow_and_update();
+    if now == Stop::Close {
+        return;
+    }
+    let mut draining = now == Stop::Drain;
     if draining {
         served.as_mut().graceful_shutdown();
     }
@@ -481,10 +561,19 @@ async fn connection(
                 CLOSED[why as usize].fetch_add(1, Relaxed);
                 break;
             }
-            _ = stopping.changed(), if !draining => {
-                draining = true;
-                if !yielded {
-                    served.as_mut().graceful_shutdown();
+            changed = stopping.changed() => {
+                let now = if changed.is_ok() { *stopping.borrow_and_update() } else { Stop::Close };
+                if now == Stop::Close {
+                    // Dropping the connection closes the socket and drops its response body,
+                    // which cancels the request (review pass 2, N1: the drain deadline).
+                    CLOSED[Close::Shutdown as usize].fetch_add(1, Relaxed);
+                    break;
+                }
+                if !draining {
+                    draining = true;
+                    if !yielded {
+                        served.as_mut().graceful_shutdown();
+                    }
                 }
             }
         }
@@ -503,24 +592,30 @@ mod tests {
 
     #[test]
     fn limits_parse_defaults_off_and_bad_values() {
-        assert_eq!(HttpLimits::parse(None, None, None).unwrap(), HttpLimits::default());
+        assert_eq!(HttpLimits::parse(None, None, None, None).unwrap(), HttpLimits::default());
         assert_eq!(HttpLimits::default().header_timeout, Some(Duration::from_secs(30)));
         assert_eq!(HttpLimits::default().idle_timeout, Some(Duration::from_secs(600)));
         assert_eq!(HttpLimits::default().max_connections, 1024);
-        let l = HttpLimits::parse(Some("0"), Some(" 5 "), Some("2")).unwrap();
+        let l = HttpLimits::parse(Some("0"), Some(" 5 "), Some("2"), Some("7")).unwrap();
         assert_eq!((l.header_timeout, l.idle_timeout, l.max_connections), (None, Some(Duration::from_secs(5)), 2));
+        assert_eq!(l.write_timeout, Some(Duration::from_secs(7)));
+        assert_eq!(HttpLimits::default().write_timeout, Some(Duration::from_secs(60)));
+        assert_eq!(HttpLimits::parse(None, None, None, Some("0")).unwrap().write_timeout, None);
+        for w in ["60s", "-1", "86401"] {
+            assert!(HttpLimits::parse(None, None, None, Some(w)).is_err(), "{w}");
+        }
         for (h, i, m) in [(Some("x"), None, None), (None, Some("-1"), None), (None, Some("86401"), None),
             (None, None, Some("0")), (None, None, Some("65537")), (None, None, Some("1.5"))] {
-            assert!(HttpLimits::parse(h, i, m).is_err(), "{h:?} {i:?} {m:?}");
+            assert!(HttpLimits::parse(h, i, m, None).is_err(), "{h:?} {i:?} {m:?}");
         }
-        assert!(HttpLimits::default().describe().contains("header timeout 30 s, idle timeout 600 s, max connections 1024"));
-        assert_eq!(HttpLimits::parse(Some("0"), Some("0"), None).unwrap().tick(), Duration::from_secs(1));
+        assert!(HttpLimits::default().describe().contains("header timeout 30 s, idle timeout 600 s, write timeout 60 s, max connections 1024"));
+        assert_eq!(HttpLimits::parse(Some("0"), Some("0"), None, Some("0")).unwrap().tick(), Duration::from_secs(1));
     }
 
     /// The deadline rules without a socket.
     #[test]
     fn deadlines_never_apply_while_a_request_is_in_flight() {
-        let limits = HttpLimits { header_timeout: Some(Duration::from_millis(100)), idle_timeout: Some(Duration::from_millis(1000)), max_connections: 1 };
+        let limits = HttpLimits { header_timeout: Some(Duration::from_millis(100)), idle_timeout: Some(Duration::from_millis(1000)), max_connections: 1, write_timeout: None };
         let c = Arc::new(Conn::new());
         // New connection: headers owed within the header timeout of the accept.
         assert_eq!(c.expired(&limits, 100, false), None);
@@ -552,8 +647,30 @@ mod tests {
         assert_eq!(c.expired(&limits, done + 110, false), None);
         assert_eq!(c.expired(&limits, done + 111, false), Some(Close::Header));
         // Timeouts off: never.
-        let off = HttpLimits { header_timeout: None, idle_timeout: None, max_connections: 1 };
+        let off = HttpLimits { header_timeout: None, idle_timeout: None, max_connections: 1, write_timeout: None };
         assert_eq!(c.expired(&off, u64::MAX / 2, false), None);
+    }
+
+    /// Review pass 2, N1: a write pending longer than the write timeout closes the connection,
+    /// in flight or not; progress resets the clock; `None` turns it off.
+    #[test]
+    fn a_stalled_write_expires_in_flight_too() {
+        let limits = HttpLimits { write_timeout: Some(Duration::from_millis(500)), ..HttpLimits::default() };
+        let c = Arc::new(Conn::new());
+        let _in_flight = InFlight::begin(&c);
+        c.wrote::<usize>(&Poll::Pending);
+        let since = c.write_pending_since.load(Relaxed);
+        assert_ne!(since, NONE);
+        // A later Pending keeps the first stall time.
+        c.wrote::<usize>(&Poll::Pending);
+        assert_eq!(c.write_pending_since.load(Relaxed), since);
+        assert_eq!(c.expired(&limits, since + 500, false), None);
+        assert_eq!(c.expired(&limits, since + 501, false), Some(Close::WriteStalled));
+        let off = HttpLimits { write_timeout: None, ..limits };
+        assert_eq!(c.expired(&off, since + 1_000_000, false), None);
+        c.wrote(&Poll::Ready(Ok(4096usize)));
+        assert_eq!(c.write_pending_since.load(Relaxed), NONE);
+        assert_eq!(c.expired(&limits, since + 1_000_000, false), None);
     }
 
     /// A body that yields `left` chunks, one per `every`.
@@ -591,17 +708,113 @@ mod tests {
                 Body::new(Slow { left: 10, every, sleep: Box::pin(tokio::time::sleep(every)) })
             }))
             .route("/echo", post(|body: Bytes| async move { body }))
+            .route("/flood", get(|| async { Body::new(Flood { left: 4096 }) }))
+    }
+
+    /// 64 KiB chunks as fast as the socket takes them (256 MiB): a client that does not read
+    /// stalls the server's writes within a few MiB.
+    struct Flood {
+        left: usize,
+    }
+    static CHUNK: [u8; 64 << 10] = [b'x'; 64 << 10];
+    impl HttpBody for Flood {
+        type Data = Bytes;
+        type Error = Infallible;
+        fn poll_frame(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+            if self.left == 0 {
+                return Poll::Ready(None);
+            }
+            self.left -= 1;
+            Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(&CHUNK)))))
+        }
     }
 
     /// Starts a server on 127.0.0.1:0; returns its address and the shutdown trigger.
     async fn start(limits: HttpLimits) -> (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<io::Result<()>>) {
+        // The close trigger is dropped unsent: these tests drain without a deadline.
+        let (addr, stop, _, task) = start_forceable(limits).await;
+        (addr, stop, task)
+    }
+    /// [`start`] with the drain deadline's close trigger too.
+    async fn start_forceable(
+        limits: HttpLimits,
+    ) -> (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<io::Result<()>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        let task = tokio::spawn(serve(listener, test_router(), limits, async move {
-            let _ = rx.await;
-        }));
-        (addr, tx, task)
+        let (force_tx, force_rx) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(serve(
+            listener,
+            test_router(),
+            limits,
+            async move {
+                let _ = rx.await;
+            },
+            async move {
+                // A dropped sender is no close request.
+                if force_rx.await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            },
+        ));
+        (addr, tx, force_tx, task)
+    }
+
+    /// A client with a 4 KiB receive buffer that sends `request` and then never reads.
+    async fn non_reader(addr: std::net::SocketAddr, request: &[u8]) -> std::net::TcpStream {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let stream = socket.connect(addr).await.unwrap().into_std().unwrap();
+        stream.set_nonblocking(false).unwrap();
+        (&stream).write_all(request).unwrap();
+        stream
+    }
+
+    /// Review pass 2, N1: a streaming client that stops reading stalls the server's writes; the
+    /// write deadline closes the connection, the slot is freed, and a stop then ends at once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_that_stops_reading_is_closed_by_the_write_deadline() {
+        let limits = HttpLimits {
+            header_timeout: Some(Duration::from_secs(20)),
+            idle_timeout: Some(Duration::from_secs(20)),
+            max_connections: 8,
+            write_timeout: Some(Duration::from_millis(200)),
+        };
+        let (addr, stop, task) = start(limits).await;
+        let before = stats().closed_write_stalled;
+        let mut client = non_reader(addr, b"GET /flood HTTP/1.1\r\nhost: x\r\n\r\n").await;
+        let started = Instant::now();
+        while stats().closed_write_stalled == before && started.elapsed() < Duration::from_secs(10) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(stats().closed_write_stalled > before, "the stalled connection was not closed");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        // The client sees the close after the bytes already buffered (not the whole 256 MiB).
+        let (got, closed, _) = blocking(move || read_until_close(&mut client, Duration::from_secs(10))).await;
+        assert!(closed && got.starts_with("HTTP/1.1 200") && got.len() < 64 << 20, "{} bytes", got.len());
+        // The slot is free: the stop needs no close.
+        stop.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task).await.expect("stop blocked").unwrap().unwrap();
+    }
+
+    /// Review pass 2, N1: with the write timeout off, a stalled response holds a graceful stop
+    /// until the close trigger (the drain deadline), which closes it at once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_close_trigger_ends_a_stop_that_a_stalled_client_holds() {
+        let limits = HttpLimits { write_timeout: None, max_connections: 8, ..HttpLimits::default() };
+        let (addr, stop, force, mut task) = start_forceable(limits).await;
+        let before = stats().closed_at_shutdown;
+        let client = non_reader(addr, b"GET /flood HTTP/1.1\r\nhost: x\r\n\r\n").await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        stop.send(()).unwrap();
+        // Draining: the stalled response keeps the server task alive.
+        assert!(tokio::time::timeout(Duration::from_millis(700), &mut task).await.is_err(), "the stop did not wait");
+        let started = Instant::now();
+        force.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), task).await.expect("close blocked").unwrap().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(stats().closed_at_shutdown > before);
+        drop(client);
     }
 
     /// Blocking client: sends `request`, reads until EOF or `limit`; returns
@@ -637,7 +850,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_slow_header_client_is_dropped() {
-        let limits = HttpLimits { header_timeout: Some(Duration::from_millis(300)), idle_timeout: Some(Duration::from_secs(30)), max_connections: 8 };
+        let limits = HttpLimits { header_timeout: Some(Duration::from_millis(300)), idle_timeout: Some(Duration::from_secs(30)), max_connections: 8, write_timeout: None };
         let (addr, stop, task) = start(limits).await;
         let before = stats().closed_header_timeout;
         // Part of a request line, then nothing.
@@ -658,7 +871,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_stream_and_a_long_first_byte_outlive_the_idle_timeout() {
         let short = Some(Duration::from_millis(200));
-        let limits = HttpLimits { header_timeout: short, idle_timeout: short, max_connections: 8 };
+        let limits = HttpLimits { header_timeout: short, idle_timeout: short, max_connections: 8, write_timeout: None };
         let (addr, stop, task) = start(limits).await;
         // ~1 s of chunks, 100 ms apart: 5x the idle timeout.
         let (got, closed, _) = blocking(move || exchange(addr, b"GET /stream HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n", Duration::from_secs(10))).await;
@@ -674,7 +887,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn idle_keep_alive_and_stalled_bodies_are_closed() {
-        let limits = HttpLimits { header_timeout: Some(Duration::from_secs(20)), idle_timeout: Some(Duration::from_millis(300)), max_connections: 8 };
+        let limits = HttpLimits { header_timeout: Some(Duration::from_secs(20)), idle_timeout: Some(Duration::from_millis(300)), max_connections: 8, write_timeout: None };
         let (addr, stop, task) = start(limits).await;
         let (got, closed, took) = blocking(move || exchange(addr, b"GET /health HTTP/1.1\r\nhost: x\r\n\r\n", Duration::from_secs(5))).await;
         assert!(got.starts_with("HTTP/1.1 200") && closed, "{got:?}");
@@ -692,7 +905,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn connections_over_the_cap_wait_to_be_accepted() {
-        let limits = HttpLimits { header_timeout: Some(Duration::from_secs(20)), idle_timeout: Some(Duration::from_secs(20)), max_connections: 1 };
+        let limits = HttpLimits { header_timeout: Some(Duration::from_secs(20)), idle_timeout: Some(Duration::from_secs(20)), max_connections: 1, write_timeout: None };
         let (addr, stop, task) = start(limits).await;
         let before = stats().closed_idle_at_cap;
         let (a_got, a_closed, waiting, open, took) = blocking(move || {
@@ -723,7 +936,7 @@ mod tests {
     /// Below the cap an idle kept-alive connection stays open (until the idle timeout).
     #[tokio::test(flavor = "multi_thread")]
     async fn idle_connections_below_the_cap_stay_open() {
-        let limits = HttpLimits { header_timeout: Some(Duration::from_secs(20)), idle_timeout: Some(Duration::from_secs(20)), max_connections: 2 };
+        let limits = HttpLimits { header_timeout: Some(Duration::from_secs(20)), idle_timeout: Some(Duration::from_secs(20)), max_connections: 2, write_timeout: None };
         let (addr, stop, task) = start(limits).await;
         let (got, closed, _) = blocking(move || exchange(addr, b"GET /health HTTP/1.1\r\nhost: x\r\n\r\n", Duration::from_millis(2500))).await;
         assert!(got.starts_with("HTTP/1.1 200") && !closed, "{got:?}");
