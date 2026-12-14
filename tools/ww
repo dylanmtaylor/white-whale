@@ -182,6 +182,47 @@ def http_get(url, key=None, timeout=5):
 
 
 # ------------------------------------------------------------------------------------------------ up / down
+def run_ids():
+    """(uid, gid) the container runs as: WW_RUN_UID / WW_RUN_GID as Compose resolves them (default 1000:1000)."""
+    try:
+        return int(setting("WW_RUN_UID")), int(setting("WW_RUN_GID"))
+    except (TypeError, ValueError):
+        die(f"WW_RUN_UID / WW_RUN_GID must be numeric ids, got {setting('WW_RUN_UID')!r}:{setting('WW_RUN_GID')!r}")
+
+
+def writable_by(st, uid, gid):
+    """True when a directory with stat `st` lets uid:gid create files (write + search bits; root always)."""
+    if uid == 0:
+        return True
+    if st.st_uid == uid:
+        return st.st_mode & 0o300 == 0o300
+    if st.st_gid == gid:
+        return st.st_mode & 0o030 == 0o030
+    return st.st_mode & 0o003 == 0o003
+
+
+def prepare_prefix_dir(prefix):
+    """The host prefix tier directory (WW_HOST_PREFIX_DIR, bind-mounted at /prefix) for the container user
+    (WW_RUN_UID:WW_RUN_GID). The engine fails its boot on a tier it cannot write (WW_PREFIX_DISK_OPTIONAL=1 serves
+    without it), so: a missing directory is created 0700 and, when ww runs as root, chowned to the run ids; as
+    another user it is created for the caller and ww warns when the ids differ. An existing directory the run ids
+    cannot write gets the same warning."""
+    uid, gid = run_ids()
+    if not prefix.is_dir():
+        prefix.mkdir(mode=0o700, parents=True)
+        if os.geteuid() == 0 and (uid, gid) != (0, 0):
+            os.chown(prefix, uid, gid)
+            note(f"created the prefix tier directory {prefix} for {uid}:{gid} (WW_RUN_UID:WW_RUN_GID)")
+        else:
+            note(f"created the prefix tier directory {prefix}")
+    st = prefix.stat()
+    if not writable_by(st, uid, gid):
+        note(f"warning: the container runs as {uid}:{gid} (WW_RUN_UID:WW_RUN_GID), which cannot write the prefix "
+             f"tier {prefix} (owner {st.st_uid}:{st.st_gid}, mode {st.st_mode & 0o777:o}); the engine will refuse to "
+             f"boot. Fix: `sudo chown {uid}:{gid} {prefix}`, or set WW_RUN_UID={st.st_uid} WW_RUN_GID={st.st_gid} "
+             f"in {DEPLOY_ENV} (docs/setup.md)")
+
+
 def cmd_up(a):
     if not env_files() and not a.no_env_file:
         die(f"no env file: copy deploy/.env.example to {DEPLOY_ENV} and set it up (docs/setup.md), or pass "
@@ -193,10 +234,7 @@ def cmd_up(a):
             "another with `ww switch-image TAG` (docs/setup.md)")
     # The self-contained image (deploy/Dockerfile.source) bundles CUDA: label io.whitewhale.cuda=bundled-*.
     bundled = a.bundled_cuda or (not a.host_cuda and (info.split("|") + [""])[1].startswith("bundled"))
-    prefix = Path(setting("WW_HOST_PREFIX_DIR")).expanduser()
-    if not prefix.is_dir():
-        prefix.mkdir(mode=0o700, parents=True)
-        note(f"created the prefix tier directory {prefix}")
+    prepare_prefix_dir(Path(setting("WW_HOST_PREFIX_DIR")).expanduser())
     for c in LEGACY_CONTAINERS:
         if docker_out("ps", "-aq", "-f", f"name=^{c}$"):
             note(f"stopping and removing the pre-rename container {c}")

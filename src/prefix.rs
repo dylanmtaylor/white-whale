@@ -28,6 +28,9 @@ const MAGIC: &[u8; 8] = b"DS4KV004";
 const MAGIC_BLAKE3: &[u8; 8] = b"DS4KV4B3";
 const MAGIC_XXH3: &[u8; 8] = b"DS4KV4X3";
 const HEADER: usize = 8 + 32 + 32;
+/// The name prefix of a persist's temp file (`tempfile`'s default), removed
+/// by `trim_disk_in` when a killed process left one (review P4).
+const TEMP_PREFIX: &str = ".tmp";
 
 /// `WW_PREFIX_CHECKSUM`: the payload checksum written into new snapshot
 /// files. A file names its algorithm in its magic, and reads verify every
@@ -163,6 +166,84 @@ fn mib_env(name: &str, default: usize) -> Result<usize> {
 fn hex(key: &Key) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
+/// The prompt path's arithmetic epoch, hashed into every snapshot key
+/// (`namespace_with`). Bump it by hand in the change that alters the numerics
+/// of a prompt chunk (a kernel, a reduction order, a precision, the default
+/// of a `PROMPT_NUMERICS_FLAGS` flag): snapshots of the old epoch then miss
+/// and age out of the disk LRU; nothing is deleted. Checklist:
+/// CONTRIBUTING.md, "Prefix-tier epoch".
+///
+/// | Epoch | Date | Change |
+/// |---|---|---|
+/// | 1 | 2026-12-13 | First epoch: the key covers the epoch and `PROMPT_NUMERICS_FLAGS` (docs/notes/code-review-prefix-2026-12-13.md, P1) |
+pub(crate) const PROMPT_PATH_EPOCH: u32 = 1;
+
+/// Every boot-read flag whose value can change the bytes a prompt chunk
+/// writes into the KV cache: kernel choice, precision, reduction order, row
+/// split, expert placement. Their raw values (unset and empty alike) are
+/// hashed into the namespace, so a boot with other values never restores
+/// these snapshots. Inclusive on purpose: a dispatch-only flag in the list
+/// costs one cold tier when it changes; a numerics flag missing from it
+/// restores KV of other arithmetic. Left out: I/O, staging, memory budgets,
+/// threads, decode-only and sampling flags (the list and the reasons:
+/// docs/notes/code-review-prefix-2026-12-13.md, P1). Sorted; registered in
+/// `env_registry::FLAGS` (tested).
+pub(crate) const PROMPT_NUMERICS_FLAGS: &[&str] = &[
+    "WW_BATCH_TOPK", "WW_COLD_CTAS", "WW_COLD_PLAN", "WW_COLD_PROMPT", "WW_COLD_RESIDENT_FIRST", "WW_CPU_EXPERTS",
+    "WW_CPU_EXPERTS_PREC", "WW_CP_INDEX", "WW_CP_INDEX_BACKOFF", "WW_CP_INDEX_BLOCK", "WW_CP_INDEX_MIN_ROWS",
+    "WW_DENSE_GROUPED", "WW_DOT_TILE", "WW_EXPAND_PREPARE_V2", "WW_EXPERT_EPILOGUE_FUSE", "WW_EXPERT_FLAT",
+    "WW_FAST_ATTN", "WW_FAST_ATTN_V2", "WW_FAST_ATTN_V3", "WW_FAST_ATTN_V3_MIN_ROWS", "WW_FAST_RMS",
+    "WW_FLASHINFER_PREFILL", "WW_FLASH_ROT", "WW_FULL_TAIL_ROWS", "WW_FUSED_FINISH", "WW_FUSED_GEMV",
+    "WW_FUSE_RESIDUAL", "WW_GPU_COMPRESS", "WW_GPU_INDEX", "WW_GPU_PROMPT_DESC", "WW_GPU_ROUTER",
+    "WW_GPU_ROUTER_FULL", "WW_GROUP_ATTN", "WW_GROUP_ROT", "WW_GROUP_WIN", "WW_HEAD_PARALLEL_MIXED",
+    "WW_HEAD_PARALLEL_PREFILL", "WW_HEAD_ROW_TILES", "WW_HEAD_TOKEN_TILES", "WW_H_BF16", "WW_INDEX_SCORE_EPILOGUE",
+    "WW_INDEX_SELECT_BATCH", "WW_INDEX_SELECT_RADIX", "WW_MOE_FUSED", "WW_MOVE_BF16", "WW_OVERLAP_PREFILL_ENGRAM",
+    "WW_O_BF16", "WW_PACKED_DENSE", "WW_PACKED_INDEX", "WW_PARALLEL_PREFILL_ROUTER", "WW_PEER_REDUCE",
+    "WW_PIPELINE_PREFILL", "WW_PREFILL_BATCHED_MQA", "WW_PREFILL_BLAS", "WW_PREFILL_BOUNDED_REPLAY",
+    "WW_PREFILL_DECODER_PRUNE", "WW_PREFILL_GPU_POOL_PAIRS", "WW_PREFILL_INDEX_FP8", "WW_PREFILL_INDEX_MMA",
+    "WW_PREFILL_LT", "WW_PREFILL_MX_TILES", "WW_PREFILL_ROUTER_BOUNDS", "WW_PREFILL_SAMPLED_TOPK",
+    "WW_PROMPT_GROUPS", "WW_PROMPT_INDEX_V2", "WW_PROMPT_INDEX_V2_MIB", "WW_PROMPT_LANES", "WW_PROMPT_ORDER",
+    "WW_PROMPT_PEER_WORK", "WW_QKV_PREP_FUSE", "WW_Q_BF16", "WW_RECIPE_PREFILL", "WW_REUSE_QUANT",
+    "WW_ROUTE_TOPK_V2", "WW_STABLE_DOT_WS", "WW_STABLE_DOT_WS_R", "WW_STABLE_DOT_WS_TB", "WW_TP2_GROUP_ROWS",
+    "WW_TP2_HITS_FIRST", "WW_TP2_INDEX", "WW_TP2_MIN_ROWS", "WW_TP2_PACKED_INPUT", "WW_TP2_PREFILL",
+    "WW_TP_DENSE", "WW_TP_DENSE_BF16_WIRE", "WW_WHOLE_GROUPS", "WW_Y_BF16",
+];
+
+/// The members of `PROMPT_NUMERICS_FLAGS` that `/admin/flags` can also switch
+/// at runtime (src/runtime_flags.rs `FLAGS`). A design smell: a runtime flip
+/// changes the prompt arithmetic under an unchanged key (the key holds the
+/// boot value), so snapshots stored after the flip restore on a boot with the
+/// old value, and the reverse. A test keeps this list equal to the
+/// intersection, so a new runtime prompt-numerics flag shows up here.
+pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    "WW_COLD_RESIDENT_FIRST", "WW_DENSE_GROUPED", "WW_EXPAND_PREPARE_V2", "WW_EXPERT_EPILOGUE_FUSE",
+    "WW_EXPERT_FLAT", "WW_FAST_ATTN_V2", "WW_FAST_ATTN_V3", "WW_FAST_ATTN_V3_MIN_ROWS", "WW_HEAD_PARALLEL_MIXED",
+    "WW_HEAD_PARALLEL_PREFILL", "WW_HEAD_ROW_TILES", "WW_HEAD_TOKEN_TILES", "WW_INDEX_SCORE_EPILOGUE",
+    "WW_INDEX_SELECT_BATCH", "WW_INDEX_SELECT_RADIX", "WW_PROMPT_ORDER", "WW_QKV_PREP_FUSE", "WW_ROUTE_TOPK_V2",
+    "WW_STABLE_DOT_WS", "WW_STABLE_DOT_WS_R", "WW_STABLE_DOT_WS_TB",
+];
+
+/// Hash the prompt-path epoch and the raw value of every
+/// `PROMPT_NUMERICS_FLAGS` name (`value`: the boot environment; tests pass
+/// their own). Unset and empty hash alike.
+fn hash_prompt_path(h: &mut Sha256, epoch: u32, value: impl Fn(&str) -> Option<std::ffi::OsString>) {
+    use std::os::unix::ffi::OsStrExt;
+    h.update(b"prompt path epoch");
+    h.update(epoch.to_le_bytes());
+    for name in PROMPT_NUMERICS_FLAGS {
+        h.update((name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        match value(name).filter(|v| !v.is_empty()) {
+            None => h.update([0u8]),
+            Some(v) => {
+                h.update([1u8]);
+                h.update((v.len() as u64).to_le_bytes());
+                h.update(v.as_bytes());
+            }
+        }
+    }
+}
+
 /// `grid`: `WW_PREFIX_GRID` in effect. A grid boot never restores a snapshot
 /// a legacy boot stored: a legacy idle tool prefill stores at arbitrary
 /// 64-token points, so a legacy snapshot at a chunk multiple may come from a
@@ -211,6 +292,8 @@ fn namespace_with(root: &Path, chunk: usize, grid: bool) -> Result<Sha256> {
     if grid {
         h.update(b"chunk-grid restore points and idle stores v1");
     }
+    // Review P1 (2026-12-13): the prompt path's epoch and its boot flags.
+    hash_prompt_path(&mut h, PROMPT_PATH_EPOCH, |name| crate::env::var_os(name));
     h.update((chunk as u64).to_le_bytes());
     h.update(Sha256::digest(fs::read(root.join("tokenizer.json"))?));
     let config = fs::read(root.join("config.json"))?;
@@ -251,6 +334,8 @@ pub(crate) mod restore_pool;
 pub(crate) mod direct;
 #[path = "prefix_direct_io.rs"]
 mod direct_io;
+#[path = "prefix_persist.rs"]
+pub(crate) mod persist;
 
 /// RAM-tier counters for `/metrics` (reported in the `prompt_order` block).
 pub(crate) mod tier_stats {
@@ -295,6 +380,8 @@ pub(crate) mod tier_stats {
     pub(super) static SNAPSHOTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
     pub(super) static RESTORE_TOKENS: AtomicU64 = AtomicU64::new(0);
     pub(super) static STORES: AtomicU64 = AtomicU64::new(0);
+    /// Review P4: temp files of interrupted disk stores removed (boot and trims).
+    pub(super) static TMP_REMOVED: AtomicU64 = AtomicU64::new(0);
 
     /// `/metrics` `prefix_tier`.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -310,6 +397,8 @@ pub(crate) mod tier_stats {
         pub restore_tokens: u64,
         /// Snapshot entries saved into the tier (`save`): targets and DSpark sidecars.
         pub stores: u64,
+        /// Temp files of interrupted disk stores (a killed process) removed from the tier directory.
+        pub tmp_files_removed: u64,
     }
     pub(crate) fn tier() -> Tier {
         Tier {
@@ -322,6 +411,7 @@ pub(crate) mod tier_stats {
             restores: RESTORED_RAM.load(Relaxed) + RESTORED_DISK.load(Relaxed),
             restore_tokens: RESTORE_TOKENS.load(Relaxed),
             stores: STORES.load(Relaxed),
+            tmp_files_removed: TMP_REMOVED.load(Relaxed),
         }
     }
 
@@ -580,9 +670,10 @@ pub struct PrefixCache {
     /// Set as a whole every step (`set_share_pins`), at most half the tier.
     share_pins: Vec<(Key, usize)>,
     share_pinned_bytes: usize,
-    /// Disk persists in flight (`save` hashes and writes off the serving
-    /// thread; the GPUs idled ~0.6 s per store point while it ran inline).
-    persists: Vec<std::thread::JoinHandle<()>>,
+    /// Disk persists (`save` hashes and writes off the serving thread; the
+    /// GPUs idled ~0.6 s per store point while it ran inline), the RAM-only
+    /// entries and the disk-mtime touches (src/prefix_persist.rs).
+    disk_io: DiskIo,
     /// `WW_PREFIX_STORE_ASYNC=1`: stores whose copies are done and whose
     /// image is being assembled off the engine thread, in store order. They
     /// are published (`land`) before any lookup or later store.
@@ -642,6 +733,33 @@ pub struct PrefixCache {
     last_disk: Option<std::time::Duration>,
 }
 
+/// The disk side of the tier's bookkeeping (code review P3, P5, P6,
+/// docs/notes/code-review-prefix-2026-12-13.md).
+#[derive(Default)]
+struct DiskIo {
+    /// `WW_PREFIX_PERSIST_*`: the bounded persist pool.
+    persister: persist::Persister,
+    /// RAM entries stored RAM-only (share points, replay images, a store
+    /// whose persist was refused): no disk copy. A durable store of such a
+    /// key writes the RAM bytes to disk and removes it (review P5);
+    /// `forget_share_point` drops only keys in this set. May name keys no
+    /// longer in RAM (pruned in `save`).
+    ram_only: HashSet<Key>,
+    /// `WW_PREFIX_DISK_TOUCH_S`: when each key's disk file was last touched
+    /// on a RAM hit (review P3).
+    touched: HashMap<Key, std::time::Instant>,
+    /// Tests: the touch interval and the persist bounds of this tier,
+    /// instead of the process flags.
+    touch_s: Option<u64>,
+    limits: Option<persist::Limits>,
+    /// Durable stores the pool refused (review P6), oldest first: retried
+    /// from their RAM bytes when the pool has room (`land`), flushed at
+    /// exit. A key that left RAM before its retry is dropped and counted
+    /// (`prefix_disk_io.persist_deferred_dropped`). `forget_share_point`
+    /// never drops a key listed here: it is a durable checkpoint.
+    deferred: VecDeque<Key>,
+}
+
 /// An asynchronous store not yet published (`crate::prefix_store`).
 pub(crate) struct Inflight {
     pub key: Key,
@@ -652,12 +770,39 @@ pub(crate) struct Inflight {
     pub draft: Option<(Key, usize, Vec<u8>)>,
 }
 
+/// `WW_PREFIX_DISK_OPTIONAL=1`: an unusable disk tier directory only logs and turns the disk tier off (the behaviour
+/// before 2026-12-13); unset, a configured tier that cannot be used fails the boot.
+fn disk_optional() -> bool {
+    crate::env::var("WW_PREFIX_DISK_OPTIONAL").is_ok_and(|v| v == "1")
+}
+
+/// The configured disk tier `dir` cannot be used: `Err` (the boot fails with the reason and the fix) unless
+/// `optional`, which logs and returns `Ok` (the caller turns the disk tier off).
+fn disk_unusable(dir: &Path, e: &anyhow::Error, optional: bool) -> Result<()> {
+    if optional {
+        eprintln!(
+            "KV disk tier unavailable ({}): {e:#}; serving without it (WW_PREFIX_DISK_OPTIONAL=1)",
+            dir.display()
+        );
+        return Ok(());
+    }
+    anyhow::bail!(
+        "KV disk tier directory {} is not usable: {e:#}. The container user (WW_RUN_UID:WW_RUN_GID, default \
+         1000:1000) must be able to create and write it: `tools/ww up` creates it for that user, or chown the host \
+         directory (WW_HOST_PREFIX_DIR). WW_PREFIX_DISK_OPTIONAL=1 serves without the disk tier instead; \
+         WW_PREFIX_DISK_MIB=0 turns it off",
+        dir.display()
+    )
+}
+
 impl Drop for PrefixCache {
     fn drop(&mut self) {
         self.land(true);
-        for h in self.persists.drain(..) {
-            let _ = h.join();
-        }
+        // Refused persists still in RAM are written at exit, beyond the
+        // pending bounds (their bytes are already resident), as the old
+        // per-store threads would have; then every pending write is joined.
+        self.flush_deferred();
+        self.disk_io.persister.finish();
     }
 }
 impl PrefixCache {
@@ -679,15 +824,19 @@ impl PrefixCache {
         restore_pool::validate_env()?;
         // `WW_PREFIX_RESTORE_DIRECT` / `_CHUNK_MIB` / `_HASH_THREADS`.
         direct::validate_env()?;
+        // `WW_PREFIX_PERSIST_*` / `WW_PREFIX_DISK_TOUCH_S`.
+        persist::validate_env()?;
         parse_checksum(crate::env::var("WW_PREFIX_CHECKSUM").ok().as_deref())?;
         let ram_limit = mib_env("WW_PREFIX_RAM_MIB", 2048)?;
         let disk_limit = mib_env("WW_PREFIX_DISK_MIB", 65536)?;
         let mut dir = crate::env::var_os("WW_PREFIX_DIR")
             .filter(|v| !v.is_empty() && disk_limit > 0)
             .map(PathBuf::from);
+        // A configured disk tier that cannot be used fails the boot (ops review M9): serving without it re-prefills
+        // every stored context after each restart, and the only sign was one log line.
+        let disk_optional = disk_optional();
         if let Some(d) = &dir {
-            if let Err(e) = fs::DirBuilder::new().recursive(true).mode(0o700).create(d) {
-                eprintln!("KV disk directory unavailable: {e}");
+            if !Self::check_disk_dir(d, disk_optional)? {
                 dir = None;
             }
         }
@@ -750,20 +899,40 @@ impl PrefixCache {
             pinned_bytes: 0,
             share_pins: Vec::new(),
             share_pinned_bytes: 0,
-            persists: Vec::new(),
+            disk_io: DiskIo::default(),
             inflight: VecDeque::new(),
         };
-        if let Some(dir) = &out.dir {
-            if let Err(e) = Self::lock_dir(dir).and_then(|_lock| out.trim_disk(0)) {
-                eprintln!("KV disk store unavailable: {e:#}");
-                out.dir = None;
-            }
-        }
+        out.open_disk(disk_optional)?;
         tier_stats::RAM_CAPACITY.store(out.ram_limit as u64, std::sync::atomic::Ordering::Relaxed);
         let disk = if out.dir.is_some() { out.disk_limit as u64 } else { 0 };
         tier_stats::DISK_CAPACITY.store(disk, std::sync::atomic::Ordering::Relaxed);
+        persist::stats::set_disk_tier(out.dir.is_some());
         out.publish_ram();
         Ok(out)
+    }
+    /// Boot: under the directory lock, remove the temp files of persists a
+    /// killed process left (review P4, counted in `/metrics`
+    /// `prefix_tier.tmp_files_removed`) and trim the tier to its limit. An
+    /// unusable directory turns the disk tier off. Returns the temp files
+    /// removed.
+    /// Boot-time disk-tier check: lock the directory and run one trim (which also removes temp files
+    /// left by interrupted stores). An unusable directory fails the boot unless `WW_PREFIX_DISK_OPTIONAL=1`
+    /// (ops review M9); with it the disk tier is turned off with one log line.
+    fn open_disk(&mut self, disk_optional: bool) -> Result<usize> {
+        let Some(dir) = self.dir.clone() else { return Ok(0) };
+        match Self::lock_dir(&dir).and_then(|_lock| self.trim_disk(0)) {
+            Ok(removed) => {
+                if removed > 0 {
+                    eprintln!("prefix tier: removed {removed} temp files left by interrupted disk stores");
+                }
+                Ok(removed)
+            }
+            Err(e) => {
+                disk_unusable(&dir, &e, disk_optional)?;
+                self.dir = None;
+                Ok(0)
+            }
+        }
     }
     /// `WW_PREFIX_GRID=1` in effect for this boot (`grid::inert_reason`).
     pub(crate) fn grid(&self) -> bool {
@@ -858,6 +1027,21 @@ impl PrefixCache {
         }
         Ok(0)
     }
+    /// Boot check of the disk tier directory: create it (0700) when missing and open its lock file for writing.
+    /// `Ok(true)`: usable. `Ok(false)`: unusable and `optional` (`WW_PREFIX_DISK_OPTIONAL=1`; the tier is off).
+    /// `Err`: unusable and required, the boot fails.
+    fn check_disk_dir(dir: &Path, optional: bool) -> Result<bool> {
+        let probe = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(anyhow::Error::from)
+            .and_then(|()| Self::lock_dir(dir).map(drop));
+        match probe {
+            Ok(()) => Ok(true),
+            Err(e) => disk_unusable(dir, &e, optional).map(|()| false),
+        }
+    }
     fn lock_dir(dir: &Path) -> Result<File> {
         let f = OpenOptions::new()
             .create(true)
@@ -897,16 +1081,18 @@ impl PrefixCache {
         self.ram.iter().any(|(k, _)| k == key) || self.inflight.iter().any(|e| e.key == *key)
     }
     /// `WW_PREFIX_SHARE`: drop a superseded share point (target and DSpark
-    /// sidecar) from the RAM tier, unless a pin holds it. Share points are
-    /// RAM-only, so nothing is on disk. False while its store is still in
-    /// flight (the caller retries at a later step).
+    /// sidecar) from the RAM tier, unless a pin holds it. Only a RAM-only
+    /// entry is dropped: a key that a durable store also claimed (another
+    /// session's own checkpoint at the same prefix, review P5) stays for the
+    /// LRU. False while its store is still in flight (the caller retries at
+    /// a later step).
     pub(crate) fn forget_share_point(&mut self, key: &Key) -> bool {
         self.land(false);
         if self.inflight.iter().any(|e| e.key == *key) {
             return false;
         }
         for k in [*key, self.draft_key_of(key)] {
-            if self.pinned(&k) {
+            if self.pinned(&k) || !self.disk_io.ram_only.contains(&k) || self.disk_io.deferred.contains(&k) {
                 continue;
             }
             if let Some(i) = self.ram.iter().position(|(e, _)| e == &k) {
@@ -969,6 +1155,7 @@ impl PrefixCache {
             self.unpin_consumed(&key);
             self.tag(key, pos);
             self.read_chain(&key);
+            self.touch_disk(&key);
             return Ok(Some((Tier::Ram, data)));
         }
         if let Some(path) = self.file(&key).filter(|p| p.exists()) {
@@ -1018,6 +1205,9 @@ impl PrefixCache {
         if !self.ram.iter().any(|e| e.0 == key) {
             self.tag(key, pos);
             self.save(key, data.to_vec(), ram_only);
+        } else if !ram_only {
+            // Review P5: a durable sidecar store of a RAM-only entry.
+            self.make_durable(&key);
         }
         Ok(())
     }
@@ -1469,15 +1659,34 @@ impl PrefixCache {
     fn publish_ram(&self) {
         tier_stats::RAM_BYTES.store(self.ram_bytes as u64, std::sync::atomic::Ordering::Relaxed);
     }
-    fn trim_disk(&self, incoming: u64) -> Result<()> {
-        let Some(dir) = &self.dir else { return Ok(()) };
+    fn trim_disk(&self, incoming: u64) -> Result<usize> {
+        let Some(dir) = &self.dir else { return Ok(0) };
         Self::trim_disk_in(dir, self.disk_limit, incoming)
     }
-    fn trim_disk_in(dir: &Path, disk_limit: usize, incoming: u64) -> Result<()> {
+    /// Trim the tier to `disk_limit` with room for `incoming` bytes, oldest
+    /// mtime first. The caller holds the directory lock (`lock_dir`), and
+    /// every writer creates its temp file only under that lock, so every
+    /// `.tmp*` file found here belongs to a persist that a killed process
+    /// left (review P4): it is removed, or counted against the limit while
+    /// it can not be. Returns the temp files removed.
+    fn trim_disk_in(dir: &Path, disk_limit: usize, incoming: u64) -> Result<usize> {
         let mut entries = vec![];
+        let (mut tmp_removed, mut tmp_bytes) = (0usize, 0u64);
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let name = entry.file_name();
+            if name.to_str().is_some_and(|n| n.starts_with(TEMP_PREFIX)) && entry.file_type()?.is_file() {
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => tmp_removed += 1,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => {
+                        eprintln!("prefix tier: can not remove {}: {e}", entry.path().display());
+                        tmp_bytes = tmp_bytes.saturating_add(size);
+                    }
+                }
+                continue;
+            }
             // Both namespaces' files share one LRU and one byte limit.
             let Some(k) = name
                 .to_str()
@@ -1499,9 +1708,10 @@ impl PrefixCache {
                 entry.path(),
             ));
         }
+        tier_stats::TMP_REMOVED.fetch_add(tmp_removed as u64, std::sync::atomic::Ordering::Relaxed);
         let mut total = entries
             .iter()
-            .fold(incoming, |n, (_, sz, _)| n.saturating_add(*sz));
+            .fold(incoming.saturating_add(tmp_bytes), |n, (_, sz, _)| n.saturating_add(*sz));
         entries.sort_unstable_by_key(|(time, _, _)| *time);
         let mut kept = entries.len();
         for (_, sz, file) in &entries {
@@ -1526,7 +1736,7 @@ impl PrefixCache {
         for (gauge, n) in tier_stats::SNAPSHOTS.iter().zip(classes) {
             gauge.store(n, std::sync::atomic::Ordering::Relaxed);
         }
-        Ok(())
+        Ok(tmp_removed)
     }
     /// 0 = legacy (`<hex>.kv`), 1 = grid (`g1-*.kv`).
     fn snapshot_class(file: &Path) -> usize {
@@ -1761,6 +1971,8 @@ impl PrefixCache {
                 self.tag(key, pos);
                 // `WW_PREFIX_EVICT=chain`: read, so no longer superseded (it keeps its protection).
                 self.read_chain(&key);
+                // Review P3: the disk LRU sees the RAM hit.
+                self.touch_disk(&key);
                 evict::looked_up(evict::Lookup::Ram);
                 tier_stats::RESTORED_RAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 tier_stats::RESTORE_TOKENS.fetch_add(pos as u64, std::sync::atomic::Ordering::Relaxed);
@@ -1972,6 +2184,18 @@ impl PrefixCache {
                 let entry = self.ram.remove(i).unwrap();
                 self.ram.push_back(entry);
                 self.tag(key, pos);
+            } else if self.disk_io.ram_only.contains(&key) {
+                // Review P5: the key is in RAM only (a share point or a replay
+                // image), but this is a durable checkpoint: write the RAM
+                // bytes to disk (no encode: same key, same snapshot) and
+                // treat it as the durable store it is.
+                if self.evict_mode.unwrap_or_else(evict::mode_now) == evict::Mode::Chain {
+                    self.chain_store(tokens, pos, span, false)?;
+                }
+                self.tag(key, pos);
+                self.make_durable(&key);
+            } else {
+                self.touch_disk(&key);
             }
             return Ok(None);
         }
@@ -2120,6 +2344,7 @@ impl PrefixCache {
             let entry = self.ram.remove(i).unwrap();
             let data = entry.1.clone();
             self.ram.push_back(entry);
+            self.touch_disk(key);
             return Ok(Some(data));
         }
         let Some(path) = self.file(key).filter(|p| p.exists()) else {
@@ -2195,6 +2420,9 @@ impl PrefixCache {
                 }
             }
         }
+        if !self.disk_io.deferred.is_empty() {
+            self.retry_deferred();
+        }
         landed
     }
     #[cfg(test)]
@@ -2210,7 +2438,9 @@ impl PrefixCache {
     fn save(&mut self, key: Key, data: Vec<u8>, ram_only: bool) {
         tier_stats::STORES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         evict::stored();
+        self.prune_ram_only();
         if ram_only {
+            self.disk_io.ram_only.insert(key);
             self.remember(key, Bytes::from(data), false);
             return;
         }
@@ -2220,42 +2450,161 @@ impl PrefixCache {
             .filter(|_| data.len() + HEADER <= self.disk_limit)
         {
             if !path.exists() {
-                // Hash and write in the background: the serving thread (and
-                // both GPUs) otherwise wait ~0.6 s per store point.
-                let (bytes, disk_limit) = (data.clone(), self.disk_limit);
-                // `WW_PREFIX_CHECKSUM`, read at the store; the file names it.
-                let checksum = checksum_now();
-                self.persists.retain(|h| !h.is_finished());
-                self.persists.push(std::thread::spawn(move || {
-                    let persist = || -> Result<()> {
-                        let dir = path.parent().unwrap();
-                        let _lock = Self::lock_dir(dir)?;
-                        if path.exists() {
-                            return Ok(());
-                        }
-                        Self::trim_disk_in(dir, disk_limit, (bytes.len() + HEADER) as u64)?;
-                        let mut f = tempfile::NamedTempFile::new_in(dir)?;
-                        f.write_all(checksum.magic())?;
-                        f.write_all(&key)?;
-                        f.write_all(&checksum.digest(&bytes))?;
-                        f.write_all(&bytes)?;
-                        f.persist(&path)?;
-                        Self::note_disk_write(&path, (bytes.len() + HEADER) as u64);
-                        Ok(())
-                    };
-                    if let Err(e) = persist() {
-                        eprintln!("KV disk store failed: {e:#}");
-                    }
-                }));
-                if cfg!(test) {
-                    // Tests read the file straight after `store`.
-                    if let Some(h) = self.persists.pop() {
-                        let _ = h.join();
-                    }
+                if !self.persist(key, path, data.clone()) {
+                    // Review P6: the persist pool is full. The entry stays
+                    // in RAM only (it has no disk copy), counted, and its
+                    // write is retried from RAM when the pool has room.
+                    self.disk_io.ram_only.insert(key);
+                    self.defer(key);
+                    self.remember(key, data, false);
+                    return;
                 }
+            } else {
+                self.touch_disk(&key);
             }
         }
+        self.disk_io.ram_only.remove(&key);
         self.remember(key, data, true);
+    }
+    /// Queue the disk write of `bytes` under `key` at `path` on the persist
+    /// pool (src/prefix_persist.rs). False: refused (the pool is full).
+    fn persist(&mut self, key: Key, path: PathBuf, bytes: Bytes) -> bool {
+        let limits = self.disk_io.limits.unwrap_or_else(persist::limits_now);
+        self.persist_with(key, path, bytes, limits)
+    }
+    fn persist_with(&mut self, key: Key, path: PathBuf, bytes: Bytes, limits: persist::Limits) -> bool {
+        // Hash and write in the background: the serving thread (and
+        // both GPUs) otherwise wait ~0.6 s per store point.
+        let disk_limit = self.disk_limit;
+        // `WW_PREFIX_CHECKSUM`, read at the store; the file names it.
+        let checksum = checksum_now();
+        let size = bytes.len();
+        let done = self.disk_io.persister.submit(size, limits, move || {
+            let persist = || -> Result<()> {
+                let dir = path.parent().unwrap();
+                if path.exists() {
+                    return Ok(());
+                }
+                // Hash before the directory lock: a second worker hashes
+                // while the first writes, and the lock (which `discard` and
+                // other writers wait on) is held only for trim and write.
+                let digest = checksum.digest(&bytes);
+                let _lock = Self::lock_dir(dir)?;
+                if path.exists() {
+                    return Ok(());
+                }
+                Self::trim_disk_in(dir, disk_limit, (bytes.len() + HEADER) as u64)?;
+                let mut f = tempfile::NamedTempFile::new_in(dir)?;
+                f.write_all(checksum.magic())?;
+                f.write_all(&key)?;
+                f.write_all(&digest)?;
+                f.write_all(&bytes)?;
+                f.persist(&path)?;
+                Self::note_disk_write(&path, (bytes.len() + HEADER) as u64);
+                Ok(())
+            };
+            if let Err(e) = persist() {
+                eprintln!("KV disk store failed: {e:#}");
+            }
+        });
+        let Some(done) = done else { return false };
+        if cfg!(test) {
+            // Tests read the file straight after `store`.
+            let _ = done.recv();
+        }
+        true
+    }
+    /// Review P5: `key` is in RAM as a RAM-only entry and a durable store
+    /// names it: write its RAM bytes to disk. It is then no longer RAM-only
+    /// (even when the pool refuses the write, so that `forget_share_point`
+    /// leaves the checkpoint to the LRU).
+    fn make_durable(&mut self, key: &Key) {
+        if !self.disk_io.ram_only.remove(key) {
+            return;
+        }
+        let Some(data) = self.ram.iter().find(|(k, _)| k == key).map(|(_, d)| d.clone()) else { return };
+        if let Some(path) = self.file(key).filter(|p| data.len() + HEADER <= self.disk_limit && !p.exists()) {
+            persist::stats::durable_upgrade();
+            if !self.persist(*key, path, data) {
+                self.defer(*key);
+            }
+        }
+    }
+    /// Review P6: retry `key`'s refused persist later (`retry_deferred`).
+    fn defer(&mut self, key: Key) {
+        if !self.disk_io.deferred.contains(&key) {
+            self.disk_io.deferred.push_back(key);
+        }
+    }
+    /// Review P6: submit refused persists, oldest first, while the pool has
+    /// room. Runs at every `land` (each step and before every lookup or
+    /// store). Their bytes are the RAM tier's own (`Bytes` clones), so a
+    /// retry adds no memory while the entry stays in RAM.
+    fn retry_deferred(&mut self) {
+        while let Some(key) = self.disk_io.deferred.front().copied() {
+            let data = self.ram.iter().find(|(k, _)| *k == key).map(|(_, d)| d.clone());
+            let path = self.file(&key).filter(|_| data.as_ref().is_some_and(|d| d.len() + HEADER <= self.disk_limit));
+            let (Some(data), Some(path)) = (data, path) else {
+                // Evicted from RAM before its write: the checkpoint is gone.
+                self.disk_io.deferred.pop_front();
+                persist::stats::deferred_dropped();
+                continue;
+            };
+            if path.exists() {
+                self.disk_io.deferred.pop_front();
+                self.disk_io.ram_only.remove(&key);
+                continue;
+            }
+            let limits = self.disk_io.limits.unwrap_or_else(persist::limits_now);
+            if !self.disk_io.persister.fits(data.len(), limits) {
+                return;
+            }
+            self.disk_io.deferred.pop_front();
+            if self.persist_with(key, path, data, limits) {
+                self.disk_io.ram_only.remove(&key);
+                persist::stats::deferred_written();
+            } else {
+                self.disk_io.deferred.push_front(key);
+                return;
+            }
+        }
+    }
+    /// At exit: write every deferred persist whose entry is still in RAM.
+    fn flush_deferred(&mut self) {
+        let base = self.disk_io.limits.unwrap_or_else(persist::limits_now);
+        self.disk_io.limits = Some(persist::Limits { threads: base.threads, queue: usize::MAX, bytes: usize::MAX });
+        self.retry_deferred();
+        self.disk_io.limits = Some(base);
+    }
+    /// Forget RAM-only marks of keys that left RAM (bounded by the RAM tier).
+    fn prune_ram_only(&mut self) {
+        if self.disk_io.ram_only.len() > 2 * self.ram.len() + 16 {
+            let live: HashSet<Key> = self.ram.iter().map(|(k, _)| *k).collect();
+            self.disk_io.ram_only.retain(|k| live.contains(k));
+        }
+    }
+    /// Review P3: a RAM hit refreshes the disk file's mtime, so the disk
+    /// tier's LRU (by mtime, `trim_disk_in`) does not trim a snapshot that
+    /// is served from RAM. At most once per `WW_PREFIX_DISK_TOUCH_S` per key
+    /// (0 = off); one `utimensat` on the scheduler thread.
+    fn touch_disk(&mut self, key: &Key) {
+        let every = self.disk_io.touch_s.unwrap_or_else(persist::touch_s_now);
+        if every == 0 || self.dir.is_none() || self.disk_io.ram_only.contains(key) {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let window = std::time::Duration::from_secs(every);
+        if self.disk_io.touched.get(key).is_some_and(|t| now.duration_since(*t) < window) {
+            return;
+        }
+        let Some(path) = self.file(key) else { return };
+        if File::open(&path).and_then(|f| f.set_modified(SystemTime::now())).is_ok() {
+            persist::stats::touched();
+        }
+        self.disk_io.touched.insert(*key, now);
+        if self.disk_io.touched.len() > 4096 {
+            self.disk_io.touched.retain(|_, t| now.duration_since(*t) < window);
+        }
     }
 }
 
@@ -2277,7 +2626,7 @@ impl PrefixCache {
             pinned_bytes: 0,
             share_pins: Vec::new(),
             share_pinned_bytes: 0,
-            persists: Vec::new(),
+            disk_io: DiskIo::default(),
             inflight: VecDeque::new(),
             file_prefix: "",
             turn: None,
@@ -2442,6 +2791,32 @@ impl PrefixCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Ops review M9: a configured disk tier the engine cannot create or write fails the boot, with the fix in the
+    /// message, unless `WW_PREFIX_DISK_OPTIONAL=1` (then the tier is off); a missing directory is created.
+    #[test]
+    fn unusable_disk_tier_fails_the_boot_unless_optional() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir()?;
+        let fresh = d.path().join("a/b");
+        assert!(PrefixCache::check_disk_dir(&fresh, false)?);
+        assert!(fresh.join(".cache.lock").is_file());
+        let ro = d.path().join("ro");
+        fs::create_dir(&ro)?;
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o500))?;
+        if File::create(ro.join("probe")).is_ok() {
+            eprintln!("SKIPPED unusable_disk_tier_fails_the_boot_unless_optional: root writes a mode-0500 directory");
+            return Ok(());
+        }
+        for dir in [ro.clone(), ro.join("missing")] {
+            let err = PrefixCache::check_disk_dir(&dir, false).expect_err("an unwritable tier must fail the boot");
+            let text = format!("{err:#}");
+            // `RUN_UID` is a setup variable, not an engine flag: the registry test must not see it as a quoted `WW_` literal.
+            assert!(text.contains("WW_PREFIX_DISK_OPTIONAL=1") && text.contains(&format!("{}RUN_UID", "WW_")), "{text}");
+            assert!(!PrefixCache::check_disk_dir(&dir, true)?, "optional: the tier is off, the boot goes on");
+        }
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    }
     #[test]
     fn checkpoint_and_tokenizer_bind_prefixes_to_their_target() -> Result<()> {
         let d = tempfile::tempdir()?;
@@ -2463,6 +2838,102 @@ mod tests {
         assert_ne!(original, namespace_with(d.path(), 32, false)?.finalize());
         fs::write(d.path().join("shard"), "changed")?;
         assert_ne!(original, namespace_with(d.path(), 64, false)?.finalize());
+        Ok(())
+    }
+
+    /// The namespace part of review P1: the prompt-path epoch and the raw
+    /// boot values of `PROMPT_NUMERICS_FLAGS` (`value` answers for `flag`
+    /// only; every other flag is unset).
+    fn prompt_path_identity(epoch: u32, flag: &str, value: Option<&str>) -> Sha256 {
+        let mut h = Sha256::new();
+        hash_prompt_path(&mut h, epoch, |name| if name == flag { value.map(Into::into) } else { None });
+        h
+    }
+
+    /// Review P1: two tiers on one directory whose prompt-path epochs or
+    /// prompt-numerics flag values differ never see each other's snapshots
+    /// (a miss, and the file stays); the same values do. Every listed flag
+    /// moves the namespace; unset and empty hash alike.
+    #[test]
+    fn prompt_path_epoch_and_flags_partition_the_tier() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let tier = |identity: Sha256| {
+            let mut c = PrefixCache::disk_for_tests(d.path(), 0);
+            c.identity = identity;
+            c
+        };
+        let tokens = [3u32, 4, 5];
+        tier(prompt_path_identity(1, "WW_Q_BF16", None)).store_for_tests(&tokens, 2, 64, false)?;
+        assert_eq!(tier(prompt_path_identity(1, "WW_Q_BF16", None)).admit_for_tests(&tokens, 2)?, "sync");
+        assert_eq!(tier(prompt_path_identity(1, "WW_Q_BF16", Some(""))).admit_for_tests(&tokens, 2)?, "sync");
+        assert_eq!(tier(prompt_path_identity(2, "WW_Q_BF16", None)).admit_for_tests(&tokens, 2)?, "miss");
+        assert_eq!(tier(prompt_path_identity(1, "WW_Q_BF16", Some("1"))).admit_for_tests(&tokens, 2)?, "miss");
+        assert_eq!(tier(prompt_path_identity(1, "WW_GPU_ROUTER", Some("1"))).admit_for_tests(&tokens, 2)?, "miss");
+        // The other epoch's store lives beside the first; neither deleted the other.
+        tier(prompt_path_identity(2, "WW_Q_BF16", None)).store_for_tests(&tokens, 2, 64, false)?;
+        assert_eq!(tier(prompt_path_identity(2, "WW_Q_BF16", None)).admit_for_tests(&tokens, 2)?, "sync");
+        assert_eq!(tier(prompt_path_identity(1, "WW_Q_BF16", None)).admit_for_tests(&tokens, 2)?, "sync");
+        let kv = fs::read_dir(d.path())?.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".kv")).count();
+        assert_eq!(kv, 2);
+        // Each flag, set to "1" or to "0", gives its own namespace.
+        let base = prompt_path_identity(PROMPT_PATH_EPOCH, "", None).finalize();
+        let mut seen = HashSet::from([base]);
+        for name in PROMPT_NUMERICS_FLAGS {
+            for v in ["1", "0"] {
+                assert!(seen.insert(prompt_path_identity(PROMPT_PATH_EPOCH, name, Some(v)).finalize()), "{name}={v}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Review P1: the flag list is sorted, every name is a registered engine
+    /// flag, and `RUNTIME_PROMPT_NUMERICS` is exactly its runtime-switchable
+    /// part (a new runtime prompt-numerics flag must be listed there).
+    #[test]
+    fn prompt_numerics_flags_are_registered_and_the_runtime_ones_listed() {
+        assert!(PROMPT_NUMERICS_FLAGS.windows(2).all(|w| w[0] < w[1]), "sorted, no duplicates");
+        for name in PROMPT_NUMERICS_FLAGS {
+            assert!(crate::env_registry::FLAGS.binary_search(name).is_ok(), "{name} is not a registered flag");
+        }
+        let runtime: Vec<&str> = PROMPT_NUMERICS_FLAGS
+            .iter()
+            .copied()
+            .filter(|name| crate::runtime_flags::FLAGS.iter().any(|f| f.name == *name))
+            .collect();
+        assert_eq!(runtime, RUNTIME_PROMPT_NUMERICS);
+    }
+
+    /// Review P4: temp files a killed persist left are removed when the tier
+    /// opens (under the directory lock) and counted; snapshots stay, and a
+    /// `.tmp` directory or a non-temp file is left alone.
+    #[test]
+    fn opening_the_tier_removes_temp_files_of_interrupted_stores() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let tokens = [7u32, 8];
+        PrefixCache::disk_for_tests(d.path(), 0).store_for_tests(&tokens, 2, 64, false)?;
+        fs::write(d.path().join(".tmpAbC123"), vec![1u8; 4096])?;
+        fs::write(d.path().join(".tmpXyZ789"), b"partial")?;
+        fs::create_dir(d.path().join(".tmpdir"))?;
+        fs::write(d.path().join("notes.txt"), b"keep")?;
+        let before = tier_stats::TMP_REMOVED.load(std::sync::atomic::Ordering::Relaxed);
+        let mut cache = PrefixCache::disk_for_tests(d.path(), 0);
+        assert_eq!(cache.open_disk(false).unwrap(), 2);
+        assert!(tier_stats::TMP_REMOVED.load(std::sync::atomic::Ordering::Relaxed) >= before + 2);
+        let (kv, mut rest): (Vec<String>, Vec<String>) = fs::read_dir(d.path())?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .partition(|n| n.ends_with(".kv"));
+        rest.sort();
+        assert_eq!(kv.len(), 1, "{kv:?}");
+        assert_eq!(rest, [".cache.lock", ".tmpdir", "notes.txt"]);
+        assert!(cache.boot_line().contains("(1 snapshots,"), "{}", cache.boot_line());
+        assert_eq!(cache.admit_for_tests(&tokens, 2)?, "sync");
+        // A temp file that appears later (another process killed mid-write) goes at the next trim,
+        // and does not count against the budget once gone.
+        fs::write(d.path().join(".tmpLate00"), vec![2u8; 4096])?;
+        assert_eq!(PrefixCache::trim_disk_in(d.path(), MIB, 0)?, 1);
+        assert!(!d.path().join(".tmpLate00").exists());
+        assert_eq!(cache.open_disk(false).unwrap(), 0);
         Ok(())
     }
 
@@ -2671,7 +3142,7 @@ mod tests {
             pinned_bytes: 0,
             share_pins: Vec::new(),
             share_pinned_bytes: 0,
-            persists: Vec::new(),
+            disk_io: DiskIo::default(),
             inflight: VecDeque::new(),
             file_prefix: prefix,
             turn: None,
@@ -2738,7 +3209,7 @@ mod tests {
             pinned_bytes: 0,
             share_pins: Vec::new(),
             share_pinned_bytes: 0,
-            persists: Vec::new(),
+            disk_io: DiskIo::default(),
             inflight: VecDeque::new(),
             file_prefix: "",
             turn: None,
@@ -2844,7 +3315,7 @@ mod tests {
             pinned_bytes: 0,
             share_pins: Vec::new(),
             share_pinned_bytes: 0,
-            persists: Vec::new(),
+            disk_io: DiskIo::default(),
             inflight: VecDeque::new(),
             file_prefix: "",
             turn: None,
@@ -2944,7 +3415,7 @@ mod tests {
             pinned_bytes: 0,
             share_pins: Vec::new(),
             share_pinned_bytes: 0,
-            persists: Vec::new(),
+            disk_io: DiskIo::default(),
             inflight: VecDeque::new(),
             file_prefix: "",
             turn: None,
@@ -2993,7 +3464,7 @@ mod tests {
             pinned_bytes: 0,
             share_pins: Vec::new(),
             share_pinned_bytes: 0,
-            persists: Vec::new(),
+            disk_io: DiskIo::default(),
             inflight: VecDeque::new(),
             file_prefix: "",
             turn: None,
@@ -3922,5 +4393,189 @@ mod tests {
         assert_eq!(c.burst_id(), Some(2));
         c.burst_tick_at(true, t0 + s(11 + 3_600));
         assert_eq!(c.burst_id(), Some(3), "past the longest limit: the next burst starts at once");
+    }
+
+    /// A valid one-position DSpark sidecar of `v` bytes (the disk-LRU tests' payload).
+    fn draft_payload(v: u8) -> Vec<u8> {
+        let mut b = vec![v; 16 + 3 * 512 * 2];
+        b[..8].copy_from_slice(b"DS4DRF01");
+        b[8..16].copy_from_slice(&1u64.to_le_bytes());
+        b
+    }
+
+    /// Code review P3 (docs/notes/code-review-prefix-2026-12-13.md): with the
+    /// RAM tier on, a snapshot served from RAM refreshes its disk file's
+    /// mtime, so the disk trim (oldest mtime first) deletes a colder file
+    /// instead. With `WW_PREFIX_DISK_TOUCH_S=0` the old behaviour returns:
+    /// the RAM-hot file is the oldest and goes first.
+    #[test]
+    fn a_ram_hot_snapshot_survives_the_disk_trim() -> Result<()> {
+        for touch in [60, 0] {
+            let dir = tempfile::tempdir()?;
+            let mut c = PrefixCache::disk_for_tests(dir.path(), 1 << 20);
+            c.disk_limit = 2 * (HEADER + draft_payload(0).len());
+            c.disk_io.touch_s = Some(touch);
+            c.write_draft(&[1], 1, 128, &draft_payload(1), false)?;
+            c.write_draft(&[2], 1, 128, &draft_payload(2), false)?;
+            let hot = c.file(&c.draft_key(&[1], 1, 128)?).unwrap();
+            let cold = c.file(&c.draft_key(&[2], 1, 128)?).unwrap();
+            // A written long ago, B a little later: A is the oldest file.
+            File::open(&hot)?.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1))?;
+            File::open(&cold)?.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(2))?;
+            // A is served from RAM (five times: the touch is bounded per key).
+            for _ in 0..5 {
+                assert!(matches!(c.read_draft(&[1], 1, 128)?, Some((Tier::Ram, _))));
+            }
+            assert_eq!(c.disk_io.touched.len(), usize::from(touch > 0));
+            // A third file needs room: the trim deletes the oldest mtime.
+            c.write_draft(&[3], 1, 128, &draft_payload(3), false)?;
+            if touch > 0 {
+                assert!(hot.exists(), "the RAM-hot file was trimmed");
+                assert!(!cold.exists(), "the colder file stays");
+            } else {
+                assert!(!hot.exists() && cold.exists(), "touch off: the trim is by write time");
+            }
+        }
+        Ok(())
+    }
+
+    /// Code review P5: a share point (RAM-only) at the key of another
+    /// session's own durable checkpoint. The durable store writes the RAM
+    /// bytes to disk, and the share point's `forget_share_point` no longer
+    /// drops the only copy; a pure share point is still dropped.
+    #[test]
+    fn a_durable_store_of_a_ram_only_key_is_written_and_survives_forget() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let tokens = [5u32, 6, 7];
+        let mut c = PrefixCache::disk_for_tests(dir.path(), 1 << 20);
+        let key = c.key_at(&tokens, 2, 3)?;
+        // Leader L's share point at 2: RAM only.
+        c.store_for_tests(&tokens, 2, 100, true)?;
+        assert!(c.in_ram_for_tests(&tokens, 2)? && !c.file(&key).unwrap().exists());
+        // Session G (not following) stores its own checkpoint at 2.
+        c.store_for_tests(&tokens, 2, 100, false)?;
+        assert!(c.file(&key).unwrap().exists(), "the durable store was skipped");
+        // L supersedes its share point: G's checkpoint stays.
+        assert!(c.forget_share_point(&key));
+        assert!(c.in_ram_for_tests(&tokens, 2)?, "a durable checkpoint was dropped as a share point");
+        assert_eq!(PrefixCache::disk_for_tests(dir.path(), 0).admit_for_tests(&tokens, 2)?, "sync");
+        // A pure share point is still dropped.
+        c.store_for_tests(&tokens, 1, 100, true)?;
+        assert!(c.forget_share_point(&c.key_at(&tokens, 1, 3)?));
+        assert!(!c.in_ram_for_tests(&tokens, 1)?);
+        c.check_invariants();
+        Ok(())
+    }
+
+    /// Code review P6 at the tier: while the persist pool is full a durable
+    /// store stays in RAM only (counted, no file); a later durable store of
+    /// the same key writes it once the pool has room.
+    #[test]
+    fn a_full_persist_pool_keeps_the_store_in_ram_only() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let tokens = [8u32, 9];
+        let mut c = PrefixCache::disk_for_tests(dir.path(), 1 << 20);
+        let limits = persist::Limits { threads: 1, queue: 1, bytes: 1 << 30 };
+        c.disk_io.limits = Some(limits);
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        assert!(c.disk_io.persister.submit(1, limits, move || { let _ = gate.recv(); }).is_some());
+        let refused = persist::stats::refused();
+        c.store_for_tests(&tokens, 2, 100, false)?;
+        let key = c.key_at(&tokens, 2, 2)?;
+        assert!(persist::stats::refused() > refused);
+        assert!(c.in_ram_for_tests(&tokens, 2)? && !c.file(&key).unwrap().exists());
+        assert!(c.disk_io.ram_only.contains(&key), "no disk copy: marked RAM-only");
+        go.send(()).unwrap();
+        c.disk_io.persister.finish();
+        assert_eq!(c.disk_io.persister.counts(), (0, 0, 0), "the accounting is released");
+        c.store_for_tests(&tokens, 2, 100, false)?;
+        assert!(c.file(&key).unwrap().exists());
+        assert!(!c.disk_io.ram_only.contains(&key));
+        Ok(())
+    }
+
+    /// Blocks the tier's persist pool (queue 1) until the returned sender sends.
+    fn block_persists(c: &mut PrefixCache) -> std::sync::mpsc::Sender<()> {
+        let limits = persist::Limits { threads: 1, queue: 1, bytes: 1 << 30 };
+        c.disk_io.limits = Some(limits);
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        assert!(c
+            .disk_io
+            .persister
+            .submit(1, limits, move || {
+                let _ = gate.recv();
+            })
+            .is_some());
+        go
+    }
+    fn persists_idle(c: &PrefixCache) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while c.disk_io.persister.counts().0 > 0 {
+            assert!(std::time::Instant::now() < deadline, "the persist pool did not drain");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// Review of the P6 fix (docs/notes/prefix-async-2026-12-13-review.md,
+    /// R1): a refused persist is retried from its RAM bytes at the next
+    /// `land` once the pool has room, without a second store of the key; a
+    /// share-point forget of the same key leaves it (it is a durable
+    /// checkpoint with no disk copy yet); an entry that leaves RAM before its
+    /// retry is counted as dropped.
+    #[test]
+    fn a_refused_persist_is_retried_from_ram_and_kept_from_share_point_forgets() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let tokens = [10u32, 11];
+        let mut c = PrefixCache::disk_for_tests(dir.path(), 1 << 20);
+        let go = block_persists(&mut c);
+        c.store_for_tests(&tokens, 2, 100, false)?;
+        let key = c.key_at(&tokens, 2, 2)?;
+        assert!(!c.file(&key).unwrap().exists() && c.disk_io.deferred.contains(&key));
+        assert!(c.forget_share_point(&key));
+        assert!(c.in_ram_for_tests(&tokens, 2)?, "a refused durable checkpoint was dropped as a share point");
+        let (written, _) = persist::stats::deferred_counts();
+        go.send(()).unwrap();
+        persists_idle(&c);
+        c.land(false);
+        assert!(c.file(&key).unwrap().exists(), "the refused persist was not retried");
+        assert!(c.disk_io.deferred.is_empty() && !c.disk_io.ram_only.contains(&key));
+        assert!(persist::stats::deferred_counts().0 > written);
+
+        // A RAM tier of one entry: the first refused store is evicted by the
+        // second before the pool has room, so only the second is written.
+        let dir = tempfile::tempdir()?;
+        let mut c = PrefixCache::disk_for_tests(dir.path(), 150).with_evict_mode_for_tests(evict::Mode::Oldest);
+        let go = block_persists(&mut c);
+        let (a, b) = ([12u32, 13], [14u32, 15]);
+        c.store_for_tests(&a, 2, 100, false)?;
+        c.store_for_tests(&b, 2, 100, false)?;
+        assert!(!c.in_ram_for_tests(&a, 2)? && c.in_ram_for_tests(&b, 2)?);
+        let (_, dropped) = persist::stats::deferred_counts();
+        go.send(()).unwrap();
+        persists_idle(&c);
+        c.land(false);
+        assert!(persist::stats::deferred_counts().1 > dropped, "the evicted entry is counted as dropped");
+        assert!(!c.file(&c.key_at(&a, 2, 2)?).unwrap().exists());
+        assert!(c.file(&c.key_at(&b, 2, 2)?).unwrap().exists());
+        c.check_invariants();
+        Ok(())
+    }
+
+    /// R1 at exit: a refused persist whose entry is still in RAM is written
+    /// when the tier drops (the old per-store threads were joined at exit).
+    #[test]
+    fn a_refused_persist_is_written_at_exit() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let tokens = [16u32, 17];
+        let mut c = PrefixCache::disk_for_tests(dir.path(), 1 << 20);
+        let go = block_persists(&mut c);
+        c.store_for_tests(&tokens, 2, 100, false)?;
+        let path = c.file(&c.key_at(&tokens, 2, 2)?).unwrap();
+        go.send(()).unwrap();
+        persists_idle(&c);
+        assert!(!path.exists());
+        drop(c);
+        assert!(path.exists(), "the refused persist was lost at exit");
+        Ok(())
     }
 }

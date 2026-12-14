@@ -1,0 +1,45 @@
+
+### seed 1000 (control average 15.629 ms, 170.30 tok/s, 6.274 misses/step; controls 15.670 / 15.588)
+
+| # | Arm | Halves | tok/s | Tokens/step | Step ms | Δ ms vs control avg | Δ ms vs interpolated | Δ tok/s | misses/step | Δ misses | fetch-split layers/step | spec steps / proposed / accepted | Text |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| 0 | W | AB | 165.22 | 2.658 | 16.087 | +0.457 |  | -2.99 % | 6.011 | -4.2 % | 4.833 | 21001 / 59482 / 35791 | = control |
+| 1 | C | AB | 169.86 | 2.662 | 15.670 | +0.041 |  | -0.26 % | 6.493 | +3.5 % | 5.202 | 21001 / 59482 / 35791 | = control |
+| 2 | S | AB | 170.40 | 2.662 | 15.620 | -0.009 | -0.009 | +0.06 % | 6.225 | -0.8 % | 5.028 | 21001 / 59482 / 35791 | = control |
+| 3 | C | AB | 170.75 | 2.662 | 15.588 | -0.041 |  | +0.26 % | 6.054 | -3.5 % | 4.927 | 21001 / 59482 / 35791 | = control |
+
+control text (1000): a00d51ba1188 ad56ecebb841 583255b1e98f 23101452df48
+
+### seed 20261210 (control average 16.187 ms, 168.36 tok/s, 6.438 misses/step; controls 16.193 / 16.181)
+
+| # | Arm | Halves | tok/s | Tokens/step | Step ms | Δ ms vs control avg | Δ ms vs interpolated | Δ tok/s | misses/step | Δ misses | fetch-split layers/step | spec steps / proposed / accepted | Text |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| 0 | W | AB | 165.29 | 2.723 | 16.474 | +0.286 |  | -1.82 % | 5.785 | -10.1 % | 4.689 | 31362 / 91223 / 55531 | = control |
+| 1 | C | AB | 168.29 | 2.725 | 16.193 | +0.006 |  | -0.04 % | 6.454 | +0.3 % | 5.253 | 31362 / 91223 / 55531 | = control |
+| 2 | S | AB | 168.45 | 2.725 | 16.178 | -0.009 | -0.009 | +0.05 % | 6.458 | +0.3 % | 5.250 | 31362 / 91223 / 55531 | = control |
+| 3 | C | AB | 168.42 | 2.725 | 16.181 | -0.006 |  | +0.04 % | 6.421 | -0.3 % | 5.222 | 31362 / 91223 / 55531 | = control |
+
+control text (20261210): d7830b52e464 b5664005cd11 c4a358ce880c d8386ce87f1e
+
+{
+ "1000": {
+  "2-S": {
+   "dms": -0.0094,
+   "interp": "-0.009",
+   "pct": 0.06,
+   "mps": 6.225,
+   "dmiss_pct": -0.8,
+   "text_eq_control": true
+  }
+ },
+ "20261210": {
+  "2-S": {
+   "dms": -0.0087,
+   "interp": "-0.009",
+   "pct": 0.05,
+   "mps": 6.458,
+   "dmiss_pct": 0.3,
+   "text_eq_control": true
+  }
+ }
+}

@@ -258,6 +258,7 @@ fault() {
 on_exit() {
     local rc=$?
     trap - EXIT; trap '' INT TERM HUP
+    measure_clear   # lib.sh: no open timed window, no protocol line
     if [ "$STEP" = end ] || [ "$rc" != 0 ]; then
         if [ -n "$(held 2>/dev/null)" ] && running "$SERVICE"; then
             note "a held boot is still running: production not restored (STEP=release or STEP=end)"
@@ -290,7 +291,9 @@ boot() {
     note "$name: boot $arm ($env)"
     wait_gpu_lock
     local t0; t0=$(date +%s)
-    BOOT_ENV="$env" PRIME=none HOLD=1 NO_RESTORE=1 RESTORE_IF_EXPIRED=1 HOLD_MAX_S=${HOLD_MAX_S:-3600} \
+    # HOLD_MEASURE=0: the steps below mark their own timed windows (lib.sh measure_begin), so builds
+    # (tools/ww_build.sh) may run between them
+    BOOT_ENV="$env" PRIME=none HOLD=1 HOLD_MEASURE=0 NO_RESTORE=1 RESTORE_IF_EXPIRED=1 HOLD_MAX_S=${HOLD_MAX_S:-3600} \
         STOP_PRODUCTION=1 WW_BENCH_OUT="$d/hold" setsid nohup env -u SHELLOPTS bash "$HERE/warm_bracket.sh" \
         > "$d/hold.out" 2>&1 < /dev/null &
     local i
@@ -341,9 +344,11 @@ resend() { # resend BOOT LABEL ARGS...: turn_ttft.py resend on the held boot
     local b=$1 label=$2; shift 2
     local t0; t0=$(date +%s)
     echo "start=$(date -Is)" > "$OUT/$b/resend-$label.meta"
+    measure_begin "$b:resend-$label"   # lib.sh: timed window (tools/ww_build.sh freezes builds)
     timeout "$STEP_TIMEOUT" "${PY[@]}" resend --base "$BASE" --label "$label" --out "$OUT/$b/resend-$label.json" \
         --log-cmd "docker logs -t --since {since} $SERVICE" "$@" 2>> "$OUT/$b/resend-$label.err" | tee -a "$OUT/runner.log"
     echo "rc=${PIPESTATUS[0]}" >> "$OUT/$b/resend-$label.meta"
+    measure_end
     check "$b" "resend-$label" "$t0"
 }
 pick_field() { # pick_field I FIELD: a field of pick I (1-based) of select-$KIND.json
@@ -374,9 +379,11 @@ pair)
     echo "start=$(date -Is)" >> "$d/$pl.meta"
     metrics > "$d/$pl.metrics-before.json"
     note "$b: $pl (chain re-send of ${SRC:-B}/$TSET$HALF${MIN_GAP:+, gaps >= $MIN_GAP s})"
+    measure_begin "$b:$pl"   # lib.sh: timed window
     timeout "$STEP_TIMEOUT" "${PY[@]}" chain --src "$OUT/${SRC:-B}" --step "$TSET$HALF" --base "$BASE" \
         ${MIN_GAP:+--min-gap "$MIN_GAP"} --log-cmd "docker logs -t --since {since} $SERVICE" > "$d/$pl.jsonl" 2> "$d/$pl.err"
     echo "rc=$?" >> "$d/$pl.meta"
+    measure_end
     metrics > "$d/$pl.metrics-after.json"
     note "$b: $pl $(tail -1 "$d/$pl.err")"
     check "$b" "$pl" "$t0" ;;
@@ -444,11 +451,13 @@ end)
     echo "cmd=$(client_cmd "$STEP" "$d")" >> "$d/$r.meta"
     metrics > "$d/$r.metrics-before.json"
     note "$b: $STEP${RUN:+ as $r}"
+    measure_begin "$b:$r"   # lib.sh: timed window
     # shellcheck disable=SC2046  # step_args is a word list
     timeout "$STEP_TIMEOUT" "${APP[@]}" --base "$BASE" $(step_args "$STEP") \
         --transcripts "$d/transcripts-$r" --log-cmd "docker logs -t --since {since} $SERVICE" \
         > "$d/$r.jsonl" 2> "$d/$r.err"
     echo "rc=$?" >> "$d/$r.meta"
+    measure_end
     metrics > "$d/$r.metrics-after.json"
     note "$b: $r done ($(grep -m1 regime "$d/$r.err" | cut -c1-80))"
     check "$b" "$r" "$t0" ;;

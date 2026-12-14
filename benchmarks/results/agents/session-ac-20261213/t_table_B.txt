@@ -1,0 +1,41 @@
+
+### seed 1000 (control (V/runs) average 15.629 ms, 170.30 tok/s, 6.274 misses/step; controls 15.670 / 15.588)
+
+| # | Arm | Halves | tok/s | Tokens/step | Step ms | Δ ms vs control avg | Δ ms vs interpolated | Δ tok/s | misses/step | Δ misses | fetch-split layers/step | spec steps / proposed / accepted | Text |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| 0 | W | AB | 174.60 | 2.658 | 15.222 | -0.407 |  | +2.52 % | 3.388 | -46.0 % | 2.913 | 21001 / 59482 / 35791 | = control |
+| 1 | P | AB | 176.29 | 2.662 | 15.098 | -0.531 |  | +3.52 % | 3.482 | -44.5 % | 3.004 | 21001 / 59482 / 35791 | = control |
+
+control text (1000): a00d51ba1188 ad56ecebb841 583255b1e98f 23101452df48
+
+### seed 20261210 (control (V/runs) average 16.187 ms, 168.36 tok/s, 6.438 misses/step; controls 16.193 / 16.181)
+
+| # | Arm | Halves | tok/s | Tokens/step | Step ms | Δ ms vs control avg | Δ ms vs interpolated | Δ tok/s | misses/step | Δ misses | fetch-split layers/step | spec steps / proposed / accepted | Text |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| 0 | W | AB | 173.43 | 2.723 | 15.701 | -0.486 |  | +3.01 % | 3.478 | -46.0 % | 2.991 | 31362 / 91223 / 55531 | = control |
+| 1 | P | AB | 173.99 | 2.725 | 15.663 | -0.524 |  | +3.35 % | 3.734 | -42.0 % | 3.222 | 31362 / 91223 / 55531 | = control |
+
+control text (20261210): d7830b52e464 b5664005cd11 c4a358ce880c d8386ce87f1e
+
+{
+ "1000": {
+  "1-P": {
+   "dms": -0.5311,
+   "interp": "",
+   "pct": 3.52,
+   "mps": 3.482,
+   "dmiss_pct": -44.5,
+   "text_eq_control": true
+  }
+ },
+ "20261210": {
+  "1-P": {
+   "dms": -0.524,
+   "interp": "",
+   "pct": 3.35,
+   "mps": 3.734,
+   "dmiss_pct": -42.0,
+   "text_eq_control": true
+  }
+ }
+}

@@ -112,7 +112,9 @@ finish() { # finish NAME RC: save the log, stop, Xid + fatal lines; non-zero = s
 client() { # client DIR TAG CMD...: metrics around one client run
     local d=$1 tag=$2; shift 2; local r=0
     metrics > "$d/metrics-$tag-before.json"
+    measure_begin "$(basename "$d"):$tag"   # lib.sh: timed window (tools/ww_build.sh freezes builds)
     timeout 5400 "$@" > "$d/$tag.jsonl" 2> "$d/$tag.err" || r=$?
+    measure_end
     metrics > "$d/metrics-$tag-after.json"
     echo "${tag}_rc=$r" >> "$d/meta"; note "$(basename "$d") $tag rc=$r"; return $r
 }
@@ -150,8 +152,10 @@ run_guard() {
         if [ "$SHARED404" = 1 ]; then
             note "guard-S: six_streams --shared --seed $SHARED_SEED"
             local t; t=$(date +%s.%N)
+            measure_begin guard-S:shared404   # also inside warm_bracket.sh's held window (HOLD_MEASURE=1)
             $UV six_streams.py --base "$BASE" --shared --seed "$SHARED_SEED" --input 404000 --output 128 --rounds 1 \
                 > "$d/shared404.jsonl" 2> "$d/shared404.err"; echo "shared404_rc=$? wall_s=$(echo "$(date +%s.%N) - $t" | bc)" >> "$d/guard.meta.extra"
+            measure_end
             metrics > "$d/metrics-hold-end.json"
         fi
         docker logs -t "$SERVICE" 2>&1 | grep -E 'prefix share|prefix tier=' > "$d/share.log" || true

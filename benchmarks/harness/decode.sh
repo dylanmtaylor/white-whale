@@ -8,12 +8,14 @@
 source "$(dirname "$0")/lib.sh"
 label=$1; shift
 NOMETRICS=$([ "${SERVER:-}" = external ] && echo --no-metrics)   # other servers (vLLM) have no engine counters
-if [ "${SERVER:-}" = external ]; then load_key || exit 1; else server_up "$@" || exit 1; fi
-vram_sampler "$OUT/$label.vram" & sampler=$!
+if [ "${SERVER:-}" = external ]; then load_key || exit 1; else install_restore_trap; server_up "$@" || exit 1; fi
+vram_sampler "$OUT/$label.vram" & sampler=$!; HARNESS_BG_PIDS=$sampler   # the exit trap kills it on an early exit
+measure_begin "$label"   # lib.sh: timed window (tools/ww_build.sh freezes builds)
 [ -n "${PRE:-}" ] && python3 "$REPO/tools/cold_prefill.py" --base "$BASE" $NOMETRICS --timing-only $PRE > "$OUT/$label.pre" 2>&1
 for c in ${CLIENTS:-4 6}; do
     python3 "$REPO/tools/edit_scaling.py" --base "$BASE" --clients "$c" --waves "${WAVES:-5}" ${VARY:+--vary $VARY} > "$OUT/$label-c$c.jsonl"
 done
+measure_end
 kill $sampler 2>/dev/null
 [ "${SERVER:-}" = external ] || { save_log "$label"; [ -n "${KEEP:-}" ] || server_down; }
 python3 "$(dirname "$0")/analysis/summarize_decode.py" "$OUT"/$label-c*.jsonl

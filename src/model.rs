@@ -3952,10 +3952,11 @@ impl Model {
         // The items' feed slots (`Arc`s of the draw buffers) end with them.
         drop(items);
         self.rt.verification = false;
-        // `WW_HOP_FUSION`: a poller timeout anywhere in this step (the
-        // results above were read back, so every poller of the step has run)
-        // fails the step through the error path; nothing of it is committed.
-        if let Err(e) = crate::hop::check_step() {
+        // `WW_HOP_FUSION`, early check (`hop::StepCheck`): a poller timeout
+        // already counted fails the step through the error path. The step's
+        // last pollers may still be spinning here (nothing was read back
+        // yet); the late check after `finish_decode` below covers them.
+        if let Err(e) = crate::hop::check_step(crate::hop::StepCheck::Early) {
             targets = Err(e);
         }
         if crate::moe::slot_table_verify() {
@@ -3979,6 +3980,17 @@ impl Model {
                         self.finish_decode(one.session, &one.plan, t)
                     }));
                 }
+                // `WW_HOP_FUSION`, late check (`hop::StepCheck::Late`): the
+                // results were read back, so every poller of the step has
+                // ended and written its count. A timeout found now fails this
+                // group's step; nothing has left the engine yet (the
+                // scheduler streams after `step_batch` returns, and drops a
+                // failed session without storing its prefix).
+                fail_group_on_timeout(
+                    work.iter().map(|w| w.index),
+                    results,
+                    crate::hop::check_step(crate::hop::StepCheck::Late),
+                );
             }
             other => {
                 let message = other.err().map_or_else(
@@ -4419,8 +4431,85 @@ impl Model {
     }
 }
 
+/// `decode_group`'s late hop-fusion check (review R1): a failed `check`
+/// turns every finished result of the group (`indices`) into the step error,
+/// so a step with a timed-out poller returns no tokens. Results that already
+/// failed keep their own error.
+fn fail_group_on_timeout<T>(
+    indices: impl IntoIterator<Item = usize>,
+    results: &mut [Option<Result<T>>],
+    check: Result<()>,
+) {
+    let Err(e) = check else { return };
+    let message = format!("{e:#}");
+    for index in indices {
+        if matches!(results[index], Some(Ok(_))) {
+            results[index] = Some(Err(anyhow::anyhow!("target forward failed: {message}")));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// Review R1 (docs/notes/code-review-runtime-2026-12-13.md): a CPU model
+    /// of `decode_group`'s step sequence over the hop status page. Per step:
+    /// the forward is enqueued, the pollers that ended before its last host
+    /// wait have written their counts, the early check runs, the read-back
+    /// (`finish_decode`) lets the step's last pollers end, the late check
+    /// runs. A timeout injected into a last poller of step 2 must fail step 2
+    /// with no tokens and leave steps 1 and 3 healthy; the early check alone
+    /// (the code before the fix) failed step 3 instead.
+    #[test]
+    fn hop_timeout_in_a_last_poller_fails_its_own_step() {
+        use crate::hop::{judge, StepCheck};
+        use std::sync::atomic::AtomicU64;
+        // (timeouts before the last host wait, timeouts of the step's last pollers)
+        let steps = [(0u64, 0u64), (0, 1), (0, 0)];
+        let run = |late_check: bool| -> Vec<Result<Vec<u32>, String>> {
+            let seen = AtomicU64::new(0);
+            let mut page = [0u64; 5];
+            let mut out = Vec::new();
+            for (step, &(early, late)) in steps.iter().enumerate() {
+                page[0] += early;
+                let mut results: Vec<Option<anyhow::Result<Vec<u32>>>> = vec![None, None];
+                match judge(&seen, &page, StepCheck::Early) {
+                    Err(e) => results.iter_mut().for_each(|r| *r = Some(Err(anyhow::anyhow!("{e:#}")))),
+                    Ok(()) => {
+                        // The read-back: the step's last pollers end and count.
+                        page[0] += late;
+                        for (session, r) in results.iter_mut().enumerate() {
+                            *r = Some(Ok(vec![step as u32 * 10 + session as u32]));
+                        }
+                        if late_check {
+                            super::fail_group_on_timeout(0..2, &mut results, judge(&seen, &page, StepCheck::Late));
+                        }
+                    }
+                }
+                // The scheduler streams only what the step returned.
+                for r in results {
+                    out.push(r.unwrap().map_err(|e| format!("{e:#}")));
+                }
+            }
+            out
+        };
+        let fixed = run(true);
+        assert!(fixed[..2].iter().all(Result::is_ok), "step 1 healthy: {fixed:?}");
+        for r in &fixed[2..4] {
+            let e = r.as_ref().expect_err("step 2 (the timed-out one) fails");
+            assert!(e.contains("poller timeout") && e.contains("found after the read-back"), "{e}");
+        }
+        assert!(fixed[4..].iter().all(Result::is_ok), "step 3 healthy: {fixed:?}");
+        // The early check alone: step 2 streams its tokens, healthy step 3 fails.
+        let early_only = run(false);
+        assert!(early_only[..4].iter().all(Result::is_ok) && early_only[4..].iter().all(Result::is_err));
+        // A result that already failed keeps its own error.
+        let mut results = vec![Some(Ok(1u32)), Some(Err(anyhow::anyhow!("own error"))), None];
+        super::fail_group_on_timeout([0, 1], &mut results, Err(anyhow::anyhow!("poller timeout")));
+        assert_eq!(format!("{:#}", results[0].as_ref().unwrap().as_ref().unwrap_err()), "target forward failed: poller timeout");
+        assert_eq!(format!("{:#}", results[1].as_ref().unwrap().as_ref().unwrap_err()), "own error");
+        assert!(results[2].is_none());
+    }
+
     #[test]
     fn prefix_wait_requires_a_pending_publishable_target_and_draft_boundary() {
         let ids = vec![5; 32769];
@@ -6376,6 +6465,92 @@ mod tests {
         rf::DECODE_FUSE.set(None);
         rf::PDL.set(None);
         result
+    }
+
+    /// Review R1 (docs/notes/code-review-runtime-2026-12-13.md) on the
+    /// checkpoint with the production decode path (hop fusion with the
+    /// collect channel in flag mode, `WW_DECODE_FUSE=hop`): the last MoE
+    /// collect wait of one decode step is forced to spin to its bound
+    /// (`ds_hop_test_stall_wait`, as if its signal were lost). That step must
+    /// fail with no tokens, through the late check when the stalled wait was
+    /// the step's last; the next request on the same model must complete on
+    /// the fallback path (the timeout used to fail the next healthy step
+    /// instead). Run with a short bound, `WW_HOP_FUSION_TIMEOUT_MS=200`
+    /// (tools/test_gpu.sh, decode-fuse section).
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, decode-fuse section)"]
+    fn cuda_hop_late_timeout_fails_its_own_step() -> Result<()> {
+        use crate::hop::test_ffi::{ds_hop_test_seq, ds_hop_test_stall_wait, ds_hop_test_stalled_waits};
+        use crate::hop::KIND_COLLECT;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let req = serde_json::json!({
+            "messages": [{"role": "user", "content":
+                "List the platforms of a small railway station and say which trains stop at each. Think it through first."}],
+            "reasoning_effort": "high"
+        });
+        let (chat, _, _) = crate::chat::render(&req)?;
+        let ids = chat.encode(&tok, &plain, None)?;
+        let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
+        ensure!(
+            crate::hop::channel_enabled(crate::hop::Channel::Collect),
+            "needs WW_HOP_FUSION with collect (export the production decode flags)"
+        );
+        let collects = || ds_hop_test_seq(0, KIND_COLLECT) + ds_hop_test_seq(1, KIND_COLLECT);
+        let timeouts = || crate::hop::stats().map_or(0, |s| s.hop_fusion_timeouts);
+        let mut s = model.start_request(ids.clone(), 256, 0.)?;
+        while s.is_prefill() {
+            model.step_batch(&mut [&mut s]).pop().context("missing step")??;
+        }
+        let mut failed = None;
+        for _ in 0..16 {
+            ensure!(!s.finished, "the request finished before a stalled step");
+            // An unarmed step: how many collect waits one decode step issues.
+            let before = collects();
+            model.step_batch(&mut [&mut s]).pop().context("missing step")??;
+            let per_step = collects() - before;
+            if per_step == 0 {
+                continue;
+            }
+            // The armed step: its last collect wait spins to the bound.
+            let (stalled, before, timed_out) = (ds_hop_test_stalled_waits(), collects(), timeouts());
+            ds_hop_test_stall_wait(KIND_COLLECT, per_step - 1);
+            let result = model.step_batch(&mut [&mut s]).pop().context("missing step")?;
+            ds_hop_test_stall_wait(-1, 0);
+            if ds_hop_test_stalled_waits() == stalled {
+                // The step issued fewer waits (a fallback width): unarmed, try again.
+                ensure!(result.is_ok(), "an unarmed step failed: {:#}", result.err().unwrap());
+                continue;
+            }
+            failed = Some((result, collects() - before == per_step, timeouts() - timed_out));
+            break;
+        }
+        let (result, last, counted) = failed.context("no decode step issued collect waits (is hop fusion on?)")?;
+        let err = match result {
+            Ok(step) => anyhow::bail!("the stalled step returned {} tokens instead of failing", step.tokens.len()),
+            Err(e) => format!("{e:#}"),
+        };
+        eprintln!("stalled step: {err} (last wait of the step: {last}, timeouts counted {counted})");
+        // A spin folded into a consumer counts once per timed-out CTA
+        // (docs/notes/decode-fuse-2026-12-13-review.md, F5).
+        ensure!(counted >= 1, "no poller timeout counted");
+        ensure!(err.contains("poller timeout"), "unexpected error: {err}");
+        ensure!(!last || err.contains("found after the read-back"), "the last wait's timeout was not found late: {err}");
+        drop(s);
+        // Fusion is off now; the next request runs on the fallback path and completes.
+        let mut s = model.start_request(ids, 64, 0.)?;
+        let mut out = Vec::new();
+        while !s.finished {
+            out.extend(model.step_batch(&mut [&mut s]).pop().context("missing step")??.tokens);
+        }
+        ensure!(!out.is_empty(), "the request after the timeout returned no tokens");
+        Ok(())
     }
 
     /// `WW_RESIDENT_DISPATCH` end to end on the checkpoint

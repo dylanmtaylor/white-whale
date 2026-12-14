@@ -8,7 +8,7 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 
 | Command | What it runs |
 |---|---|
-| `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Refuses when the image is missing; creates the prefix directory; adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override); stops and removes a container still running under the pre-rename name ([names](names.md)). `--profile base` runs `compose.yml` alone |
+| `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Refuses when the image is missing; creates the prefix directory for `WW_RUN_UID`/`WW_RUN_GID` (chown as root, else a warning when they cannot write it); adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override); stops and removes a container still running under the pre-rename name ([names](names.md)). `--profile base` runs `compose.yml` alone |
 | `ww down [--timeout S]` | `docker compose ... down --timeout 240` (graceful; up to 4 min for in-flight requests) |
 | `ww status [--json]` | `docker inspect` (state, image, health), `GET /health`, `GET /v1/models` with the key; prints the `/health` state (`starting` with its phase, `down` with the reason); exit 1 unless `/health` answers 200 |
 | `ww logs [-f] [--tail N]` | `docker logs [-f] [--tail N] white-whale` |
@@ -33,10 +33,9 @@ Upgrade:
 1. update the checkout;
 2. rebuild (`env -u SHELLOPTS bash deploy/build-image.sh source`), or pull a release and `tools/ww switch-image TAG`;
 3. `tools/ww down`;
-4. wipe the prefix tier ([below](#prefix-tier-and-live-swap));
-5. `tools/ww up`.
+4. `tools/ww up`.
 
-Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback. `tools/ww rollback` selects the previous image (`--dry-run` prints it), `tools/ww switch-image TAG` any other; switching images needs the same `tools/ww down` and prefix-tier wipe as an upgrade.
+Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback. `tools/ww rollback` selects the previous image (`--dry-run` prints it), `tools/ww switch-image TAG` any other; switching images needs the same `tools/ww down` as an upgrade. A rollback to an image older than the prompt-path epoch (2026-12-13) also needs the prefix-tier wipe ([below](#prefix-tier-and-live-swap)).
 
 ## Prefix tier and live swap
 
@@ -46,21 +45,37 @@ The KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
 - `live/`: the live-KV swap of interrupted requests (128 GiB disk tier). It holds anonymous files only, so nothing in it survives the process.
 - `.cache.lock`: the store's lock file.
 
-The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespace`) covers only:
+Ownership (since 2026-12-13, [ops review M9](notes/code-review-ops-2026-12-13.md#m9-an-unusable-tier-directory-disables-the-disk-tier-silently)):
 
-- four base switches (`WW_FAST_RMS`, `WW_PACKED_DENSE`, `WW_FAST_ATTN`, `WW_TP_DENSE`);
-- the prefill-path switches `WW_PREFILL_LT`, `WW_PREFILL_BLAS`, `WW_PREFILL_BOUNDED_REPLAY`, `WW_PREFILL_GPU_POOL_PAIRS`, `WW_FLASHINFER_PREFILL`, `WW_PREFILL_BATCHED_MQA` / `WW_PREFILL_INDEX_FP8` / `WW_PREFILL_INDEX_MMA`, `WW_RECIPE_PREFILL` and `WW_TP2_PREFILL`;
-- the chunk size;
+- The container runs as `WW_RUN_UID:WW_RUN_GID` (default `1000:1000`); that user must be able to create files in the directory.
+- A tier directory the engine cannot create, write or lock fails the boot with the reason and the fix. Before, it served without the disk tier and re-prefilled every stored context after each restart.
+- `WW_PREFIX_DISK_OPTIONAL=1` restores the lenient behaviour (one log line, disk tier off); `WW_PREFIX_DISK_MIB=0` turns the tier off on purpose.
+- `tools/ww up` creates a missing directory for the run ids when run as root, and warns when they cannot write it (`sudo chown <uid>:<gid> <dir>`, or set `WW_RUN_UID`/`WW_RUN_GID` in `deploy/.env`). Check after a move of the tier (rename stage 3) too.
+
+The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespace_with`) covers:
+
+- the prompt-path epoch `PROMPT_PATH_EPOCH`, bumped in every change that alters the arithmetic of a prompt chunk ([CONTRIBUTING.md](../CONTRIBUTING.md#prefix-tier-epoch));
+- the boot values of every prompt-numerics flag (`PROMPT_NUMERICS_FLAGS`: for example `WW_H_BF16`, `WW_Q_BF16`, `WW_PROMPT_INDEX_V2`, `WW_GPU_ROUTER`; the list and the reasons: [review P1](notes/code-review-prefix-2026-12-13.md#p1-the-namespace-misses-the-engine-build-and-most-prompt-path-flags-high));
+- the chunk size and `WW_PREFIX_GRID`;
 - the contents of `tokenizer.json`, `config.json` and the safetensors index;
 - each checkpoint shard's size, inode, mtime and ctime (not its contents).
 
-It does not cover the engine binary or other prompt-path flags (for example `WW_H_BF16`, `WW_Q_BF16`, `WW_PROMPT_INDEX_V2`, `WW_GPU_ROUTER`), so a new image or such a flag change restores the old snapshots as-is. When you switch images or change any prompt-path flag, stop the server and wipe the tier (the next boot starts cold):
+A snapshot stored under another epoch or other flag values is a miss, not an error: the next boot starts cold for those prompts, and the old files age out of the LRU. The key does not cover the engine build: an image that keeps the epoch keeps the tier (a docs-only roll stays warm).
+
+When to wipe the tier:
+
+- for correctness: no longer after an upgrade or a flag change, only after a rollback to an image older than the epoch (2026-12-13), whose key does not cover the flags;
+- for space: whenever the old files should go at once instead of aging out.
+
+Runtime flips of the flags in `RUNTIME_PROMPT_NUMERICS` (`/admin/flags`) are not in the key: on a production tier, change them at boot instead. To wipe, stop the server first:
 
 ```sh
 tools/ww down
 tools/ww env | grep WW_HOST_PREFIX_DIR    # the tier directory
-find "<that directory>" -maxdepth 1 -name '*.kv' -delete
+find "<that directory>" -maxdepth 1 \( -name '*.kv' -o -name '.tmp*' \) -delete
 ```
+
+Temp files (`.tmp*`) of a disk store interrupted by a kill are also removed at every boot (`/metrics` `prefix_tier.tmp_files_removed`).
 
 `.cache.lock` and `live/` can stay. The benchmark harness keeps a separate tier per image id instead ([`benchmarks/harness/README.md`](../benchmarks/harness/README.md)).
 

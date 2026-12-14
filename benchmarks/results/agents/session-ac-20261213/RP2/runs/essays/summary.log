@@ -1,0 +1,4 @@
+RP2-400k prime=182.15360643400345s decode=306.3 310.5  request_errors=0 xids=0
+RP2-400k2 prime=0.8328643160639331s decode=340.8 339.6  request_errors=0 xids=0
+RP2-p3a prime=0.8127255759900436s decode= request_errors=0 xids=0
+RP2-p3b prime=0.7028672299347818s decode= request_errors=0 xids=0
