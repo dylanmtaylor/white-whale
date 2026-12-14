@@ -841,7 +841,7 @@ Phase I (planning decode and prompt side) additions:
 | Drafter dense split (b1) | −0.15 to −0.25 ms | Not built: halving every unsplit projection for free −0.046 / −0.059 ms; a split's hop +0.16 ms | The large drafter projections were already split | Head-parallel drafter attention or drafter EP ([round-2 note §11](docs/notes/planning-gap-round2-2026-12-13.md)) |
 | Adaptive expert-cache cap (g2) | −0.2 to −0.5 ms | Not run: 1,039–1,215 MiB free per GPU, room −1.0 to −2.0 GiB | No VRAM to grow into at planning contexts | A change that frees ≥ 4 GiB per GPU ([session AA](benchmarks/reports/session-aa-20261213.md)) |
 | Decode graphs at planning contexts | −0.31 to −0.60 ms | +1.49 / +1.54 ms per step | A replay costs more than the launches it replaces | A replay cheaper than its launches, traced first ([session Q](benchmarks/reports/session-q-20261212.md)) |
-| Decode expert balance (`WW_EXPERT_BALANCE`) | −0.20 / −0.34 ms (modelled) | Seed 1000: −0.13 / +0.03 and −0.14 / −0.08 ms (two variants, two neighbouring controls); gate −0.15 ms at both seeds | A 1 GiB plan covered 11.1 / 13.1 % of the expert jobs; the gain stayed above the gate at seed 1000 | A 2 GiB plan, or a trace showing the owner wait falls ([note](docs/notes/expert-balance-2026-12-12.md)) |
+| Decode expert balance (`WW_EXPERT_BALANCE`) | −0.20 / −0.34 ms (modelled) | Seed 1000: −0.13 / +0.03 and −0.14 / −0.08 ms (two variants, two neighbouring controls); gate −0.15 ms at both seeds | A 1 GiB plan covered 11.1 / 13.1 % of the expert jobs; the gain stayed short of the gate at seed 1000 | A 2 GiB plan, or a trace showing the owner wait falls ([note](docs/notes/expert-balance-2026-12-12.md)) |
 
 Not promoted for smaller effects: the device-resident draft ids (−0.04 / −0.02 ms), the q-fold hoist (−0.12 / −0.10 ms
 beside prefetch's −0.20 / −0.15) and the 128 MiB tokenizer text cache (~10 ms over the fast tokenizer)
@@ -861,36 +861,58 @@ Split argmax followed the same path: not promoted in r73, kept in r75 under keep
 
 ## 6. Where vLLM still wins, and what is left
 
-From [BENCHMARKS.md, where vLLM still wins](BENCHMARKS.md#where-vllm-still-wins), updated with Phase H (rows marked
-2026-12-10/11 come from the [vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md) and
-[session G](benchmarks/reports/session-g-20261211.md), not from the final comparison):
+The published comparison is still the 2026-12-08 one in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins).
+Phases H and I moved most rows since. The numbers below come from separate sessions, or from the single N1 / V1 pair
+of the paused re-comparison (N1 ran `white-whale:e2b992d`, before sessions W–AD), so they are **provisional**
+([RESUME](benchmarks/results/agents/final-vllm-20261213/RESUME.md)). The full three-run comparison (session V,
+N1 V1 N2 V2 N3 V3 on the final production image) is the next session and replaces them.
 
-| Gap | White Whale | vLLM | Why |
+| Measure | White Whale | vLLM | Source |
 |---|---:|---:|---|
-| Burst mean TTFT (6 × 404k) | 181.0 s | 159.1 s | vLLM serves the prompts one at a time; White Whale's round robin finishes all six together, 88 s sooner at the last first token |
-| Burst first-client TTFT | 180.3 s | 49.1 s | Same |
-| Six cold 25.6k prompts sharing a prefix | 12.36 s in the final comparison; 3.47 / 3.42 s with `WW_PREFIX_SHARE=1` (2026-12-11) | 2.67 s; 3.12 s on 2026-12-10 | vLLM computes the shared prefix once (332,800 of 358,750 prompt tokens from its cache). White Whale prefilled each copy until shared-prefix dedup; the remaining gap is small |
-| Restore six cached ~401k contexts | 2.6 s | 1.5 s | GPU prefix cache against White Whale's RAM tier |
-| C1 404k step | 18.68 ms | 18.32 ms | White Whale still decodes 19 % faster: 6.19 against 5.11 tokens per step |
-| C6 tokens per step per sequence | 4.62 | 4.79 | vLLM's C6 step is 39 % longer |
-| Best single-prompt prefill samples | 12.9–13.4k tok/s | 13.4–13.9k tok/s | vLLM's prefill is bimodal; its median is 9.4–10.0k |
-| Planning set C1, T = 1 (2026-12-10) | 160.7 / 167.3 tok/s | 188.2 / 187.7 tok/s | Equal drafter acceptance per proposed position; vLLM verifies its full 5-draft chain at White Whale's ~4-row step time (Phase H) |
-| Planning set C3, T = 1, aggregate (2026-12-10) | 239.4–240.1 tok/s | 305.5 tok/s | Same, plus White Whale's stricter multi-session gate and width 7 |
-| Default (code) set C1, T = 0 (2026-12-10) | 217.8 tok/s | 238.5 tok/s | Same chain-length reason; flat at T = 1 (218.2 vs 220.3) |
-| Planning-set TTFT, mean (2026-12-10) | 0.90–1.35 s (T = 1) | 0.21–0.43 s | vLLM restores to the 64-token block; White Whale restores at grid points and recomputes the tail |
+| Planning C1, T = 1 (tok/s) | 170.3 / 168.4 on `a6c6072`'s controls, then +3.5 / +3.4 % with the cold plan; N1 171–174 | 188.2 / 187.7 (2026-12-10 reference); V1 193–195 | [session AC](benchmarks/reports/session-ac-20261213.md), [vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md), RESUME |
+| Planning C3 aggregate, T = 1 (tok/s) | 255 (N1); 239.4–240.1 on 2026-12-10 | 322 (V1); 305.5 on 2026-12-10 | RESUME, [vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md) |
+| Agent turns, median TTFT, tool / user (s) | 0.247 / 0.245 (N1); matched user turns 0.236 / 0.249 (session S) | 0.186 / 0.254 (V1) | RESUME, [session S](benchmarks/reports/session-s-20261213.md) |
+| Six cached ~401k contexts, last first token (s) | **0.82** (session Y), 0.85 (session AD); 2.6 in the 2026-12-08 comparison | 1.45 | [session Y](benchmarks/reports/session-y-20261213.md), [session AD](benchmarks/reports/session-ad-20261213.md) |
+| Six cold 25.6k edits sharing a prefix, slowest first token (s) | 2.63 / 2.63 (session W); 12.36 in the 2026-12-08 comparison | 2.67 median (2.66–3.17) | [session W](benchmarks/reports/session-w-20261213.md) |
+| Six-client 404k burst, first / mean TTFT (s) | 180.0 / 180.7 (round robin, production) | 49.1 / 159.1 | [session W](benchmarks/reports/session-w-20261213.md) |
+| Six-client 404k prime, last first token (s) | 181.5 (N1) | 362.1 (V1) | RESUME |
+| Cold single prompts 60k / 196k / 505k (s) | 4.68 / 15.11 / 41.30 (N1) | 3.98 / 13.17 / 36.73 (V1, vLLM fast mode) | RESUME |
+| C1 / C6 404k coding decode (tok/s) | 331 / 547 (N1) | 273 / 394 (V1) | RESUME |
+| Default (code) set C1, T = 0 (tok/s, 2026-12-10) | 217.8 | 238.5 | [vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md) |
+| C1 404k step / C6 tokens per step per sequence (2026-12-08) | 18.68 ms / 4.62 | 18.32 ms / 4.79 | [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins) |
+| Best single-prompt prefill samples (2026-12-08) | 12.9–13.4k tok/s | 13.4–13.9k tok/s (median 9.4–10.0k) | [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins) |
 
-Remaining levers, from the ledger's [open items](benchmarks/experiment-ledger.md#open-items-2026-12-09) (none is required):
+Where vLLM still leads, and why:
+
+- **Planning decode, C1 and C3.** The drafters accept the same per proposed position (Phase H); vLLM verifies 6 rows
+  per step at 3.17 tokens against White Whale's ~3.4 rows at 2.66–2.73. Its two graph launches and TP keep both cards
+  busy 77 % of a step against 26 % (Phase I, I5).
+- **Burst first-client TTFT.** Round robin finishes all six prompts together. Arrival order reached 30.9 / 107.0 s but
+  cost the first warm C6 wave −3.9 % and was not promoted (§5).
+- **Tool turns** (0.247 against 0.186 s in N1): White Whale restores at the previous request's step end and prefills
+  the tail (median ~500 rows in session J); vLLM restores to the 64-token block
+  ([ledger, open items](benchmarks/experiment-ledger.md#open-items-2026-12-09)).
+- **Cold single prompts in V1** (4.68 / 15.11 / 41.30 against 3.98 / 13.17 / 36.73 s): one run in vLLM's fast mode; the
+  2026-12-08 medians had White Whale ahead at 505k (41.45 against 53.47 s, §1). The three-run comparison decides.
+
+White Whale now leads on cached-context restores (0.82 against 1.45 s), the six-edit fan-out (level) and, in N1, the
+404k decode, the prime and the warm repeats.
+
+Remaining levers ([open items](benchmarks/experiment-ledger.md#open-items-2026-12-09); none is required):
 
 | Lever | Estimated value | Status |
 |---|---|---|
-| In-flight shared-prefix dedup for concurrent prompts | The largest TTFT gap (12.4 vs 2.7 s) | Done 2026-12-11: 3.4 s ([session G](benchmarks/reports/session-g-20261211.md)); follow-ups open (a slow leader, long shared prefix with distinct tails, arrival order with sharing) |
-| Cheaper verify row, then a longer solo chain (`WW_CONFIDENCE_POLICY_SOLO=cap:5`) | The planning decode gap; a fixed 5-draft solo chain breaks even at ~1.1 ms per extra row at T = 1 | In progress (session H), not yet measured |
-| Sub-grid turn snapshot | The planning TTFT gap (0.90–1.35 vs 0.21–0.43 s) | Design in progress |
-| Cross-home batched drafting (session D lever 2) | +2–3.5 % multi-session (estimate) | Open |
-| Arrival order v3a with the r82 settings or a larger prefix RAM tier | Mean TTFT −41 % if the first-wave cost goes away | Re-test |
+| Full three-run re-comparison (session V) | Replaces every provisional number above | Next session; resume commands in RESUME |
+| Acceptance / tokens per step at planning contexts | 2.66–2.73 against 3.17 tokens per step; at equal depth ~0.06 of the gap is the head, ~0.12–0.18 engine-side ([session I](benchmarks/reports/session-i-20261211.md)) | Open; a cheaper step also lets the gate go deeper |
+| Adaptive expert-cache cap (g2) | −0.2 to −0.5 ms per planning step | Killed by the room probe; reopen when ≥ 4 GiB per GPU can be freed |
+| Shared expert on the idle card (d2) | −0.10 to −0.25 ms per planning step | Open, not built |
+| Miss on the holding card (g3) | ≤ −0.33 ms | No target found: the trace showed no peer expert reads, the large "PtoP" copies are host uploads ([session Z](benchmarks/reports/session-z-20261213.md)) |
+| Resident dispatch with a miss path off the in-pass PCIe read | Its replay's −0.31 / −0.48 ms | Rejected as built (§5) |
+| Burst order with a short-bypass limit or a two-class priority hint | The measured 30.9 / 107.0 s, if the first warm wave holds | Design ([note §3](docs/notes/burst-ttft-and-share-extents-2026-12-13.md)) |
+| Own-output reuse for thinking-off conversations | Reuse where no proof is possible today | Open (review r5 F2) |
+| PDL stage 2 (attention core, expert pass) | Not estimated | Open ([PDL note §6](docs/notes/pdl-decode-2026-12-12.md)) |
 | EP expert balance across GPUs | ~1–2 s on the prime | Open |
 | Engram `wkv` return issued a layer early | ~1 s on the prime | Open |
-| PDL on the hot same-stream C1 kernel chains | −0.16 to −0.52 ms per C1 step (modelled) | Open |
 | R4-6b host-light head split | −0.45 to −0.70 ms per C1 step | Not started |
 | GPU clock locking | Unknown | Untested, needs sudo |
 | Prompt indexer mode 8 vs 9 | One sample each (185.9 vs 187.5 s) | Needs a second sample |
@@ -912,7 +934,10 @@ and its planning set:
 - speculative sampling was promoted;
 - the vLLM run on the same fixture located the remaining gap: the drafters accept the same per proposed position, and
   what is left is the cost of each extra verify row (Phase H);
-- the [lookup A/B](benchmarks/harness/plans/app-lookup-ab.md) is still open.
+- the [lookup A/B](benchmarks/harness/plans/app-lookup-ab.md) ran as runtime arms in session O (no arm promoted); a
+  content-scoped lookup policy is still open ([session O](benchmarks/reports/session-o-20261212.md));
+- after PDL the planning step was 15.77 ms at seed 1000 (session U); the normaliser prefetch, hop fusion and the cold
+  plan brought it to 15.10 ms (session AC, a different boot) (I1, I5).
 
 ## 7. Lessons
 
