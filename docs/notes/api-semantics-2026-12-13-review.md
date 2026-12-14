@@ -1,5 +1,5 @@
 <!-- status: record
-conclusion: MERGE-with-fixes. Review of fix/api-request-semantics (671bd0d1: API review M2, M3, M4, M5 docs; ops review M12), merged with main 858f94e8 on review/api-semantics-fixes. Four defects fixed there: a stop inside the calls marker after its blank line (" ", "<", "calls") broke tool calls when the decoder split the marker (F3, found by a new chunk-boundary differential test); a stop held back at the output limit gave Responses `incomplete` while OpenAI said `stop` (F1); 1,024 idle kept-alive clients held every connection slot for the 600 s idle timeout, and the cap check was full one connection early (F5); stops did not apply to a malformed call returned as text (F2). Identity without stops holds (committed wire fixtures, legacy shapes). Cargo 830 + 6 + 14, Python 428 OK. GPU gates listed, not run (CPU-only review).
+conclusion: MERGE-with-fixes. Review of fix/api-request-semantics (671bd0d1: API review M2, M3, M4, M5 docs; ops review M12), merged with main 858f94e8 on review/api-semantics-fixes. Four defects fixed there: a stop inside the calls marker after its blank line (" ", "<", "calls") broke tool calls when the decoder split the marker (F3, found by a new chunk-boundary differential test); a stop held back at the output limit gave Responses `incomplete` while OpenAI said `stop` (F1); 1,024 idle kept-alive clients held every connection slot for the 600 s idle timeout, and the cap check was full one connection early (F5); stops did not apply to a malformed call returned as text (F2). Identity without stops holds (committed wire fixtures, legacy shapes). Cargo 835 + 6 + 14, Python 428 OK. GPU gates listed, not run (CPU-only review).
 link: code-review-api-2026-12-13.md
 -->
 # Review: API request semantics (`fix/api-request-semantics`), 2026-12-13
@@ -14,7 +14,7 @@ Independent CPU-only review of the fixes for [API review](code-review-api-2026-1
 | Item | Value |
 |---|---|
 | Reviewed | `fix/api-request-semantics` at 671bd0d1 (on main beed8edf) |
-| Fixes branch | `review/api-semantics-fixes`: merge of main 858f94e8 (4da65753), fixes 81162dbd, this note |
+| Fixes branch | `review/api-semantics-fixes`: merge of main 858f94e8 (4da65753), fixes 81162dbd, this note, merge of main a37713b7 (0e290fc5) |
 | Conflicts | `CONFIGURATION.md` (regenerated), `code-review-ops-2026-12-13.md` (both appended sections kept, main's first) |
 
 The design is sound: stops search only the answer, a calls block that does not parse becomes text, and the new
@@ -121,7 +121,7 @@ the DSML error that became a 500) and pass on the branch.
 
 | Suite | Result (fixes branch, 2026-12-13) |
 |---|---|
-| Engine `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (`tools/ww_build.sh`) | 830 passed, 128 ignored; 6; 14 |
+| Engine `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (`tools/ww_build.sh`) | 835 passed, 130 ignored; 6; 14 (after the merge of main a37713b7; 830 before it) |
 | Python `unittest discover -s tests` | 428 OK, 5 skipped |
 | `tools/api_conformance.py` (fixtures) | 10 passed |
 | Docs | `check_links`, `check_names`, `gen_configuration --check`, `gen_notes_index --check` clean |
