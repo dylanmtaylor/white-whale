@@ -7,6 +7,10 @@ White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Fla
 - **Where the numbers come from:** it was built and tuned on one system, the [benchmark workstation](#benchmark-workstation), and every published number comes from it. Other systems that meet the [requirements](#requirements) can run it but may not reach the same performance.
 - **Names:** the crate, binary and image are `white-whale` ([names](docs/names.md)).
 
+![white-whale top: the live dashboard's overview page, generation and prompt-processing rates, active requests, efficiency gauges and both GPUs](docs/images/dashboard-overview.png)
+
+*`white-whale top`, the built-in terminal dashboard ([docs/dashboard.md](docs/dashboard.md)), on production `white-whale:4c1fe9e` with one 196k-token coding session generating.*
+
 ## Headline benchmarks
 
 White Whale `tp2-r82` against the local vLLM recipe for the same checkpoint (2026-12-08). Both ran on the same two GPUs with the same scripts and prompts, with a fresh boot per run and three runs per engine. The values are medians. Details, ranges, per-run values and the method are in [BENCHMARKS.md](BENCHMARKS.md).
