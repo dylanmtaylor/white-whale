@@ -5,8 +5,13 @@ Docs layout: [docs/README.md](docs/README.md); tests: [docs/testing.md](docs/tes
 
 ## Runtime flags
 
-Rule (2026-12-11): **every new engine flag is runtime-switchable by default**, so warm brackets can flip it on one
-primed engine (~3 min per arm) instead of booting cold per arm (~10–45 min).
+Rule (2026-12-11): **every new engine flag is runtime-switchable by default**, so
+[warm brackets](docs/glossary.md#bracket) can flip it on one primed engine instead of booting cold per arm:
+
+| Arm type | Time per arm |
+|---|---|
+| Runtime flip on a primed engine | ~3 min |
+| Cold boot | ~10–45 min |
 
 - **How.** Register the flag in `FLAGS` (`src/runtime_flags.rs`) with three parts:
   - a strict validator;
@@ -22,10 +27,14 @@ primed engine (~3 min per arm) instead of booting cold per arm (~10–45 min).
 - **Conditions.** A value that is only safe on some boots (a lookup wider than the warm-up verified, sharing on a
   boot where it would be inert) is refused in `condition_refusal`; a change that must not meet live sessions is
   `idle_only` (409 while a session is resident or waiting).
-- **Boot-only needs a reason**, written in the flag's `note` in `tools/configuration.toml` ("Boot-only: ..."):
-  memory sized or allocated at boot, a prefix-store namespace or snapshot key, captured CUDA graphs, streams or
-  threads created at boot, or per-session state whose layout depends on the value. The current list and the reasons:
-  [docs/notes/runtime-flags-2026-12-11.md](docs/notes/runtime-flags-2026-12-11.md).
+- **Boot-only needs a reason**, written in the flag's `note` in `tools/configuration.toml` ("Boot-only: ...").
+  Valid reasons:
+  - memory sized or allocated at boot;
+  - a prefix-store namespace or snapshot key;
+  - captured CUDA graphs, streams or threads created at boot;
+  - per-session state whose layout depends on the value.
+
+  The current list and the reasons: [docs/notes/runtime-flags-2026-12-11.md](docs/notes/runtime-flags-2026-12-11.md).
 - Then regenerate `CONFIGURATION.md` (`python3 tools/gen_configuration.py`) and add the flag to the harness tests'
   value lists; warm-bracket usage: [benchmarks/harness/README.md](benchmarks/harness/README.md), "Runtime arm vs boot
   arm".
@@ -63,10 +72,11 @@ Rule (2026-12-12): **a launch-time lever must not cost the default path a single
 dependent launch is the model ([note §9](docs/notes/pdl-decode-2026-12-12.md#9-lean-flag-off-path-2026-12-12)):
 
 - **Two instantiations, chosen at launch.** A kernel that may carry the PDL attribute is a template whose last
-  parameter is `bool Pdl`. It begins with `ww_pdl_wait<Pdl>();` and, if it triggers, ends with
-  `ww_pdl_trigger<Pdl>();`; both are empty when `Pdl` is false. Launch it as
-  `ww_launch(WW_PDL_KERNEL(kernel<..., Pdl>), grid, block, smem, stream, args...)` (`native/pdl.cuh`). Name it with
-  `false` everywhere else. The kernel never reads a mode.
+  parameter is `bool Pdl`. The kernel never reads a mode.
+  - It begins with `ww_pdl_wait<Pdl>();`. If it triggers, it ends with `ww_pdl_trigger<Pdl>();`.
+    Both are empty when `Pdl` is false.
+  - Launch it as `ww_launch(WW_PDL_KERNEL(kernel<..., Pdl>), grid, block, smem, stream, args...)` (`native/pdl.cuh`).
+  - Name it with `false` everywhere else.
 - **Identity.** The `Pdl = false` instantiation must compile to SASS that is byte-identical to the kernel before the
   conversion. Check with `python3 tools/sass_diff.py --base origin/main` (no GPU). The static check
   `pdl::tests::pdl_wait_placement_static_check` enforces the source rules.
@@ -78,9 +88,13 @@ dependent launch is the model ([note §9](docs/notes/pdl-decode-2026-12-12.md#9-
 
 Rule (2026-12-13, [review P1](docs/notes/code-review-prefix-2026-12-13.md#p1-the-namespace-misses-the-engine-build-and-most-prompt-path-flags-high)):
 **a change that can alter the KV bytes a prompt chunk writes bumps `PROMPT_PATH_EPOCH` (`src/prefix.rs`) in the same
-commit.** The epoch and the boot values of `PROMPT_NUMERICS_FLAGS` are part of every snapshot key, so a tier written
-under other arithmetic is a miss (a cold prefill), never a restore. The build itself is not hashed: a docs-only or
-decode-only roll keeps the tier warm.
+commit.** The [prefix tier](docs/glossary.md#prefix-tier) keys every snapshot on two things:
+
+- the epoch;
+- the boot values of `PROMPT_NUMERICS_FLAGS`.
+
+So a tier written under other arithmetic is a miss (a cold prefill), never a restore. The build itself is not hashed:
+a docs-only or decode-only roll keeps the tier warm.
 
 Checklist for a change on the prompt path (prefill kernels in `native/`, `src/attention*.rs`, `src/moe*.rs` prompt
 groups, `src/residual.rs`, `src/model.rs` chunk handling):
@@ -123,11 +137,12 @@ compile in parallel and come from a shared object cache ([Native build](docs/set
 
 - A promoted setting goes into `deploy/profiles/tp2-prefill.yml` (the production settings); roll it out with
   `tools/ww down` and `tools/ww up` ([docs/operate.md](docs/operate.md#upgrade-and-rollback)).
-- A promoted image is the one the session tested: `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` (a
-  retag; production follows `white-whale:latest`) or `tools/ww switch-image white-whale:<sha>` (a pin), never a
-  rebuild of HEAD at roll time; nothing else moves `latest` or the pin
-  ([Image selection](docs/operate.md#image-selection)). A change to the
-  prompt path's arithmetic bumps the prefix-tier epoch ([below](#prefix-tier-epoch)) instead of a manual wipe.
+- A promoted image is the one the session tested, never a rebuild of HEAD at roll time
+  ([Image selection](docs/operate.md#image-selection)). Two commands do it, and nothing else moves `latest` or the pin:
+  - `LATEST=1 deploy/build-image.sh promote white-whale:<sha>`: a retag; production follows `white-whale:latest`.
+  - `tools/ww switch-image white-whale:<sha>`: a pin.
+- A change to the prompt path's arithmetic bumps the prefix-tier epoch ([below](#prefix-tier-epoch)) instead of a
+  manual wipe.
 - Repo scripts and docs use only public tools: `tools/ww`, Docker Compose with this repo's compose files, the HTTP
   API. When a host-private tool (such as a workstation's model rotation) offers something the repo needs, add it to
   `tools/ww` (or another tool in this repo) and use that; host integrations are described only in
