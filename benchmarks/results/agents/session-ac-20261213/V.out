@@ -1,0 +1,24 @@
+  C1         control      {}
+  S          arm          {"WW_DRAFT_BATCH_SELECT": "1"}
+  C2         control      {}
+2026-12-13T13:03:37-08:00 session start: 3 warm arms, phases c1,plan1, prime cold
+2026-12-13T13:03:37-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-13T13:06:40-08:00 prime prime: 183.3 s, hashes ok, prefix_reused_tokens=0
+2026-12-13T13:10:15-08:00 prime prime-coding: 214.7 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-13T13:12:35-08:00 prime prime-plan1: 139.9 s, hashes ok, prefix_reused_tokens=74752
+2026-12-13T13:12:36-08:00 arm C1: generation 1, set {}
+2026-12-13T13:12:48-08:00   c1: 12.6 s, hashes 3/3, step_ms=19.35, tokens_per_step=6.1, fills=4025
+2026-12-13T13:14:57-08:00   plan1: 129.0 s, hashes 1/1, tok_s=190.92, tokens_per_step=3.154, fills=52437
+2026-12-13T13:14:59-08:00 arm S: generation 3, set {"WW_DRAFT_BATCH_SELECT": "1"}
+2026-12-13T13:15:11-08:00   c1: 12.7 s, hashes 3/3, step_ms=19.6, tokens_per_step=6.1, fills=4447
+2026-12-13T13:17:20-08:00   plan1: 128.8 s, hashes 1/1, tok_s=191.28, tokens_per_step=3.154, fills=50830
+2026-12-13T13:17:21-08:00 arm C2: generation 4, set {}
+2026-12-13T13:17:34-08:00   c1: 12.5 s, hashes 3/3, step_ms=19.73, tokens_per_step=6.1, fills=4649
+2026-12-13T13:19:43-08:00   plan1: 128.6 s, hashes 1/1, tok_s=191.49, tokens_per_step=3.154, fills=49728
+warm bracket V: image white-whale:a6c6072 prime cold (537.9 s, restored=False) boot 78 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.35        -        -        -     6.10        -        -      ok    0     190.9  control
+S             3    19.60        -        -        -     6.10        -        -      ok    0     191.3  not better than both  [c1_step_ms:+0.3% plan1_tok_s:+0.0%]
+C2            4    19.73        -        -        -     6.10        -        -      ok    0     191.5  control
+control spread: c1_step_ms 1.94%, plan1_tok_s 0.3%
+production: DOWN
