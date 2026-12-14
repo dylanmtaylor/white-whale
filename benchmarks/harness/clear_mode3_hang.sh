@@ -14,7 +14,7 @@
 # "X3:abx,$CB,WW_DECODE_INDEX_MMA=3,$K"): image ds4-flash-rs:multirow-scorer-20261206 (680104e), worktree
 # /tmp/ds4-multirow-scorer, WW_STEP_TIMING=1, check.py --off --arena2. Two-sample cap: every phase is --rounds 2 /
 # WAVES=2 as in arm.sh, and the sidecar takes 2 stack samples. The session stops at the first fault or hang
-# (session.sh) and restores production (lib.sh restore_production: tools/ww up) either way; an interrupt also restores.
+# (session.sh) and restores production either way (lib.sh restore_at_exit: tools/ww up); an interrupt also restores.
 #
 # Method: copies r3-kernels' arm.sh / session.sh / check.py / summarize.py / nsys-light.yml into a fresh results dir,
 # rewriting only the results path, and installs watchdog.sh there as a wrapper around hang/hang_watchdog.sh.
@@ -95,7 +95,10 @@ if [ $DRY = 1 ]; then
     diff "$SRC/core-compose.yml" "$O/core-compose.yml"
     exit 0
 fi
-trap '[ -e "$O/SESSION-DONE" ] || { echo "$(date -Is) interrupted: restoring production" >> "$O/runner.log"; (export WW_BENCH_OUT=$O; source $MAIN/benchmarks/harness/lib.sh; restore_production); }' EXIT
+# end of run, also on error or signal: the restore rule (lib.sh restore_at_exit, decision in $O/restore.log; NO_RESTORE=1
+# skips), then the `production: up|DOWN` line
+trap '[ -e "$O/SESSION-DONE" ] || echo "$(date -Is) interrupted" >> "$O/runner.log"; (export WW_BENCH_OUT=$O; source "$MAIN/benchmarks/harness/lib.sh"; restore_at_exit; production_postcheck)' EXIT
+trap 'exit 130' INT TERM HUP
 rm -f "$O/RUN-DONE"
 echo "$(date -Is) clear_mode3_hang start xid=$(journalctl -k -b | grep -ci xid) user_core=$USER_CORE arms=${arms[*]}" >> "$O/runner.log"
 env -u SHELLOPTS bash "$O/session.sh" "${arms[@]}"

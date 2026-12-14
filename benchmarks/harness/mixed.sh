@@ -6,6 +6,7 @@
 source "$(dirname "$0")/lib.sh"
 label=$1; shift
 before=$(xid_count)
+install_restore_trap
 server_up "$@" || exit 1
 s=${SEED:-$(( (RANDOM<<15) + RANDOM ))}
 python3 "$REPO/tools/long_ctx_decode.py" --base "$BASE" --seed $s --words 32000 --waves 3 > "$OUT/$label-100k.jsonl" 2> "$OUT/$label.err"

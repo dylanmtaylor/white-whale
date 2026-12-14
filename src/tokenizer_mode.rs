@@ -175,33 +175,34 @@ mod tests {
         }
     }
 
-    /// HF `plain` and the fast path from the served tokenizer's serialization, or `None` without the pack.
-    fn pack() -> Option<(tokenizers::Tokenizer, FastTokenizer)> {
+    /// HF `plain` and the fast path from the served tokenizer's serialization; fails, naming the path, without the
+    /// pack (the tests that call it are ignored when the pack was absent at build time: build.rs `ww_pack`).
+    fn pack() -> (tokenizers::Tokenizer, FastTokenizer) {
         let dir = std::path::PathBuf::from(
             crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into()),
         );
-        let Ok(mut t) = tokenizers::Tokenizer::from_file(dir.join("tokenizer.json")) else {
-            eprintln!("skip: no tokenizer.json under {} (WW_PACK)", dir.display());
-            return None;
-        };
+        let mut t = tokenizers::Tokenizer::from_file(dir.join("tokenizer.json")).unwrap_or_else(|e| {
+            panic!("no tokenizer.json under {} (WW_PACK): this test needs the model pack: {e}", dir.display())
+        });
         // `from_served`, not `build`: `build` publishes availability, which the runtime-flag test sets itself.
         let fast = from_served(&t).expect("the pack's tokenizer.json is the supported shape");
         t.with_added_vocabulary(tokenizers::AddedVocabulary::new());
-        Some((t, fast))
+        (t, fast)
     }
 
     fn hf(t: &tokenizers::Tokenizer, s: &str) -> Vec<u32> {
         t.encode(s, false).unwrap().get_ids().to_vec()
     }
 
-    /// Exactness against HF (CPU only, a few seconds; needs the pack, else skips): every string up to five
+    /// Exactness against HF (CPU only, a few seconds; needs the pack, else ignored with the reason): every string up to five
     /// characters over the regex's edge alphabet, a seeded random corpus (code, JSON, Markdown, whitespace runs,
     /// numbers, CJK, emoji, marks, control characters, random scalar values), this repository's own sources and
     /// docs, and the 25.6k edit prompt; serial, parallel with 64-byte chunks, and through `Prompt::encode_with`.
     #[test]
+    #[cfg_attr(not(ww_pack), ignore = "needs the model pack's tokenizer.json (WW_PACK); absent at build time")]
     fn fast_and_parallel_ids_equal_hf() {
         use crate::tokenizer_fast::corpus;
-        let Some((t, fast)) = pack() else { return };
+        let (t, fast) = pack();
         let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
         for s in corpus::exhaustive(5) {
             assert_eq!(fast.encode(&s), hf(&t, &s), "{s:?}");

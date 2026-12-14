@@ -10,7 +10,7 @@
 source "$(dirname "$0")/lib.sh"
 label=$1; shift
 before=$(xid_count)
-if [ "${SERVER:-}" = external ]; then load_key || exit 1; else server_up "$@" || exit 1; fi
+if [ "${SERVER:-}" = external ]; then load_key || exit 1; else install_restore_trap; server_up "$@" || exit 1; fi
 if [ -n "${SAMPLE:-}" ]; then
 BASE="$BASE" python3 - > "$OUT/$label.sample" 2>&1 <<'PY'
 import json, os, time

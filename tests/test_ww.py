@@ -117,6 +117,25 @@ class Up(WwTestCase):
         self.assertTrue(prefix.is_dir())
         self.assertEqual(prefix.stat().st_mode & 0o777, 0o700)
 
+    # Ops review M9: the container runs as WW_RUN_UID:WW_RUN_GID and the engine fails its boot on a prefix tier it
+    # cannot write, so `ww up` creates the tier for the run ids (chown as root) or warns when they cannot write it.
+    def test_up_prefix_tier_for_the_caller_needs_no_warning(self):
+        self.deploy_env(f"WW_TP2_IMAGE=white-whale:test\nWW_RUN_UID={os.getuid()}\nWW_RUN_GID={os.getgid()}\n")
+        r = self.ww("up", "--no-wait")
+        self.assertIn("created the prefix tier directory", r.stderr)
+        self.assertNotIn("warning", r.stderr)
+
+    def test_up_warns_when_the_run_uid_cannot_write_the_prefix_tier(self):
+        if os.geteuid() == 0:
+            self.skipTest("SKIPPED: as root ww chowns the tier to the run ids instead of warning")
+        other = os.getuid() + 1
+        self.deploy_env(f"WW_TP2_IMAGE=white-whale:test\nWW_RUN_UID={other}\nWW_RUN_GID={other}\n")
+        r = self.ww("up", "--no-wait")
+        self.assertIn(f"the container runs as {other}:{other} (WW_RUN_UID:WW_RUN_GID), which cannot write", r.stderr)
+        self.assertIn(f"sudo chown {other}:{other}", r.stderr)
+        self.assertIn(f"WW_RUN_UID={os.getuid()}", r.stderr)
+        self.assertEqual(len(self.compose_calls()), 1)  # a warning, not a refusal: the engine reports the failure
+
     def test_no_env_file_refuses_unless_asked(self):
         r = self.ww("up", check=False)
         self.assertEqual(r.returncode, 1)
@@ -343,6 +362,82 @@ class Images(WwTestCase):
             self.skipTest("a local deploy/.env may hold rollback history")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertTrue(out.stdout.endswith("(from CHANGELOG.md)\n"), out.stdout)
+
+
+class BuildImage(unittest.TestCase):
+    """deploy/build-image.sh DRY_RUN=1 (prints the commands). Ops review M10: WW_TP2_IMAGE in deploy/.env is the
+    production selection (ww switch-image / rollback) and must never be retagged by a default build."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = self.t = Path(self.tmp.name)
+        repo = self.repo = t / "repo"
+        for rel in ("deploy/build-image.sh", "tools/ww_env.sh"):
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / rel, repo / rel)
+        (repo / ".gitignore").write_text("deploy/.env\n")
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(git[:3] + ["init", "-q"], check=True)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-qm", "t"], check=True)
+        self.sha = subprocess.run(git[:3] + ["rev-parse", "--short=7", "HEAD"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        kernel = t / "recipe" / "kernels" / "xmoe_do_i8" / "dof_gemm.cu"
+        kernel.parent.mkdir(parents=True)
+        kernel.write_text("")
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("WW_", "DS4_")) and k != "SHELLOPTS"} | {
+            "DRY_RUN": "1", "WW_RECIPE_DIR": str(t / "recipe")}
+        self.env.pop("LATEST", None)
+        self.env.pop("FORCE", None)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def build(self, *args, deploy_env=None, env=None):
+        if deploy_env is not None:
+            (self.repo / "deploy" / ".env").write_text(deploy_env)
+        return subprocess.run(["bash", str(self.repo / "deploy" / "build-image.sh"), "source", *args],
+                              env=self.env | (env or {}), capture_output=True, text=True, timeout=60)
+
+    def tags(self, r):
+        (line,) = [l for l in r.stdout.splitlines() if l.startswith("+ docker build")]
+        words = line.split()
+        return [words[i + 1] for i, w in enumerate(words) if w == "-t"]
+
+    def test_default_build_moves_the_moving_tags_when_production_follows_them(self):
+        for deploy_env in (None, "WW_TP2_IMAGE=white-whale:latest\n"):
+            r = self.build(deploy_env=deploy_env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.tags(r), [f"white-whale:{self.sha}", "white-whale:latest",
+                                            "ds4-flash-rs:ww-env-latest"])
+            self.assertNotIn("switch-image", r.stderr)
+
+    def test_a_pinned_selection_is_never_retagged(self):
+        r = self.build(deploy_env="WW_TP2_IMAGE=white-whale:bccab1e8\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"])
+        self.assertIn("production selects white-whale:bccab1e8", r.stderr)
+        self.assertIn(f"tools/ww switch-image white-whale:{self.sha}", r.stderr)
+        # the same from the shell environment
+        r = self.build(env={"WW_TP2_IMAGE": "x:y"})
+        self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"])
+
+    def test_an_explicit_tag_wins_and_latest_moves_only_on_request(self):
+        r = self.build("white-whale:cand", deploy_env="WW_TP2_IMAGE=white-whale:bccab1e8\n")
+        self.assertEqual(self.tags(r), ["white-whale:cand"])
+        r = self.build("white-whale:cand", env={"LATEST": "1"})
+        self.assertEqual(self.tags(r), ["white-whale:cand", "white-whale:latest", "ds4-flash-rs:ww-env-latest"])
+
+    def test_rebuilding_the_selected_name_from_a_dirty_checkout_needs_force(self):
+        (self.repo / "tools" / "ww_env.sh").write_text((self.repo / "tools" / "ww_env.sh").read_text() + "\n# edit\n")
+        sel = f"white-whale:{self.sha}x"
+        r = self.build(sel, deploy_env=f"WW_TP2_IMAGE={sel}\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is the production selection", r.stderr)
+        self.assertNotIn("docker build", r.stdout)
+        r = self.build(sel, env={"FORCE": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tags(r), [sel])
 
 
 class Packaging(unittest.TestCase):

@@ -55,6 +55,7 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
 | `WW_RESTORE_CMD` | `tools/ww up` | Restores production after a run (the restore rule below), with every harness setting stripped |
 | `WW_SESSION_DIR` | `WW_BENCH_OUT` | Holds the `production-stopped` marker that `stop_production` writes; exported, so nested drivers share their caller's. Give every run of a multi-run session the same directory |
 | `NO_RESTORE` | (unset) | `1`: never restore production at the end of the run (only an expired hold with `RESTORE_IF_EXPIRED=1` still does) |
+| `KEEP` | (unset) | `1`: the cold-boot drivers leave their engine running at the end; production then stays down (it would meet that engine on the same GPUs and port), recorded in `restore.log` |
 | `WW_CPUEXP_DIR` | `$WW_MODEL_DIR/recipe/cpuexp/build` | Mounted at `/cpuexp` for `WW_CPU_EXPERTS=1` experiments |
 
 ### Key handling
@@ -72,15 +73,27 @@ it runs: a 900 s request would expose the key for 15 minutes. So the key never g
 | Check | `tests/test_harness_keys.py` fails on a key variable in a curl `Authorization` / `x-api-key` header, an `--api-key` / `--key` option or a grep / sed argument, in the scripts and current docs (dated records excluded) |
 
 **Restore rule** (`lib.sh` `restore_at_exit`, since 2026-12-13): at the end of every harness run (normal exit, error
-or signal; the `EXIT` traps of `warm_bracket.sh`, `verify_rows.sh`, `prefix_share.sh`, `prefix_grid.sh`,
-`vllm_reference.sh`, `gate.sh`, `profile.sh`, `perf_capture.sh`, and `turn_ttft.sh` at `STEP=end` or a failing step)
-production is restored with `tools/ww up` whenever it is not running and this is the production host: the
+or signal) production is restored with `tools/ww up` whenever it is not running and this is the production host: the
 production checkout (`WW_PROD_REPO`) has `deploy/.env`, the run was started with `STOP_PRODUCTION=1`, or a production
 container was stopped earlier in the session (the `WW_SESSION_DIR` marker). Production's state at the run's start no
 longer matters: session T left it down for 2 h 10 min because a later boot found it already stopped by an earlier
 one. `NO_RESTORE=1` never restores (nested runs under a session driver use it); `RESTORE=always` restores on any host.
 The decision and the outcome go to `<out>/restore.log` (`RESTORE-FAILED` + a stderr line on failure), and every
 driver prints `production: up` or `production: DOWN` (`tools/ww status`) as its last line.
+
+Which trap applies the rule (since 2026-12-13, ops review H2; `tests/test_harness_restore.py` checks that every
+driver calling `server_up` or `stop_production` installs one first, and runs the drivers against a failing stub boot):
+
+| Trap | Drivers |
+|---|---|
+| `lib.sh` `install_restore_trap`: harness engine down, `restore_at_exit`, `production_postcheck` | `decode.sh`, `quality.sh`, `mixed.sh`, `long_ctx.sh`, `prompts.sh`, `agent_tail.sh`, `repro196.sh`, `gate.sh`, `profile.sh`, `perf_capture.sh`, `confidence_trace_boot.sh`; `server_up` installs it itself in a script that set no `EXIT` trap |
+| The driver's own `EXIT` handler, which calls `restore_at_exit` | `warm_bracket.sh`, `verify_rows.sh`, `prefix_share.sh`, `prefix_grid.sh`, `vllm_reference.sh`, `turn_ttft.sh` (at `STEP=end` or a failing step), `clear_mode3_hang.sh` |
+
+- **Nested drivers:** a driver started by another driver that installed `install_restore_trap` (`gate.sh` runs six
+  of them) only takes its own engine down. The outer driver restores once at its end, so production does not boot
+  between phases. `restore.log` records `nested under <pid>`.
+- **`KEEP=1`:** the engine stays up for inspection and production is not restored (`production: DOWN`).
+- **`SERVER=external`:** the driver never stops production, so it installs no trap and prints no `production:` line.
 
 - Engine settings come from `production.env` (the current TP2 production settings: r82's, under the `WW_*` names).
 - Identity pin: every harness boot runs with `WW_THINK_STYLE=none` (`lib.sh` `HARNESS_PINS`, applied after
@@ -136,6 +149,9 @@ driver prints `production: up` or `production: DOWN` (`tools/ww status`) as its 
 `SERVER=external` makes `decode.sh`, `long_ctx.sh`, `prompts.sh`, `agent_tail.sh` and `quality.sh` use whatever
 already serves on `$WW_BASE` (default `127.0.0.1:8001`) instead of starting the engine. `mixed.sh`, `repro196.sh` and
 `warm_bracket.sh` always start their own engine.
+
+Every driver in the table that starts its own engine stops production first and restores it at its end, on any exit
+path, through the trap listed under the [restore rule](#configuration); its last line is `production: up|DOWN`.
 
 ## Warm bracket mode (`warm_bracket.sh`)
 
