@@ -118,6 +118,8 @@ read it.
 - A port that is already taken fails the boot at once, before the model loads.
 - `WW_FAULT_EXIT_SECONDS` (default 30, [CONFIGURATION.md](CONFIGURATION.md)) after going down, the listener stops
   and the process exits non-zero, so `restart: always` restarts the engine; 0 keeps it up and only reports.
+  That includes a step hang: with 0 the engine stays down and refuses admissions until it is stopped, and is never
+  restarted on its own (the benchmark harness's hang captures rely on that).
 - **Step hang:** with a request admitted or queued, no inference step (nor admission or resume) completing for
   `WW_STEP_HANG_S` (default 300 s; 0 = off) marks the engine down with the reason `step hang: ...`. It catches a
   thread blocked in the driver without an error. An idle engine, a decode-graph recording, boot and warm-up never

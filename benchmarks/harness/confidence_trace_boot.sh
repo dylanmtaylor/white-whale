@@ -7,7 +7,8 @@
 #
 # Settings: production.env + WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 (every learned round drafts and verifies
 # its full width, so the trace has each round's full confidence curve and its true accepted length), WW_STEP_TIMING=1,
-# WW_MOE_STATS=0, GPU core dumps, the hang watchdog, a fresh prefix tier. Phases (as R3-1 / r71 abx):
+# WW_MOE_STATS=0, GPU core dumps, the hang watchdog with WW_FAULT_EXIT_SECONDS=0 (lib.sh HANG_CAPTURE_ENV: a step hang
+# or fault marks the engine down but never exits it during the capture), a fresh prefix tier. Phases (as R3-1 / r71 abx):
 #   prime  six_streams.py 6 x 404k (cold prefix tier)
 #   c6     long_decode.py --clients 6 --output 768 --rounds 2      (C6 404k coding)
 #   c1     long_decode.py --clients 1 --output 768 --rounds 2      (C1 404k coding)
@@ -77,7 +78,7 @@ rm -f "$O/DONE-$label" "$O/FAULT-$label" "$O/HANG-$label" "$O/TRACE-HASH-FAIL"
 now() { date +%Y-%m-%dT%H:%M:%S.%N%:z; }
 xb=$(xid_count)
 {
-echo "start $(now) label=$label image=$IMAGE image_id=$(docker image inspect "$IMAGE" --format '{{.Id}}') revision=$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') essay=$ESSAY args=WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW_MOE_STATS=0 ${extra[*]}"
+echo "start $(now) label=$label image=$IMAGE image_id=$(docker image inspect "$IMAGE" --format '{{.Id}}') revision=$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') essay=$ESSAY args=${HANG_CAPTURE_ENV[*]} WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW_MOE_STATS=0 ${extra[*]}"
 echo "xid_before=$xb"
 nvidia-smi --query-gpu=index,memory.used,memory.free --format=csv,noheader -i "${WW_GPUS:-1,2}"
 } > "$O/$label.meta"
@@ -86,14 +87,17 @@ auth_header_file || exit 1  # tools/ww_env.sh (via lib.sh): the key for ww_curl,
 uvpy() { (cd "$REPO/tools" && uv run -q --with tokenizers==0.22.2 python "$@"); }
 snap() { ww_curl -s -m 10 "$BASE/metrics" > "$O/$label.metrics-$1.json"; echo "phase_$1 $(now)" >> "$O/$label.meta"; }
 begin() { echo "phase_start_$1 $(now)" >> "$O/$label.meta"; }
-faulted() { [ -e "$O/HANG-$label" ] || docker logs $SERVICE 2>&1 | grep -qE 'error 700|terminating worker|illegal memory|Could not retire|Warp MMU|engine marked unavailable|hop fusion: poller timeout|hop fusion: disabled for the process' || [ "$(xid_count)" != "$xb" ]; }
+# lib.sh FATAL_RE (includes the engine's own `engine down:` line) plus the hop-fusion fallbacks
+faulted() { [ -e "$O/HANG-$label" ] || docker logs $SERVICE 2>&1 | grep -qE "$FATAL_RE|hop fusion: poller timeout|hop fusion: disabled for the process" || [ "$(xid_count)" != "$xb" ]; }
 ok() { [ "$crc" = 0 ] && ! faulted; }
 rc=0; crc=0; wd=
-if server_up WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW_MOE_STATS=0 "${extra[@]}"; then
+if server_up "${HANG_CAPTURE_ENV[@]}" WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW_MOE_STATS=0 "${extra[@]}"; then
     echo "serving $(now)" >> "$O/$label.meta"
     docker exec $SERVICE env | grep -E '^CUDA_|^WW_|^DS4_' | sort > "$O/$label.env"  # ww-env: legacy (a leaked DS4_ name shows in the dump)
     grep -qx 'WW_CONFIDENCE_TRACE=1' "$O/$label.env" && grep -qx 'WW_CONFIDENCE_THRESHOLD=0' "$O/$label.env" \
         || { echo "env check failed: trace flags not in the container" >> "$O/$label.meta"; crc=8; }
+    grep -qx 'WW_FAULT_EXIT_SECONDS=0' "$O/$label.env" \
+        || echo "warning: WW_FAULT_EXIT_SECONDS is not 0: a step hang's fault exit can cut the hang capture short" >> "$O/$label.meta"
     ww_curl -s -m 10 "$BASE/metrics" > "$O/$label.metrics-start.json"
     env -u SHELLOPTS bash "$HARNESS/hang/hang_watchdog.sh" "$O" "$label" & wd=$!
     if ok; then
@@ -136,7 +140,7 @@ log="$O/$label.server.log"
 xa=$(xid_count)
 lines=$(grep -c 'draft-confidence ' "$log")
 attributed=$(grep -c 'draft-confidence .* session=' "$log")
-err=$(grep -c -E 'error 700|terminating worker|illegal memory|Could not retire|Warp MMU|engine marked unavailable|hop fusion: poller timeout' "$log")
+err=$(grep -c -E "$FATAL_RE|hop fusion: poller timeout" "$log")
 { echo "trace_lines=$lines attributed=$attributed fatal_lines=$err client_rc=$crc xid_after=$xa"
   [ "$lines" -gt 0 ] && [ "$attributed" = 0 ] && echo "legacy trace format (image predates the attributed line): C6 per phase only"
   echo "rc=$rc end $(now)"; } >> "$O/$label.meta"

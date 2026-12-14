@@ -241,7 +241,8 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:WW_MOCK_SPE
     aborts before the prime otherwise.
 - **Session** (`benchmarks/results/agents/warm-<ts>/` or `WW_BENCH_OUT`):
   - One boot with `production.env` + `WW_STEP_TIMING=1 WW_MOE_STATS=0` (+ `BOOT_ENV`), GPU core dumps
-    (`core-compose.yml`, `CORES=1`) and the hang watchdog.
+    (`core-compose.yml`, `CORES=1`) and the hang watchdog; either adds `WW_FAULT_EXIT_SECONDS=0`
+    ([hang capture](#hang-and-fault-capture-hang)).
   - Prime once: `six_streams.py` 404k (6/6 hashes vs the reference), one C6 coding pass and one 25k pass, so every
     arm, including the first, starts from the same restored prefixes.
   - Per arm: drain, reset, set, `GET /admin/flags` must show exactly boot values + the arm's set (generation
@@ -848,11 +849,23 @@ Per-kernel micro harnesses from earlier rounds are in `../micro/`.
 
 | Script | Does |
 |---|---|
-| `hang/hang_watchdog.sh <out-dir> <label>` | Beside a boot: when `/metrics` shows active requests and `processed_tokens` frozen for 5 min, writes `HANG-<label>`, dumps host stacks, triggers a user GPU core if the boot armed one, runs cuda-gdb on any core, saves the log, stops the container |
+| `hang/hang_watchdog.sh <out-dir> <label>` | Beside a boot: when `/health` answers 503 `down` (the engine's step hang or another fault) or `/metrics` shows active requests and `processed_tokens` frozen for 5 min, writes `HANG-<label>`, dumps host stacks, triggers a user GPU core if the boot armed one, runs cuda-gdb on any core, saves the log, stops the container. Whichever comes first fires, once |
 | `hang/hang_stacks.sh stacks <container> <out-prefix>` | gdb sidecar (`ds4-gdb:local`, `--pid=container:`, `SYS_PTRACE` only): 2 symbolised `thread apply all bt` samples 5 s apart, per-thread state/wchan, `/proc/<pid>/maps`, a `verdict=symbolised` line |
 | `hang/hang_stacks.sh cudacore <core> <binary\|container\|image> <out>` | `cuda-gdb target cudacore` on a GPU core (exception, kernel, `$errorpc` disassembly, warps, registers), no GPU used |
 | `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores), production restored at the end. Defaults to `${WW_IMAGE:-white-whale:latest}` + the main checkout (`IMG=` / `WT=` override); see the note below the table |
 
+- **Hang-capture boots keep the engine up** (since 2026-12-13,
+  [API pass 4, P1](../../docs/notes/code-review-api-pass4-2026-12-13.md#p1-the-engine-watchdog-races-the-harnesss-hang-forensics)):
+  - Boots with the watchdog or GPU cores pass `lib.sh` `HANG_CAPTURE_ENV` (`WW_FAULT_EXIT_SECONDS=0`):
+    `warm_bracket.sh` (`WATCHDOG=1` or `CORES=1`, in `SESSION_ENV`), `confidence_trace_boot.sh`, `clear_mode3_hang.sh`.
+  - Why: the engine's fault exit ends the process about 95 s after its step-hang verdict (`WW_STEP_HANG_S`, 300 s),
+    in the middle of the stacks, the GPU core (up to 180 s) and cuda-gdb.
+  - With 0 the engine still reports `down` on `/health` and in the log (`engine down: step hang: ...`) and refuses
+    admissions; the watchdog's `docker stop`, the driver's teardown or the operator stops it.
+  - `BOOT_ENV=WW_FAULT_EXIT_SECONDS=30` measures the exit itself.
+  - The fault greps match the engine's own line: `lib.sh` `FATAL_RE` (shell drivers) and `warm_bracket.py` `FATAL`
+    (Python drivers, `prefix_grid.py scan`, `turn_ttft.sh`) include `engine down:` and `step hang:`
+    (`tests/test_harness_hang.py`).
 - `clear_mode3_hang.sh`: the default image was `tp2-r73-20261207`, which predates the `WW_*` rename and is refused by
   the image gate; run 2026-12-07 (r74): all clean, mode 3 promoted.
 - The sidecar shares only the PID namespace, so gdb must read the engine's files through `/proc/<pid>/root`
