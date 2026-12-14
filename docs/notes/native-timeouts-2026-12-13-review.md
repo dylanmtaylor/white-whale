@@ -112,3 +112,17 @@ see §7.
 | Docs checks (`check_links`, `check_names`, `gen_configuration --check`, `gen_notes_index --check`) | clean |
 | New / changed CPU tests | `hop_fusion_aborts_never_fail_the_next_step` (new), `hop_fusion_abort_word_ends_a_failed_step_within_one_poll` (100 µs gate, a flag landing inside it is still seen), `hop_spin_and_publish_are_the_poller_and_push_protocols` (gate placement, one abort load, `ds_hop_counters` sums timeouts only), `parse_accepts_off_and_numbers_in_range_only` (flag floor) |
 | `tools/sass_diff.py --base dfe597d7` | only the 14 spin kernels differ (+2 instructions each), 441 identical |
+
+## 8. GPU gates run (appended 2026-12-13, [session AD](../../benchmarks/reports/session-ad-20261213.md))
+
+On `white-whale:4c1fe9e` (origin/main `4c1fe9e6`, these fixes merged); Xid 519 throughout.
+
+| Gate (§6) | Result |
+|---|---|
+| 1 `cuda_hop_timeout_aborts_the_step` | pass: `1 timed out, 9 aborted` in 10.0008 s, then `2 timed out, 17 aborted` in 10.0002 s |
+| 1 tp = 1e-40 arms (`spec_sampling_kernels`, `spec_verify_split_kernel`) | pass (every draft rejected, the argmax committed; split = single block) |
+| 1 `cuda_slow_builder_counts_every_missing_route` + racecheck | pass: 2,000 builds, counts equal; racecheck **0 hazards** |
+| 2 `cuda_hop_late_timeout_fails_its_own_step` (`WW_HOP_FUSION_TIMEOUT_MS=200`) | pass: the stalled step failed alone, the next request completed |
+| 3 `cuda_decode_fuse_identity` | pass (every arm equal; saved launches only in the armed groups) |
+| 4 hop bracket (planning C1 T = 1, `a6c6072` boot against `4c1fe9e` boot) | seed 20261210 +0.007 ms (pass); seed 1000 −0.094 ms (outside ±0.05 in the favourable direction; its warm-up arm +0.082, so cross-boot spread); texts and `spec_sampling` equal; `hop_fusion_timeouts` 0, `hop_fusion_aborts` 0. No regression |
+| 5 verification step time | not separable on C1 (`step_timing` covers multi-session steps only); verify rounds identical, step flat at seed 20261210 |

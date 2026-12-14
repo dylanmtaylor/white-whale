@@ -34,6 +34,47 @@ Each image is the previous engine plus the listed change; outputs at temperature
 
 `ds4-flash-rs:ww-env-latest` is a deprecated alias of `white-whale:latest`, kept for one release cycle ([names](docs/names.md)).
 
+## Draft: the next production image (not rolled)
+
+Candidate `white-whale:4c1fe9e` (origin/main `4c1fe9e6`: the 2026-12-13 review fixes), validated in
+[session AD](benchmarks/reports/session-ad-20261213.md); production stays on `white-whale:a6c6072` until the user
+rolls it. Settings unchanged (seventeen flags); `WW_RESIDENT_DISPATCH` stays off. Collected from the review notes'
+client-visible lists ([API liveness §6](docs/notes/api-liveness-2026-12-13-review.md#6-client-visible-changes-for-the-promotions-changelog-entry),
+[API semantics §5](docs/notes/api-semantics-2026-12-13-review.md#5-client-visible-changes-for-the-promotions-changelog-entry),
+[native timeouts](docs/notes/native-timeouts-2026-12-13-review.md), [strict environment](docs/notes/env-parsing-2026-12-13-review.md),
+[prefix pass 2](docs/notes/code-review-prefix-pass2-2026-12-13.md#61-n1-gates-in-the-key),
+[API pass 3](docs/notes/code-review-api-pass3-2026-12-13.md#q2-fixed-the-step-watchdog)):
+
+- **Health while starting or down:** the port is bound first; `GET /health` answers 503
+  `{"status":"starting","phase":"loading"|"warming"}` until the engine serves (other routes 503 with `retry-after: 5`),
+  and 503 `{"status":"down","reason":...}` after a worker panic, a sticky CUDA error or a step hang (no engine call
+  returning for `WW_STEP_HANG_S`, 300 s, while work is pending); new requests then get 503 `engine is down: <reason>`
+  and the process exits after `WW_FAULT_EXIT_SECONDS` (30 s) for a restart. A taken port fails the boot at once.
+- **Cancelled requests:** a client that disconnects or stops reading ends its request: row phase `cancelled`,
+  `/metrics` `requests_cancelled`. A panicking handler answers a JSON 500.
+- **Stop sequences** end only the visible answer: the reasoning is returned complete, stops inside tool calls are
+  ignored, and streamed text never contains a stop sequence.
+- **Malformed or unterminated tool calls** answer 200 with the raw text (finish `stop` / `end_turn`) instead of 500;
+  `/metrics` `tool_call_parse_failures`.
+- **Responses wire** honours and validates `seed`, `stop`, `n`, `chat_template_kwargs`, `reasoning_effort`,
+  `thinking`, `response_format` (invalid values: 400).
+- **HTTP limits:** 30 s header and 600 s idle deadlines, a 60 s write deadline for a client that stops reading,
+  1,024 connections; `/metrics` `http`. A graceful stop drains open requests up to `WW_SHUTDOWN_DRAIN_S` (120 s), then
+  ends within about 175 s.
+- **Tiny temperatures:** `temperature` / thinking temperature below 1e-6 is greedy (was sampled; differs only between
+  near-tied logits).
+- **Strict environment:** a bad `WW_*` value fails the boot before the model opens (`invalid environment`, exit 1);
+  unknown `WW_*` names are reported (fatal with `WW_STRICT_ENV=1`).
+- **Prefix tier key:** the prompt-path epoch and more prompt-numerics flags are in the snapshot key, so the first
+  boot of this image misses every stored snapshot once (one cold prefill per cached conversation; nothing is deleted).
+- **Native fixes** (no output change at production settings): a failed hop-fusion step's later waits end after
+  ~100 µs (abort word); the spec-verify fallback for non-finite normalisers; the slow decode builder's missing-route
+  count race.
+- **Validated (session AD):** G-0 (prime, coding prime, C1, `plan1`, planning `c72046787758` / `2bb91304ddcd`,
+  r82 digests), G-1, live API conformance and the stop / tool-call / slow-reader checks, the native GPU tests, planning
+  C1 T = 1 against `a6c6072` (identical texts, step −0.094 / +0.007 ms at seeds 1000 / 20261210, hop timeouts and
+  aborts 0), the 400k restore fixture (pass 2 0.85 s, counters clean). Rollback: `white-whale:a6c6072`.
+
 ## Earlier images (`ds4-flash-rs:tp2-*`, 2026-12-05 – 2026-12-08)
 
 Pre-rename production images, newest first, as recorded in the

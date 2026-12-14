@@ -263,3 +263,15 @@ Not run by this review (CPU only).
    be non-zero). `restart: always` restarts it; `ww status` goes unreachable, then starting, then 200. A harness run
    with `STOP_PRODUCTION=1` that ends while production is restarting must print `production: up` (`ww up --wait`
    accepts a container that becomes healthy within 900 s).
+
+## 8. GPU gates run (appended 2026-12-13, [session AD](../../benchmarks/reports/session-ad-20261213.md))
+
+| Gate (§7) | Result |
+|---|---|
+| 1 starting to healthy | pass: `503 (starting: loading)` from 5.6 s, `(starting: warming)` at 72 s, `200` at 77 s; `http:` and `listening on` lines before `Opened checkpoint`. `ww down`: exit 0 in 10 s, no `engine down` line (the flush line is printed only on the fault exit, by design). The next-boot `tmp_files_removed` check was not run (scratch tier deleted) |
+| 2 taken port | not run |
+| 3 G-0 identity | pass (prime, coding prime, C1, `plan1`, planning `c72046787758`) |
+| 4 non-sticky failure | `cuda_hop_late_timeout_fails_its_own_step` pass (the probe assertion was not added) |
+| 5 injected sticky fault | not run (no hook) |
+| 6 harness restore on a non-zero exit | pass with the bench engine: `docker kill --signal KILL white-whale-bench` ended the hold, the harness restored production in 81 s, last line `production: up` |
+| Also | `requests_cancelled` 1 and row phase `cancelled` for a client that stopped reading |

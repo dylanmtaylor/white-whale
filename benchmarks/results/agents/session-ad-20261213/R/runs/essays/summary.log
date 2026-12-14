@@ -1,0 +1,6 @@
+R-400k prime=182.83437891001813s decode=320.5 308.2  request_errors=0 xids=0
+R-400k2 prime=0.8573582489043474s decode=342.4 342.8  request_errors=0 xids=0
+R-p3a prime=0.8143450900679454s decode= request_errors=0 xids=0
+R-p3b prime=0.7143796200398356s decode= request_errors=0 xids=0
+R-b1 prime=182.70337965199724s decode=333.3  request_errors=0 xids=0
+R-b2 prime=182.5119996870635s decode=337.1  request_errors=0 xids=0

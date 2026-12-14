@@ -1,0 +1,2 @@
+2026-12-14T02:46:58.243461218Z prefill tokens=36 reused=0 seconds=0.102
+2026-12-14T02:46:58.611577280Z speculative source=learned rounds=20 proposed=60 accepted=43 solo_width=9 solo_rounds=20 solo_proposed=60 solo_accepted=43

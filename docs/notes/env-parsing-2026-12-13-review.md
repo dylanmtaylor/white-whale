@@ -128,3 +128,10 @@ Follow-up F1 (not built):
 |---|---|
 | G-0 | One production-flag boot of the new image (`tools/ww up` with `deploy/profiles/tp2-prefill.yml`, and the workstation's rotation entry): the boot reaches `/health` 200, the log has no `invalid environment` and no `unknown WW_* names` line, `/admin/flags` reports the production values, and the planning greedy digest matches the reference with the harness pins (`2bb91304ddcd`) |
 | G-1 (cheap) | The same image with one bad value (`WW_HOT_PIN=true` via `docker run -e`): the boot fails before the model opens, with that line |
+
+## 8. GPU gate run (appended 2026-12-13, [session AD](../../benchmarks/reports/session-ad-20261213.md))
+
+| Gate | Result |
+|---|---|
+| G-0 | pass. `tools/ww up` (compose.yml + `deploy/profiles/tp2-prefill.yml`) of `white-whale:4c1fe9e` on a scratch tier: `/health` 200 after 77 s, no `invalid environment` and no `unknown WW_* names` line, `/admin/flags` = `production.env` (45 reported settings, none differs). Planning `2bb91304ddcd` with the harness pins and `c72046787758` with turn steps on; prime, coding prime, C1, `plan1` hashes unchanged. The workstation's rotation entry was not booted with this image (production not rolled) |
+| G-1 | pass. `WW_HOT_PIN=true` and `WW_FAULT_EXIT_SECONDS=30s`: exit 1 after 0.5 s with the `invalid environment` line, no `Opened checkpoint`, port 8001 free |

@@ -1,0 +1,24 @@
+
+running 1 test
+test moe::dispatch::tests::cuda_resident_dispatch_padding_cost ... padding cost: parity -1 tokens 1: jobs  6 of  6; pass    56.2 us padded,    56.4 us fitted,   -0.2 us
+padding cost: parity -1 tokens 2: jobs 11 of 12; pass   113.1 us padded,   113.1 us fitted,   +0.0 us
+padding cost: parity -1 tokens 3: jobs 17 of 18; pass   176.1 us padded,   175.6 us fitted,   +0.5 us
+padding cost: parity -1 tokens 4: jobs 22 of 24; pass   224.6 us padded,   225.8 us fitted,   -1.2 us
+padding cost: parity -1 tokens 5: jobs 24 of 30; pass   246.6 us padded,   246.7 us fitted,   -0.1 us
+padding cost: parity -1 tokens 6: jobs 30 of 36; pass   307.4 us padded,   307.7 us fitted,   -0.3 us
+padding cost: parity -1 tokens 7: jobs 33 of 42; pass   337.5 us padded,   338.4 us fitted,   -0.9 us
+padding cost: parity -1 tokens 8: jobs 35 of 48; pass   358.7 us padded,   358.6 us fitted,   +0.1 us
+padding cost: parity -1 tokens 9: jobs 38 of 54; pass   389.6 us padded,   389.1 us fitted,   +0.5 us
+padding cost: parity  0 tokens 1: jobs  1 of  6; pass    25.2 us padded,    20.2 us fitted,   +5.0 us
+padding cost: parity  0 tokens 2: jobs  6 of 12; pass    59.2 us padded,    58.7 us fitted,   +0.5 us
+padding cost: parity  0 tokens 3: jobs 11 of 18; pass   117.5 us padded,   117.5 us fitted,   -0.0 us
+padding cost: parity  0 tokens 4: jobs 10 of 24; pass   106.1 us padded,   105.2 us fitted,   +0.9 us
+padding cost: parity  0 tokens 5: jobs 11 of 30; pass   122.1 us padded,   121.4 us fitted,   +0.7 us
+padding cost: parity  0 tokens 6: jobs 17 of 36; pass   180.8 us padded,   179.6 us fitted,   +1.2 us
+padding cost: parity  0 tokens 7: jobs 12 of 42; pass   134.7 us padded,   132.8 us fitted,   +1.9 us
+padding cost: parity  0 tokens 8: jobs 17 of 48; pass   183.8 us padded,   181.8 us fitted,   +2.1 us
+padding cost: parity  0 tokens 9: jobs 17 of 54; pass   185.4 us padded,   182.6 us fitted,   +2.7 us
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 2.98s
+

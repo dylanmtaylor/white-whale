@@ -1,0 +1,12 @@
+
+running 1 test
+test runtime::tests::spec_sampling_kernels_match_the_cpu_reference ... spec_verify vs reference: 0/500 rows differ
+spec_verify at tp 1e-40: every draft rejected, the target's argmax committed
+device committed tokens vs p: chi2=6.42 (df 7, critical 29.88 at 1e-4)
+adaptive draft: 5 argmax positions, 4 sampled, rows and draws match the reference
+device one-hot row: committed vs p chi2=13.16 (critical 29.88), acceptance 0.2505 vs P(x) 0.2525
+full vocabulary: device-raised row, committed vs p chi2=7.44 (critical 29.88), acceptance 0.2506 vs P(x) 0.2525
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 9.40s
+

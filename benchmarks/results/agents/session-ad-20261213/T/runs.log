@@ -1,0 +1,15 @@
+2026-12-13T18:43:58-08:00 T: GPUs busy: 1360622
+2026-12-13T18:47:09-08:00 T start; Xid 519
+2026-12-13T18:47:30-08:00 TEST hop_timeout rc=0 21 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 20.42s Xid 519 -> 519
+2026-12-13T18:47:40-08:00 TEST spec_sampling rc=0 10 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 9.40s Xid 519 -> 519
+2026-12-13T18:47:40-08:00 TEST spec_verify_split rc=0 0 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 0.41s Xid 519 -> 519
+2026-12-13T18:47:41-08:00 TEST slow_builder rc=0 0 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 0.59s Xid 519 -> 519
+2026-12-13T18:47:41-08:00 TEST slow_builder_racecheck rc=127:  Xid 519 -> 519
+2026-12-13T18:48:26-08:00 TEST hop_late_timeout rc=0 45 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 43.55s Xid 519 -> 519
+2026-12-13T18:51:08-08:00 TEST decode_fuse_identity rc=0 161 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 161.12s Xid 519 -> 519
+2026-12-13T18:51:09-08:00 TEST rd_kernels rc=0 1 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 0.98s Xid 519 -> 519
+2026-12-13T18:51:12-08:00 TEST rd_padding rc=0 3 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 2.98s Xid 519 -> 519
+2026-12-13T18:52:36-08:00 TEST rd_identity rc=101 84 s: test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 79.38s Xid 519 -> 519
+2026-12-13T18:52:36-08:00 T done; Xid 519
+2026-12-13T18:53:47-08:00 TEST slow_builder_racecheck rc=0: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 51.89s|========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)| Xid 519 -> 519
+2026-12-13T18:59:40-08:00 TEST rd_identity2 (WW_TEST_PDL_TOKENS=2400) rc=0 353 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 347.90s Xid 519 -> 519

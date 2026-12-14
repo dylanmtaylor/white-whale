@@ -1,0 +1,299 @@
+2026-12-13T18:38:37-08:00 BUILD start HEAD 4c1fe9e6
+2026-12-13T18:39:49-08:00 BUILD done: sha256:8ae2350742fa
+2026-12-13T18:39:55-08:00 TESTBUILD start
+2026-12-13T18:41:29-08:00 TESTBUILD (own target/: the shared target was cleaned by another checkout's build)
+2026-12-13T18:43:36-08:00 session start (pid 1358677); Xid 519; /home free  181G
+2026-12-13T18:43:36-08:00 stage A
+2026-12-13T18:43:37-08:00 boot A: Xid 519; production: white-whale white-whale:latest
+2026-12-13T18:43:46-08:00 production ww down rc=0
+2026-12-13T18:43:47-08:00 ww up --no-wait rc=0 ( Container white-whale Started )
+2026-12-13T18:43:58-08:00 A rc=143
+2026-12-13T18:43:58-08:00 stage T
+2026-12-13T18:43:58-08:00 T: GPUs busy: 1360622
+2026-12-13T18:43:58-08:00 T rc=3
+2026-12-13T18:43:58-08:00 queue empty: waiting (up to 3600s)
+2026-12-13T18:43:59-08:00 production not up (or not on white-whale:latest): tools/ww up
+ Container white-whale Recreate 
+ Container white-whale Recreated 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-13T18:45:23-08:00 end: Xid 519; /home free  181G; production: white-whale white-whale:latest Up About a minute (healthy)
+2026-12-13T18:45:32-08:00 session start (pid 1385449); Xid 519; /home free  181G
+2026-12-13T18:45:32-08:00 stage A
+2026-12-13T18:45:33-08:00 boot A: Xid 519; production: white-whale white-whale:latest
+2026-12-13T18:45:40-08:00 production ww down rc=0
+2026-12-13T18:45:41-08:00 ww up --no-wait rc=0 ( Container white-whale Started )
+2026-12-13T18:46:57-08:00 healthy after 77.2 s; phases seen:      13 "phase":"loading"       1 "phase":"warming" 
+2026-12-13T18:46:58-08:00 env-grep lines: 0
+2026-12-13T18:46:58-08:00 order: 2:2026-12-14T02:45:41.307928703Z http: header timeout 30 s, idle timeout 600 s, write timeout 60 s, max connections 1024 (no header or idle timeout while a requ|3:2026-12-14T02:45:41.307958723Z listening on 0.0.0.0:8001 (starting: GET /health answers 503 until the engine serves)|30:2026-12-14T02:46:49.737751570Z Opened checkpoint in 68.33s|
+2026-12-13T18:46:58-08:00 checks: flags compared: 45 differ: {} not reported: 132|http present {"connections_open": 2, "max_connections": 1024, "connections_accepted": 211, "closed_header_timeout": 0, "closed_idle_timeout": 0, "closed_body_stalled": 0, "closed_idle_at_cap": 0, "closed_write_stalled": 0, "closed_at_shutdown": 0}|prefix_disk_io present {"persist_threads": 2, "persist_queue": 8, "persist_budget_bytes": 2147483648, "disk_touch_s": 60, "persist_accepted": 0, "persist_finished": 0, "persist_refused": 0, "persist_panicked": 0, "persist_failed": 0, "persist_given_up": 0, "persist_overflow": 0, "persist_abandoned": 0, "trim_skipped": 0, |prefix_restore_async present {"enabled": true, "readers": 6, "started": 0, "joined": 0, "landed": 0, "failed": 0, "consumed": 0, "unused": 0, "full": 0, "stale": 0, "panicked": 0, "sync_reads": 0, "sync_read_ms": 0.0, "read_ms": 0.0, "waits": 0, "wait_ms": 0.0, "in_flight": 0, "p
+2026-12-13T18:46:58-08:00 chat: {"usage": {"prompt_tokens": 36, "completion_tokens": 64, "total_tokens": 100, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 64}, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 36}, "text": ""}
+2026-12-13T18:47:08-08:00 ww down rc=0 in 10 s; 'engine down' lines: 0; flush line: 0; tail: 2026-12-14T02:46:58.243461218Z prefill tokens=36 reused=0 seconds=0.102|2026-12-14T02:46:58.611577280Z speculative source=learned rounds=20 proposed=60 accepted=43 solo_width=9 solo_rounds=20 solo_proposed=60 solo_accepted=43|
+2026-12-13T18:47:08-08:00 Xid after boot A: 519
+2026-12-13T18:47:08-08:00 G-1 hotpin (WW_HOT_PIN=true): exit 1 after 0.5 s; listeners on :8001 now 0; opened checkpoint: 0; line: Error: invalid environment (1 setting(s)):|  WW_HOT_PIN="true" is invalid: accepted 0, 1, 2 or "" (unset)|
+2026-12-13T18:47:09-08:00 G-1 faultexit (WW_FAULT_EXIT_SECONDS=30s): exit 1 after 0.5 s; listeners on :8001 now 0; opened checkpoint: 0; line: Error: invalid environment (1 setting(s)):|  WW_FAULT_EXIT_SECONDS must be a whole number of seconds from 0 to 86400, got "30s"|
+2026-12-13T18:47:09-08:00 Xid after G-1: 519
+2026-12-13T18:47:09-08:00 boot A done
+2026-12-13T18:47:09-08:00 A rc=0
+2026-12-13T18:47:09-08:00 stage T
+2026-12-13T18:47:09-08:00 T start; Xid 519
+2026-12-13T18:47:30-08:00 TEST hop_timeout rc=0 21 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 20.42s Xid 519 -> 519
+2026-12-13T18:47:40-08:00 TEST spec_sampling rc=0 10 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 9.40s Xid 519 -> 519
+2026-12-13T18:47:40-08:00 TEST spec_verify_split rc=0 0 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 0.41s Xid 519 -> 519
+2026-12-13T18:47:41-08:00 TEST slow_builder rc=0 0 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 0.59s Xid 519 -> 519
+2026-12-13T18:47:41-08:00 TEST slow_builder_racecheck rc=127:  Xid 519 -> 519
+2026-12-13T18:48:26-08:00 TEST hop_late_timeout rc=0 45 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 43.55s Xid 519 -> 519
+2026-12-13T18:51:08-08:00 TEST decode_fuse_identity rc=0 161 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 161.12s Xid 519 -> 519
+2026-12-13T18:51:09-08:00 TEST rd_kernels rc=0 1 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 0.98s Xid 519 -> 519
+2026-12-13T18:51:12-08:00 TEST rd_padding rc=0 3 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 2.98s Xid 519 -> 519
+2026-12-13T18:52:36-08:00 TEST rd_identity rc=101 84 s: test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 79.38s Xid 519 -> 519
+2026-12-13T18:52:36-08:00 T done; Xid 519
+2026-12-13T18:52:36-08:00 T rc=0
+2026-12-13T18:52:36-08:00 queue empty: waiting (up to 3600s)
+2026-12-13T18:52:55-08:00 session start (pid 1465745); Xid 519; /home free  181G
+2026-12-13T18:52:55-08:00 stage SH:gpu_tests2.sh
+2026-12-13T18:53:47-08:00 TEST slow_builder_racecheck rc=0: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 51.89s|========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)| Xid 519 -> 519
+2026-12-13T18:59:40-08:00 TEST rd_identity2 (WW_TEST_PDL_TOKENS=2400) rc=0 353 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 347.90s Xid 519 -> 519
+2026-12-13T18:59:40-08:00 SH:gpu_tests2.sh rc=0
+2026-12-13T18:59:40-08:00 stage C
+2026-12-13T18:59:40-08:00 boot C image=white-whale:a6c6072 prime=cold phases=c1,plan1 BOOT_ENV=[WW_PREFIX_TURN_STEPS=1] arms=[C]; /home free  181G
+2026-12-13T19:12:30-08:00 C holding; /home free  156G
+2026-12-13T19:12:30-08:00 start t1-A-s1000-0-W
+2026-12-13T19:15:00-08:00 end t1-A-s1000-0-W rc=0
+2026-12-13T19:15:00-08:00 t1-A-s1000-0-W tok/s 183.32 app_steps 8293 metric_steps 8293 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 34016 misses/step 4.102 fetch_split/step 3.375 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2466
+2026-12-13T19:15:00-08:00 start t1-B-s1000-0-W
+2026-12-13T19:18:55-08:00 end t1-B-s1000-0-W rc=0
+2026-12-13T19:18:56-08:00 t1-B-s1000-0-W tok/s 164.83 app_steps 13508 metric_steps 13508 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 51255 misses/step 3.794 fetch_split/step 3.286 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 3424
+2026-12-13T19:18:56-08:00 start t1-A-s1000-1-C
+2026-12-13T19:21:19-08:00 end t1-A-s1000-1-C rc=0
+2026-12-13T19:21:19-08:00 t1-A-s1000-1-C tok/s 186.8 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 29948 misses/step 3.619 fetch_split/step 3.056 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2976
+2026-12-13T19:21:19-08:00 start t1-B-s1000-1-C
+2026-12-13T19:25:03-08:00 end t1-B-s1000-1-C rc=0
+2026-12-13T19:25:04-08:00 t1-B-s1000-1-C tok/s 168.22 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 47441 misses/step 3.516 fetch_split/step 3.078 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2810
+2026-12-13T19:25:04-08:00 start t1-A-s20261210-2-C
+2026-12-13T19:28:46-08:00 end t1-A-s20261210-2-C rc=0
+2026-12-13T19:28:46-08:00 t1-A-s20261210-2-C tok/s 169.19 app_steps 12826 metric_steps 12826 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 52520 misses/step 4.095 fetch_split/step 3.46 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2092
+2026-12-13T19:28:46-08:00 start t1-B-s20261210-2-C
+2026-12-13T19:34:16-08:00 end t1-B-s20261210-2-C rc=0
+2026-12-13T19:34:16-08:00 t1-B-s20261210-2-C tok/s 169.99 app_steps 19627 metric_steps 19627 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 62803 misses/step 3.2 fetch_split/step 2.783 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 5022
+2026-12-13T19:34:16-08:00 C fatal-grep lines: 0; xid=519
+2026-12-13T19:34:16-08:00 release: all runs done
+2026-12-13T19:34:36-08:00 C: hold rc=0, harness rc=0; Xid 519
+30G	/home/theo/llm/white-whale/benchmarks/results/agents/session-ad-20261213/C/prefix-scratch
+2026-12-13T19:34:37-08:00 C: /home free  180G
+2026-12-13T19:34:37-08:00 stage X
+2026-12-13T19:34:42-08:00 boot X image=white-whale:4c1fe9e prime=cold phases=c1,plan1 BOOT_ENV=[WW_PREFIX_TURN_STEPS=1] arms=[C]; /home free  180G
+2026-12-13T19:37:22-08:00 boot ended before hold
+2026-12-13T19:37:22-08:00 X: hold rc=3, harness rc=2; Xid 519
+4.0K	/home/theo/llm/white-whale/benchmarks/results/agents/session-ad-20261213/X/prefix-scratch
+2026-12-13T19:37:22-08:00 X: /home free  180G
+2026-12-13T19:37:22-08:00 ATTENTION: X hold rc=3 (rest of the queue moved to queue.held)
+2026-12-13T19:37:22-08:00 queue empty: waiting (up to 3600s)
+2026-12-13T19:42:53-08:00 stage X
+2026-12-13T19:42:53-08:00 boot X image=white-whale:4c1fe9e prime=cold phases=c1,plan1 BOOT_ENV=[WW_PREFIX_TURN_STEPS=1] arms=[C]; /home free  180G
+2026-12-13T19:55:43-08:00 X holding; /home free  155G
+2026-12-13T19:55:43-08:00 start t1-A-s1000-0-W
+2026-12-13T19:58:14-08:00 end t1-A-s1000-0-W rc=0
+2026-12-13T19:58:14-08:00 t1-A-s1000-0-W tok/s 182.35 app_steps 8293 metric_steps 8293 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 34129 misses/step 4.115 fetch_split/step 3.379 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2534
+2026-12-13T19:58:14-08:00 start t1-B-s1000-0-W
+2026-12-13T20:02:10-08:00 end t1-B-s1000-0-W rc=0
+2026-12-13T20:02:10-08:00 t1-B-s1000-0-W tok/s 163.98 app_steps 13508 metric_steps 13508 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 49755 misses/step 3.683 fetch_split/step 3.186 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2340
+2026-12-13T20:02:10-08:00 start t1-A-s1000-1-X
+2026-12-13T20:04:32-08:00 end t1-A-s1000-1-X rc=0
+2026-12-13T20:04:32-08:00 t1-A-s1000-1-X tok/s 188.55 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 29859 misses/step 3.608 fetch_split/step 3.046 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2080
+2026-12-13T20:04:32-08:00 start t1-B-s1000-1-X
+2026-12-13T20:08:16-08:00 end t1-B-s1000-1-X rc=0
+2026-12-13T20:08:16-08:00 t1-B-s1000-1-X tok/s 168.96 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 47436 misses/step 3.516 fetch_split/step 3.077 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2080
+2026-12-13T20:08:16-08:00 start t1-A-s20261210-2-X
+2026-12-13T20:11:57-08:00 end t1-A-s20261210-2-X rc=0
+2026-12-13T20:11:57-08:00 t1-A-s20261210-2-X tok/s 169.78 app_steps 12826 metric_steps 12826 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 51355 misses/step 4.004 fetch_split/step 3.387 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2170
+2026-12-13T20:11:57-08:00 start t1-B-s20261210-2-X
+2026-12-13T20:17:28-08:00 end t1-B-s20261210-2-X rc=0
+2026-12-13T20:17:28-08:00 t1-B-s20261210-2-X tok/s 169.47 app_steps 19627 metric_steps 19627 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 62581 misses/step 3.189 fetch_split/step 2.774 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 4966
+2026-12-13T20:17:28-08:00 start g0-g1
+2026-12-13T20:21:50-08:00 end g0-g1 rc=0
+2026-12-13T20:21:50-08:00 g0-g1 tok/s 188.22 app_steps 15432 metric_steps 15432 hashes {'plan-configurator-state': 'd270793ab7a6', 'plan-fastapi-review': '0599cd31d267'} misses 64032 misses/step 4.149 fetch_split/step 3.468 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3040 :: d270793ab7a6 0599cd31d267
+2026-12-13T20:21:50-08:00 start g0-g2
+2026-12-13T20:26:01-08:00 end g0-g2 rc=0
+2026-12-13T20:26:01-08:00 g0-g2 tok/s 201.87 app_steps 13892 metric_steps 13892 hashes {'plan-rust-async': '458c6f3c5ae2', 'plan-dashboard-spec': 'ff26ebf2dfeb'} misses 69985 misses/step 5.038 fetch_split/step 4.1 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3190 :: ff26ebf2dfeb 458c6f3c5ae2
+2026-12-13T20:26:01-08:00 G-0 planning turn steps on: d270793ab7a6 0599cd31d267 ff26ebf2dfeb 458c6f3c5ae2 (ref c72046787758 = d270793ab7a6 0599cd31d267 458c6f3c5ae2 ff26ebf2dfeb in some order)
+2026-12-13T20:26:01-08:00 flip z ok (try 1)
+2026-12-13T20:26:01-08:00 start gz-g1
+2026-12-13T20:29:49-08:00 end gz-g1 rc=0
+2026-12-13T20:29:49-08:00 gz-g1 tok/s 184.0 app_steps 12730 metric_steps 12730 hashes {'plan-configurator-state': 'bd69ad3e1899', 'plan-fastapi-review': 'f2c88bd52bba'} misses 49273 misses/step 3.871 fetch_split/step 3.191 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 7930 :: bd69ad3e1899 f2c88bd52bba
+2026-12-13T20:29:49-08:00 start gz-g2
+2026-12-13T20:34:20-08:00 end gz-g2 rc=0
+2026-12-13T20:34:20-08:00 gz-g2 tok/s 212.25 app_steps 15309 metric_steps 15309 hashes {'plan-rust-async': '2c10e19dcca4', 'plan-dashboard-spec': '276dd8351570'} misses 82733 misses/step 5.404 fetch_split/step 4.38 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 6578 :: 276dd8351570 2c10e19dcca4
+2026-12-13T20:34:20-08:00 G-0 planning harness pins: bd69ad3e1899 f2c88bd52bba 276dd8351570 2c10e19dcca4 (ref 2bb91304ddcd = bd69ad3e1899 f2c88bd52bba 2c10e19dcca4 276dd8351570)
+2026-12-13T20:34:21-08:00 flip back ok (try 1)
+2026-12-13T20:34:21-08:00 start conformance
+2026-12-13T20:34:24-08:00 conformance rc=0: ok    models (both SDKs)|ok    unknown model 404 (both SDKs)|9 passed, 0 failed (live http://127.0.0.1:8001)|
+2026-12-13T20:34:24-08:00 start api stop
+2026-12-13T20:34:29-08:00 api stop rc=0: [{"wire": "chat", "status": 200, "calls": [], "finish": "stop", "delta_has_stop": false, "answer_len": 263, "reasoning_len": 275, "pass": true}, {"wire": "deepseek", "status": 200, "calls": [], "finish": "stop", "delta_has_stop": false, "answer_len": 263, "reasoning_len": 275, "pass": true}, {"wire": "messages", "status": 200, "calls": [], "finish": "stop_sequence", "delta_has_stop": false, "answer_len": 263, "reasoning_len": 275, "pass": true}, {"wire": "responses", "status": 200, "calls": [], "finish": "completed", "delta_has_stop": false, "answer_len": 235, "reasoning_len": 230, "pass": true}, {"tool_call_parse_failures": [0, 0]}]
+2026-12-13T20:34:29-08:00 start api tools
+2026-12-13T20:34:30-08:00 api tools rc=0: [{"wire": "chat", "status": 200, "calls": [{"name": "get_weather", "arguments": "{\"city\":\"Paris\"}", "parsed": {"city": "Paris"}, "ok": true}], "finish": "tool_calls", "pass": true}, {"wire": "deepseek", "status": 200, "calls": [{"name": "get_weather", "arguments": "{\"city\":\"Paris\"}", "parsed": {"city": "Paris"}, "ok": true}], "finish": "tool_calls", "pass": true}, {"wire": "messages", "status": 200, "calls": [{"name": "get_weather", "arguments": "{\"city\":\"Paris\"}", "parsed": {"city": "Paris"}, "ok": true}], "finish": "tool_use", "pass": true}, {"wire": "responses", "status": 200, "calls": [{"name": "get_weather", "arguments": "{\"city\":\"Paris\"}", "parsed": {"city": "Paris"}, "ok": true}], "finish": "completed", "pass": true}, {"tool_call_parse_failures": [0, 0], "pass": true}]
+2026-12-13T20:34:30-08:00 start api slow
+2026-12-13T20:37:40-08:00 api slow rc=0: [{"closed_after_s": 165.0150008201599, "pass": true}, {}]
+2026-12-13T20:37:40-08:00 X fatal-grep lines: 1; xid=519
+2026-12-13T20:37:40-08:00 SIGKILL white-whale-bench (harness restore path test)
+2026-12-13T20:39:19-08:00 after kill: DONE=0 HOLD-EXPIRED=yes last line of X.out: production: up
+2026-12-13T20:39:19-08:00 restore.log: serving on http://127.0.0.1:8001 (image white-whale:latest)|2026-12-13T20:39:11-08:00 warm_bracket.sh 1984158: restore outcome: production running|2026-12-13T20:39:12-08:00 warm_bracket.sh 1984158: post-check production: up|
+2026-12-13T20:39:20-08:00 ww status: container  white-whale: running, image white-whale:latest, health healthy|/health    http://127.0.0.1:8001/health: 200|/v1/models DeepSeek V4.1 Flash, deepseek-flash, deepseek-v4-flash, deepseek-chat, deepseek-reasoner (key: $API_KEY)|pin        none: follows white-whale:latest (pin file /home/theo/
+2026-12-13T20:39:20-08:00 X: hold rc=0, harness rc=0; Xid 519
+35G	/home/theo/llm/white-whale/benchmarks/results/agents/session-ad-20261213/X/prefix-scratch
+2026-12-13T20:39:20-08:00 X: /home free  179G
+2026-12-13T20:39:20-08:00 stage R
+2026-12-13T20:39:21-08:00 boot R image=white-whale:4c1fe9e prime=none phases= BOOT_ENV=[WW_TIMING_RESTORES=1] arms=[]; /home free  179G
+2026-12-13T20:40:51-08:00 holding R; /home free  179G
+2026-12-13T20:40:51-08:00 warm-up rc=0
+2026-12-13T20:40:51-08:00 start 400k
+2026-12-13T20:44:29-08:00 end 400k rc=0
+2026-12-13T20:44:29-08:00 after p1: disk_io {'persist_accepted': 52, 'persist_finished': 52, 'persist_refused': 0, 'persist_panicked': 0, 'persist_failed': 0, 'persist_given_up': 0, 'persist_overflow': 0, 'persist_deferred_written': 0, 'persist_deferred_dropped': 0, 'peak_persist_pending_bytes': 1446283456, 'persist_pending_bytes': 0} async {'started': 3, 'landed': 3, 'failed': 0, 'consumed': 3, 'unused': 0, 'stale': 0, 'panicked': 0, 'sync_reads': 0} tier {'ram_entries': None, 'disk_entries': None, 'ram_bytes': 5783954128, 'disk_bytes': 16453034976, 'tmp_files_removed': 0}
+2026-12-13T20:44:29-08:00 start 400k2
+2026-12-13T20:45:00-08:00 end 400k2 rc=0
+2026-12-13T20:45:00-08:00 after p2: disk_io {'persist_accepted': 52, 'persist_finished': 52, 'persist_refused': 0, 'persist_panicked': 0, 'persist_failed': 0, 'persist_given_up': 0, 'persist_overflow': 0, 'persist_deferred_written': 0, 'persist_deferred_dropped': 0, 'peak_persist_pending_bytes': 1446283456, 'persist_pending_bytes': 0} async {'started': 11, 'landed': 11, 'failed': 0, 'consumed': 11, 'unused': 0, 'stale': 0, 'panicked': 0, 'sync_reads': 0} tier {'ram_entries': None, 'disk_entries': None, 'ram_bytes': 5783954128, 'disk_bytes': 16453034976, 'tmp_files_removed': 0}
+2026-12-13T20:45:00-08:00 start p3a
+2026-12-13T20:45:01-08:00 end p3a rc=0
+2026-12-13T20:45:01-08:00 start p3b
+2026-12-13T20:45:02-08:00 end p3b rc=0
+2026-12-13T20:45:02-08:00 start c6
+2026-12-13T20:48:39-08:00 end c6 rc=0
+2026-12-13T20:48:39-08:00 after c6: disk_io {'persist_accepted': 136, 'persist_finished': 136, 'persist_refused': 0, 'persist_panicked': 0, 'persist_failed': 0, 'persist_given_up': 0, 'persist_overflow': 0, 'persist_deferred_written': 0, 'persist_deferred_dropped': 0, 'peak_persist_pending_bytes': 1457968576, 'persist_pending_bytes': 0} async {'started': 14, 'landed': 14, 'failed': 0, 'consumed': 14, 'unused': 0, 'stale': 0, 'panicked': 0, 'sync_reads': 0} tier {'ram_entries': None, 'disk_entries': None, 'ram_bytes': 5819288160, 'disk_bytes': 29342564800, 'tmp_files_removed': 0}
+2026-12-13T20:48:39-08:00 start b1
+2026-12-13T20:51:58-08:00 end b1 rc=0
+2026-12-13T20:51:58-08:00 after B1 burst: disk_io {'persist_accepted': 180, 'persist_finished': 180, 'persist_refused': 0, 'persist_panicked': 0, 'persist_failed': 0, 'persist_given_up': 0, 'persist_overflow': 0, 'persist_deferred_written': 0, 'persist_deferred_dropped': 0, 'peak_persist_pending_bytes': 1457968576, 'persist_pending_bytes': 0} async {'started': 15, 'landed': 15, 'failed': 0, 'consumed': 15, 'unused': 0, 'stale': 0, 'panicked': 0, 'sync_reads': 0} tier {'ram_entries': None, 'disk_entries': None, 'ram_bytes': 5787406384, 'disk_bytes': 42902230368, 'tmp_files_removed': 0}
+2026-12-13T20:52:28-08:00 B1 +30 s: disk_io {'persist_accepted': 180, 'persist_finished': 180, 'persist_refused': 0, 'persist_panicked': 0, 'persist_failed': 0, 'persist_given_up': 0, 'persist_overflow': 0, 'persist_deferred_written': 0, 'persist_deferred_dropped': 0, 'peak_persist_pending_bytes': 1457968576, 'persist_pending_bytes': 0} async {'started': 15, 'landed': 15, 'failed': 0, 'consumed': 15, 'unused': 0, 'stale': 0, 'panicked': 0, 'sync_reads': 0} tier {'ram_entries': None, 'disk_entries': None, 'ram_bytes': 5787406384, 'disk_bytes': 42902230368, 'tmp_files_removed': 0}
+2026-12-13T20:52:29-08:00 flip b2: {'WW_RESIDENT_DISPATCH': '', 'WW_DECODE_FUSE': 'hop', 'WW_PREFIX_TURN_STEPS': '0', 'WW_PREFIX_QUEUE_PIN': '1', 'WW_PREFIX_PERSIST_MIB': '1', 'WW_PREFIX_PERSIST_QUEUE': '1'}
+2026-12-13T20:52:29-08:00 start b2
+2026-12-13T20:55:48-08:00 end b2 rc=0
+2026-12-13T20:55:48-08:00 after B2 burst: disk_io {'persist_accepted': 224, 'persist_finished': 224, 'persist_refused': 4, 'persist_panicked': 0, 'persist_failed': 0, 'persist_given_up': 0, 'persist_overflow': 0, 'persist_deferred_written': 4, 'persist_deferred_dropped': 0, 'peak_persist_pending_bytes': 1457968576, 'persist_pending_bytes': 0} async {'started': 16, 'landed': 16, 'failed': 0, 'consumed': 16, 'unused': 0, 'stale': 0, 'panicked': 0, 'sync_reads': 0} tier {'ram_entries': None, 'disk_entries': None, 'ram_bytes': 5783576352, 'disk_bytes': 56464416256, 'tmp_files_removed': 0}
+2026-12-13T20:56:18-08:00 B2 +30 s: disk_io {'persist_accepted': 224, 'persist_finished': 224, 'persist_refused': 4, 'persist_panicked': 0, 'persist_failed': 0, 'persist_given_up': 0, 'persist_overflow': 0, 'persist_deferred_written': 4, 'persist_deferred_dropped': 0, 'peak_persist_pending_bytes': 1457968576, 'persist_pending_bytes': 0} async {'started': 16, 'landed': 16, 'failed': 0, 'consumed': 16, 'unused': 0, 'stale': 0, 'panicked': 0, 'sync_reads': 0} tier {'ram_entries': None, 'disk_entries': None, 'ram_bytes': 5783576352, 'disk_bytes': 56464416256, 'tmp_files_removed': 0}
+2026-12-13T20:56:48-08:00 B2 +60 s: disk_io {'persist_accepted': 224, 'persist_finished': 224, 'persist_refused': 4, 'persist_panicked': 0, 'persist_failed': 0, 'persist_given_up': 0, 'persist_overflow': 0, 'persist_deferred_written': 4, 'persist_deferred_dropped': 0, 'peak_persist_pending_bytes': 1457968576, 'persist_pending_bytes': 0} async {'started': 16, 'landed': 16, 'failed': 0, 'consumed': 16, 'unused': 0, 'stale': 0, 'panicked': 0, 'sync_reads': 0} tier {'ram_entries': None, 'disk_entries': None, 'ram_bytes': 5783576352, 'disk_bytes': 56464416256, 'tmp_files_removed': 0}
+2026-12-13T20:57:18-08:00 B2 +90 s: disk_io {'persist_accepted': 224, 'persist_finished': 224, 'persist_refused': 4, 'persist_panicked': 0, 'persist_failed': 0, 'persist_given_up': 0, 'persist_overflow': 0, 'persist_deferred_written': 4, 'persist_deferred_dropped': 0, 'peak_persist_pending_bytes': 1457968576, 'persist_pending_bytes': 0} async {'started': 16, 'landed': 16, 'failed': 0, 'consumed': 16, 'unused': 0, 'stale': 0, 'panicked': 0, 'sync_reads': 0} tier {'ram_entries': None, 'disk_entries': None, 'ram_bytes': 5783576352, 'disk_bytes': 56464416256, 'tmp_files_removed': 0}
+2026-12-13T20:57:48-08:00 B2 +120 s: disk_io {'persist_accepted': 224, 'persist_finished': 224, 'persist_refused': 4, 'persist_panicked': 0, 'persist_failed': 0, 'persist_given_up': 0, 'persist_overflow': 0, 'persist_deferred_written': 4, 'persist_deferred_dropped': 0, 'peak_persist_pending_bytes': 1457968576, 'persist_pending_bytes': 0} async {'started': 16, 'landed': 16, 'failed': 0, 'consumed': 16, 'unused': 0, 'stale': 0, 'panicked': 0, 'sync_reads': 0} tier {'ram_entries': None, 'disk_entries': None, 'ram_bytes': 5783576352, 'disk_bytes': 56464416256, 'tmp_files_removed': 0}
+2026-12-13T20:57:49-08:00 flip b2end: {'WW_RESIDENT_DISPATCH': '', 'WW_DECODE_FUSE': 'hop', 'WW_PREFIX_TURN_STEPS': '0', 'WW_PREFIX_QUEUE_PIN': '1', 'WW_PREFIX_PERSIST_MIB': '', 'WW_PREFIX_PERSIST_QUEUE': ''}
+2026-12-13T20:57:49-08:00 fatal-grep lines: 1; xid=519
+2026-12-13T20:57:59-08:00 graceful stop: 10 s, exit code 0, OOMKilled false
+2026-12-13T20:57:59-08:00 stop tail: 'engine down' 0; 2026-12-14T04:55:48.342652651Z speculative source=lookup rounds=2 proposed=10 accepted=2|2026-12-14T04:55:48.344974123Z speculative source=learned rounds=419 proposed=382 accepted=313 solo_width=9 solo_rounds=0 solo_proposed=0 solo_accepted=0|2026-12-14T04:55:48.411196230Z speculative source=learned rounds=422 proposed=431 accepted=304 solo_width=9 solo_rounds=4 solo_proposed=2 solo_accepted=1|2026-12-14T04:55:48.411208831Z speculative source=lookup rounds=2 proposed=12 accepted=4|2026-12-14T04:57:49.197143729Z runtime flags: generation=4 reset to boot values: WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 WW_FAST_ATTN_V3_MIN_ROWS=16 WW_EXPAND_PREPARE_V2=1 WW_STABLE_DOT_WS=1 WW_STABLE_DOT|2026-12-14T04:57:49.197888783Z runtime flags: generation=5 reset to boot values: WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 WW_FAST_ATTN_V3_MIN_ROWS=16 WW_EXPAND_PREPARE_V2=1 WW_STABLE_DOT_WS=1 WW_STABLE_DOT|
+2026-12-13T20:57:59-08:00 release: all runs done
+2026-12-13T20:58:19-08:00 R: hold rc=0, harness rc=0; Xid 519
+53G	/home/theo/llm/white-whale/benchmarks/results/agents/session-ad-20261213/R/prefix-scratch
+2026-12-13T20:58:20-08:00 R: /home free  178G
+2026-12-13T20:58:20-08:00 stage RS
+2026-12-13T20:58:20-08:00 boot RS image=white-whale:4c1fe9e prime=none phases= BOOT_ENV=[WW_RESIDENT_DISPATCH=1 WW_MOE_CACHE_GIB=70] arms=[]; /home free  178G
+2026-12-13T20:59:50-08:00 RS holding; flags: {'WW_RESIDENT_DISPATCH': '1', 'WW_MOE_CACHE_GIB': None, 'WW_DECODE_FUSE': 'hop'}
+2026-12-13T20:59:50-08:00 RS boot: {'on': True, 'ready': True, 'layers': 1000, 'miss_layers': 725, 'miss_routes': 3151, 'promotions': 514, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 120, 'declined_coverage': 0} {'misses': 16524, 'evictions': 3232, 'resident_experts': 11288, 'capacity': 11288, 'above_budget': 0, 'capacity_free_mib': 9808}
+2026-12-13T20:59:50-08:00 start s1
+2026-12-13T21:07:29-08:00 end s1 rc=0
+2026-12-13T21:07:29-08:00 RS after s1 (on): {'on': True, 'ready': True, 'layers': 72000, 'miss_layers': 57892, 'miss_routes': 451161, 'promotions': 34503, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 480, 'declined_coverage': 0} {'misses': 315714, 'evictions': 57743, 'resident_experts': 11288, 'capacity': 11288, 'above_budget': 0, 'capacity_free_mib': 12426}
+2026-12-13T21:07:30-08:00 flip off ok (try 1)
+2026-12-13T21:07:30-08:00 start s2
+2026-12-13T21:08:58-08:00 end s2 rc=0
+2026-12-13T21:08:58-08:00 RS after s2 (off): {'on': False, 'ready': True, 'layers': 72000, 'miss_layers': 57896, 'miss_routes': 451167, 'promotions': 34509, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 480, 'declined_coverage': 0} {'misses': 415295, 'evictions': 157324, 'resident_experts': 11288, 'capacity': 11288, 'above_budget': 0, 'capacity_free_mib': 10698}
+2026-12-13T21:08:59-08:00 flip on ok (try 1)
+2026-12-13T21:08:59-08:00 start s3
+2026-12-13T21:13:44-08:00 end s3 rc=0
+2026-12-13T21:13:44-08:00 RS after s3 (on): {'on': True, 'ready': True, 'layers': 142920, 'miss_layers': 117204, 'miss_routes': 887637, 'promotions': 70813, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 840, 'declined_coverage': 0} {'misses': 719740, 'evictions': 216478, 'resident_experts': 11288, 'capacity': 11288, 'above_budget': 0, 'capacity_free_mib': 9320}
+2026-12-13T21:13:44-08:00 RS fatal-grep lines: 1 (2:http: header timeout 30 s, idle timeout 600 s, write timeout 60 s, max connections 1024 (no header or idle timeout while a request is in flight)|); xid=519
+2026-12-13T21:13:44-08:00 release: all runs done
+2026-12-13T21:14:04-08:00 RS: hold rc=0, harness rc=0; Xid 519
+16G	/home/theo/llm/white-whale/benchmarks/results/agents/session-ad-20261213/RS/prefix-scratch
+2026-12-13T21:14:04-08:00 RS: /home free  178G
+2026-12-13T21:14:04-08:00 stage RB
+2026-12-13T21:14:20-08:00 boot RB image=white-whale:4c1fe9e prime=cold phases=c6,c1,plan1 BOOT_ENV=[WW_PREFIX_TURN_STEPS=1] arms=[C A:WW_RESIDENT_DISPATCH=1 C]; /home free  178G
+2026-12-13T21:34:10-08:00 RB holding; /home free  153G
+2026-12-13T21:34:10-08:00 flip s1000-0-W ok (try 1)
+2026-12-13T21:34:11-08:00 start t1-A-s1000-0-W
+2026-12-13T21:36:42-08:00 end t1-A-s1000-0-W rc=0
+2026-12-13T21:36:43-08:00 t1-A-s1000-0-W tok/s 180.89 app_steps 8293 metric_steps 8293 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 37966 misses/step 4.578 fetch_split/step 3.741 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2474 :: steps 8293 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T21:36:43-08:00 start t1-B-s1000-0-W
+2026-12-13T21:40:41-08:00 end t1-B-s1000-0-W rc=0
+2026-12-13T21:40:41-08:00 t1-B-s1000-0-W tok/s 161.95 app_steps 13508 metric_steps 13508 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 59145 misses/step 4.379 fetch_split/step 3.734 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2288 :: steps 13508 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T21:40:42-08:00 flip s1000-1-C ok (try 1)
+2026-12-13T21:40:42-08:00 start t1-A-s1000-1-C
+2026-12-13T21:43:05-08:00 end t1-A-s1000-1-C rc=0
+2026-12-13T21:43:05-08:00 t1-A-s1000-1-C tok/s 187.59 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 34400 misses/step 4.157 fetch_split/step 3.456 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2086 :: steps 8275 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T21:43:05-08:00 start t1-B-s1000-1-C
+2026-12-13T21:46:50-08:00 end t1-B-s1000-1-C rc=0
+2026-12-13T21:46:50-08:00 t1-B-s1000-1-C tok/s 167.76 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 57395 misses/step 4.254 fetch_split/step 3.664 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2080 :: steps 13491 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T21:46:51-08:00 flip s1000-2-DH ok (try 1)
+2026-12-13T21:46:51-08:00 start t1-A-s1000-2-DH
+2026-12-13T21:49:46-08:00 end t1-A-s1000-2-DH rc=0
+2026-12-13T21:49:46-08:00 t1-A-s1000-2-DH tok/s 150.11 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 31183 misses/step 3.768 fetch_split/step 0.009 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2104 :: steps 8275 {'ready': 0, 'layers': 330160, 'miss_layers': 25891, 'miss_routes': 32162, 'promotions': 26885, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.9
+2026-12-13T21:49:46-08:00 start t1-B-s1000-2-DH
+2026-12-13T21:54:25-08:00 end t1-B-s1000-2-DH rc=0
+2026-12-13T21:54:25-08:00 t1-B-s1000-2-DH tok/s 133.93 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 49880 misses/step 3.697 fetch_split/step 0.005 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2096 :: steps 13491 {'ready': 0, 'layers': 538920, 'miss_layers': 42917, 'miss_routes': 52957, 'promotions': 44823, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.95
+2026-12-13T21:54:25-08:00 flip s1000-3-D ok (try 1)
+2026-12-13T21:54:25-08:00 start t1-A-s1000-3-D
+2026-12-13T21:57:20-08:00 end t1-A-s1000-3-D rc=0
+2026-12-13T21:57:20-08:00 t1-A-s1000-3-D tok/s 150.88 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 30157 misses/step 3.644 fetch_split/step 0.009 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2088 :: steps 8275 {'ready': 0, 'layers': 330160, 'miss_layers': 25050, 'miss_routes': 30916, 'promotions': 26128, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.9
+2026-12-13T21:57:20-08:00 start t1-B-s1000-3-D
+2026-12-13T22:01:56-08:00 end t1-B-s1000-3-D rc=0
+2026-12-13T22:01:57-08:00 t1-B-s1000-3-D tok/s 134.95 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 47489 misses/step 3.52 fetch_split/step 0.005 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2076 :: steps 13491 {'ready': 0, 'layers': 538920, 'miss_layers': 41007, 'miss_routes': 50117, 'promotions': 42992, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.95
+2026-12-13T22:01:57-08:00 flip s1000-4-C ok (try 1)
+2026-12-13T22:01:57-08:00 start t1-A-s1000-4-C
+2026-12-13T22:04:19-08:00 end t1-A-s1000-4-C rc=0
+2026-12-13T22:04:19-08:00 t1-A-s1000-4-C tok/s 188.49 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 30536 misses/step 3.69 fetch_split/step 3.103 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2086 :: steps 8275 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:04:19-08:00 start t1-B-s1000-4-C
+2026-12-13T22:08:02-08:00 end t1-B-s1000-4-C rc=0
+2026-12-13T22:08:02-08:00 t1-B-s1000-4-C tok/s 168.99 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 47379 misses/step 3.512 fetch_split/step 3.076 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2074 :: steps 13491 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:08:02-08:00 identity ok: plan-configurator-state=a00d51ba1188 plan-rust-async=23101452df48
+2026-12-13T22:08:02-08:00 identity ok: plan-dashboard-spec=ad56ecebb841 plan-fastapi-review=583255b1e98f
+2026-12-13T22:08:03-08:00 flip s20261210-0-W ok (try 1)
+2026-12-13T22:08:03-08:00 start t1-A-s20261210-0-W
+2026-12-13T22:11:46-08:00 end t1-A-s20261210-0-W rc=0
+2026-12-13T22:11:46-08:00 t1-A-s20261210-0-W tok/s 168.3 app_steps 12826 metric_steps 12826 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 54628 misses/step 4.259 fetch_split/step 3.581 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2638 :: steps 12826 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:11:46-08:00 start t1-B-s20261210-0-W
+2026-12-13T22:17:21-08:00 end t1-B-s20261210-0-W rc=0
+2026-12-13T22:17:21-08:00 t1-B-s20261210-0-W tok/s 167.79 app_steps 19627 metric_steps 19627 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 64386 misses/step 3.28 fetch_split/step 2.846 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 4582 :: steps 19627 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:17:21-08:00 flip s20261210-1-C ok (try 1)
+2026-12-13T22:17:21-08:00 start t1-A-s20261210-1-C
+2026-12-13T22:20:51-08:00 end t1-A-s20261210-1-C rc=0
+2026-12-13T22:20:51-08:00 t1-A-s20261210-1-C tok/s 174.14 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 55689 misses/step 4.346 fetch_split/step 3.643 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2080 :: steps 12814 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:20:51-08:00 start t1-B-s20261210-1-C
+2026-12-13T22:26:07-08:00 end t1-B-s20261210-1-C rc=0
+2026-12-13T22:26:07-08:00 t1-B-s20261210-1-C tok/s 172.83 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 74533 misses/step 3.8 fetch_split/step 3.326 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2082 :: steps 19613 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:26:08-08:00 flip s20261210-2-D ok (try 1)
+2026-12-13T22:26:08-08:00 start t1-A-s20261210-2-D
+2026-12-13T22:30:35-08:00 end t1-A-s20261210-2-D rc=0
+2026-12-13T22:30:35-08:00 t1-A-s20261210-2-D tok/s 135.68 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 53716 misses/step 4.192 fetch_split/step 0.002 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2074 :: steps 12814 {'ready': 0, 'layers': 512040, 'miss_layers': 44627, 'miss_routes': 58068, 'promotions': 46101, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 40, 'declined_coverage': 0} layers/step 39.96
+2026-12-13T22:30:35-08:00 start t1-B-s20261210-2-D
+2026-12-13T22:37:10-08:00 end t1-B-s20261210-2-D rc=0
+2026-12-13T22:37:10-08:00 t1-B-s20261210-2-D tok/s 137.83 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 69975 misses/step 3.568 fetch_split/step 0.004 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2086 :: steps 19613 {'ready': 0, 'layers': 783920, 'miss_layers': 60913, 'miss_routes': 74439, 'promotions': 63635, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.97
+2026-12-13T22:37:10-08:00 flip s20261210-3-DH ok (try 1)
+2026-12-13T22:37:10-08:00 start t1-A-s20261210-3-DH
+2026-12-13T22:41:36-08:00 end t1-A-s20261210-3-DH rc=0
+2026-12-13T22:41:36-08:00 t1-A-s20261210-3-DH tok/s 136.52 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 52643 misses/step 4.108 fetch_split/step 0.002 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2098 :: steps 12814 {'ready': 0, 'layers': 512040, 'miss_layers': 43758, 'miss_routes': 56744, 'promotions': 45131, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 40, 'declined_coverage': 0} layers/step 39.96
+2026-12-13T22:41:36-08:00 start t1-B-s20261210-3-DH
+2026-12-13T22:48:08-08:00 end t1-B-s20261210-3-DH rc=0
+2026-12-13T22:48:08-08:00 t1-B-s20261210-3-DH tok/s 138.76 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 68505 misses/step 3.493 fetch_split/step 0.003 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2092 :: steps 19613 {'ready': 0, 'layers': 783920, 'miss_layers': 59608, 'miss_routes': 72707, 'promotions': 62151, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 80, 'declined_coverage': 0} layers/step 39.97
+2026-12-13T22:48:09-08:00 flip s20261210-4-C ok (try 1)
+2026-12-13T22:48:09-08:00 start t1-A-s20261210-4-C
+2026-12-13T22:51:38-08:00 end t1-A-s20261210-4-C rc=0
+2026-12-13T22:51:38-08:00 t1-A-s20261210-4-C tok/s 174.5 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 54168 misses/step 4.227 fetch_split/step 3.545 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2080 :: steps 12814 {'ready': 0, 'layers': 0, 'miss_layers': 15, 'miss_routes': 30, 'promotions': 4, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:51:38-08:00 start t1-B-s20261210-4-C
+2026-12-13T22:56:53-08:00 end t1-B-s20261210-4-C rc=0
+2026-12-13T22:56:53-08:00 t1-B-s20261210-4-C tok/s 173.17 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 70039 misses/step 3.571 fetch_split/step 3.131 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2078 :: steps 19613 {'ready': 0, 'layers': 0, 'miss_layers': 0, 'miss_routes': 0, 'promotions': 0, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 0, 'declined_coverage': 0} layers/step 0.0
+2026-12-13T22:56:53-08:00 identity ok: plan-configurator-state=d7830b52e464 plan-rust-async=d8386ce87f1e
+2026-12-13T22:56:53-08:00 identity ok: plan-dashboard-spec=b5664005cd11 plan-fastapi-review=c4a358ce880c
+2026-12-13T22:56:53-08:00 miss-heavy skipped
+2026-12-13T22:56:54-08:00 flip end ok (try 1)
+2026-12-13T22:56:54-08:00 RB fatal-grep lines: 1; xid=519
+2026-12-13T22:56:54-08:00 release: all runs done
+2026-12-13T22:57:14-08:00 RB: hold rc=0, harness rc=0; Xid 519
+30G	/home/theo/llm/white-whale/benchmarks/results/agents/session-ad-20261213/RB/prefix-scratch
+2026-12-13T22:57:15-08:00 RB: /home free  176G
+2026-12-13T22:57:15-08:00 stage END
+2026-12-13T22:57:15-08:00 session loop done
+2026-12-13T22:57:15-08:00 production not up (or not on white-whale:latest): tools/ww up
+ Container white-whale Creating 
+ Container white-whale Created 
+ Container white-whale Starting 
+ Container white-whale Started 
+ Container white-whale Waiting 
+ Container white-whale Healthy 
+serving on http://127.0.0.1:8001 (image white-whale:latest)
+2026-12-13T22:58:36-08:00 end: Xid 519; /home free  176G; production: white-whale white-whale:latest Up About a minute (healthy)

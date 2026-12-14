@@ -1,0 +1,49 @@
+2026-12-13T19:55:43-08:00 X holding; /home free  155G
+2026-12-13T19:55:43-08:00 start t1-A-s1000-0-W
+2026-12-13T19:58:14-08:00 end t1-A-s1000-0-W rc=0
+2026-12-13T19:58:14-08:00 t1-A-s1000-0-W tok/s 182.35 app_steps 8293 metric_steps 8293 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 34129 misses/step 4.115 fetch_split/step 3.379 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2534
+2026-12-13T19:58:14-08:00 start t1-B-s1000-0-W
+2026-12-13T20:02:10-08:00 end t1-B-s1000-0-W rc=0
+2026-12-13T20:02:10-08:00 t1-B-s1000-0-W tok/s 163.98 app_steps 13508 metric_steps 13508 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 49755 misses/step 3.683 fetch_split/step 3.186 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2340
+2026-12-13T20:02:10-08:00 start t1-A-s1000-1-X
+2026-12-13T20:04:32-08:00 end t1-A-s1000-1-X rc=0
+2026-12-13T20:04:32-08:00 t1-A-s1000-1-X tok/s 188.55 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 29859 misses/step 3.608 fetch_split/step 3.046 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2080
+2026-12-13T20:04:32-08:00 start t1-B-s1000-1-X
+2026-12-13T20:08:16-08:00 end t1-B-s1000-1-X rc=0
+2026-12-13T20:08:16-08:00 t1-B-s1000-1-X tok/s 168.96 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 47436 misses/step 3.516 fetch_split/step 3.077 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2080
+2026-12-13T20:08:16-08:00 start t1-A-s20261210-2-X
+2026-12-13T20:11:57-08:00 end t1-A-s20261210-2-X rc=0
+2026-12-13T20:11:57-08:00 t1-A-s20261210-2-X tok/s 169.78 app_steps 12826 metric_steps 12826 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 51355 misses/step 4.004 fetch_split/step 3.387 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2170
+2026-12-13T20:11:57-08:00 start t1-B-s20261210-2-X
+2026-12-13T20:17:28-08:00 end t1-B-s20261210-2-X rc=0
+2026-12-13T20:17:28-08:00 t1-B-s20261210-2-X tok/s 169.47 app_steps 19627 metric_steps 19627 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 62581 misses/step 3.189 fetch_split/step 2.774 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 4966
+2026-12-13T20:17:28-08:00 start g0-g1
+2026-12-13T20:21:50-08:00 end g0-g1 rc=0
+2026-12-13T20:21:50-08:00 g0-g1 tok/s 188.22 app_steps 15432 metric_steps 15432 hashes {'plan-configurator-state': 'd270793ab7a6', 'plan-fastapi-review': '0599cd31d267'} misses 64032 misses/step 4.149 fetch_split/step 3.468 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3040 :: d270793ab7a6 0599cd31d267
+2026-12-13T20:21:50-08:00 start g0-g2
+2026-12-13T20:26:01-08:00 end g0-g2 rc=0
+2026-12-13T20:26:01-08:00 g0-g2 tok/s 201.87 app_steps 13892 metric_steps 13892 hashes {'plan-rust-async': '458c6f3c5ae2', 'plan-dashboard-spec': 'ff26ebf2dfeb'} misses 69985 misses/step 5.038 fetch_split/step 4.1 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3190 :: ff26ebf2dfeb 458c6f3c5ae2
+2026-12-13T20:26:01-08:00 G-0 planning turn steps on: d270793ab7a6 0599cd31d267 ff26ebf2dfeb 458c6f3c5ae2 (ref c72046787758 = d270793ab7a6 0599cd31d267 458c6f3c5ae2 ff26ebf2dfeb in some order)
+2026-12-13T20:26:01-08:00 flip z ok (try 1)
+2026-12-13T20:26:01-08:00 start gz-g1
+2026-12-13T20:29:49-08:00 end gz-g1 rc=0
+2026-12-13T20:29:49-08:00 gz-g1 tok/s 184.0 app_steps 12730 metric_steps 12730 hashes {'plan-configurator-state': 'bd69ad3e1899', 'plan-fastapi-review': 'f2c88bd52bba'} misses 49273 misses/step 3.871 fetch_split/step 3.191 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 7930 :: bd69ad3e1899 f2c88bd52bba
+2026-12-13T20:29:49-08:00 start gz-g2
+2026-12-13T20:34:20-08:00 end gz-g2 rc=0
+2026-12-13T20:34:20-08:00 gz-g2 tok/s 212.25 app_steps 15309 metric_steps 15309 hashes {'plan-rust-async': '2c10e19dcca4', 'plan-dashboard-spec': '276dd8351570'} misses 82733 misses/step 5.404 fetch_split/step 4.38 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 6578 :: 276dd8351570 2c10e19dcca4
+2026-12-13T20:34:20-08:00 G-0 planning harness pins: bd69ad3e1899 f2c88bd52bba 276dd8351570 2c10e19dcca4 (ref 2bb91304ddcd = bd69ad3e1899 f2c88bd52bba 2c10e19dcca4 276dd8351570)
+2026-12-13T20:34:21-08:00 flip back ok (try 1)
+2026-12-13T20:34:21-08:00 start conformance
+2026-12-13T20:34:24-08:00 conformance rc=0: ok    models (both SDKs)|ok    unknown model 404 (both SDKs)|9 passed, 0 failed (live http://127.0.0.1:8001)|
+2026-12-13T20:34:24-08:00 start api stop
+2026-12-13T20:34:29-08:00 api stop rc=0: [{"wire": "chat", "status": 200, "calls": [], "finish": "stop", "delta_has_stop": false, "answer_len": 263, "reasoning_len": 275, "pass": true}, {"wire": "deepseek", "status": 200, "calls": [], "finish": "stop", "delta_has_stop": false, "answer_len": 263, "reasoning_len": 275, "pass": true}, {"wire": "messages", "status": 200, "calls": [], "finish": "stop_sequence", "delta_has_stop": false, "answer_len": 263, "reasoning_len": 275, "pass": true}, {"wire": "responses", "status": 200, "calls": [], "finish": "completed", "delta_has_stop": false, "answer_len": 235, "reasoning_len": 230, "pass": true}, {"tool_call_parse_failures": [0, 0]}]
+2026-12-13T20:34:29-08:00 start api tools
+2026-12-13T20:34:30-08:00 api tools rc=0: [{"wire": "chat", "status": 200, "calls": [{"name": "get_weather", "arguments": "{\"city\":\"Paris\"}", "parsed": {"city": "Paris"}, "ok": true}], "finish": "tool_calls", "pass": true}, {"wire": "deepseek", "status": 200, "calls": [{"name": "get_weather", "arguments": "{\"city\":\"Paris\"}", "parsed": {"city": "Paris"}, "ok": true}], "finish": "tool_calls", "pass": true}, {"wire": "messages", "status": 200, "calls": [{"name": "get_weather", "arguments": "{\"city\":\"Paris\"}", "parsed": {"city": "Paris"}, "ok": true}], "finish": "tool_use", "pass": true}, {"wire": "responses", "status": 200, "calls": [{"name": "get_weather", "arguments": "{\"city\":\"Paris\"}", "parsed": {"city": "Paris"}, "ok": true}], "finish": "completed", "pass": true}, {"tool_call_parse_failures": [0, 0], "pass": true}]
+2026-12-13T20:34:30-08:00 start api slow
+2026-12-13T20:37:40-08:00 api slow rc=0: [{"closed_after_s": 165.0150008201599, "pass": true}, {}]
+2026-12-13T20:37:40-08:00 X fatal-grep lines: 1; xid=519
+2026-12-13T20:37:40-08:00 SIGKILL white-whale-bench (harness restore path test)
+white-whale-bench
+2026-12-13T20:39:19-08:00 after kill: DONE=0 HOLD-EXPIRED=yes last line of X.out: production: up
+2026-12-13T20:39:19-08:00 restore.log: serving on http://127.0.0.1:8001 (image white-whale:latest)|2026-12-13T20:39:11-08:00 warm_bracket.sh 1984158: restore outcome: production running|2026-12-13T20:39:12-08:00 warm_bracket.sh 1984158: post-check production: up|
+2026-12-13T20:39:20-08:00 ww status: container  white-whale: running, image white-whale:latest, health healthy|/health    http://127.0.0.1:8001/health: 200|/v1/models DeepSeek V4.1 Flash, deepseek-flash, deepseek-v4-flash, deepseek-chat, deepseek-reasoner (key: $API_KEY)|pin        none: follows white-whale:latest (pin file /home/theo/

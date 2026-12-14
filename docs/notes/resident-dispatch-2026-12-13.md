@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: Built, not measured (branch feature/resident-dispatch, CPU only). WW_RESIDENT_DISPATCH=1 (runtime, idle-only, default off) removes the per-layer route read-back from the decode critical path: the host enqueues the router, both builders, both expert passes, a P2P peer gather and the finish without waiting; the builder decides residency on the device from the slot table and serves a missing expert from its pinned cold-plan copy over PCIe in the same pass (unified addressing), so every route is computed by the same kernels from the same bytes (bit-exact by construction). The host reads each layer's mapped report later for the LFU touches and starts a promotion per host-served expert. Blocking host round trips per planning step 52 -> 12. Replay of session Z's NT2 (GPU_SCALE 0.825 / 0.92): -0.31 / -0.48 ms alone and -0.70 / -0.83 on top of the fusion groups at zero device cost, -0.25 / -0.40 and -0.59 / -0.69 at 2 us per expert projection (the upper-bound grid). CPU evidence: builder model = waiting plan (4,500 cases), source identity with the fast builder, LFU bookkeeping identical when resident, 438 existing kernels SASS-identical; engine cargo test 790 passed. Left: the GPU tests (UVA premise, kernel identity, padding cost, end-to-end with forced misses), then the held bracket.
+<!-- status: rejected
+conclusion: Session AD (2026-12-13, section 10): GPU gates 1-4 pass (premise, padding -0.0 us, identity with forced misses incl. hop, 12-minute forced-eviction stress), but every host-served route costs ~1.0-1.2 ms (the in-pass PCIe read of the expert): planning C1 T = 1 step +3.88 / +4.07 ms (seeds 1000 / 20261210), C6 404k +34 ms, C1 404k +7.5 ms per step; rejected, kept off. Before: Built, not measured (branch feature/resident-dispatch, CPU only). WW_RESIDENT_DISPATCH=1 (runtime, idle-only, default off) removes the per-layer route read-back from the decode critical path: the host enqueues the router, both builders, both expert passes, a P2P peer gather and the finish without waiting; the builder decides residency on the device from the slot table and serves a missing expert from its pinned cold-plan copy over PCIe in the same pass (unified addressing), so every route is computed by the same kernels from the same bytes (bit-exact by construction). The host reads each layer's mapped report later for the LFU touches and starts a promotion per host-served expert. Blocking host round trips per planning step 52 -> 12. Replay of session Z's NT2 (GPU_SCALE 0.825 / 0.92): -0.31 / -0.48 ms alone and -0.70 / -0.83 on top of the fusion groups at zero device cost, -0.25 / -0.40 and -0.59 / -0.69 at 2 us per expert projection (the upper-bound grid). CPU evidence: builder model = waiting plan (4,500 cases), source identity with the fast builder, LFU bookkeeping identical when resident, 438 existing kernels SASS-identical; engine cargo test 790 passed. Left: the GPU tests (UVA premise, kernel identity, padding cost, end-to-end with forced misses), then the held bracket.
 link: ../../benchmarks/harness/plans/resident-dispatch.md
 -->
 # Resident dispatch: the decode MoE layer without the route read-back (2026-12-13)
@@ -258,3 +258,27 @@ above stay as built; these rows correct or extend them.
 | §8, declines | Also declined: `WW_HOMES_THREADS=1` and `WW_DECODE_PIPELINE=1` (one issuing thread per device, as `WW_FETCH_EARLY`) |
 | §8, `WW_FETCH_EARLY` | A dispatched layer no longer records the layer-start mark or counts in `fetch_early_layers` |
 | §8, GPU identity test | Adds an arm on with forced misses and `WW_DECODE_FUSE=hop` (production). Checks the host residency map after every arm (`residency_consistent_for_test`) |
+
+## 10. Measured: rejected (2026-12-13, [session AD](../../benchmarks/reports/session-ad-20261213.md#7-resident-dispatch-ww_resident_dispatch-round-2-item-9-in-the-reviews-gate-order))
+
+On `white-whale:4c1fe9e` (this branch merged with the review fixes).
+
+| Step | Result |
+|---|---|
+| Premise (`cuda_resident_dispatch_kernels`) | pass on both devices |
+| Padding cost | −0.0 µs per pass at 3 tokens, parity 0 (+0.5 to +2.7 µs at 2–9 tokens, +5.0 µs at 1) |
+| Identity (`cuda_resident_dispatch_identity`, `WW_TEST_PDL_TOKENS=2400`) | every arm equal, forced misses incl. `WW_DECODE_FUSE=hop`; residency map consistent |
+| 12-minute C6 stress, `WW_MOE_CACHE_GIB=70`, two idle flips | unserved 0, no `missing LRU slot`, no growth past budget, every wave = the r82 digests |
+| Planning C1 T = 1, `DH` (dispatch + production hop) against the control average | +3.88 / +4.07 ms (seeds 1000 / 20261210) per step, identical texts |
+| Guards (harness arms `C A C`) | C6 404k step 41.1 → 75.4 ms, C1 404k 18.8 → 26.4 ms, `plan1` 194.8 → 150.9 tok/s |
+
+- **Cause: the miss read, not the padding or the host.** Δ step / host-served routes per step is 1.0–1.2 ms in
+  every regime (C6 29.5 routes, C1 6.1, planning 3.9–4.6). §5.2 estimated +0 to +95 µs per miss *layer*; the expert
+  pass reading a 12.7 MiB expert from pinned host memory runs at about 12 GB/s, and the waiting path's copy-engine
+  upload hid that time. The C6 step's host wait (`finish`) grew +33 ms per step, the enqueue only +7 ms.
+- **What did work:** the route read-back is gone (blocking drains 0) and expert-cache misses per step fell
+  (3.72 / 3.74 against 3.90 / 3.92, promotions instead of uploads). The ~4 host-served routes per planning step outweigh the
+  modelled −0.31 to −0.48 ms by ~4 ms.
+- **Reopen trigger:** a miss path that keeps the expert off the in-pass PCIe read (an upload into a slot on the copy
+  engine before the pass, or a host-served route count near zero at the target context); measure the per-route cost
+  first (target ≤ 0.05 ms).

@@ -152,3 +152,13 @@ Not run by this review (CPU only).
 4. **Tool call per wire:** the same four routes with the `get_weather` prompt and `stop: [" ", "<"]`: the call parses
    (F3), `tool_call_parse_failures` unchanged.
 5. **`/metrics` `http`:** present; `connections_open` returns to the idle level after the run.
+
+## 7. GPU gates run (appended 2026-12-13, [session AD](../../benchmarks/reports/session-ad-20261213.md))
+
+| Gate (§6) | Result |
+|---|---|
+| 1 G-0 | pass |
+| 2 conformance (live) | 9 passed, 0 failed |
+| 3 streamed stop `["\n\n"]`, thinking on, tools offered | pass on the four routes: no streamed text contains the stop, the reasoning is returned, finish `stop` / `stop` / `stop_sequence` / `completed` |
+| 4 tool call, `stop: [" ", "<"]` | pass on the four routes: the call parses; `tool_call_parse_failures` 0 → 0 |
+| 5 `/metrics` `http` | present; `connections_open` back to the idle level; a stalled reader closed by the 60 s write deadline (`closed_write_stalled` 0 → 1) |

@@ -1,0 +1,91 @@
+[
+ {
+  "wire": "chat",
+  "path": "/v1/chat/completions",
+  "status": 200,
+  "reasoning": "",
+  "calls": [
+   {
+    "name": "get_weather",
+    "arguments": "{\"city\":\"Paris\"}",
+    "parsed": {
+     "city": "Paris"
+    },
+    "ok": true
+   }
+  ],
+  "finish": "tool_calls",
+  "events": 3,
+  "answer": "",
+  "pass": true
+ },
+ {
+  "wire": "deepseek",
+  "path": "/chat/completions",
+  "status": 200,
+  "reasoning": "",
+  "calls": [
+   {
+    "name": "get_weather",
+    "arguments": "{\"city\":\"Paris\"}",
+    "parsed": {
+     "city": "Paris"
+    },
+    "ok": true
+   }
+  ],
+  "finish": "tool_calls",
+  "events": 3,
+  "answer": "",
+  "pass": true
+ },
+ {
+  "wire": "messages",
+  "path": "/v1/messages",
+  "status": 200,
+  "reasoning": "",
+  "calls": [
+   {
+    "name": "get_weather",
+    "arguments": "{\"city\":\"Paris\"}",
+    "parsed": {
+     "city": "Paris"
+    },
+    "ok": true
+   }
+  ],
+  "finish": "tool_use",
+  "events": 7,
+  "stop_sequence": null,
+  "answer": "",
+  "pass": true
+ },
+ {
+  "wire": "responses",
+  "path": "/v1/responses",
+  "status": 200,
+  "reasoning": "",
+  "calls": [
+   {
+    "name": "get_weather",
+    "arguments": "{\"city\":\"Paris\"}",
+    "parsed": {
+     "city": "Paris"
+    },
+    "ok": true
+   }
+  ],
+  "finish": "completed",
+  "events": 7,
+  "incomplete": null,
+  "answer": "",
+  "pass": true
+ },
+ {
+  "tool_call_parse_failures": [
+   0,
+   0
+  ],
+  "pass": true
+ }
+]

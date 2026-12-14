@@ -1,0 +1,15 @@
+2026-12-13T20:59:50-08:00 RS holding; flags: {'WW_RESIDENT_DISPATCH': '1', 'WW_MOE_CACHE_GIB': None, 'WW_DECODE_FUSE': 'hop'}
+2026-12-13T20:59:50-08:00 RS boot: {'on': True, 'ready': True, 'layers': 1000, 'miss_layers': 725, 'miss_routes': 3151, 'promotions': 514, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 120, 'declined_coverage': 0} {'misses': 16524, 'evictions': 3232, 'resident_experts': 11288, 'capacity': 11288, 'above_budget': 0, 'capacity_free_mib': 9808}
+2026-12-13T20:59:50-08:00 start s1
+2026-12-13T21:07:29-08:00 end s1 rc=0
+2026-12-13T21:07:29-08:00 RS after s1 (on): {'on': True, 'ready': True, 'layers': 72000, 'miss_layers': 57892, 'miss_routes': 451161, 'promotions': 34503, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 480, 'declined_coverage': 0} {'misses': 315714, 'evictions': 57743, 'resident_experts': 11288, 'capacity': 11288, 'above_budget': 0, 'capacity_free_mib': 12426}
+2026-12-13T21:07:30-08:00 flip off ok (try 1)
+2026-12-13T21:07:30-08:00 start s2
+2026-12-13T21:08:58-08:00 end s2 rc=0
+2026-12-13T21:08:58-08:00 RS after s2 (off): {'on': False, 'ready': True, 'layers': 72000, 'miss_layers': 57896, 'miss_routes': 451167, 'promotions': 34509, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 480, 'declined_coverage': 0} {'misses': 415295, 'evictions': 157324, 'resident_experts': 11288, 'capacity': 11288, 'above_budget': 0, 'capacity_free_mib': 10698}
+2026-12-13T21:08:59-08:00 flip on ok (try 1)
+2026-12-13T21:08:59-08:00 start s3
+2026-12-13T21:13:44-08:00 end s3 rc=0
+2026-12-13T21:13:44-08:00 RS after s3 (on): {'on': True, 'ready': True, 'layers': 142920, 'miss_layers': 117204, 'miss_routes': 887637, 'promotions': 70813, 'unserved_routes': 0, 'blocking_drains': 0, 'declined_graph': 0, 'declined_path': 0, 'declined_rows': 840, 'declined_coverage': 0} {'misses': 719740, 'evictions': 216478, 'resident_experts': 11288, 'capacity': 11288, 'above_budget': 0, 'capacity_free_mib': 9320}
+2026-12-13T21:13:44-08:00 RS fatal-grep lines: 1 (2:http: header timeout 30 s, idle timeout 600 s, write timeout 60 s, max connections 1024 (no header or idle timeout while a request is in flight)|); xid=519
+2026-12-13T21:13:44-08:00 release: all runs done

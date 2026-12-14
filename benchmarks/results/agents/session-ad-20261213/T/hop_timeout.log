@@ -1,0 +1,8 @@
+
+running 1 test
+test hop::tests::cuda_hop_timeout_aborts_the_step ... hop abort: 10 pollers in 10.000827022s, 1 timed out, 9 aborted
+hop abort: 1 poller + 2 x 4 spinning CTAs in 10.000178609s, 2 timed out, 17 aborted
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 20.42s
+

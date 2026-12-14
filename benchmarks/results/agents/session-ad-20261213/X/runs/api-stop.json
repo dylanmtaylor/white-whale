@@ -1,0 +1,70 @@
+[
+ {
+  "wire": "chat",
+  "path": "/v1/chat/completions",
+  "status": 200,
+  "reasoning": "We need answer. Need write three short paragraphs about lighthouses separated by blank lines. Do not call tool. Think briefly first. We can just produce. Need maybe no tool. Three short paragraphs. Ensure blank lines. Could mention history, function, symbolism. Keep concise.",
+  "calls": [],
+  "finish": "stop",
+  "events": 106,
+  "delta_has_stop": false,
+  "answer_has_stop": false,
+  "answer_len": 263,
+  "reasoning_len": 275,
+  "pass": true,
+  "answer": "Lighthouses have long served as coastal guardians, using powerful beams to warn ships away from rocky shores and guide them safely into harbor. Their isolated towers often stand in harsh environments, where keepers once maintained the light through storm and fog."
+ },
+ {
+  "wire": "deepseek",
+  "path": "/chat/completions",
+  "status": 200,
+  "reasoning": "We need answer. Need write three short paragraphs about lighthouses separated by blank lines. Do not call tool. Think briefly first. We can just produce. Need maybe no tool. Three short paragraphs. Ensure blank lines. Could mention history, function, symbolism. Keep concise.",
+  "calls": [],
+  "finish": "stop",
+  "events": 106,
+  "delta_has_stop": false,
+  "answer_has_stop": false,
+  "answer_len": 263,
+  "reasoning_len": 275,
+  "pass": true,
+  "answer": "Lighthouses have long served as coastal guardians, using powerful beams to warn ships away from rocky shores and guide them safely into harbor. Their isolated towers often stand in harsh environments, where keepers once maintained the light through storm and fog."
+ },
+ {
+  "wire": "messages",
+  "path": "/v1/messages",
+  "status": 200,
+  "reasoning": "We need answer. Need write three short paragraphs about lighthouses separated by blank lines. Do not call tool. Think briefly first. We can just produce. Need maybe no tool. Three short paragraphs. Ensure blank lines. Could mention history, function, symbolism. Keep concise.",
+  "calls": [],
+  "finish": "stop_sequence",
+  "events": 112,
+  "stop_sequence": "\n\n",
+  "delta_has_stop": false,
+  "answer_has_stop": false,
+  "answer_len": 263,
+  "reasoning_len": 275,
+  "pass": true,
+  "answer": "Lighthouses have long served as coastal guardians, using powerful beams to warn ships away from rocky shores and guide them safely into harbor. Their isolated towers often stand in harsh environments, where keepers once maintained the light through storm and fog."
+ },
+ {
+  "wire": "responses",
+  "path": "/v1/responses",
+  "status": 200,
+  "reasoning": "We need answer. Need write three short paragraphs about lighthouses separated by blank lines. Do not call tool. Think briefly first. We can just produce. Need maybe no tool. Ensure three paragraphs blank lines. Short. Let's craft.",
+  "calls": [],
+  "finish": "completed",
+  "events": 103,
+  "incomplete": null,
+  "delta_has_stop": false,
+  "answer_has_stop": false,
+  "answer_len": 235,
+  "reasoning_len": 230,
+  "pass": true,
+  "answer": "Lighthouses have long served as coastal sentinels, guiding ships safely through dark waters and treacherous shores. Their steady beams cut through fog and storm, offering sailors a reliable point of reference when landmarks are hidden."
+ },
+ {
+  "tool_call_parse_failures": [
+   0,
+   0
+  ]
+ }
+]
