@@ -52,7 +52,7 @@ example = "Model pack directory (~328 GiB, NVMe)."
 [setup.WW_PLANS_DIR]
 default = "./plans"
 effect = "Static expert placement plans, mounted read-only at /plans (WW_COLD_PLAN points into it)."
-notes = "Relative paths are relative to the repo root (the compose file's directory); the workstation's rotation template uses an absolute default. plans/cold-local.json depends on the model and the 2 x 96 GiB split, not on the host (tools/make_plan.py rebuilds it for another workload mix)."
+notes = "Relative paths are relative to the compose file's directory: the repo root for compose.yml, deploy/ for deploy/compose.published.yml (whose default is ../plans); the workstation's rotation template uses an absolute default. plans/cold-local.json depends on the model and the 2 x 96 GiB split, not on the host (tools/make_plan.py rebuilds it for another workload mix)."
 example = "Static expert placement plans (relative to the repo root)."
 
 [setup.WW_HOST_PREFIX_DIR]
@@ -65,7 +65,7 @@ example_value = "/home/you/.cache/ds4-flash-rs/prefix"
 [setup.WW_CUDA_DIR]
 default = "/usr/local/cuda"
 effect = "Host CUDA 13 toolkit, bind-mounted read-only at WW_HOST_CUDA_TARGET (images built with the root Dockerfile link against it)."
-notes = "deploy/bundled-cuda.env sets ./deploy/no-host-cuda for the self-contained image: the bind moves to an empty directory instead of being removed. Compose cannot remove a single volume, and an !override of the volume list would also drop mounts other files add, such as the harness /cpuexp. Without bundled-cuda.env the host toolkit shadows the bundled libraries, which also works. deploy/build-image.sh host builds use it as CUDA_HOME."
+notes = "deploy/compose.published.yml defaults to the bundled-cuda.env values (./no-host-cuda from deploy/, /opt/no-host-cuda). deploy/bundled-cuda.env sets ./deploy/no-host-cuda for the self-contained image: the bind moves to an empty directory instead of being removed. Compose cannot remove a single volume, and an !override of the volume list would also drop mounts other files add, such as the harness /cpuexp. Without bundled-cuda.env the host toolkit shadows the bundled libraries, which also works. deploy/build-image.sh host builds use it as CUDA_HOME."
 example = "Host CUDA 13 toolkit for host-built images; the self-contained image takes --env-file deploy/bundled-cuda.env after this file."
 
 [setup.WW_HOST_CUDA_TARGET]
@@ -85,6 +85,12 @@ default = "white-whale:latest"
 effect = "Image deploy/profiles/tp2-prefill.yml runs."
 notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha>; only LATEST=1 moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle), from any checkout (since 2026-12-13, ops review pass 4 S1). Unset = follow white-whale:latest. A pin lives in one file: the env file deploy/.env bridges (WW_ENV_FILE) when there is one, else deploy/.env; tools/ww switch-image TAG writes it, switch-image latest (or ww unpin) removes it, and tools/ww refuses while deploy/.env carries it next to a bridge (docs/operate.md, Image selection). A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
 example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
+
+[setup.WW_VERSION]
+default = "0.1.0"
+effect = "Release tag deploy/compose.published.yml runs: image ghcr.io/theogravity/white-whale:${WW_VERSION}."
+notes = "Only that file reads it; compose.yml + the TP2 profile (tools/ww) select their image with WW_TP2_IMAGE. The default is the release whose production settings the file carries; a newer release ships its own copy of the file. Upgrade or roll back: set it, then docker compose -f deploy/compose.published.yml up -d (docs/operate.md, Without tools/ww)."
+example = "Release deploy/compose.published.yml runs (ghcr.io/theogravity/white-whale:<version>); tools/ww uses WW_TP2_IMAGE."
 
 [setup.WW_TARGET_CPU]
 default = "unset (portable x86-64 build)"
@@ -322,6 +328,10 @@ combine = "Always first. On its own it builds and runs image white-whale:local (
 [compose."deploy/profiles/tp2-prefill.yml"]
 purpose = "Production profile: the image under WW_TP2_IMAGE plus the promoted decode/prefill settings; command --max-model-len 524288 --chunk-size ${WW_PREFILL_CHUNK:-12288}."
 combine = "compose.yml -f deploy/profiles/tp2-prefill.yml (the live configuration; tools/ww up and the harness use it)."
+
+[compose."deploy/compose.published.yml"]
+purpose = "The published image in one self-contained file: compose.yml + deploy/profiles/tp2-prefill.yml + deploy/bundled-cuda.env merged (tests/test_compose_published.py keeps it identical), image ghcr.io/theogravity/white-whale:${WW_VERSION:-0.1.0}."
+combine = "Alone, without tools/ww: docker compose -f deploy/compose.published.yml up -d (reads deploy/.env, the .env beside it). docs/setup.md, Run the published image."
 
 [compose."deploy/profiles/agentic.yml"]
 purpose = "Pinned older image with idle tool prefill."

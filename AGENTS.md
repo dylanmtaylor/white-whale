@@ -21,7 +21,7 @@ Code conventions are in [CONTRIBUTING.md](CONTRIBUTING.md); documentation rules 
 | `src/` | Engine (Rust); `src/main.rs` CLI, `src/api*.rs` HTTP API, `src/moe*.rs` experts, `src/prefix*.rs` prefix tier, `src/runtime_flags.rs` `/admin/flags` |
 | `native/` | CUDA kernels (sm_120 only) |
 | `ww-top/` | CUDA-free dashboard library + `ww-top` binary; the engine exposes it as `white-whale top` ([docs/dashboard.md](docs/dashboard.md)) |
-| `compose.yml`, `deploy/` | Compose files, the TP2 production profile (`deploy/profiles/tp2-prefill.yml`), image build (`deploy/build-image.sh`), `.env.example` |
+| `compose.yml`, `deploy/` | Compose files, the TP2 production profile (`deploy/profiles/tp2-prefill.yml`), the single-file published-image compose (`deploy/compose.published.yml`), image build (`deploy/build-image.sh`), `.env.example` |
 | `tools/` | Host-side tools: `configuration.toml` + `gen_configuration.py` (source of CONFIGURATION.md), `app_build.py` (agent fixtures), `check_links.py`, `check_names.py`, `gen_notes_index.py`, `env_rename.py`, `test_all.sh`, `test_gpu.sh`, `ww_build.sh` (build wrapper), `ww_measure.py` |
 | `benchmarks/harness/` | The benchmark harness: `warm_bracket.sh`, `lib.sh`, per-lever drivers, `plans/` (written before GPU time), `analysis/` |
 | `benchmarks/experiment-ledger.md` | The experiment record. Its "Open items" section is the to-do list. There is no TODO.md |
