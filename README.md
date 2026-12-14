@@ -63,8 +63,8 @@ CPU, build toolchain, fixed sizing, the memory budget and platform caveats (PCIe
 Compose runs `${WW_TP2_IMAGE:-white-whale:latest}` with the TP2 profile (`deploy/profiles/tp2-prefill.yml`, the production settings). Full walk-through, the `deploy/.env` variables and both image paths: [docs/setup.md](docs/setup.md).
 
 ```sh
-# 1. Image: build this checkout (white-whale:latest), or pull a release and select it (tools/ww switch-image TAG)
-env -u SHELLOPTS bash deploy/build-image.sh source
+# 1. Image: build this checkout as white-whale:latest (LATEST=1), or pull a release and pin it (tools/ww switch-image TAG)
+LATEST=1 env -u SHELLOPTS bash deploy/build-image.sh source
 #    docker pull ghcr.io/theogravity/white-whale:<version>
 # 2. Setup: set WW_API_KEY (empty = open server on 0.0.0.0), WW_GPUS and WW_MODEL_DIR
 cp deploy/.env.example deploy/.env

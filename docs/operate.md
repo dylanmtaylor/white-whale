@@ -10,13 +10,14 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 |---|---|
 | `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Refuses when the image is missing; creates the prefix directory for `WW_RUN_UID`/`WW_RUN_GID` (chown as root, else a warning when they cannot write it); adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override); stops and removes a container still running under the pre-rename name ([names](names.md)). `--profile base` runs `compose.yml` alone |
 | `ww down [--timeout S]` | `docker compose ... down --timeout 240` (graceful; up to 4 min for in-flight requests) |
-| `ww status [--json]` | `docker inspect` (state, image, health), `GET /health`, `GET /v1/models` with the key; prints the `/health` state (`starting` with its phase, `down` with the reason); exit 1 unless `/health` answers 200 |
+| `ww status [--json]` | `docker inspect` (state, image, health), `GET /health`, `GET /v1/models` with the key; prints the `/health` state (`starting` with its phase, `down` with the reason) and where the image pin comes from (`pin`); exit 1 unless `/health` answers 200 |
 | `ww logs [-f] [--tail N]` | `docker logs [-f] [--tail N] white-whale` |
 | `ww env [--json]` | Prints the resolved setup variables (`WW_PORT`, `WW_GPUS`, `WW_MODEL_DIR`, `WW_HOST_PREFIX_DIR`, `WW_TP2_IMAGE`, ...) with their source, the env files and where the key comes from (never the key) |
 | `ww client claude\|codex\|pi\|omp\|opencode [--base URL] [--model ID] [--json]` | Prints a launch line against the direct API ([API.md, Client recipes](../API.md#client-recipes)): `eval "$(tools/ww client claude)"`. Model: `deepseek-flash` when accepted, else `WW_MODEL_ID`; key: `WW_API_KEY` (any placeholder for an open server). Pi and omp get a launch-scoped provider extension, opencode a config file, in `$XDG_CACHE_HOME/white-whale/` |
 | `ww top [ARGS...]` | `white-whale top` on the host when the binary is on `PATH`, else `docker exec -it white-whale white-whale top` (needs an image with the `top` subcommand); the standalone dashboard is [`ww-top`](dashboard.md) |
-| `ww switch-image TAG` | Sets `WW_TP2_IMAGE=TAG` in `deploy/.env` and records the previous value in a `# ww: previous WW_TP2_IMAGE=...` line. When `deploy/.env` bridges an env file (`WW_ENV_FILE`), the same line goes there too (it wins over `deploy/.env`); without a bridge it says that only `tools/ww` follows the pin |
-| `ww rollback [--dry-run]` | Selects the last recorded previous image, else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one; writes the bridged file as `switch-image` does |
+| `ww switch-image TAG` | Pins `WW_TP2_IMAGE=TAG` in the pin file and records the previous pin in a `# ww: previous WW_TP2_IMAGE=...` line ([Image selection](#image-selection)); `TAG` = `latest` removes the pin |
+| `ww unpin` | Same as `ww switch-image latest`: production follows `white-whale:latest` |
+| `ww rollback [--dry-run]` | Pins the last recorded previous image, else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one, in the pin file |
 
 Further operations:
 
@@ -26,12 +27,35 @@ Further operations:
 - `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](../CONFIGURATION.md#runtime-flags-endpoint)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
 - Which image serves: `tools/ww status`.
 
+## Image selection
+
+Two rules, one condition each (since 2026-12-13, [ops review pass 4, S1 and S2](notes/code-review-ops-pass4-2026-12-13.md#s1-the-latest-rule-still-does-not-fire-when-a-roll-happens)):
+
+| Rule | What it says |
+|---|---|
+| Tag | `deploy/build-image.sh` moves `white-whale:latest` (and the deprecated alias `ds4-flash-rs:ww-env-latest`) only with `LATEST=1`. Otherwise the build gets `white-whale:<short sha>` (or its TAG argument) and nothing else. Uncommitted changes or untracked files only print a warning that names them |
+| Pin | `WW_TP2_IMAGE` lives in one file, the pin file: the env file `deploy/.env` bridges (`WW_ENV_FILE`) when there is one, else `deploy/.env`. No pin: production runs `white-whale:latest` |
+
+| Goal | Command |
+|---|---|
+| Production follows a new build | `LATEST=1 deploy/build-image.sh host`, then `tools/ww down && tools/ww up` |
+| Pin an image (a build, a release, a rollback target) | `tools/ww switch-image <image>`, then `tools/ww down && tools/ww up` |
+| Follow `white-whale:latest` again | `tools/ww switch-image latest` (or `tools/ww unpin`) |
+| See where the image comes from | `tools/ww status` (line `pin`), `tools/ww env` (`image pin`) |
+
+- `switch-image`, `unpin` and `rollback` rewrite the pin file atomically: temp file and rename, mode and other lines kept, the key never printed.
+- They refuse before any change: a read-only or root-owned file, a directory without write access, a missing bridged file.
+- With a bridge, `deploy/.env` never carries `WW_TP2_IMAGE`. While it does, `ww up`, `env`, `switch-image`, `unpin` and `rollback` refuse with a one-line fix (delete the line, then `switch-image` to keep a pin); `ww status` shows `CONFLICT`.
+- A bridge set in the shell (`WW_ENV_FILE`) makes Compose skip `deploy/.env`: no conflict then.
+- A `WW_TP2_IMAGE` exported in the shell overrides the pin file (Compose order); `switch-image` says so.
+- `ww up`, `rollback` and the harness restore (`tools/ww up`) all resolve the image from the pin file.
+
 ## Upgrade and rollback
 
 Upgrade:
 
 1. update the checkout;
-2. rebuild (`env -u SHELLOPTS bash deploy/build-image.sh source`), or pull a release and `tools/ww switch-image TAG`;
+2. rebuild with `LATEST=1` (`LATEST=1 env -u SHELLOPTS bash deploy/build-image.sh source`), or pull a release and `tools/ww switch-image TAG` ([Image selection](#image-selection));
 3. `tools/ww down`;
 4. `tools/ww up`.
 

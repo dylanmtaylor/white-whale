@@ -104,8 +104,8 @@ class Up(WwTestCase):
     def test_up_runs_compose_with_the_profile_env_files_and_wait(self):
         port = self.mock_engine()
         bridge = self.t / "bridge.env"
-        bridge.write_text(f"LITELLM_MASTER_KEY={KEY}\n")
-        self.deploy_env(f"WW_ENV_FILE={bridge}\nWW_PORT={port}\nWW_TP2_IMAGE=white-whale:test\n")
+        bridge.write_text(f"LITELLM_MASTER_KEY={KEY}\nWW_TP2_IMAGE=white-whale:test\n")   # the pin file
+        self.deploy_env(f"WW_ENV_FILE={bridge}\nWW_PORT={port}\n")
         r = self.ww("up")
         self.assertIn(f"serving on http://127.0.0.1:{port} (image white-whale:test)", r.stdout)
         (up,) = self.compose_calls()
@@ -124,7 +124,7 @@ class Up(WwTestCase):
     # Ops review pass 2, N3: under sudo, ~ and $HOME are the invoking user's (SUDO_USER), and a bridge that names a
     # missing file refuses the start instead of starting an open server without the bridged settings.
     def test_up_refuses_when_the_bridged_env_file_is_missing(self):
-        self.deploy_env(f"WW_ENV_FILE={self.t / 'gone.env'}\nWW_TP2_IMAGE=white-whale:test\n")
+        self.deploy_env(f"WW_ENV_FILE={self.t / 'gone.env'}\n")
         r = self.ww("up", "--no-wait", check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"env file {self.t / 'gone.env'} not found (the WW_ENV_FILE line of", r.stderr)
@@ -139,7 +139,7 @@ class Up(WwTestCase):
         me = pwd.getpwuid(os.getuid())
         name = f".ww-test-missing-{os.getpid()}.env"
         self.assertFalse(Path(me.pw_dir, name).exists())
-        self.deploy_env(f"WW_ENV_FILE=~/{name}\nWW_TP2_IMAGE=white-whale:test\n")
+        self.deploy_env(f"WW_ENV_FILE=~/{name}\n")
         sudo = {"HOME": str(self.t / "root-home"), "SUDO_USER": me.pw_name}
         doc = json.loads(self.ww("env", "--json", env=sudo).stdout)
         self.assertEqual(doc["WW_ENV_FILE"], f"{me.pw_dir}/{name}")
@@ -325,6 +325,24 @@ class Env(WwTestCase):
         self.assertEqual(doc["base"], "http://127.0.0.1:9001")
         self.assertNotIn(KEY, r.stdout + self.ww("env").stdout)
 
+    def test_the_image_resolves_from_the_shell_then_the_pin_file_then_latest(self):
+        # ops review pass 4, S2: one pin file (the bridge when there is one, else deploy/.env)
+        def image(env=None):
+            doc = json.loads(self.ww("env", "--json", env=env).stdout)
+            return doc["settings"]["WW_TP2_IMAGE"], doc["pin_file"]
+        deploy = str(self.repo / "deploy/.env")
+        self.assertEqual(image(), ({"value": "white-whale:latest", "source": "default"}, deploy))
+        self.deploy_env("WW_TP2_IMAGE=white-whale:a\n")
+        self.assertEqual(image(), ({"value": "white-whale:a", "source": deploy}, deploy))
+        self.assertEqual(image({"WW_TP2_IMAGE": "img:shell"})[0], {"value": "img:shell", "source": "environment"})
+        bridge = self.t / "bridge.env"
+        bridge.write_text("WW_TP2_IMAGE=white-whale:b\n")
+        self.deploy_env(f"WW_ENV_FILE={bridge}\n")
+        self.assertEqual(image(), ({"value": "white-whale:b", "source": str(bridge)}, str(bridge)))
+        self.assertEqual(image({"WW_TP2_IMAGE": "img:shell"})[0], {"value": "img:shell", "source": "environment"})
+        bridge.write_text("WW_PORT=9001\n")
+        self.assertEqual(image(), ({"value": "white-whale:latest", "source": "default"}, str(bridge)))
+
     def test_no_file_outside_the_checkout_without_ww_env_file(self):
         llm = self.t / "home" / "llm" / "models"
         llm.mkdir(parents=True)
@@ -393,48 +411,168 @@ class Client(WwTestCase):
 
 
 class Images(WwTestCase):
+    # Pin rule (ops review pass 4, S2): WW_TP2_IMAGE lives in ONE file, the pin file: the bridged env file when
+    # deploy/.env bridges one (WW_ENV_FILE), else deploy/.env. switch-image / unpin / rollback rewrite it atomically.
     def test_switch_image_then_rollback_from_history(self):
         self.deploy_env("WW_PORT=8001\nWW_TP2_IMAGE=white-whale:old\n")
+        env_file = self.repo / "deploy/.env"
+        env_file.chmod(0o640)
+        inode = env_file.stat().st_ino
         r = self.ww("switch-image", "white-whale:new")
-        self.assertIn("was white-whale:old", r.stdout)
-        text = (self.repo / "deploy/.env").read_text()
+        self.assertIn(f"WW_TP2_IMAGE=white-whale:new in {env_file} (was white-whale:old)", r.stdout)
+        text = env_file.read_text()
         self.assertIn("WW_TP2_IMAGE=white-whale:new\n", text)
         self.assertIn("# ww: previous WW_TP2_IMAGE=white-whale:old", text)
         self.assertIn("WW_PORT=8001", text)
-        self.assertEqual(self.ww("rollback", "--dry-run").stdout.strip(), "white-whale:old (from deploy/.env history)")
+        self.assertEqual(text.count("WW_TP2_IMAGE="), 2)   # the pin and the history line
+        self.assertNotEqual(env_file.stat().st_ino, inode)   # temp file + rename
+        self.assertEqual(env_file.stat().st_mode & 0o777, 0o640)   # mode kept
+        self.assertEqual(sorted(p.name for p in env_file.parent.iterdir()), [".env", "bundled-cuda.env", "profiles"])
+        self.assertEqual(self.ww("rollback", "--dry-run").stdout.strip(),
+                         f"white-whale:old (from {env_file} history)")
         self.ww("rollback")
-        text = (self.repo / "deploy/.env").read_text()
+        text = env_file.read_text()
         self.assertIn("WW_TP2_IMAGE=white-whale:old\n", text)
         self.assertNotIn("# ww: previous", text)
         self.assertEqual(text.count("WW_TP2_IMAGE="), 1)
 
-    def test_switch_image_and_rollback_pin_the_bridged_env_file_too(self):
-        # ops review pass 3, R1: the bridged file wins over deploy/.env and a host launcher may read it alone
-        bridge = self.t / "bridge.env"
-        bridge.write_text(f"LITELLM_MASTER_KEY={KEY}\nWW_TP2_IMAGE=white-whale:pinned\nWW_THINK_STYLE=none\n")
-        self.deploy_env(f"WW_ENV_FILE={bridge}\nWW_TP2_IMAGE=white-whale:old\n")
-        r = self.ww("switch-image", "white-whale:new")
-        self.assertIn(f"also WW_TP2_IMAGE=white-whale:new in the bridged env file {bridge}", r.stdout)
-        self.assertNotIn("still resolves", r.stderr)
-        self.assertEqual(bridge.read_text(), f"LITELLM_MASTER_KEY={KEY}\nWW_THINK_STYLE=none\nWW_TP2_IMAGE=white-whale:new\n")
-        self.assertNotIn(KEY, r.stdout + r.stderr)
-        r = self.ww("rollback")   # back to what production resolved before: the bridged pin
-        self.assertIn("also WW_TP2_IMAGE=white-whale:pinned in the bridged env file", r.stdout)
-        self.assertIn("WW_TP2_IMAGE=white-whale:pinned\n", bridge.read_text())
-        self.assertEqual(bridge.read_text().count("WW_TP2_IMAGE="), 1)
-        # the shell still wins: warned
-        r = self.ww("switch-image", "white-whale:new", env={"WW_TP2_IMAGE": "white-whale:shell"})
-        self.assertIn("still resolves to white-whale:shell (environment)", r.stderr)
+    def test_latest_and_unpin_remove_the_pin(self):
+        self.deploy_env("WW_PORT=8001\nWW_TP2_IMAGE=white-whale:old\n")
+        env_file = self.repo / "deploy/.env"
+        for args in (("switch-image", "latest"), ("unpin",), ("switch-image", "white-whale:latest")):
+            with self.subTest(args=args):
+                r = self.ww(*args)
+                self.assertIn(f"WW_TP2_IMAGE removed from {env_file}", r.stdout)
+                self.assertIn("production follows white-whale:latest", r.stdout)
+                self.assertNotRegex(env_file.read_text(), r"(?m)^WW_TP2_IMAGE=")
+                s = json.loads(self.ww("env", "--json").stdout)["settings"]["WW_TP2_IMAGE"]
+                self.assertEqual(s, {"value": "white-whale:latest", "source": "default"})
+        # the first removal recorded the old pin: rollback goes back to it after the later no-op removals' lines
+        self.ww("rollback")
+        self.ww("rollback")
+        self.ww("rollback")
+        self.assertIn("WW_TP2_IMAGE=white-whale:old\n", env_file.read_text())
 
-    def test_switch_image_without_a_bridge_says_who_follows_it(self):
-        self.deploy_env("WW_TP2_IMAGE=white-whale:old\n")
+    def test_the_bridged_file_is_the_pin_file(self):
+        target = self.t / "models" / "real.env"
+        target.parent.mkdir()
+        target.write_text(f"LITELLM_MASTER_KEY={KEY}\nWW_THINK_STYLE=none\n")
+        target.chmod(0o600)
+        bridge = self.t / "bridge.env"
+        bridge.symlink_to(target)   # a symlinked env file stays a symlink
+        deploy = f"WW_ENV_FILE={bridge}\nWW_DEFAULT_MAX_TOKENS=65536\n"
+        self.deploy_env(deploy)
         r = self.ww("switch-image", "white-whale:new")
-        self.assertIn("no WW_ENV_FILE bridge in deploy/.env: only tools/ww (and the harness restore) follow this pin",
-                      r.stdout)
-        self.deploy_env(f"WW_ENV_FILE={self.t / 'missing.env'}\n")
-        r = self.ww("switch-image", "white-whale:new")
-        self.assertIn("does not exist: not pinned there", r.stdout)
-        self.assertFalse((self.t / "missing.env").exists())
+        self.assertIn(f"WW_TP2_IMAGE=white-whale:new in {target} (was white-whale:latest)", r.stdout)
+        self.assertEqual((self.repo / "deploy/.env").read_text(), deploy)   # never carries the pin
+        self.assertTrue(bridge.is_symlink())
+        lines = target.read_text().splitlines()
+        self.assertEqual(lines[:2], [f"LITELLM_MASTER_KEY={KEY}", "WW_THINK_STYLE=none"])
+        self.assertEqual(lines[-1], "WW_TP2_IMAGE=white-whale:new")
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(KEY, r.stdout + r.stderr)
+        doc = json.loads(self.ww("env", "--json").stdout)
+        self.assertEqual(doc["settings"]["WW_TP2_IMAGE"], {"value": "white-whale:new", "source": str(bridge)})
+        self.assertEqual(doc["pin_file"], str(bridge))
+        status = self.ww("status", env={"WW_BASE": f"http://127.0.0.1:{free_port()}"}, check=False)
+        self.assertIn(f"pin        white-whale:new from {bridge}", status.stdout)
+        self.assertNotIn(KEY, status.stdout + status.stderr)
+        # the shell still wins over the pin file: said so
+        r = self.ww("switch-image", "white-whale:new2", env={"WW_TP2_IMAGE": "white-whale:shell"})
+        self.assertIn("WW_TP2_IMAGE=white-whale:shell in the shell environment overrides", r.stderr)
+        # back to following latest: the line goes from the bridged file
+        r = self.ww("switch-image", "latest")
+        self.assertIn(f"WW_TP2_IMAGE removed from {target}", r.stdout)
+        self.assertNotRegex(target.read_text(), r"(?m)^WW_TP2_IMAGE=")
+        self.assertIn(f"LITELLM_MASTER_KEY={KEY}\n", target.read_text())
+        status = self.ww("status", env={"WW_BASE": f"http://127.0.0.1:{free_port()}"}, check=False)
+        self.assertIn("pin        none: follows white-whale:latest", status.stdout)
+
+    def test_a_shell_bridge_is_the_pin_file(self):
+        bridge = self.t / "shell.env"
+        bridge.write_text("WW_PORT=9001\n")
+        self.ww("switch-image", "white-whale:new", env={"WW_ENV_FILE": str(bridge)})
+        self.assertIn("WW_TP2_IMAGE=white-whale:new\n", bridge.read_text())
+        self.assertFalse((self.repo / "deploy/.env").exists())
+
+    def test_refusals_change_nothing(self):
+        bridge = self.t / "bridge.env"
+        content = f"LITELLM_MASTER_KEY={KEY}\n# ww: previous WW_TP2_IMAGE=white-whale:older (x)\nWW_TP2_IMAGE=white-whale:old\n"
+        bridge.write_text(content)
+        self.deploy_env(f"WW_ENV_FILE={bridge}\n")
+        deploy = (self.repo / "deploy/.env").read_text()
+
+        def refused(fragment, *args):
+            r = self.ww(*(args or ("switch-image", "white-whale:new")), check=False)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn(fragment, r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertNotIn(KEY, r.stdout + r.stderr)
+            self.assertEqual((self.repo / "deploy/.env").read_text(), deploy)
+
+        # a read-only bridged file
+        bridge.chmod(0o400)
+        refused("is read-only for this user")
+        refused("is read-only for this user", "rollback")
+        self.assertEqual(bridge.read_text(), content)
+        bridge.chmod(0o600)
+        # a directory where no temp file can be created
+        d = self.t / "ro"
+        d.mkdir()
+        inside = d / "bridge.env"
+        inside.write_text("WW_TP2_IMAGE=white-whale:old\n")
+        self.deploy_env(f"WW_ENV_FILE={inside}\n")
+        deploy = (self.repo / "deploy/.env").read_text()
+        d.chmod(0o500)
+        try:
+            refused("cannot create a file in")
+            self.assertEqual(inside.read_text(), "WW_TP2_IMAGE=white-whale:old\n")
+        finally:
+            d.chmod(0o700)
+        # a missing bridged file is not created
+        self.deploy_env(f"WW_ENV_FILE={self.t / 'gone.env'}\n")
+        deploy = (self.repo / "deploy/.env").read_text()
+        refused("does not exist (WW_ENV_FILE)")
+        self.assertFalse((self.t / "gone.env").exists())
+        # a root-owned file (a symlink to one: the real file is checked)
+        if os.geteuid() != 0 and Path("/etc/passwd").stat().st_uid == 0:
+            link = self.t / "root.env"
+            link.symlink_to("/etc/passwd")
+            self.deploy_env(f"WW_ENV_FILE={link}\n")
+            deploy = (self.repo / "deploy/.env").read_text()
+            refused("is owned by root")
+
+    def test_a_pin_in_both_files_is_refused_until_deploy_env_drops_it(self):
+        bridge = self.t / "bridge.env"
+        bridge.write_text(f"LITELLM_MASTER_KEY={KEY}\nWW_TP2_IMAGE=white-whale:bridged\n")
+        self.deploy_env(f"WW_ENV_FILE={bridge}\nWW_TP2_IMAGE=white-whale:old\n")
+        before = (bridge.read_text(), (self.repo / "deploy/.env").read_text())
+        for args in (("up", "--no-wait"), ("env",), ("switch-image", "white-whale:new"), ("unpin",),
+                     ("rollback", "--dry-run")):
+            with self.subTest(args=args):
+                r = self.ww(*args, check=False)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                err = r.stderr.strip().splitlines()
+                self.assertEqual(len(err), 1, r.stderr)   # one line, with the fix
+                self.assertIn(f"WW_TP2_IMAGE is in {self.repo / 'deploy/.env'} (white-whale:old), but deploy/.env "
+                              f"bridges {bridge}, which holds the image pin (white-whale:bridged): delete the "
+                              "WW_TP2_IMAGE line", err[0])
+                self.assertEqual((bridge.read_text(), (self.repo / "deploy/.env").read_text()), before)
+                self.assertNotIn(KEY, r.stdout + r.stderr)
+        self.assertEqual(self.compose_calls(), [])
+        status = self.ww("status", env={"WW_BASE": f"http://127.0.0.1:{free_port()}"}, check=False)
+        self.assertIn("pin        CONFLICT: WW_TP2_IMAGE is in", status.stdout)
+        # a pin only in deploy/.env next to a bridge is misplaced too
+        bridge.write_text(f"LITELLM_MASTER_KEY={KEY}\n")
+        self.assertIn("which holds the image pin (none)", self.ww("env", check=False).stderr)
+        # the documented fix: drop the line, then pin through ww
+        self.deploy_env(f"WW_ENV_FILE={bridge}\n")
+        self.ww("switch-image", "white-whale:old")
+        self.assertEqual(json.loads(self.ww("env", "--json").stdout)["settings"]["WW_TP2_IMAGE"],
+                         {"value": "white-whale:old", "source": str(bridge)})
+        # a bridge set in the shell: compose never reads deploy/.env, so its line is no conflict
+        self.deploy_env(f"WW_ENV_FILE={bridge}\nWW_TP2_IMAGE=white-whale:x\n")
+        self.ww("env", env={"WW_ENV_FILE": str(bridge)})
 
     def test_switch_image_creates_deploy_env_and_warns_on_a_missing_tag(self):
         r = self.ww("switch-image", "ghcr.io/x/white-whale:1", env={"MISSING_IMAGES": "ghcr.io/x/white-whale:1"})
@@ -467,8 +605,8 @@ class Images(WwTestCase):
 
 
 class BuildImage(unittest.TestCase):
-    """deploy/build-image.sh DRY_RUN=1 (prints the commands). Ops review M10: WW_TP2_IMAGE in deploy/.env is the
-    production selection (ww switch-image / rollback) and must never be retagged by a default build."""
+    """deploy/build-image.sh DRY_RUN=1 (prints the commands). The tag rule (ops review pass 4, S1): only LATEST=1
+    moves white-whale:latest; a default build is white-whale:<sha>, never the pinned name (ops review M10)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -506,93 +644,83 @@ class BuildImage(unittest.TestCase):
         words = line.split()
         return [words[i + 1] for i, w in enumerate(words) if w == "-t"]
 
-    def test_default_build_moves_the_moving_tags_only_from_the_clean_production_checkout(self):
-        moving = [f"white-whale:{self.sha}", "white-whale:latest", "ds4-flash-rs:ww-env-latest"]
+    # Tag rule (ops review pass 4, S1): white-whale:latest and its alias move ONLY with LATEST=1. No clean-checkout,
+    # production-checkout or FORCE condition; a dirty checkout only warns; a pin is named, never a reason.
+    MOVING = ["white-whale:latest", "ds4-flash-rs:ww-env-latest"]
+
+    def test_without_latest_1_the_build_gets_its_sha_only(self):
         only = [f"white-whale:{self.sha}"]
-        # the production checkout (deploy/.env, as the harness decides), clean, production follows latest: moved
-        for deploy_env in ("", "WW_TP2_IMAGE=white-whale:latest\n"):
-            r = self.build(deploy_env=deploy_env)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(self.tags(r), moving)
-            self.assertNotIn("switch-image", r.stderr)
-        # Ops review pass 2, N4: any other checkout (a linked worktree has no deploy/.env) builds <sha> only
-        (self.repo / "deploy" / ".env").unlink()
-        r = self.build()
+        for deploy_env, env in (("", {}), ("WW_TP2_IMAGE=white-whale:latest\n", {}), (None, {"FORCE": "1"}),
+                                ("", {"WW_PROD_REPO": str(self.t)}), ("", {"LATEST": "0"})):
+            with self.subTest(deploy_env=deploy_env, env=env):
+                if deploy_env is None:
+                    (self.repo / "deploy" / ".env").unlink(missing_ok=True)
+                r = self.build(deploy_env=deploy_env, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.tags(r), only)
+                self.assertIn("white-whale:latest not moved (only LATEST=1 moves it)", r.stderr)
+                self.assertIn("`LATEST=1 deploy/build-image.sh source` (production follows white-whale:latest)",
+                              r.stderr)
+                self.assertIn(f"`tools/ww switch-image white-whale:{self.sha}` (pins it)", r.stderr)
+                self.assertNotIn("warning", r.stderr)
+        # an explicit TAG: only that name
+        self.assertEqual(self.tags(self.build("white-whale:cand")), ["white-whale:cand"])
+
+    def test_latest_1_moves_the_moving_tags_from_any_checkout(self):
+        r = self.build(env={"LATEST": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.tags(r), only)
-        self.assertIn("white-whale:latest not moved", r.stderr)
-        self.assertIn("is not the production checkout (no deploy/.env; FORCE=1 overrides)", r.stderr)
-        self.assertIn(f"tools/ww switch-image white-whale:{self.sha}", r.stderr)
-        self.assertEqual(self.tags(self.build(env={"FORCE": "1"})), moving)
-        # WW_PROD_REPO decides when set (environment or env file)
-        r = self.build(deploy_env="", env={"WW_PROD_REPO": str(self.t)})
-        self.assertEqual(self.tags(r), only)
-        self.assertIn(f"WW_PROD_REPO is {self.t}", r.stderr)
-        self.assertEqual(self.tags(self.build(deploy_env=f"WW_PROD_REPO={self.repo}\n")), moving)
-        # a dirty production checkout (a change or an untracked file): <sha> only, FORCE=1 included
+        self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"] + self.MOVING)
+        self.assertNotIn("not moved", r.stderr)
+        self.assertEqual(self.tags(self.build("white-whale:cand", env={"LATEST": "1"})),
+                         ["white-whale:cand"] + self.MOVING)
+        (self.repo / "deploy" / ".env").unlink(missing_ok=True)   # a linked worktree (no deploy/.env)
+        self.assertEqual(self.tags(self.build(env={"LATEST": "1"})), [f"white-whale:{self.sha}"] + self.MOVING)
+        r = self.build(env={"LATEST": "yes"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("LATEST=yes is not a value", r.stderr)
+        self.assertNotIn("docker build", r.stdout)
+
+    def test_a_dirty_checkout_only_warns_and_names_the_paths(self):
+        # S1: session results are untracked in the production checkout during every session
+        results = self.repo / "benchmarks" / "results" / "agents" / "session-zz"
+        results.mkdir(parents=True)
+        (results / "run.log").write_text("x\n")
         (self.repo / "native").mkdir()
         (self.repo / "native" / "new.cu").write_text("// untracked kernel\n")
-        for env in ({}, {"FORCE": "1"}):
-            r = self.build(deploy_env="", env=env)
-            self.assertEqual(self.tags(r), only, env)
-            self.assertIn("uncommitted changes or untracked files", r.stderr)
-        # LATEST=1 from a dirty checkout needs FORCE=1
-        r = self.build(env={"LATEST": "1"})
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("LATEST=1 from a checkout with uncommitted changes", r.stderr)
-        self.assertNotIn("docker build", r.stdout)
-        self.assertEqual(self.tags(self.build(env={"LATEST": "1", "FORCE": "1"})), moving)
-        self.assertEqual(self.tags(self.build(env={"LATEST": "0"})), only)
-
-    def test_an_agent_worktree_in_the_production_checkout_does_not_hold_latest(self):
-        # ops review pass 3, R1: agent worktrees live in <checkout>/.claude/worktrees/, which the repo ignores
-        (self.repo / ".gitignore").write_text((REPO / ".gitignore").read_text())
-        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-        subprocess.run(git + ["commit", "-qam", "ignore rules"], check=True)
-        sha = subprocess.run(git[:3] + ["rev-parse", "--short=7", "HEAD"], capture_output=True, text=True,
-                             check=True).stdout.strip()
-        subprocess.run(git + ["worktree", "add", "-q", str(self.repo / ".claude" / "worktrees" / "agent-x")],
-                       check=True)
-        self.assertEqual(subprocess.run(git[:3] + ["status", "--porcelain"], capture_output=True, text=True).stdout, "")
+        (self.repo / "tools" / "ww_env.sh").write_text((self.repo / "tools" / "ww_env.sh").read_text() + "\n# edit\n")
         r = self.build(deploy_env="")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.tags(r), [f"white-whale:{sha}", "white-whale:latest", "ds4-flash-rs:ww-env-latest"])
-        self.assertNotIn("not moved", r.stderr)
-
-    def test_a_pin_in_the_bridged_env_file_counts(self):
-        bridge = self.t / "bridge.env"
-        bridge.write_text("WW_TP2_IMAGE=white-whale:bridged\n")
-        r = self.build(deploy_env=f"WW_ENV_FILE={bridge}\n")
+        self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"])
+        (warning,) = [l for l in r.stderr.splitlines() if "warning" in l]
+        for path in ("benchmarks/", "native/", "tools/ww_env.sh"):
+            self.assertIn(path, warning)
+        r = self.build(env={"LATEST": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"])
-        self.assertIn("production selects white-whale:bridged", r.stderr)
-
-    def test_a_pinned_selection_is_never_retagged(self):
-        r = self.build(deploy_env="WW_TP2_IMAGE=white-whale:bccab1e8\n")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"])
-        self.assertIn("production selects white-whale:bccab1e8", r.stderr)
-        self.assertIn(f"tools/ww switch-image white-whale:{self.sha}", r.stderr)
-        # the same from the shell environment
-        r = self.build(env={"WW_TP2_IMAGE": "x:y"})
-        self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"])
-
-    def test_an_explicit_tag_wins_and_latest_moves_only_on_request(self):
-        r = self.build("white-whale:cand", deploy_env="WW_TP2_IMAGE=white-whale:bccab1e8\n")
-        self.assertEqual(self.tags(r), ["white-whale:cand"])
-        r = self.build("white-whale:cand", env={"LATEST": "1"})
-        self.assertEqual(self.tags(r), ["white-whale:cand", "white-whale:latest", "ds4-flash-rs:ww-env-latest"])
-
-    def test_rebuilding_the_selected_name_from_a_dirty_checkout_needs_force(self):
-        (self.repo / "tools" / "ww_env.sh").write_text((self.repo / "tools" / "ww_env.sh").read_text() + "\n# edit\n")
+        self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"] + self.MOVING)
+        self.assertIn("warning: uncommitted changes or untracked files", r.stderr)
+        # rebuilding a pinned name from a dirty checkout: the operator named it, so it is built
         sel = f"white-whale:{self.sha}x"
         r = self.build(sel, deploy_env=f"WW_TP2_IMAGE={sel}\n")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("is the production selection", r.stderr)
-        self.assertNotIn("docker build", r.stdout)
-        r = self.build(sel, env={"FORCE": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.tags(r), [sel])
+
+    def test_a_pin_is_named_but_decides_nothing(self):
+        bridge = self.t / "bridge.env"
+        bridge.write_text("WW_TP2_IMAGE=white-whale:bridged\n")
+        for deploy_env, pin in (("WW_TP2_IMAGE=white-whale:bccab1e8\n", "white-whale:bccab1e8"),
+                                (f"WW_ENV_FILE={bridge}\n", "white-whale:bridged")):
+            with self.subTest(pin=pin):
+                r = self.build(deploy_env=deploy_env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"])
+                self.assertIn(f"production is pinned to {pin} (WW_TP2_IMAGE) and follows white-whale:latest only "
+                              "after `tools/ww switch-image latest`", r.stderr)
+                r = self.build(env={"LATEST": "1"})
+                self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"] + self.MOVING)
+                self.assertIn(f"white-whale:latest moved; production is pinned to {pin}", r.stderr)
+        r = self.build(env={"WW_TP2_IMAGE": "x:y"})   # the shell environment too
+        self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"])
+        self.assertIn("pinned to x:y", r.stderr)
 
 
 class Packaging(unittest.TestCase):

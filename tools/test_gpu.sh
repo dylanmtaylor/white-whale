@@ -10,7 +10,8 @@
 # Needs exclusive use of both inference GPUs: stop the serving profile first (docs/testing.md has the
 # docker compose stop/up pair) and restart it afterwards. The compile runs first (through tools/ww_build.sh, frozen in
 # timed windows); each test target then runs only while no compute process holds one of the cards: the check is taken
-# right before every target (ops review pass 3, R5), and a busy card stops the run (exit 1). GPUs: WW_GPUS (default physical cards 1,2) become CUDA_VISIBLE_DEVICES;
+# after the wrapper's wait for the end of any GPU session and right before every target (ops review pass 3, R5; pass 4,
+# S4), and a busy card stops the run (exit 1). GPUs: WW_GPUS (default physical cards 1,2) become CUDA_VISIBLE_DEVICES;
 # WW_TEST_DEVICE=0, WW_TEST_PEER=1; checkpoint tests read WW_TEST_PACK (default /mnt/models/dsv41-flash-exl3).
 # Tests that need extra opt-in flags (WW_PREFILL_LT=1, WW_GPU_SLOT_TABLE=1, WW_FREE_ALL_DEVICES=1, ...) are
 # listed by reason in docs/testing.md; export the flag and pass the test name as TEST_FILTER.
@@ -155,17 +156,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=ww_env.sh
 source tools/ww_env.sh; ww_env_import  # legacy-prefix exports -> WW_*
-features=(--features recipe-prefill,flashinfer-prefill)
-if [[ ${1:-} == --no-features ]]; then features=(); shift; fi
-if [[ ${1:-} == --pdl-check ]]; then
-    features=(--features "recipe-prefill,flashinfer-prefill,pdl-check"); shift
-fi
-filter=()
-if [[ $# -gt 0 && $1 != -- ]]; then filter=("$1"); shift; fi
-[[ ${1:-} == -- ]] && shift
 gpus=${WW_GPUS:-1,2}
-uuids=$(nvidia-smi -i "$gpus" --query-gpu=uuid --format=csv,noheader | paste -sd,)
-[[ -n $uuids ]] || { echo "test_gpu: no GPUs for WW_GPUS=$gpus" >&2; exit 1; }
 gpus_free() { # gpus_free WHEN: exit 1 while a compute process holds one of the inference cards
     local busy
     busy=$(nvidia-smi -i "$gpus" --query-compute-apps=pid,process_name --format=csv,noheader || true)
@@ -174,6 +165,18 @@ gpus_free() { # gpus_free WHEN: exit 1 while a compute process holds one of the 
     echo "$busy" >&2
     exit 1
 }
+# internal: `test_gpu.sh --gpus-free WHEN`, the wrapper's test gate (WW_BUILD_TEST_GATE, below)
+if [[ ${1:-} == --gpus-free ]]; then gpus_free "${2:-now}"; exit 0; fi
+features=(--features recipe-prefill,flashinfer-prefill)
+if [[ ${1:-} == --no-features ]]; then features=(); shift; fi
+if [[ ${1:-} == --pdl-check ]]; then
+    features=(--features "recipe-prefill,flashinfer-prefill,pdl-check"); shift
+fi
+filter=()
+if [[ $# -gt 0 && $1 != -- ]]; then filter=("$1"); shift; fi
+[[ ${1:-} == -- ]] && shift
+uuids=$(nvidia-smi -i "$gpus" --query-gpu=uuid --format=csv,noheader | paste -sd,)
+[[ -n $uuids ]] || { echo "test_gpu: no GPUs for WW_GPUS=$gpus" >&2; exit 1; }
 if [[ ${#features[@]} -gt 0 && -z ${WW_FLASHINFER_DIR:-} ]]; then
     echo "test_gpu: set WW_FLASHINFER_DIR (FlashInfer 946200de) or pass --no-features" >&2
     exit 1
@@ -187,8 +190,10 @@ export WW_DRAFTER=code WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PREFIX_DIR
     WW_EXPERT_EVICTION=lfu
 # Through the build wrapper (AGENTS.md "Build and test"): memory cap and shared target. The compile is a build (frozen
 # in timed windows, bounded by WW_BUILD_MAX_WAIT_S); its JSON lists the test targets. Each target then runs through the
-# wrapper again (compiled already; its unfrozen test phase starts once no GPU session is in progress), right after a
-# GPU check. The exported WW_* engine flags above pass through to the test binaries.
+# wrapper again (compiled already). The wrapper's unfrozen test phase first waits until no GPU session is in progress
+# (a session's driver ends only once production is up or known DOWN), then runs this script's GPU-free check as its
+# test gate, right before the target's tests (ops review pass 4, S4: the check used to come before that wait). The
+# exported WW_* engine flags above pass through to the test binaries.
 build=(env -u SHELLOPTS bash tools/ww_build.sh)
 cargo=(cargo test --release --locked "${features[@]}")
 targets=$("${build[@]}" "${cargo[@]}" --no-run --message-format=json < /dev/null | python3 -I -c '
@@ -202,7 +207,9 @@ for line in sys.stdin:
         t = m["target"]
         print("--lib" if "lib" in t["kind"] else "--%s %s" % (t["kind"][0], t["name"]))')
 [[ -n $targets ]] || { echo "test_gpu: the compile listed no test targets" >&2; exit 1; }
+self=$(printf '%q' "$PWD/tools/test_gpu.sh")
 while read -r -a target; do
-    gpus_free "before cargo test ${target[*]}"
-    "${build[@]}" "${cargo[@]}" "${target[@]}" "${filter[@]}" -- --include-ignored --test-threads=1 "$@" < /dev/null
+    gate="bash $self --gpus-free $(printf '%q' "before cargo test ${target[*]}")"
+    WW_BUILD_NO_FREEZE_TESTS=1 WW_BUILD_TEST_GATE=$gate \
+        "${build[@]}" "${cargo[@]}" "${target[@]}" "${filter[@]}" -- --include-ignored --test-threads=1 "$@" < /dev/null
 done <<< "$targets"

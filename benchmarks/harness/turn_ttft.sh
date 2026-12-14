@@ -65,15 +65,24 @@
 #   - CHAIN=1 on a successful step without a held boot (guard, cold, seed, release, select): an explicit opt-out like
 #     NO_RESTORE=1. Production stays down until the next step without CHAIN=1 or a manual tools/ww up; the last line
 #     is `production: DOWN (CHAIN=1)` (ops review pass 3, R3 / R4: no detached restorer);
+#   - a step refused by its checks (exit 2: a bad argument, no WW_BENCH_OUT, FAULT, no WW_IMAGE, image missing, no key,
+#     no held boot, ...) or STEP=report changes nothing: it neither stops nor starts production (another session may
+#     hold it down). After a CHAIN=1 step (<out>/CHAIN-DOWN) the last line is
+#     `production: DOWN (CHAIN=1 from the previous step)`;
 #   - every other step (end, a failing step, a step without CHAIN=1): the restore rule (lib.sh restore_at_exit) now.
-# A step refused by its checks (no WW_IMAGE, image missing, no key, a bad argument) exits before it stops anything.
+#     STEP=end needs no WW_IMAGE (it boots nothing) and applies the rule even when refused.
+# A refused step exits before it stops anything. Every real-mode exit, refusals included, ends with the `production:`
+# line: the EXIT trap goes in before the first check (ops review pass 4, S3).
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=../../tools/ww_env.sh
 source "$ROOT/tools/ww_env.sh"; ww_env_import
-die() { echo "turn_ttft: $*" >&2; exit 2; }
+die() { echo "turn_ttft: $*" >&2; exit 2; }   # exit 2 = refused (on_exit)
+# refuse MSG: an argument error found before the EXIT trap exists; the first one is reported (die) once the trap is in
+REFUSE=""
+refuse() { [ -n "$REFUSE" ] || REFUSE=$*; }
 MODE=real
-case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,69p' "$0"; exit 0 ;; esac
+case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,75p' "$0"; exit 0 ;; esac
 EXTRA=()
 STEP="" ARM="" BOOT="" HALF="" PICK="" PHASE="" KEY="" SRC="" SRC_STEP="" LABEL="" SET="${SET:-}" TASKS="${TASKS:-}"
 KIND="${KIND:-turn}" TSET="${TSET:-t1}" MIN_GAP="${MIN_GAP:-}" RESEND="${RESEND:-}" USER_DELAY="${USER_DELAY:-}"
@@ -83,11 +92,11 @@ for a in "$@"; do
     STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*|KIND=*|TSET=*|MIN_GAP=*|RESEND=*|USER_DELAY=*|HISTORY=*|MAX_TOKENS=*|CHAIN=*)
         declare "$a" ;;
     *=*) EXTRA+=("$(ww_env_kv "$a")") ;;
-    *) die "unknown argument $a (NAME=VAL only)" ;;
+    *) refuse "unknown argument $a (NAME=VAL only)" ;;
     esac
 done
-[ -n "$STEP" ] || die "STEP=<step> required (see --help)"
-case $CHAIN in ""|0|1) ;; *) die "CHAIN=0|1" ;; esac
+[ -n "$STEP" ] || refuse "STEP=<step> required (see --help)"
+case $CHAIN in ""|0|1) ;; *) refuse "CHAIN=0|1" ;; esac
 SEED=${SEED:-20261210}
 STEP_TIMEOUT=${STEP_TIMEOUT:-900}
 TIMERS="WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1"
@@ -173,20 +182,21 @@ pair_label() { # the file label of a pair step: pair-a, pair2-b, pair-a-gap2
 
 OUT=${WW_BENCH_OUT:-}
 case $STEP in
-boot) [ -n "$ARM" ] || die "boot needs ARM="; arm_env "$ARM" >/dev/null || die "unknown arm $ARM" ;;
-cold) [ -n "$ARM" ] || die "cold needs ARM=K|KL (or I with KEY=)"; [ -n "$PICK$KEY" ] || die "cold needs PICK= or KEY=" ;;
-seed) case $ARM in B|K) ;; *) die "seed needs ARM=B|K" ;; esac ;;
-guard) case $ARM in B|L|B5|Lg|W|E|Es|O) ;; *) die "guard needs ARM=B|L|W|E|Es|O" ;; esac
-       case $PHASE in prime|c1|c6|25k) ;; *) die "guard needs PHASE=prime|c1|c6|25k" ;; esac ;;
-pair) case $HALF in a|b) ;; *) die "pair needs HALF=a|b" ;; esac
-      case $TSET in t1|t2) ;; *) die "pair needs TSET=t1|t2" ;; esac ;;
-select) case $KIND in turn|own-exact) ;; *) die "select needs KIND=turn|own-exact" ;; esac ;;
+boot) [ -n "$ARM" ] || refuse "boot needs ARM="; arm_env "$ARM" >/dev/null || refuse "unknown arm $ARM" ;;
+cold) [ -n "$ARM" ] || refuse "cold needs ARM=K|KL (or I with KEY=)"; [ -n "$PICK$KEY" ] || refuse "cold needs PICK= or KEY=" ;;
+seed) case $ARM in B|K) ;; *) refuse "seed needs ARM=B|K" ;; esac ;;
+guard) case $ARM in B|L|B5|Lg|W|E|Es|O) ;; *) refuse "guard needs ARM=B|L|W|E|Es|O" ;; esac
+       case $PHASE in prime|c1|c6|25k) ;; *) refuse "guard needs PHASE=prime|c1|c6|25k" ;; esac ;;
+pair) case $HALF in a|b) ;; *) refuse "pair needs HALF=a|b" ;; esac
+      case $TSET in t1|t2) ;; *) refuse "pair needs TSET=t1|t2" ;; esac ;;
+select) case $KIND in turn|own-exact) ;; *) refuse "select needs KIND=turn|own-exact" ;; esac ;;
 release|end|report) ;;
-*) is_client "$STEP" || die "unknown step $STEP" ;;
+*) is_client "$STEP" || refuse "unknown step $STEP" ;;
 esac
 
 # ---------------------------------------------------------------------------------------------- dry run
 if [ $MODE = dry ]; then
+    [ -z "$REFUSE" ] || die "$REFUSE"
     O=${OUT:-<WW_BENCH_OUT>}
     echo "turn-ttft step $STEP: image ${WW_IMAGE:-<WW_IMAGE>}, out $O, extra boot env: ${EXTRA[*]:-(none)}"
     case $STEP in
@@ -223,27 +233,86 @@ if [ $MODE = dry ]; then
 fi
 
 # ---------------------------------------------------------------------------------------------- real
-[ -n "$OUT" ] || die "set WW_BENCH_OUT to the session directory (shared by every step)"
-mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot create $OUT"
-[ "$STEP" = report ] && exec python3 -I "$HERE/turn_ttft_report.py" "$OUT"
-[ -e "$OUT/FAULT" ] && [ "$STEP" != end ] && die "$OUT/FAULT exists ($(head -1 "$OUT/FAULT")): stopped session"
-[ -n "${WW_IMAGE:-}" ] || die "set WW_IMAGE to the engine image under test"
-command -v docker >/dev/null || die "docker not found"
-docker image inspect "$WW_IMAGE" >/dev/null 2>&1 || die "image $WW_IMAGE not found (build it first)"
+# The EXIT trap goes in before the first check that can refuse the step, so every exit prints the `production:` line
+# (ops review pass 4, S3). A refused step changes nothing: it never stops or starts production (another session may
+# hold it down), except STEP=end, whose purpose is the restore.
+OUT=${WW_BENCH_OUT:-}
+if [ -z "$OUT" ]; then
+    refuse "set WW_BENCH_OUT to the session directory (shared by every step)"
+elif ! mkdir -p "$OUT" 2>/dev/null; then
+    refuse "cannot create $OUT"; OUT=""
+fi
+if [ -z "$OUT" ] && [ "$STEP" != end ]; then
+    # no session directory: nothing to record and nothing to restore; production's state, then the refusal
+    echo "turn_ttft: $REFUSE" >&2
+    _pc=$(sed -n 's/^ *container_name: *\([^ #]*\).*/\1/p' "$ROOT/compose.yml" | head -1)
+    _pc=${WW_PROD_CONTAINER:-${_pc:-white-whale}}
+    docker ps -q -f "name=^$_pc\$" 2>/dev/null | grep -q . && { echo "production: up"; exit 2; }
+    echo "production: DOWN"; exit 2
+fi
+# STEP=end without a session directory still restores; its restore.log goes to a scratch directory
+[ -n "$OUT" ] || OUT=$(mktemp -d "${TMPDIR:-/tmp}/turn_ttft-refused.XXXXXX")
+OUT=$(cd "$OUT" && pwd)
 export WW_BENCH_OUT=$OUT
 # shellcheck source=lib.sh
 source "$HERE/lib.sh"
-require_ww_image "$WW_IMAGE" || exit 2
-load_key || exit 1
 note() { echo "$(date -Is) $*" | tee -a "$OUT/runner.log"; }
-[ -f "$OUT/session.meta" ] || { echo "start=$(date -Is)"; echo "image=$WW_IMAGE"
+held() { [ -f "$OUT/HELD" ] && cat "$OUT/HELD"; }
+running() { docker ps -q -f "name=^$1\$" | grep -q .; }
+STOPPED="" NOOP=""   # STOPPED: this step stopped production; NOOP: a step that touches nothing (report)
+# on_exit: the end-of-step rule (header, "Production at the end of a step"): with a held boot running, production
+# stays down (the hold's expiry restores it); CHAIN=1 after a successful step: down (<out>/CHAIN-DOWN records it); a
+# refused step (exit 2) or report that stopped nothing, STEP=end excepted: untouched (after a CHAIN=1 step the line
+# says why it is down); else the restore rule (lib.sh restore_at_exit) now. Every step prints `production: up|DOWN`
+# as its last line; the protocol line goes last (S4).
+on_exit() {
+    local rc=$? why=""
+    trap - EXIT; trap '' INT TERM HUP
+    measure_close_windows   # lib.sh: no open timed window (the protocol line goes last, below)
+    if [ -n "$(held 2>/dev/null)" ] && running "$SERVICE"; then
+        if [ "$STEP" = end ] || [ "$rc" != 0 ]; then
+            note "a held boot is still running: production not restored (STEP=release or STEP=end)"
+        fi
+    elif [ "$STEP" != end ] && [ "$rc" = 0 ] && [ -z "$NOOP" ] && [ "$CHAIN" = 1 ] && ! production_running; then
+        why="CHAIN=1"
+        echo "$(date -Is) STEP=$STEP" > "$OUT/CHAIN-DOWN"
+        note "CHAIN=1: production stays down until the next step without CHAIN=1 or $PROD_REPO/tools/ww up"
+    elif [ "$STEP" != end ] && { [ "$rc" = 2 ] || [ -n "$NOOP" ]; } && [ -z "$STOPPED" ]; then
+        # refused (or report): this step changed nothing, so it neither stops nor starts production
+        if [ -f "$OUT/CHAIN-DOWN" ] && ! production_running; then
+            why="CHAIN=1 from the previous step"
+            note "step $STEP changed nothing: production stays down (CHAIN=1 from the previous step," \
+                 "$(cat "$OUT/CHAIN-DOWN")); the next step without CHAIN=1, STEP=end or $PROD_REPO/tools/ww up restores it"
+        fi
+    else
+        restore_at_exit || note "RESTORE FAILED: production is not running (restore it by hand)"
+    fi
+    production_running && rm -f "$OUT/CHAIN-DOWN"
+    auth_cleanup
+    production_postcheck "$why"
+    measure_clear   # lib.sh: the protocol line, last
+    exit "$rc"
+}
+trap on_exit EXIT; HARNESS_RESTORE_ARMED=1   # lib.sh server_up: this handler applies the restore rule
+trap 'exit 130' INT TERM HUP
+[ -z "$REFUSE" ] || die "$REFUSE"
+if [ "$STEP" = report ]; then
+    NOOP=1; python3 -I "$HERE/turn_ttft_report.py" "$OUT"; exit $?
+fi
+[ -e "$OUT/FAULT" ] && [ "$STEP" != end ] && die "$OUT/FAULT exists ($(head -1 "$OUT/FAULT")): stopped session"
+if [ "$STEP" != end ]; then   # end boots nothing: it needs no image
+    [ -n "${WW_IMAGE:-}" ] || die "set WW_IMAGE to the engine image under test"
+    command -v docker >/dev/null || die "docker not found"
+    docker image inspect "$WW_IMAGE" >/dev/null 2>&1 || die "image $WW_IMAGE not found (build it first)"
+    require_ww_image "$WW_IMAGE" || exit 2
+fi
+load_key || die "no API key (above)"
+[ -f "$OUT/session.meta" ] || [ "$STEP" = end ] || { echo "start=$(date -Is)"; echo "image=$WW_IMAGE"
     echo "image_id=$(docker image inspect "$WW_IMAGE" --format '{{.Id}}')"
     echo "revision=$(docker image inspect "$WW_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
     echo "xid_before=$(xid_count)"; echo "home_free_before=$(df -B1 --output=avail "$HOME" | tail -1)"; } > "$OUT/session.meta"
 metrics() { ww_curl -s -m 20 "$BASE/metrics"; }
 mem_available() { awk '/^MemAvailable/ {print $2 * 1024}' /proc/meminfo; }
-held() { [ -f "$OUT/HELD" ] && cat "$OUT/HELD"; }
-running() { docker ps -q -f "name=^$1\$" | grep -q .; }
 
 # release: end the held boot's hold, wait for warm_bracket.sh's exit trap (log saved, engine down), check faults
 release() {
@@ -268,27 +337,6 @@ fault() {
     note "STOP: $*"; echo "$*" >> "$OUT/FAULT"
     release || true
     exit 1   # the EXIT trap (on_exit) applies the restore rule
-}
-# on_exit: the end-of-step rule (header, "Production at the end of a step"): with a held boot running, production
-# stays down (the hold's expiry restores it); CHAIN=1 after a successful step: down; else the restore rule
-# (lib.sh restore_at_exit) now. Every step prints `production: up|DOWN` as its last line.
-on_exit() {
-    local rc=$? why=""
-    trap - EXIT; trap '' INT TERM HUP
-    measure_clear   # lib.sh: no open timed window, no protocol line
-    if [ -n "$(held 2>/dev/null)" ] && running "$SERVICE"; then
-        if [ "$STEP" = end ] || [ "$rc" != 0 ]; then
-            note "a held boot is still running: production not restored (STEP=release or STEP=end)"
-        fi
-    elif [ "$STEP" != end ] && [ "$rc" = 0 ] && [ "$CHAIN" = 1 ] && ! production_running; then
-        why="CHAIN=1"
-        note "CHAIN=1: production stays down until the next step without CHAIN=1 or $PROD_REPO/tools/ww up"
-    else
-        restore_at_exit || note "RESTORE FAILED: production is not running (restore it by hand)"
-    fi
-    auth_cleanup
-    production_postcheck "$why"
-    exit "$rc"
 }
 # wait_gpu_lock: a released (or just finished) warm_bracket.sh session writes DONE just before it exits; its GPU lock
 # (fd 9, also inherited by its children) can outlive DONE by a moment, and the next warm_bracket.sh's `flock -n` would
@@ -380,13 +428,11 @@ pick_field() { # pick_field I FIELD: a field of pick I (1-based) of select-$KIND
         "$OUT/select-$KIND.json" "$1" "$2" 2>/dev/null
 }
 
-trap on_exit EXIT; HARNESS_RESTORE_ARMED=1   # lib.sh server_up: this handler applies the restore rule
-auth_header_file || exit 1  # tools/ww_env.sh (via lib.sh): the key for ww_curl, never on a command line
-trap 'exit 130' INT TERM HUP
+auth_header_file || die "cannot write the key header file" # tools/ww_env.sh (via lib.sh): the key for ww_curl, never on a command line
 case $STEP in
 boot)
     boot_check "${BOOT:-$ARM}"
-    stop_production
+    STOPPED=1; stop_production
     boot "${BOOT:-$ARM}" "$ARM" ;;
 release)
     release || fault "release: fault on the held boot" ;;
@@ -422,7 +468,7 @@ cold|seed)
     fi
     arm_env "$ARM" >/dev/null || die "unknown arm $ARM"
     boot_check "$name"
-    stop_production
+    STOPPED=1; stop_production
     boot "$name" "$ARM"
     if [ "$STEP" = seed ]; then
         args=(--temperature 1 --seed "$SEED"); [ "$ARM" = B ] && args+=(--prime-prev) || args+=(--expect-cold)
@@ -433,7 +479,7 @@ cold|seed)
     release || fault "$name: fault" ;;
 guard)
     release || fault "previous boot faulted"
-    stop_production
+    STOPPED=1; stop_production
     g="$OUT/guard-$ARM-$PHASE"; mkdir -p "$g"
     prime=warm; phases=$PHASE; [ "$PHASE" = prime ] && { prime=cold; phases=needle; }
     genv="$(arm_env "$ARM") ${EXTRA[*]}"; [ "${GUARD_TIMERS:-0}" = 1 ] && genv="$TIMERS $genv"

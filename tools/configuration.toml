@@ -83,7 +83,7 @@ example = "HTTP port (host networking)."
 [setup.WW_TP2_IMAGE]
 default = "white-whale:latest"
 effect = "Image deploy/profiles/tp2-prefill.yml runs."
-notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha>; it moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle) only while WW_TP2_IMAGE is unset or one of those two, from a clean checkout that is the production checkout (WW_PROD_REPO, else one with deploy/.env) or with FORCE=1 (since 2026-12-13, ops review pass 2 N4); when WW_TP2_IMAGE pins another image (also in the bridged env file) it never retags it (white-whale:<short sha> only, plus a switch-image hint; ops review M10). A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
+notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha>; only LATEST=1 moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle), from any checkout (since 2026-12-13, ops review pass 4 S1). Unset = follow white-whale:latest. A pin lives in one file: the env file deploy/.env bridges (WW_ENV_FILE) when there is one, else deploy/.env; tools/ww switch-image TAG writes it, switch-image latest (or ww unpin) removes it, and tools/ww refuses while deploy/.env carries it next to a bridge (docs/operate.md, Image selection). A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
 example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
 
 [setup.WW_TARGET_CPU]
@@ -411,7 +411,7 @@ meaning = "1: never restore production at the end of the run (nested runs under 
 
 [harness.WW_PROD_REPO]
 default = "this checkout"
-meaning = "Checkout production is stopped and restored from (its tools/ww, compose files, plans/ and deploy/.env). Default: this checkout when it has deploy/.env, else the main worktree when that one has deploy/.env and tools/ww (a harness run from a linked worktree, which has no deploy/.env), else this checkout. deploy/build-image.sh moves white-whale:latest only from this checkout (there: WW_PROD_REPO, else a checkout with deploy/.env; also read from the env files)."
+meaning = "Checkout production is stopped and restored from (its tools/ww, compose files, plans/ and deploy/.env). Default: this checkout when it has deploy/.env, else the main worktree when that one has deploy/.env and tools/ww (a harness run from a linked worktree, which has no deploy/.env), else this checkout."
 
 [harness.WW_GPUS]
 default = "1,2"
@@ -516,6 +516,10 @@ meaning = "tools/ww_build.sh: longest wait for a start (timed windows, a pre-pro
 [harness.WW_BUILD_NO_FREEZE_TESTS]
 default = "1"
 meaning = "tools/ww_build.sh: 1 = a cargo test (without --no-run) compiles first as a freezable build (cargo test --no-run), then runs its tests unfrozen once no GPU session is in progress (no window, no live protocol driver; ops review pass 3, R5), since a freeze turns wall-clock timeouts into failures (ops review pass 2, N8). 0 = one freezable phase."
+
+[harness.WW_BUILD_TEST_GATE]
+default = "unset"
+meaning = "tools/ww_build.sh: a shell command run after the test phase's wait for the end of any GPU session and right before the tests (two-phase cargo test only); a non-zero exit ends the wrapper with that status and the tests never start. tools/test_gpu.sh passes its GPU-free check (ops review pass 4, S4)."
 
 [flags.WW_ACT_TRACE]
 group = "observability"

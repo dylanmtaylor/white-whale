@@ -122,7 +122,10 @@ compile in parallel and come from a shared object cache ([Native build](docs/set
 ## Production promotions
 
 - A promoted setting goes into `deploy/profiles/tp2-prefill.yml` (the production settings); roll it out with
-  `tools/ww down` and `tools/ww up` ([docs/operate.md](docs/operate.md#upgrade-and-rollback)). A change to the
+  `tools/ww down` and `tools/ww up` ([docs/operate.md](docs/operate.md#upgrade-and-rollback)).
+- A promoted image: build it with `LATEST=1` (production follows `white-whale:latest`) or pin it with
+  `tools/ww switch-image white-whale:<sha>`; nothing else moves `latest` or the pin
+  ([Image selection](docs/operate.md#image-selection)). A change to the
   prompt path's arithmetic bumps the prefix-tier epoch ([below](#prefix-tier-epoch)) instead of a manual wipe.
 - Repo scripts and docs use only public tools: `tools/ww`, Docker Compose with this repo's compose files, the HTTP
   API. When a host-private tool (such as a workstation's model rotation) offers something the repo needs, add it to
