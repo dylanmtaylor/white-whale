@@ -81,6 +81,9 @@ constexpr int WW_HOP_KINDS = 4;
 constexpr int WW_HOP_ACCUM_WAITS = 1 + WW_HOP_KINDS;
 constexpr int WW_HOP_ACCUM_ABORTS = 1 + 2 * WW_HOP_KINDS;
 constexpr int WW_HOP_ACCUM_ABORT_EPOCH = 16;
+// Waits read the abort word only after spinning this long (native/hop.cu
+// `ABORT_AFTER_NS`).
+constexpr unsigned long long WW_HOP_ABORT_AFTER_NS = 100000;
 struct WwHopStatus {
     unsigned long long timeouts;
     unsigned long long last_kind, last_seq, last_observed;
@@ -112,8 +115,9 @@ __device__ __forceinline__ void fuse_st_release(unsigned long long *p, unsigned 
 // several CTAs may record; status page), and the CTA proceeds as the
 // poller's successor did. Only the grid's first CTA adds to the wait totals
 // (`WW_STEP_TIMING`), so a consumer counts one wait as the poller did. The
-// poller's abort word (review F1) the same way: read once per spin
-// iteration, stored by a CTA that timed out, counted per aborted CTA.
+// poller's abort word (review F1) the same way: read once per iteration
+// after `WW_HOP_ABORT_AFTER_NS` of spinning, stored by a CTA that timed out,
+// counted per aborted CTA (`ds_hop_aborts`, not a timeout).
 __device__ __forceinline__ void fuse_spin_cta(const HopSpin &s) {
     if (s.flag && threadIdx.x == 0 && threadIdx.y == 0 && threadIdx.z == 0) {
         const unsigned long long start = fuse_now();
@@ -122,11 +126,11 @@ __device__ __forceinline__ void fuse_spin_cta(const HopSpin &s) {
         unsigned long long *abort = s.accum + WW_HOP_ACCUM_ABORT_EPOCH;
         bool ok = true, aborted = false;
         while ((long long)(v - s.want) < 0) {
-            if (fuse_ld_acquire(abort) == (unsigned long long)s.epoch) {
+            const unsigned long long waited = fuse_now() - start;
+            if (waited > WW_HOP_ABORT_AFTER_NS && fuse_ld_acquire(abort) == (unsigned long long)s.epoch) {
                 aborted = true;
                 break;
             }
-            const unsigned long long waited = fuse_now() - start;
             if (waited > s.timeout_ns) {
                 ok = false;
                 break;

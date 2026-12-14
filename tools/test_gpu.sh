@@ -138,8 +138,11 @@
 # Native code review fixes (docs/notes/code-review-native-2026-12-13.md, F1-F3):
 #   F1 hop abort word (two GPUs, no checkpoint): ten pollers on a number nobody publishes at the 10 s bound end in
 #   < 15 s (one timeout, nine aborts; ~100 s before), then in a new step one poller times out again and two
-#   spin-folded consumers of four CTAs abort:
+#   spin-folded consumers of four CTAs abort (timeouts 2, aborts 17: an abort is not a timeout):
 #     env -u SHELLOPTS bash tools/test_gpu.sh cuda_hop_timeout_aborts_the_step -- --nocapture
+#   F1 with R1's step checks (docs/notes/native-timeouts-2026-12-13-review.md): rerun the late hop timeout test above
+#   (cuda_hop_late_timeout_fails_its_own_step, WW_HOP_FUSION_TIMEOUT_MS=200) on the branch: the request after the
+#   failed step must complete.
 #   F2 tiny temperature (one GPU): tp = 1e-40 arms of the spec_sampling_kernels and spec_verify_split_kernel tests
 #   above (every draft rejected, the target's argmax committed, split equal to the single block).
 #   F3 slow decode builder (one GPU, WW_FAST_BUILD unset): 2,000 builds, counts[2] equal to the host's miss count;

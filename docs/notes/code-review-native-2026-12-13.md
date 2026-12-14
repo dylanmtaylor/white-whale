@@ -178,6 +178,10 @@ Fixed on branch `fix/native-timeouts` (not merged). The CPU tests pass (engine `
 | F2 | fixed (2026-12-13) | Greedy floor at the request boundary; non-finite normaliser rejects in both verifier copies | CPU `a_tiny_request_temperature_is_greedy`, `a_tiny_temperature_is_greedy_on_every_wire`, `a_tiny_temperature_rejects_the_draft_and_commits_the_target_token`; GPU tp = 1e-40 arms |
 | F3 | fixed (2026-12-13) | Barrier after `missing = 0` in the slow builder | GPU `cuda_slow_builder_counts_every_missing_route`, then racecheck |
 
+Correction (2026-12-13, [review of these fixes](native-timeouts-2026-12-13-review.md)): aborted waits no longer count
+as timeouts (with main's R1 checks they failed the next healthy step), and the abort word is read only after 100 µs of
+spinning, not on every poll. The F1 bullets below describe the branch as first written.
+
 ### F1 fix
 
 - **Word:** one per device, `accum[16]` (its own 128-byte line), 0 at boot.

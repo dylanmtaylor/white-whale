@@ -39,7 +39,9 @@ use std::sync::OnceLock;
 pub(crate) const MAX: f32 = 2.;
 
 /// `None` / empty = off; else a number in [0, MAX] (digits and a dot only,
-/// as `WW_SPEC_SAMPLING_DRAFT_TEMP`).
+/// as `WW_SPEC_SAMPLING_DRAFT_TEMP`). A value below the greedy floor (1e-6,
+/// e.g. `0.0000001`) is 0, as on the request wires (review F2,
+/// `spec_sampling::request_temperature`).
 pub(crate) fn parse(v: Option<&str>) -> Result<Option<f32>, String> {
     match v {
         None | Some("") => Ok(None),
@@ -47,7 +49,7 @@ pub(crate) fn parse(v: Option<&str>) -> Result<Option<f32>, String> {
             .filter(|s| s.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
             .and_then(|s| s.parse::<f32>().ok())
             .filter(|x| x.is_finite() && (0. ..=MAX).contains(x))
-            .map(Some)
+            .map(|x| Some(crate::model::spec_sampling::request_temperature(x)))
             .ok_or_else(|| format!("WW_THINKING_TEMPERATURE must be empty or a number in [0, 2], got {s:?}")),
     }
 }

@@ -372,7 +372,7 @@ Input items:
 
 `temperature` > 0 samples every token from the target's softmax(logits / temperature) over the full vocabulary (`top_p` / `top_k` are ignored); `0` is greedy. Speculative drafts never change what is sampled: a draft token is committed only as a valid sample of the target.
 
-- **Greedy floor:** a `temperature` or thinking temperature below 1e-6 is treated as `0` (greedy) on every wire. At such a value the sampled token is the argmax anyway; a tiny positive value used to overflow the `WW_SPEC_SAMPLING` verifier ([code review F2](docs/notes/code-review-native-2026-12-13.md#f2-spec-sampling-verifier-follows-the-drafter-at-a-tiny-temperature)).
+- **Greedy floor:** a `temperature` or thinking temperature (request field or `WW_THINKING_TEMPERATURE`) below 1e-6 is treated as `0` (greedy) on every wire. At such a value sampling already picks the argmax except between logits less than ~3e-5 apart (the Gumbel noise is at most 16.6 x the temperature), where greedy now takes the lower id; a tiny positive value used to overflow the `WW_SPEC_SAMPLING` verifier ([code review F2](docs/notes/code-review-native-2026-12-13.md#f2-spec-sampling-verifier-follows-the-drafter-at-a-tiny-temperature)).
 - **Default acceptance:** a draft token x is accepted when the target's own draw equals it (probability p(x)).
 - **`WW_SPEC_SAMPLING=1`** (runtime-switchable, default off): the learned drafter instead *samples* its chain from its own distribution q and each token is accepted with probability min(1, p(x)/q(x)), a rejection committing a draw from norm(max(0, p - q)) (speculative sampling, Leviathan et al. 2023).
   - Tokens are still distributed exactly as p, but a position is accepted with probability sum min(p, q), so more draft tokens survive on high-entropy text (thinking, prose).
@@ -407,7 +407,7 @@ The thinking segment can sample at its own temperature while the visible answer 
 
 | Source | Where | Values |
 |---|---|---|
-| `WW_THINKING_TEMPERATURE` | engine env, runtime-switchable (`POST /admin/flags`) | empty / unset = off; a number in [0, 2] |
+| `WW_THINKING_TEMPERATURE` | engine env, runtime-switchable (`POST /admin/flags`) | empty / unset = off; a number in [0, 2]; below 1e-6 = 0 ([greedy floor](#sampling)) |
 | `thinking_temperature` | OpenAI Chat Completions and Responses, top level | 0 to 2 (else 400 `invalid_request_error`); below 1e-6 = 0 ([greedy floor](#sampling)) |
 | `thinking.temperature` | Anthropic Messages | 0 to 2 (else 400 `invalid_request_error`); below 1e-6 = 0 ([greedy floor](#sampling)) |
 

@@ -49,6 +49,10 @@ constexpr int ACCUM_WAITS = 1 + KINDS;
 constexpr int ACCUM_ABORTS = 1 + 2 * KINDS;  // waits ended by the abort word (review F1)
 constexpr int ACCUM_ABORT_EPOCH = 16;        // the abort word, on its own 128-byte line
 constexpr int ACCUM_WORDS = 32;
+// A wait reads the abort word only after spinning this long (review of the F1
+// fix, finding 2): healthy waits are almost all shorter, and a failed step's
+// later waits still stop within ~100 us each instead of the full bound.
+constexpr u64 ABORT_AFTER_NS = WW_HOP_ABORT_AFTER_NS;
 
 // Written by the pollers of one device (all on that device's legacy stream,
 // so one at a time), read by the host without synchronizing.
@@ -198,12 +202,16 @@ __global__ void hop_signal_kernel(u64 *flag, u64 seq) {
 // Review F1 (docs/notes/code-review-native-2026-12-13.md): the first wait of
 // a step that times out stores the step's `epoch` into its device's abort
 // word (`accum[ACCUM_ABORT_EPOCH]`, system-scope release). Every wait on the
-// same device loads that word once per spin iteration (acquire; a wait whose
-// flag is already reached loads nothing more) and, when it holds this step's
-// epoch, stops at once and is counted as aborted (`Status::aborts`), so the
+// same device that has spun longer than `ABORT_AFTER_NS` (100 us) loads that
+// word once per iteration (acquire; before that it loads only its flag, so a
+// healthy wait costs what it did before F1: docs/notes/
+// native-timeouts-2026-12-13-review.md, finding 2) and, when it holds this
+// step's epoch, stops and is counted as aborted (`Status::aborts`), so the
 // rest of a failed step no longer spins the full bound per wait. The host
 // starts a new epoch per step (`ds_hop_step_begin`), so an abort never
-// reaches a later step's waits; no reset launch is needed.
+// reaches a later step's waits; no reset launch is needed. Aborts are not
+// timeouts: `ds_hop_counters` leaves them out (they follow a timeout of the
+// same step on the same device, which fails that step).
 template <bool Pdl>
 __global__ void hop_poll_kernel(const u64 *flag, u64 want, u64 timeout_ns, int kind, u64 *accum,
                                 Status *status, int timing, unsigned epoch) {
@@ -214,8 +222,8 @@ __global__ void hop_poll_kernel(const u64 *flag, u64 want, u64 timeout_ns, int k
     u64 v = hop_ld_acquire(flag);
     bool ok = true, aborted = false;
     while (!hop_reached(v, want)) {
-        if (hop_ld_acquire(accum + ACCUM_ABORT_EPOCH) == u64(epoch)) { aborted = true; break; }
         const u64 waited = hop_now() - start;
+        if (waited > ABORT_AFTER_NS && hop_ld_acquire(accum + ACCUM_ABORT_EPOCH) == u64(epoch)) { aborted = true; break; }
         if (waited > timeout_ns) { ok = false; break; }
         if (waited > 4000) {
             __nanosleep(sleep);
@@ -742,18 +750,21 @@ extern "C" int ds_hop_fuse_preload() {
     return 0;
 }
 
-// Host view of the counters: waits that ended without their flag (timed out,
-// or aborted after a timeout of the same step: review F1) summed over both
-// status pages (pinned loads, no synchronization), waits refused for a
-// missing producer, and the last timeout's (kind, seq, observed). An aborted
-// wait counts as a timeout here, so `hop::check_step` fails its step the
-// same way.
+// Host view of the counters: timeouts summed over both status pages (pinned
+// loads, no synchronization), waits refused for a missing producer, and the
+// last timeout's (kind, seq, observed). Aborted waits (review F1) are NOT
+// added: an abort only follows a timeout of the same step on the same
+// device, which is counted first and fails that step (`hop::StepCheck`).
+// Adding them failed the NEXT, healthy step whenever the early check had
+// already seen the timeout and later pollers of the step aborted after it
+// (docs/notes/native-timeouts-2026-12-13-review.md, finding 1). They are
+// reported by `ds_hop_aborts`.
 extern "C" int ds_hop_counters(unsigned long long *out /* [5] */) {
     if (!g || !out) return int(cudaErrorInvalidValue);
     u64 timeouts = 0;
     for (auto &d : g->dev) {
         const volatile Status *s = d.status_host;
-        timeouts += s->timeouts + s->aborts;
+        timeouts += s->timeouts;
     }
     out[0] = timeouts;
     out[1] = g->violations;
@@ -790,14 +801,16 @@ extern "C" int ds_hop_wait_stats(int kind, unsigned long long *ns, unsigned long
     return 0;
 }
 
-// Test hooks (ignored GPU identity tests, mock tests).
-// Review F1: waits that stopped on the abort word, summed over both devices.
-extern "C" unsigned long long ds_hop_test_aborts() {
+// Review F1: waits that stopped on the abort word, summed over both devices
+// (`/metrics` `hop_fusion_aborts`; a folded spin counts once per CTA).
+extern "C" unsigned long long ds_hop_aborts() {
     if (!g) return 0;
     u64 n = 0;
     for (auto &d : g->dev) n += reinterpret_cast<volatile Status *>(d.status_host)->aborts;
     return n;
 }
+
+// Test hooks (ignored GPU identity tests, mock tests).
 // Review F1: `pollers` plain pollers, then `spinners` spin-folded interleaves
 // of `ctas` CTAs each, on `consumer`'s legacy stream, all waiting on hop
 // (consumer, kind) for a sequence number no producer will publish (the
