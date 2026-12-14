@@ -1735,7 +1735,10 @@ __global__ void build_decode_descriptors(const float *packed, int batch, const u
     __shared__ int job_off[E];
     __shared__ int missing;
     const int e = threadIdx.x;
+    // Review F3: the barrier orders this store before every warp's
+    // `atomicAdd(&missing, c)` below (a late warp 0 used to overwrite them).
     if (e == 0) missing = 0;
+    __syncthreads();
     int c = 0;
     // Expert e belongs to the layer owner when e % div == 0 (div 2 = the old
     // even/odd split); parity 0 = the owner's share, 1 = the peer's.

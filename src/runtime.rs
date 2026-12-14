@@ -7150,6 +7150,33 @@ mod tests {
         }
         eprintln!("spec_verify vs reference: {mismatches}/{rows_checked} rows differ");
         assert!(mismatches * 100 <= rows_checked, "device and reference disagree on {mismatches} rows");
+        // 1b. Review F2: tp = 1e-40 (tq = 0.9 tp) overflows s / tp. Every
+        //     draft row (drafts never the argmax) must reject and commit the
+        //     target's argmax, never the draft; the bonus row is the argmax.
+        for trial in 0..20u64 {
+            let p: Vec<f32> = (0..(drafts + 1) * vocab).map(|_| uniform() * 26. - 6.).collect();
+            let q: Vec<f32> = (0..drafts * vocab).map(|_| uniform() * 26. - 6.).collect();
+            let argmax = |k: usize| (0..vocab).fold(0, |m, v| if p[k * vocab + v] > p[k * vocab + m] { v } else { m });
+            let draft: Vec<f32> = (0..drafts).map(|k| ((argmax(k) + 1 + k) % vocab) as f32).collect();
+            let (pd, qd, dd) = (upload(&p)?, upload(&q)?, upload(&draft)?);
+            let out = upload(&vec![-7.; 2 * (drafts + 1)])?;
+            let (tp, tq) = (1e-40f32, 1e-40f32 * 0.9);
+            let seed = trial ^ 0xf2;
+            let e = unsafe {
+                ds4_spec_verify(dev, pd.1, qd.1, dd.1, drafts as i32, drafts as i32 + 1, vocab as i32, tp, tq, seed, out.1)
+            };
+            assert_eq!(e, 0);
+            let got = read(&out, 2 * (drafts + 1))?;
+            for k in 0..=drafts {
+                assert_eq!((got[2 * k], got[2 * k + 1]), (0., argmax(k) as f32), "tp 1e-40 trial {trial} row {k}");
+                if k < drafts {
+                    let d = (&q[k * vocab..(k + 1) * vocab], tq, draft[k] as u32);
+                    let want = reference::verify_row(&p[k * vocab..(k + 1) * vocab], tp, Some(d), seed, k as u32);
+                    assert_eq!(want, Some((false, argmax(k) as u32)), "reference, trial {trial} row {k}");
+                }
+            }
+        }
+        eprintln!("spec_verify at tp 1e-40: every draft rejected, the target's argmax committed");
         // 2. The committed-token histogram on the device (one draft row).
         let p: [f32; 8] = [1.2, 0.3, 0.9, -0.4, 0.1, 0.8, -1.0, 0.5];
         let q: [f32; 8] = [2.0, 1.4, 0.2, -0.1, -1.5, -2.0, -3.0, 0.0];
@@ -7576,6 +7603,46 @@ mod tests {
         );
         assert_eq!(mismatches, 0);
         assert!(accepted > 0 && residual > 0);
+        // Review F2: tp = 1e-40 (tq = 0.9 tp) at the full vocabulary and at
+        // 4,096: every split arm rejects every draft row and commits the
+        // target's argmax, bit-identical to the single block.
+        for (case, vocab) in [(0usize, 129_280usize), (1, 4096)] {
+            let drafts = 3usize;
+            let rows = drafts + 1;
+            let p: Vec<f32> = (0..rows * vocab).map(|_| uniform() * 26. - 6.).collect();
+            let q: Vec<f32> = (0..drafts * vocab).map(|_| uniform() * 26. - 6.).collect();
+            let argmax = |k: usize| (0..vocab).fold(0, |m, v| if p[k * vocab + v] > p[k * vocab + m] { v } else { m });
+            let draft: Vec<f32> = (0..drafts).map(|k| ((argmax(k) + 1 + k) % vocab) as f32).collect();
+            let (pd, qd, dd) = (upload(&p)?, upload(&q)?, upload(&draft)?);
+            let (tp, tq) = (1e-40f32, 1e-40f32 * 0.9);
+            let seed = 0xf2 + case as u64;
+            let want_buf = upload(&vec![-7.; 2 * rows])?;
+            assert_eq!(
+                unsafe { ds4_spec_verify(dev, pd.1, qd.1, dd.1, drafts as i32, rows as i32, vocab as i32, tp, tq, seed, want_buf.1) },
+                0
+            );
+            let want = read(&want_buf, 2 * rows)?;
+            for k in 0..rows {
+                assert_eq!((want[2 * k], want[2 * k + 1]), (0., argmax(k) as f32), "tp 1e-40 vocab {vocab} row {k}");
+            }
+            for parts in [1i32, 7, 32, 256] {
+                for prefetch in [0i32, 8, 16] {
+                    let scratch = upload(&vec![0.; unsafe { ds4_spec_verify_split_floats(rows as i32, parts) }])?;
+                    let got_buf = upload(&vec![-7.; 2 * rows])?;
+                    let e = unsafe {
+                        ds4_spec_verify_split_ex(
+                            dev, pd.1, qd.1, dd.1, drafts as i32, rows as i32, vocab as i32, tp, tq, seed,
+                            got_buf.1, scratch.1, parts, ptr::null_mut(), -1, prefetch,
+                        )
+                    };
+                    assert_eq!(e, 0);
+                    let got = read(&got_buf, 2 * rows)?;
+                    let same = got.iter().zip(&want).all(|(g, w)| g.to_bits() == w.to_bits());
+                    assert!(same, "tp 1e-40 vocab {vocab} parts {parts} prefetch {prefetch}: {got:?} vs {want:?}");
+                }
+            }
+        }
+        eprintln!("spec_verify split at tp 1e-40: every draft rejected, the argmax committed, equal to the single block");
         // Invalid input is refused.
         let pd = upload(&[0.; 8])?;
         let dd = upload(&[0.])?;

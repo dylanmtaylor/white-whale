@@ -71,6 +71,8 @@ unsafe extern "C" {
     fn ds_hop_join_side(producer: i32) -> i32;
     safe fn ds_hop_landing(consumer: i32, kind: i32) -> *mut std::ffi::c_void;
     fn ds_hop_capacity(consumer: i32, kind: i32) -> u64;
+    safe fn ds_hop_step_begin();
+    safe fn ds_hop_aborts() -> u64;
     fn ds_dg_capturing() -> i32;
     fn cudaGetErrorString(code: i32) -> *const std::ffi::c_char;
 }
@@ -579,9 +581,23 @@ impl Drop for DirectSlotGuard {
     }
 }
 
-/// Step start: no record crosses a step boundary.
+/// Step start: no record crosses a step boundary, and the step's waits get a
+/// fresh abort epoch (`begin_abort_epoch`).
 pub(crate) fn clear_direct() {
     DIRECT.with(|d| d.set([None, None]));
+    begin_abort_epoch();
+}
+
+/// Review F1 (docs/notes/code-review-native-2026-12-13.md): a wait that
+/// times out marks its device's abort word with the step's epoch, and every
+/// later wait of that step on that device stops at once instead of spinning
+/// its own `WW_HOP_FUSION_TIMEOUT_MS`. A new epoch per step keeps an abort
+/// inside its step. Host only (no launch, no sync): the waits enqueued after
+/// this call carry the new epoch. A no-op without hop fusion.
+pub(crate) fn begin_abort_epoch() {
+    if config().is_some() {
+        ds_hop_step_begin();
+    }
 }
 
 pub(crate) fn staging_direct_done(x_direct: bool) {
@@ -829,6 +845,10 @@ pub(crate) struct Stats {
     /// `WW_HOP_FUSION_TP_INPUT=direct`: fused TP calls with a direct input.
     pub hop_fusion_tp_input_direct: u64,
     pub hop_fusion_timeouts: u64,
+    /// Waits stopped by the abort word after a timeout earlier in the same
+    /// step on the same device (review F1; once per CTA for a folded spin).
+    /// Not a failure of its own: the timeout before it failed that step.
+    pub hop_fusion_aborts: u64,
     /// Waits refused because no producer was enqueued (must stay 0).
     pub hop_fusion_order_violations: u64,
     /// `WW_STEP_TIMING=1` and flag mode: poller wait totals (GPU-measured).
@@ -881,6 +901,7 @@ pub(crate) fn stats() -> Option<Stats> {
         hop_fusion_staging_direct_x_push: STAGING_DIRECT_X_PUSH.load(Relaxed),
         hop_fusion_tp_input_direct: TP_INPUT_DIRECT.load(Relaxed),
         hop_fusion_timeouts: out[0],
+        hop_fusion_aborts: ds_hop_aborts(),
         hop_fusion_order_violations: out[1],
         hop_fusion_staging_wait_us: timing.then_some(staging_us),
         hop_fusion_staging_waits: timing.then_some(staging_n),
@@ -919,6 +940,67 @@ pub(crate) mod test_ffi {
         pub fn ds_hop_debug_spin(device: i32, ns: u64) -> i32;
         pub fn ds_hop_join_side(producer: i32) -> i32;
         pub fn ds_hop_counters(out: *mut u64) -> i32;
+        pub safe fn ds_hop_step_begin();
+        pub safe fn ds_hop_aborts() -> u64;
+        pub fn ds_hop_test_stale_waits(consumer: i32, kind: i32, pollers: i32, spinners: i32, ctas: i32) -> i32;
+    }
+}
+
+/// Review F1, mirrored from `hop_poll_kernel` / `fuse_spin_cta` for the CPU
+/// tests (the native code is the one that runs): one device's abort word and
+/// the step epoch the host hands to every wait.
+#[cfg(test)]
+#[derive(Default)]
+struct AbortModel {
+    /// The device word: 0 at boot, else the epoch of the step that timed out.
+    word: u64,
+    /// The host's current epoch (`ds_hop_step_begin`; starts at 1).
+    epoch: u32,
+}
+
+/// `WW_HOP_ABORT_AFTER_NS` (native/decode_fuse.cuh): a wait reads the abort
+/// word only after spinning this long.
+#[cfg(test)]
+const ABORT_AFTER_NS: u64 = 100_000;
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitEnd {
+    Seen,
+    TimedOut,
+    Aborted,
+}
+
+#[cfg(test)]
+impl AbortModel {
+    fn new() -> Self {
+        Self { word: 0, epoch: 1 }
+    }
+    fn step_begin(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1).max(1);
+    }
+    /// One wait for `want` with the flag published at `publish_ns` (`None`:
+    /// never), polling every `poll_ns`: the kernel's loop (the abort word is
+    /// read only after `ABORT_AFTER_NS`). Returns how it ended and the
+    /// simulated time it spun.
+    fn wait(&mut self, want: u64, flag: u64, publish_ns: Option<u64>, timeout_ns: u64, poll_ns: u64) -> (WaitEnd, u64) {
+        let epoch = u64::from(self.epoch);
+        let mut t = 0u64;
+        let mut v = if publish_ns == Some(0) { want } else { flag };
+        while !reached(v, want) {
+            if t > ABORT_AFTER_NS && self.word == epoch {
+                return (WaitEnd::Aborted, t);
+            }
+            if t > timeout_ns {
+                self.word = epoch;
+                return (WaitEnd::TimedOut, t);
+            }
+            t += poll_ns;
+            if publish_ns.is_some_and(|p| t >= p) {
+                v = want;
+            }
+        }
+        (WaitEnd::Seen, t)
     }
 }
 
@@ -1289,5 +1371,171 @@ mod tests {
         // Cyclic comparison: still right across the u64 wrap.
         assert!(reached(2, u64::MAX - 1));
         assert!(!reached(u64::MAX - 1, 2));
+    }
+
+    /// Review F1, CPU model of the abort word: in a step whose first wait
+    /// times out, every later unpublished wait on the device stops within
+    /// one poll, a wait whose flag is already there still passes, the
+    /// sequence bookkeeping is unchanged (an aborted wait consumes its
+    /// number like a timed-out one), and the next step's waits are not
+    /// aborted by the earlier step's mark.
+    #[test]
+    fn hop_fusion_abort_word_ends_a_failed_step_within_one_poll() {
+        const TIMEOUT: u64 = 10_000_000_000;
+        const POLL: u64 = 256;
+        let mut dev = AbortModel::new();
+        let mut book = SeqBook::default();
+        let mut flag = 0u64; // the last number a producer published
+        let step = |dev: &mut AbortModel, book: &mut SeqBook, flag: &mut u64, published: &[bool]| {
+            dev.step_begin();
+            let mut ends = Vec::new();
+            let mut spun = 0u64;
+            for &p in published {
+                let want = book.produce().unwrap();
+                if p {
+                    *flag = want;
+                }
+                assert_eq!(book.consume(), Some(want));
+                let (end, t) = dev.wait(want, *flag, p.then_some(0), TIMEOUT, POLL);
+                spun += t;
+                ends.push(end);
+            }
+            (ends, spun)
+        };
+        // Healthy step: nothing aborts.
+        let (ends, _) = step(&mut dev, &mut book, &mut flag, &[true; 6]);
+        assert!(ends.iter().all(|e| *e == WaitEnd::Seen));
+        // Ten unpublished waits: the first times out, the other nine stop
+        // after ~100 us each (one poll past `ABORT_AFTER_NS`), not ten times
+        // the bound.
+        let (ends, spun) = step(&mut dev, &mut book, &mut flag, &[false; 10]);
+        assert_eq!(ends[0], WaitEnd::TimedOut);
+        assert!(ends[1..].iter().all(|e| *e == WaitEnd::Aborted), "{ends:?}");
+        assert!(spun <= TIMEOUT + POLL + 9 * (ABORT_AFTER_NS + POLL), "spun {spun} ns");
+        // Before `ABORT_AFTER_NS` the abort word is not read: a flag that
+        // lands within 100 us after a timeout of the step is still seen.
+        dev.step_begin();
+        let want = book.produce().unwrap();
+        assert_eq!(book.consume(), Some(want));
+        assert_eq!(dev.wait(want, flag, None, TIMEOUT, POLL).0, WaitEnd::TimedOut);
+        let want = book.produce().unwrap();
+        assert_eq!(book.consume(), Some(want));
+        assert_eq!(dev.wait(want, flag, Some(300 * POLL), TIMEOUT, POLL), (WaitEnd::Seen, 300 * POLL));
+        // Mixed: after the timeout a published wait still passes (its flag is
+        // read before the abort word), the unpublished ones abort.
+        let (ends, _) = step(&mut dev, &mut book, &mut flag, &[false, true, false]);
+        assert_eq!(ends, [WaitEnd::TimedOut, WaitEnd::Seen, WaitEnd::Aborted]);
+        // The next step starts clean: a late producer is waited for normally.
+        dev.step_begin();
+        let want = book.produce().unwrap();
+        assert_eq!(book.consume(), Some(want));
+        assert_eq!(dev.wait(want, flag, Some(5 * POLL), TIMEOUT, POLL), (WaitEnd::Seen, 5 * POLL));
+        assert_eq!(book.violations, 0);
+        // The epoch never takes the boot value 0, also across the wrap.
+        let mut wrap = AbortModel { word: 0, epoch: u32::MAX };
+        wrap.step_begin();
+        assert_eq!(wrap.epoch, 1);
+    }
+
+    /// Review of the F1 fix, finding 1 (docs/notes/
+    /// native-timeouts-2026-12-13-review.md), with R1's step checks: a
+    /// timeout in a middle layer is counted before the forward's last host
+    /// wait, so the early check fails its step; the step's later waits on
+    /// that device abort and write their counts after the early check. The
+    /// step total `check_step` judges (`ds_hop_counters` out[0]) counts the
+    /// timeouts only, so the next, healthy step passes. With the aborts added
+    /// to that total (the F1 branch as written) the next step failed too.
+    #[test]
+    fn hop_fusion_aborts_never_fail_the_next_step() {
+        const TIMEOUT: u64 = 10_000_000_000;
+        const POLL: u64 = 256;
+        // Per step: (waits before the last host wait, waits after it), and
+        // whether the step's first wait loses its signal.
+        let steps = [(false, 6usize, 2usize), (true, 6, 2), (false, 6, 2)];
+        let run = |aborts_in_total: bool| -> Vec<bool> {
+            let mut dev = AbortModel::new();
+            let seen = AtomicU64::new(0);
+            let (mut timeouts, mut aborts) = (0u64, 0u64);
+            let page = |t: u64, a: u64| [if aborts_in_total { t + a } else { t }, 0, 0, 0, 0];
+            let mut ok = Vec::new();
+            for &(lost, early_waits, late_waits) in &steps {
+                dev.step_begin();
+                let mut ends = Vec::new();
+                for i in 0..early_waits + late_waits {
+                    let publish = if lost && i == 0 { None } else if lost { Some(u64::MAX) } else { Some(0) };
+                    ends.push(dev.wait(1, 0, publish, TIMEOUT, POLL).0);
+                }
+                let count = |ends: &[WaitEnd]| {
+                    (
+                        ends.iter().filter(|e| **e == WaitEnd::TimedOut).count() as u64,
+                        ends.iter().filter(|e| **e == WaitEnd::Aborted).count() as u64,
+                    )
+                };
+                // Counted before the forward's last host wait: the early check.
+                let (t, a) = count(&ends[..early_waits]);
+                timeouts += t;
+                aborts += a;
+                let early = judge(&seen, &page(timeouts, aborts), StepCheck::Early);
+                // The step's last pollers end after it (the read-back).
+                let (t, a) = count(&ends[early_waits..]);
+                timeouts += t;
+                aborts += a;
+                let step_ok = early.is_ok() && judge(&seen, &page(timeouts, aborts), StepCheck::Late).is_ok();
+                ok.push(step_ok);
+            }
+            assert_eq!(aborts, 7, "every later wait of the failed step aborted");
+            ok
+        };
+        assert_eq!(run(false), [true, false, true], "only the step with the lost signal fails");
+        assert_eq!(run(true), [true, false, false], "aborts in the step total fail the next step");
+    }
+
+    /// Review F1 on the hardware: ten pollers wait for a number no producer
+    /// publishes, with the production bound (10 s). The first times out, the
+    /// other nine stop on the abort word (counted as aborts, not timeouts:
+    /// review finding 1): the batch takes about one bound
+    /// (< 15 s), not ten (~100 s). Then, in a new step, one poller and two
+    /// spin-folded interleaves of four CTAs: the poller times out again (the
+    /// earlier step's mark does not reach it), the eight CTAs abort. Run:
+    /// `env -u SHELLOPTS bash tools/test_gpu.sh cuda_hop_timeout_aborts_the_step -- --nocapture`.
+    #[test]
+    #[ignore = "requires two peer-accessible inference GPUs (tools/test_gpu.sh)"]
+    fn cuda_hop_timeout_aborts_the_step() -> Result<()> {
+        use test_ffi::*;
+        unsafe extern "C" {
+            fn cudaSetDevice(device: i32) -> i32;
+        }
+        const BOUND_NS: u64 = 10_000_000_000;
+        let _lock = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let caps = capacities(Channels { tp: true, ..Default::default() }, 48);
+        anyhow::ensure!(unsafe { cudaSetDevice(0) } == 0, "cudaSetDevice");
+        anyhow::ensure!(unsafe { ds_hop_init(0, 1, caps.as_ptr(), BOUND_NS, 1, 0, 1) } == 0, "ds_hop_init");
+        let result = (|| -> Result<()> {
+            let counters = || {
+                let mut c = [0u64; 5];
+                unsafe { ds_hop_counters(c.as_mut_ptr()) };
+                (c[0], ds_hop_aborts())
+            };
+            ds_hop_step_begin();
+            let started = std::time::Instant::now();
+            anyhow::ensure!(unsafe { ds_hop_test_stale_waits(0, KIND_TP_RET, 10, 0, 1) } == 0, "stale pollers");
+            let took = started.elapsed();
+            let (timeouts, aborts) = counters();
+            eprintln!("hop abort: 10 pollers in {took:?}, {timeouts} timed out, {aborts} aborted");
+            anyhow::ensure!(took < std::time::Duration::from_secs(15), "10 timed-out pollers took {took:?} (bound 10 s each)");
+            anyhow::ensure!(timeouts == 1 && aborts == 9, "timeouts {timeouts}, aborts {aborts}");
+            ds_hop_step_begin();
+            let started = std::time::Instant::now();
+            anyhow::ensure!(unsafe { ds_hop_test_stale_waits(0, KIND_TP_RET, 1, 2, 4) } == 0, "stale poller + spinners");
+            let took = started.elapsed();
+            let (timeouts, aborts) = counters();
+            eprintln!("hop abort: 1 poller + 2 x 4 spinning CTAs in {took:?}, {timeouts} timed out, {aborts} aborted");
+            anyhow::ensure!(took >= std::time::Duration::from_secs(9), "the new step's first wait was aborted ({took:?})");
+            anyhow::ensure!(took < std::time::Duration::from_secs(15), "spinners after a timeout took {took:?}");
+            anyhow::ensure!(timeouts == 2 && aborts == 17, "timeouts {timeouts}, aborts {aborts}");
+            Ok(())
+        })();
+        unsafe { ds_hop_shutdown() };
+        result
     }
 }

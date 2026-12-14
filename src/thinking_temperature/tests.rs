@@ -6,7 +6,10 @@ use super::*;
 fn parse_accepts_off_and_numbers_in_range_only() {
     assert_eq!(parse(None), Ok(None));
     assert_eq!(parse(Some("")), Ok(None));
-    for (s, v) in [("0", 0.), ("0.3", 0.3), ("1", 1.), ("1.5", 1.5), ("2", 2.), ("0.60", 0.6)] {
+    // Review F2's greedy floor also covers the flag: below 1e-6 is 0.
+    for (s, v) in [("0", 0.), ("0.3", 0.3), ("1", 1.), ("1.5", 1.5), ("2", 2.), ("0.60", 0.6), ("0.0000001", 0.),
+        ("0.000001", 1e-6)]
+    {
         assert_eq!(parse(Some(s)), Ok(Some(v)), "{s}");
     }
     for s in ["-1", "2.01", "3", "NaN", "inf", "on", " 1", "+1", "1e0", "0x1", "true", "."] {

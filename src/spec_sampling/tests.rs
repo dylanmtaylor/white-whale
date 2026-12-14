@@ -570,3 +570,19 @@ fn adaptive_chained_rounds_commit_the_target_joint_distribution() {
     assert!(argmax > 10_000 && sampled > 10_000, "both draft kinds must occur");
     assert!(chi < CRIT_DF24, "adaptive chained rounds deviate from the target joint: chi2 {chi}");
 }
+
+/// Review F2: the request boundary's temperature floor. Below 1e-6 a
+/// temperature is greedy (0), so it never reaches the verifier as a tiny
+/// positive value; from 1e-6 on it is unchanged; a greedy session asks the
+/// drafter for nothing.
+#[test]
+fn a_tiny_request_temperature_is_greedy() {
+    for t in [0f32, 1e-40, f32::from_bits(1), 1e-30, 9.99e-7] {
+        assert_eq!(request_temperature(t), 0., "{t:e}");
+        assert_eq!(request(true, 1., request_temperature(t), || unreachable!()), None);
+    }
+    for t in [1e-6f32, 1e-5, 0.3, 1., 2.] {
+        assert_eq!(request_temperature(t), t, "{t:e}");
+    }
+    assert!(request(true, 1., request_temperature(1e-5), || 7).is_some());
+}

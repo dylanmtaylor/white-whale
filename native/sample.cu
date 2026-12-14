@@ -753,6 +753,32 @@ __device__ __forceinline__ float philox_uniform(uint4 counter, unsigned long lon
     uint4 bits=curand_Philox4x32_10(counter,make_uint2(unsigned(seed),unsigned(seed>>32)));
     return (float(bits.x>>9)+0.5f)*0x1p-23f;
 }
+// Review F2 (docs/notes/code-review-native-2026-12-13.md): a draft row whose
+// normaliser is not finite (s / tp or t / tq overflowed: a temperature in
+// (0, ~1e-37], or a huge logit) has no usable P or Q. It must reject the
+// draft; the row's token is then a draw from P itself (the residual with Q
+// unusable is P), with the residual key (v, row, 1, 0) and the bonus row's
+// formula, so at a tiny tp it is the target's argmax. The caller runs it
+// with every thread of the block when the condition holds (block-uniform).
+__device__ __forceinline__ bool spec_norm_unusable(MaxSum a, MaxSum b) {
+    return !(a.m<INFINITY && b.m<INFINITY && isfinite(a.s) && isfinite(b.s));
+}
+__device__ __noinline__ void spec_verify_fallback(const float *pr, int vocab, int row, float tp,
+                                                  unsigned long long seed, Winner *pick) {
+    Winner w{-INFINITY,INT_MAX};
+    for (int v=threadIdx.x; v<vocab; v+=blockDim.x) {
+        float s=pr[v];
+        if (isnan(s) || s==INFINITY) { w=best(w,{0.f,-1}); continue; }
+        if (s==-INFINITY) continue;
+        float u=philox_uniform(make_uint4(v,row,1,0),seed);
+        float noise=logf(-logf(u));
+        float g=tp>=1.f ? s/tp-noise : s-tp*noise;
+        w=best(w,{g,isfinite(g)?v:-1});
+    }
+    __syncthreads();
+    block_best(w,pick,nullptr);
+    __syncthreads();
+}
 __global__ void spec_verify_rows(const float *p, const float *q, const float *draft, int rows_q, int vocab,
                                  float tp, float tq, unsigned long long seed, float *out) {
     const int row=blockIdx.x;
@@ -789,17 +815,20 @@ __global__ void spec_verify_rows(const float *p, const float *q, const float *dr
     }
     block_best(w,&pick,nullptr);
     __syncthreads();
+    const bool unusable=qr && spec_norm_unusable(a,b);  // review F2; a, b are block-wide
+    if (unusable) spec_verify_fallback(pr,vocab,row,tp,seed,&pick);
     if (threadIdx.x==0) {
         int token=pick.id;
         float accepted=0.f;
         if (qr) {
             int x=int(draft[row]);
             if (x<0 || x>=vocab || a.m==-INFINITY || b.m==-INFINITY) token=-1;
-            else {
+            else if (!unusable) {
                 float px=isfinite(pr[x]) ? expf(pr[x]/tp-a.m)/a.s : 0.f;
                 float qx=isfinite(qr[x]) ? expf(qr[x]/tq-b.m)/b.s : 0.f;
                 float u=philox_uniform(make_uint4(row,0,2,0),seed);
-                accepted=u*qx<px ? 1.f : 0.f;
+                // Review F2: a non-finite P(x) or Q(x) rejects.
+                accepted=isfinite(px) && isfinite(qx) && u*qx<px ? 1.f : 0.f;
                 // P <= Q everywhere (numerically): rejection has probability
                 // ~0; keep the draft token rather than an empty residual.
                 if (token==INT_MAX) token=x;
@@ -983,18 +1012,21 @@ __global__ void spec_verify_finish(const float *p, const float *q, const float *
         w=best(w,parts[size_t(row)*count+i]);
     block_best(w,&pick,nullptr);
     __syncthreads();
+    // Every thread folds the norms (review F2: the fallback is block-uniform).
+    const MaxSum a=spec_norm(&warps[(size_t(row)*2+0)*8]), b=spec_norm(&warps[(size_t(row)*2+1)*8]);
+    const bool unusable=qr && spec_norm_unusable(a,b);
+    if (unusable) spec_verify_fallback(pr,vocab,row,tp,seed,&pick);
     if (threadIdx.x==0) {
-        const MaxSum a=spec_norm(&warps[(size_t(row)*2+0)*8]), b=spec_norm(&warps[(size_t(row)*2+1)*8]);
         int token=pick.id;
         float accepted=0.f;
         if (qr) {
             int x=int(draft[row]);
             if (x<0 || x>=vocab || a.m==-INFINITY || b.m==-INFINITY) token=-1;
-            else {
+            else if (!unusable) {
                 float px=isfinite(pr[x]) ? expf(pr[x]/tp-a.m)/a.s : 0.f;
                 float qx=isfinite(qr[x]) ? expf(qr[x]/tq-b.m)/b.s : 0.f;
                 float u=philox_uniform(make_uint4(row,0,2,0),seed);
-                accepted=u*qx<px ? 1.f : 0.f;
+                accepted=isfinite(px) && isfinite(qx) && u*qx<px ? 1.f : 0.f;
                 if (token==INT_MAX) token=x;
             }
         } else if (token==INT_MAX) token=-1;

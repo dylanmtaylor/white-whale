@@ -319,7 +319,7 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 |---|---|---|---|
 | `model` | honoured | required | Served id or alias, else 404 |
 | `stream` | honoured | `false` | Must be a boolean |
-| `temperature` | honoured | `1` | 0 to 2; `0` is greedy |
+| `temperature` | honoured | `1` | 0 to 2; `0` is greedy, and so is any value below 1e-6 ([greedy floor](#sampling)) |
 | `seed` | honoured | none | Non-negative integer (else 400): seeds the request's sampling stream (temperature > 0), with or without `WW_SPEC_SAMPLING`; see [Sampling](#sampling) |
 | `thinking_temperature` (OpenAI, Responses) / `thinking.temperature` (Anthropic) | honoured | none | 0 to 2 (else 400); the thinking segment's temperature, see [Thinking temperature](#thinking-temperature). The other wire's spelling is ignored |
 | `think_style` (all wires) / `thinking.style` (Anthropic) | honoured | `WW_THINK_STYLE` | `"none"` or `"terse"` (else 400): the reasoning-style instruction, see [Reasoning style](#reasoning-style). Anthropic: `thinking.style` wins over a top-level `think_style`; the OpenAI wires ignore `thinking.style` |
@@ -410,6 +410,7 @@ Input items:
 
 `temperature` > 0 samples every token from the target's softmax(logits / temperature) over the full vocabulary (`top_p` / `top_k` are ignored); `0` is greedy. Speculative drafts never change what is sampled: a draft token is committed only as a valid sample of the target.
 
+- **Greedy floor:** a `temperature` or thinking temperature (request field or `WW_THINKING_TEMPERATURE`) below 1e-6 is treated as `0` (greedy) on every wire. At such a value sampling already picks the argmax except between logits less than ~3e-5 apart (the Gumbel noise is at most 16.6 x the temperature), where greedy now takes the lower id; a tiny positive value used to overflow the `WW_SPEC_SAMPLING` verifier ([code review F2](docs/notes/code-review-native-2026-12-13.md#f2-spec-sampling-verifier-follows-the-drafter-at-a-tiny-temperature)).
 - **Default acceptance:** a draft token x is accepted when the target's own draw equals it (probability p(x)).
 - **`WW_SPEC_SAMPLING=1`** (runtime-switchable, default off): the learned drafter instead *samples* its chain from its own distribution q and each token is accepted with probability min(1, p(x)/q(x)), a rejection committing a draw from norm(max(0, p - q)) (speculative sampling, Leviathan et al. 2023).
   - Tokens are still distributed exactly as p, but a position is accepted with probability sum min(p, q), so more draft tokens survive on high-entropy text (thinking, prose).
@@ -444,9 +445,9 @@ The thinking segment can sample at its own temperature while the visible answer 
 
 | Source | Where | Values |
 |---|---|---|
-| `WW_THINKING_TEMPERATURE` | engine env, runtime-switchable (`POST /admin/flags`) | empty / unset = off; a number in [0, 2] |
-| `thinking_temperature` | OpenAI Chat Completions and Responses, top level | 0 to 2 (else 400 `invalid_request_error`) |
-| `thinking.temperature` | Anthropic Messages | 0 to 2 (else 400 `invalid_request_error`) |
+| `WW_THINKING_TEMPERATURE` | engine env, runtime-switchable (`POST /admin/flags`) | empty / unset = off; a number in [0, 2]; below 1e-6 = 0 ([greedy floor](#sampling)) |
+| `thinking_temperature` | OpenAI Chat Completions and Responses, top level | 0 to 2 (else 400 `invalid_request_error`); below 1e-6 = 0 ([greedy floor](#sampling)) |
+| `thinking.temperature` | Anthropic Messages | 0 to 2 (else 400 `invalid_request_error`); below 1e-6 = 0 ([greedy floor](#sampling)) |
 
 - Precedence: the request field, else the flag, else off (the request `temperature` everywhere).
 - Semantics: while the request's output is still inside its reasoning (before `</think>`), each step samples at the thinking temperature; afterwards at the request temperature. Everything sampled in the step follows: the target draws and, with `WW_SPEC_SAMPLING=1`, its p and its gate (a thinking step at 0 is greedy and drafts the greedy chain; a sampled one draws its chain at that temperature times `WW_SPEC_SAMPLING_DRAFT_TEMP`). `0` makes the reasoning greedy; a greedy request with a sampled thinking temperature gets its random stream (from `seed`, if set) at its first sampled step.

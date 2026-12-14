@@ -13528,6 +13528,92 @@ mod tests {
         result
     }
 
+    /// Review F3 (docs/notes/code-review-native-2026-12-13.md): the slow
+    /// decode builder (`build_decode_descriptors`: the code default with
+    /// `WW_FAST_BUILD` unset, and every batch above 682 tokens) counts the
+    /// routes whose expert has no slot exactly (`counts[2]` with
+    /// `skip_missing = 1`; thread 0's `missing = 0` used to race other warps'
+    /// adds). 1,000 builds at 48 tokens (the slow builder because
+    /// `WW_FAST_BUILD` is unset, asserted) and 1,000 at 700 tokens (slow in
+    /// any case), a fresh random batch every 50 builds, on a slot table with
+    /// two thirds of the experts missing; every count equals the host's, and
+    /// the listed rows are the rest. The builder never dereferences the slot
+    /// addresses (no padding requested), so they are fake. A deterministic
+    /// view of the old race: `compute-sanitizer --tool racecheck` on this test.
+    /// Run: `env -u SHELLOPTS bash tools/test_gpu.sh cuda_slow_builder_counts_every_missing_route -- --nocapture`.
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_slow_builder_counts_every_missing_route() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        ensure!(
+            crate::env::var("WW_FAST_BUILD").map_or(true, |v| v != "1"),
+            "run with WW_FAST_BUILD unset (the 48-token arm must take the slow builder)"
+        );
+        cuda(unsafe { cudaSetDevice(0) })?;
+        let mut state = 0x5eed_f3f3_0bad_c0deu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let slots_host: Vec<u64> = (0..EXPERTS as u64).map(|e| if e % 3 == 0 { 0x10_0000 + e * 0x1000 } else { 0 }).collect();
+        let pool: Vec<usize> = (0..EXPERTS).collect();
+        let mut owned: Vec<*mut c_void> = Vec::new();
+        let result = (|| -> Result<()> {
+            let alloc = |bytes: usize, owned: &mut Vec<*mut c_void>| -> Result<*mut c_void> {
+                let mut p = ptr::null_mut();
+                cuda(unsafe { cudaMalloc(&mut p, bytes) })?;
+                owned.push(p);
+                Ok(p)
+            };
+            let slots = alloc(EXPERTS * 8, &mut owned)?;
+            cuda(unsafe { cudaMemcpy(slots, slots_host.as_ptr().cast(), EXPERTS * 8, H2D) })?;
+            let mut builds = 0usize;
+            for (batch, repeats) in [(48usize, 1000usize), (700, 1000)] {
+                let layout = DescLayout::new(batch, TOP_K);
+                let desc = alloc(layout.total, &mut owned)?;
+                let (jobs, rows, counts) = layout.pointers(desc);
+                let packed_dev = alloc(batch * TOP_K * 2 * 4, &mut owned)? as *mut f32;
+                let mut want = 0i32;
+                for rep in 0..repeats {
+                    if rep % 50 == 0 {
+                        let packed = random_packed(&mut next, batch, &pool, true);
+                        want = (0..batch * TOP_K)
+                            .filter(|&i| slots_host[packed[2 * i].to_bits() as usize] == 0)
+                            .count() as i32;
+                        cuda(unsafe { cudaMemcpy(packed_dev.cast(), packed.as_ptr().cast(), packed.len() * 4, H2D) })?;
+                    }
+                    cuda(unsafe {
+                        ds_moe_build_decode(packed_dev, batch as i32, EXPERTS as i32, TOP_K as i32, slots, -1, device_div(), 0,
+                            JOB_ROWS as i32, jobs, rows, counts, 0, 0, 1, ptr::null_mut())
+                    })?;
+                    cuda(unsafe { cudaDeviceSynchronize() })?;
+                    let mut got = [0i32; 3];
+                    cuda(unsafe { cudaMemcpy(got.as_mut_ptr().cast(), counts as *const c_void, 12, D2H) })?;
+                    ensure!(
+                        got[2] == want && got[0] == (batch * TOP_K) as i32 - want,
+                        "batch {batch} build {rep}: counts {got:?}, host missing {want}"
+                    );
+                    builds += 1;
+                }
+            }
+            eprintln!("slow builder: {builds} builds, every missing-route count equal to the host's");
+            Ok(())
+        })();
+        cuda(unsafe { cudaDeviceSynchronize() })?;
+        for p in owned {
+            unsafe { cudaFree(p) };
+        }
+        result
+    }
+
     /// R4-7 device identity check (model-free, one GPU, ~0.5 GB): synthetic
     /// expert slots, six tokens x top-6 over ten experts. The single pass
     /// (every slot uploaded, full table) is the reference. The split pass
