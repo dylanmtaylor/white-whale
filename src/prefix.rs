@@ -2736,7 +2736,7 @@ mod tests {
         fs::write(d.path().join("notes.txt"), b"keep")?;
         let before = tier_stats::TMP_REMOVED.load(std::sync::atomic::Ordering::Relaxed);
         let mut cache = PrefixCache::disk_for_tests(d.path(), 0);
-        assert_eq!(cache.open_disk(), 2);
+        assert_eq!(cache.open_disk(false).unwrap(), 2);
         assert!(tier_stats::TMP_REMOVED.load(std::sync::atomic::Ordering::Relaxed) >= before + 2);
         let (kv, mut rest): (Vec<String>, Vec<String>) = fs::read_dir(d.path())?
             .flatten()
@@ -2752,7 +2752,7 @@ mod tests {
         fs::write(d.path().join(".tmpLate00"), vec![2u8; 4096])?;
         assert_eq!(PrefixCache::trim_disk_in(d.path(), MIB, 0)?, 1);
         assert!(!d.path().join(".tmpLate00").exists());
-        assert_eq!(cache.open_disk(), 0);
+        assert_eq!(cache.open_disk(false).unwrap(), 0);
         Ok(())
     }
 
