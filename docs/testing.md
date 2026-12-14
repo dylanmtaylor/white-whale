@@ -67,10 +67,11 @@ The production image is always built with both native features: `deploy/build-im
   workspace packages, which deletes the engine's `OUT_DIR` objects. The cache (`~/.cache/white-whale-nvcc`) lives
   outside every target directory, so `clean -p` never touches it and the kernels come back from it: such a rebuild
   costs the Rust compile of the engine, not the nvcc compile of every unit ([measurements](notes/nvcc-build-cache-2026-12-13.md)).
-- `tests/nvcc_cache.rs` (no GPU) covers the cache key (every flag, define, header byte, dependency path and toolchain
-  change misses; another `OUT_DIR` hits), the `tmpxft` normalisation, the settings and the LRU eviction. With nvcc
-  present it also compiles a small unit: a cache hit equals a fresh compile byte for byte, a touched but unchanged
-  source hits, a changed header byte or define misses, and a failing unit names its file.
+- `tests/nvcc_cache.rs` (9 tests, no GPU) covers the cache key (every flag, define, header byte, dependency path and
+  toolchain change misses; another `OUT_DIR` hits), the `tmpxft` normalisation, the settings and the LRU eviction.
+- With nvcc present it also compiles a small unit: a cache hit equals a fresh compile byte for byte, a touched but
+  unchanged source hits, a changed header byte or define misses, an unusable cache directory only turns the cache
+  off, and a failing unit names its file.
 - To build without the cache (a fresh compile of every unit), set `WW_NVCC_CACHE=`; `WW_NVCC_JOBS=1` is the serial
   build. Both give the same `libwhitewhale.a`:
 

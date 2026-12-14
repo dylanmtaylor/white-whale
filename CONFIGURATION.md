@@ -478,12 +478,12 @@ Retired names: still set in some deploy files, read by nothing in the engine (`U
 
 | Name | Type | Default | Runtime | Production | Effect | Source |
 |---|---|---|---|---|---|---|
-| `WW_CUDA_ARCH` | enum: sm_120, sm_120f, sm_120a | `sm_120f` | no |  | CUDA ISA target for compiling the native kernels. Other values fail the build assertion. | `build.rs:104` |
-| `WW_FLASHINFER_DIR` | path | `unset (build fails when the flashinfer-prefill feature is on)` | no |  | Path to FlashInfer's csrc and include directories, compiled in when building with the flashinfer-prefill feature. Read by build.rs:141 via build_var (also accepts the legacy-prefix name); file list from tools/flashinfer-sm120.sha256. | `build.rs:141` |
+| `WW_CUDA_ARCH` | enum: sm_120, sm_120f, sm_120a | `sm_120f` | no |  | CUDA ISA target for compiling the native kernels. Other values fail the build assertion. | `build.rs:111` |
+| `WW_FLASHINFER_DIR` | path | `unset (build fails when the flashinfer-prefill feature is on)` | no |  | Path to FlashInfer's csrc and include directories, compiled in when building with the flashinfer-prefill feature. Read by build.rs:148 via build_var (also accepts the legacy-prefix name); file list from tools/flashinfer-sm120.sha256. | `build.rs:148` |
 | `WW_NVCC_CACHE` | path | `$HOME/.cache/white-whale-nvcc (no HOME = off)` | no |  | Directory of the content-addressed nvcc object cache shared by every checkout; empty = off (every unit is compiled). Entry <sha256>.o; the key covers nvcc (path, --version, nvcc.profile), the host compiler, NVCC_PREPEND_FLAGS / NVCC_APPEND_FLAGS / NVCC_CCBIN, every nvcc argument and every file nvcc -M lists (path and bytes), with OUT_DIR as a placeholder. A hit is byte-identical to a fresh compile (docs/setup.md, Native build). Read by build.rs:55. | `build.rs:55` |
 | `WW_NVCC_CACHE_MIB` | int | `4096` | no |  | Size limit of the nvcc object cache; after each build the least recently used objects (by mtime) are evicted down to it. One full-feature build stores 20 objects, 16 MiB (docs/notes/nvcc-build-cache-2026-12-13.md). Read by build.rs:54. | `build.rs:54` |
 | `WW_NVCC_JOBS` | int | `min(cargo's job count (-j / CARGO_BUILD_JOBS), or the CPU count, 8)` | no |  | Number of nvcc processes build.rs runs at once; 1 = the serial build. Objects, archive and binary are the same for every value (members archived in sorted file order). Read by build.rs:52. | `build.rs:52` |
-| `WW_RECIPE_DIR` | path | `/mnt/models/dsv41-flash-exl3/recipe` | no |  | Root of the Diffbot recipe checkout whose kernels/xmoe_do_i8/dof_gemm.cu and kernels/xmoe are compiled in with the recipe-prefill cargo feature. Only used when the recipe-prefill feature is enabled (build.rs:113). | `build.rs:111` |
+| `WW_RECIPE_DIR` | path | `/mnt/models/dsv41-flash-exl3/recipe` | no |  | Root of the Diffbot recipe checkout whose kernels/xmoe_do_i8/dof_gemm.cu and kernels/xmoe are compiled in with the recipe-prefill cargo feature. Only used when the recipe-prefill feature is enabled (build.rs:120). | `build.rs:118` |
 
 ### Test hooks (test programs only)
 
@@ -524,7 +524,7 @@ Other process variables the engine reads (no `WW_` prefix):
 | `LITELLM_MASTER_KEY` | (none) | Last fallback for the server API key; when every key variable is unset or empty the server is open (no auth). | `src/api.rs:149` |
 | `CUBLAS_WORKSPACE_CONFIG` | unset | When WW_CUBLAS_WORKSPACE_MIB is set and this is unset, the engine sets it to shrink cuBLAS's default pool; an explicit value wins. | `src/dense_contexts.rs:129` |
 | `XDG_CACHE_HOME` | unset | Live-swap directory fallback ($XDG_CACHE_HOME/white-whale/live) when neither WW_SWAP_DIR nor WW_PREFIX_DIR is set; then $HOME/.cache. | `src/swap.rs:115` |
-| `CUDA_HOME` | /usr/local/cuda | Build time: the CUDA toolkit build.rs compiles the native code with. | `build.rs:98` |
+| `CUDA_HOME` | /usr/local/cuda | Build time: the CUDA toolkit build.rs compiles the native code with. | `build.rs:105` |
 
 ## Runtime flags endpoint
 
