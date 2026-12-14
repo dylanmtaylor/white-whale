@@ -75,7 +75,7 @@ finish() {
     production_postcheck
     touch "$O/DONE"
 }
-trap finish EXIT
+trap finish EXIT; HARNESS_RESTORE_ARMED=1   # lib.sh server_up: this handler applies the restore rule
 auth_header_file || exit 2  # tools/ww_env.sh (via lib.sh): the key for ww_curl, never on a command line
 {
     echo "start $(date -Is) harness=$(git -C "$REPO" rev-parse --short HEAD) xid_before=$xb"

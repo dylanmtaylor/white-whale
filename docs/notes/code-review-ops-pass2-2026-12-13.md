@@ -248,3 +248,104 @@ changed outside this note.
 - No cargo build or engine test run (the GPU host's `test_all.sh` is the reference); no harness driver against
   Docker; no freeze of a real build.
 - systemd-oomd's kill scope for the wrapper (N6) and the freezer's clock behaviour (N8) are inferred.
+
+## 7. Fixed (2026-12-13, branch `fix/ops-pass2`)
+
+The eight Medium findings and the three doc-drift items, on `origin/main` `b1f0ab80`. The Low items stay open
+(section 5).
+
+### N1 fixed
+
+- `install_restore_trap` sets `HARNESS_RESTORE_ARMED` and chains an existing `EXIT` trap: it runs first, in a
+  subshell, with the run's status in `$?`. lib.sh's own `measure_clear` trap is dropped (`restore_at_exit` clears).
+- `server_up` installs the trap whenever the script has not armed it; in an unarmed subshell it refuses before
+  stopping production. The six own-handler drivers set `HARNESS_RESTORE_ARMED=1` beside their `trap`.
+- Tests (`tests/test_harness_restore.py`):
+  - `trap auth_cleanup EXIT; server_up` restores once and removes the header file;
+  - a script in the harness directory (lib.sh's `measure_clear` trap) restores;
+  - a chained trap that calls `exit` cannot skip the restore;
+  - the unarmed subshell refuses and production stays up; the own-handler drivers are armed.
+
+### N2 fixed
+
+- `turn_ttft.sh` end-of-step rule (its header and the harness README):
+  - a held boot runs: production stays down (the hold's expiry restores it);
+  - `CHAIN=1`, step succeeded, no held boot: down, and a detached idle restorer applies the restore rule after
+    `WW_TURN_IDLE_RESTORE_S` (1800 s) unless `<out>/last-step` changed;
+  - every other step: the restore rule at once.
+- Tests (`TurnTtftEndOfStep`): `STEP=release` restores; `CHAIN=1` with 1 s restores through the idle restorer; a
+  later step cancels it; the dry run states the rule.
+
+### N3 fixed
+
+- `ww_env.invoking_home` / `expand_home` and `_ww_invoking_home` (`ww_env.sh`): under `sudo` (`SUDO_USER` set, not
+  root) `~`, `$HOME` and `${HOME}` are that user's home from the password database.
+- `ww up` refuses when the bridged env file is missing (`ww env` warns). Under sudo it passes the resolved tier to
+  compose (`compose_overrides`), whose own `${HOME}` default would be root's.
+- Tests (`tests/test_ww.py`):
+  - a missing bridge (deploy/.env line or environment) refuses before compose;
+  - `HOME=<tmp> SUDO_USER=<current user>`: the bridge and the tier default resolve to the user's home in `ww env`,
+    `ww up`, `ww_env_files` and `compose_overrides`; `SUDO_USER=root` keeps HOME.
+
+### N4 fixed
+
+- A tag-less `deploy/build-image.sh` moves the moving tags only from a clean checkout (no change, no untracked file)
+  that is the production checkout (`WW_PROD_REPO`, else one with `deploy/.env`), or with `FORCE=1`. Otherwise it tags
+  `white-whale:<sha7>` and prints the reason and the switch command.
+- `LATEST=1` from a dirty checkout needs `FORCE=1`; `LATEST=0` never moves. Build names, the pin and `WW_PROD_REPO`
+  are read from the bridged file too (`ww_env_files`, now safe under `set -e`).
+- Tests (`BuildImage` dry runs): the production checkout moves; no `deploy/.env`, another `WW_PROD_REPO` and an
+  untracked kernel (also with `FORCE=1`) do not; `LATEST=1` dirty fails; a pin in the bridged file counts.
+  `test_names.ImageTags` updated.
+
+### N5 fixed
+
+- `tools/ww_build.sh` takes the checkout from the command: `--manifest-path`, else the repository of the first `*.sh`
+  argument, else the working directory.
+- Backstop: `build-image.sh host` refuses a shared `CARGO_TARGET_DIR` whose `.ww-source` names another checkout.
+- Tests: a dry run from checkout A of B's `build-image.sh` and of `cargo --manifest-path B/...` reports B and
+  `clean (last build from A)`; the backstop refuses, and copies when the record is its own.
+
+### N6 fixed
+
+- A watchdog per wrapper (own session; in scope mode its own scope) holds the lock descriptors and waits for the
+  wrapper. When the wrapper dies with its state file still there, it thaws and stops the build (SIGTERM, SIGKILL
+  after 10 s) and logs to `WW_BUILD_STATE_DIR.orphans.log`.
+- The state file records unit, process group and scope mode; `--status` lists orphans, the next wrapper stops them.
+- Tests: `kill -9` of the wrapper while the build runs and while it is frozen, in both scope modes: the build stops
+  within 10 s, the state file is gone, the log names the watchdog. A planted orphan record is listed and stopped.
+
+### N7 fixed
+
+- Windows held by an ancestor of the wrapper neither delay nor freeze the build (logged once). Windows of the same
+  session are not exempt: a background benchmark started from the same shell is a real measurement.
+- Every wait ends after `WW_BUILD_MAX_WAIT_S` (default 7200 s, 0 = no limit) with exit 2 and the reason.
+- Tests: `ww_measure.py run phase -- tools/ww_build.sh ...` runs at once and logs the own window; a foreign window
+  with `WW_BUILD_MAX_WAIT_S=1` exits 2; `--wait-windows` waits and is bounded the same way.
+
+### N8 fixed
+
+- `cargo test` without `--no-run` runs in two phases (`WW_BUILD_NO_FREEZE_TESTS=1`, default): `cargo test --no-run`
+  as a freezable build, then the tests unfrozen once no window is open.
+- `tools/test_all.sh` waits (`--wait-windows`) before its Python and harness-mock steps and warns when run inside
+  the wrapper; the wrapper header no longer suggests wrapping it.
+- `src/prefix_persist_tests.rs`: the wall-clock bounds are 120 s instead of 10 s (timing bounds only).
+- Tests: with a stub cargo, the test phase waits for a window that opened at the end of the compile, and a later
+  window does not freeze it; the compile line carries `--no-run` without the libtest arguments;
+  `WW_BUILD_NO_FREEZE_TESTS=0`, `--no-run` and `cargo build` stay one phase.
+
+### Doc drift fixed
+
+- `tools/test_gpu.sh` runs its `cargo test` through the wrapper (static test in `tests/test_harness_measuring.py`).
+- The harness README's restore section describes the new `server_up` rule and the `turn_ttft.sh` end-of-step table.
+- `docs/testing.md` no longer states the total `#[ignore]` count (133 sites on `b1f0ab80`, 2 of them `cfg_attr`);
+  the per-reason table is dated 2026-12-09.
+
+### Results
+
+| Check | Result |
+|---|---|
+| `python3 -m unittest discover -s tests -p 'test_*.py'` | `Ran 456 tests`, `OK (skipped=5)` |
+| `tools/ww_build.sh cargo test --release --locked persist::tests` (scope mode) | compile phase, then the tests in their own unfrozen scope; 3 passed |
+| `bash -n` on the changed scripts; the four docs checks; `env_rename.py --check` | clean |
+| Not run | GPU tests, harness drivers against Docker, a real systemd-oomd kill |

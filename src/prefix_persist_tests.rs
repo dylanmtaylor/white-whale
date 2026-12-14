@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 fn until(what: &str, cond: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !cond() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(1));
@@ -43,7 +43,7 @@ fn the_persist_queue_and_budget_are_bounded_and_released() {
     assert!(stats::refused() >= refused + 1);
     // One finishes: its count and bytes are released.
     gates.remove(0).send(()).unwrap();
-    assert_eq!(ran.recv_timeout(Duration::from_secs(10)).unwrap(), 0);
+    assert_eq!(ran.recv_timeout(Duration::from_secs(120)).unwrap(), 0);
     until("the first persist's release", || p.counts().0 == 2);
     assert_eq!(p.counts().1, 600);
     // The byte budget: 600 + 500 > 1000 is refused; 600 + 400 fits.
@@ -70,15 +70,15 @@ fn the_persist_queue_and_budget_are_bounded_and_released() {
 fn a_large_image_alone_is_accepted_and_a_panic_releases_its_slot() {
     let mut p = Persister::default();
     let done = p.submit(5000, L, || {}).expect("alone, over the budget");
-    let _ = done.recv_timeout(Duration::from_secs(10));
+    let _ = done.recv_timeout(Duration::from_secs(120));
     until("the large persist", || p.counts().0 == 0);
     let done = p.submit(10, L, || panic!("injected persist panic")).expect("accepted");
-    let _ = done.recv_timeout(Duration::from_secs(10));
+    let _ = done.recv_timeout(Duration::from_secs(120));
     until("the panicked persist's release", || p.counts().0 == 0);
     assert_eq!(p.counts().1, 0);
     let (tx, rx) = mpsc::channel();
     p.submit(10, L, move || tx.send(7).unwrap()).expect("accepted after a panic");
-    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), 7);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(120)).unwrap(), 7);
     p.finish();
 }
 

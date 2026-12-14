@@ -182,4 +182,8 @@ export WW_DRAFTER=code WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PREFIX_DIR
     WW_OUTPUT_LOOKUP=repeated WW_ADAPTIVE_LOOKUP=1 WW_LOOKUP_K=128 WW_C1_OUTPUT_CONSENSUS=1 WW_AGENT_TEXT_CACHE=1 \
     WW_IDLE_TOOL_PREFILL_MAX_TOKENS=32768 WW_BATCH_TOPK=1 WW_EXTEND_REPETITION=1 WW_HEAD_ROW_TILES=1 \
     WW_EXPERT_EVICTION=lfu
-exec cargo test --release --locked "${features[@]}" "${filter[@]}" -- --include-ignored --test-threads=1 "$@"
+# Through the build wrapper (AGENTS.md "Build and test"): memory cap and shared target; the compile phase is frozen in
+# timed windows, the tests run unfrozen (tools/ww_build.sh, WW_BUILD_NO_FREEZE_TESTS). The exported WW_* engine flags
+# above pass through to the test binary.
+exec env -u SHELLOPTS bash "$(dirname "${BASH_SOURCE[0]}")/ww_build.sh" cargo test --release --locked "${features[@]}" \
+    "${filter[@]}" -- --include-ignored --test-threads=1 "$@"

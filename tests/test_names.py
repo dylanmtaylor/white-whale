@@ -125,11 +125,16 @@ class ImageTags(unittest.TestCase):
             self.skipTest("a local deploy/.env may set WW_TP2_IMAGE")
         sha = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=7", "HEAD"], capture_output=True,
                              text=True).stdout.strip()
-        self.assertEqual(self.dry("source"), [f"white-whale:{sha}", "white-whale:latest", "ds4-flash-rs:ww-env-latest"])
+        # without deploy/.env this is not the production checkout: <sha> only (ops review pass 2, N4)
+        self.assertEqual(self.dry("source"), [f"white-whale:{sha}"])
+        clean = not subprocess.run(["git", "-C", str(REPO), "status", "--porcelain"], capture_output=True,
+                                   text=True).stdout.strip()
+        moving = [f"white-whale:{sha}", "white-whale:latest", "ds4-flash-rs:ww-env-latest"]
+        self.assertEqual(self.dry("source", WW_PROD_REPO=str(REPO)), moving if clean else [f"white-whale:{sha}"])
 
     def test_explicit_tag_is_the_only_tag_unless_latest(self):
         self.assertEqual(self.dry("source", "white-whale:cand"), ["white-whale:cand"])
-        self.assertEqual(self.dry("host", "white-whale:cand", LATEST="1"),
+        self.assertEqual(self.dry("host", "white-whale:cand", LATEST="1", FORCE="1"),  # FORCE: a dirty checkout
                          ["white-whale:cand", "white-whale:latest", "ds4-flash-rs:ww-env-latest"])
         # WW_TP2_IMAGE is the production selection, never retagged by a default build (ops review M10)
         sha = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=7", "HEAD"], capture_output=True,

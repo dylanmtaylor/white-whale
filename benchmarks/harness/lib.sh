@@ -92,6 +92,8 @@ PROD_MARKER="$WW_SESSION_DIR/production-stopped"
 WW_MEASURING_FILE=${WW_MEASURING_FILE:-/tmp/ww-measuring}
 WW_MEASURING_PROTOCOL=${WW_MEASURING_PROTOCOL:-/tmp/ww-measuring-protocol}
 _WW_MEASURE_DEPTH=0
+# restore-trap state of this process (install_restore_trap); never taken from the environment
+HARNESS_RESTORE_ARMED= HARNESS_PREV_EXIT_TRAP=
 # _ww_marker FILE add LINE | FILE del: replace / remove this process's line (and drop the lines of dead pids) under
 # the file's lock; an empty file is removed.
 _ww_marker() {
@@ -272,10 +274,23 @@ require_ww_image() {
 
 # server_up ENV=VAL...: stop production and any previous harness server, start a fresh one, wait
 # until it serves (fails if the container exits). Drivers install the restore trap (install_restore_trap) first.
+# Restore safety net (ops review pass 2, N1): production is never stopped by a script without the restore rule.
+#   - HARNESS_RESTORE_ARMED is set (install_restore_trap, or a driver whose own EXIT handler calls restore_at_exit):
+#     nothing to do.
+#   - Otherwise, in the script's top-level shell: install_restore_trap, which chains an EXIT trap the script already
+#     has (auth_cleanup, a session script's own cleanup; lib.sh's measure_clear is covered by restore_at_exit).
+#   - Otherwise (a subshell, whose trap would restore production as soon as the subshell ends): refuse, before
+#     production is stopped.
 server_up() {
-    # the restore rule (install_restore_trap) for a driver that installed no EXIT trap of its own; never in a subshell,
-    # whose trap would restore production as soon as the subshell ends
-    if [ "$BASH_SUBSHELL" = 0 ] && [ -z "$(trap -p EXIT)" ]; then install_restore_trap; fi
+    if [ -z "${HARNESS_RESTORE_ARMED:-}" ]; then
+        if [ "$BASH_SUBSHELL" = 0 ]; then
+            install_restore_trap
+        else
+            echo "server_up: refusing to stop production in a subshell without the restore trap: call" \
+                 "install_restore_trap in the script's top-level shell first (benchmarks/harness/README.md, Restore rule)" >&2
+            return 1
+        fi
+    fi
     load_key || return 1
     apply_env "$@"
     require_ww_image "$WW_TP2_IMAGE" || return 1
@@ -384,7 +399,7 @@ print("up" if d.get("state") == "running" or d.get("legacy_containers") else "DO
 
 # install_restore_trap: the common end-of-run trap of every driver that can stop production (server_up calls
 # stop_production). Drivers install it before server_up / stop_production; server_up installs it itself when the
-# driver set no EXIT trap (top-level shell only). On exit (normal, error or signal), in this order:
+# script has not armed the rule (top-level shell only; see server_up). On exit (normal, error or signal), in this order:
 #   1. background pids in HARNESS_BG_PIDS are killed, auth_cleanup;
 #   2. the harness engine goes down (server_down; KEEP=1 leaves a running one up);
 #   3. restore_at_exit (the restore rule; NO_RESTORE=1 skips), then production_postcheck prints `production: up|DOWN`
@@ -395,10 +410,25 @@ print("up" if d.get("state") == "running" or d.get("legacy_containers") else "DO
 #   - Nested: a driver started by another driver that installed this trap (gate.sh runs quality.sh, repro196.sh, ...;
 #     WW_RESTORE_OWNER names a live ancestor process) only takes its own engine down. The outer driver restores once
 #     at its end, instead of production booting between the phases.
+# A previous EXIT trap (a session script's `trap auth_cleanup EXIT`, its own cleanup) is chained, not replaced:
+# harness_on_exit runs it first, in a subshell with the run's exit status in $? (its file and process side effects
+# apply; an `exit` in it cannot skip the restore). lib.sh's own `measure_clear` trap is dropped (restore_at_exit clears
+# the markers). Sets HARNESS_RESTORE_ARMED (not exported: every process decides for itself).
 install_restore_trap() {
     if _restore_owner_is_ancestor; then HARNESS_NESTED=1; else HARNESS_NESTED=; export WW_RESTORE_OWNER=$$; fi
+    local prev
+    prev=$(_exit_trap_body)
+    case $prev in ""|measure_clear|harness_on_exit) ;; *) HARNESS_PREV_EXIT_TRAP=$prev ;; esac
     trap harness_on_exit EXIT
     trap 'exit 130' INT TERM HUP
+    HARNESS_RESTORE_ARMED=1
+}
+# _exit_trap_body: the command of the current EXIT trap (empty: none)
+_exit_trap_body() {
+    local t; t=$(trap -p EXIT)
+    [ -n "$t" ] || return 0
+    eval "set -- $t"   # trap -- 'BODY' EXIT
+    printf '%s' "$3"
 }
 
 # _restore_owner_is_ancestor: WW_RESTORE_OWNER is set, is not this process, and is one of its ancestors (a stale value
@@ -416,6 +446,8 @@ _restore_owner_is_ancestor() {
 harness_on_exit() {
     local rc=$? log="$OUT/restore.log" kept=""
     trap - EXIT; trap '' INT TERM HUP
+    # the script's own EXIT trap from before install_restore_trap (chained; see there), with the run's status in $?
+    [ -z "${HARNESS_PREV_EXIT_TRAP:-}" ] || ( (exit "$rc"); eval "$HARNESS_PREV_EXIT_TRAP" ) || true
     # shellcheck disable=SC2086  # a pid list
     [ -z "${HARNESS_BG_PIDS:-}" ] || kill $HARNESS_BG_PIDS 2>/dev/null
     auth_cleanup

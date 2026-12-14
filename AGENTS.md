@@ -62,7 +62,7 @@ $B deploy/build-image.sh host white-whale:<sha>  # the image
 # Docs checks (run before every docs commit)
 python3 tools/check_links.py && python3 tools/check_names.py
 python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py --check
-# GPU tests (two inference GPUs, the model pack): tools/test_gpu.sh
+# GPU tests (two inference GPUs, the model pack): tools/test_gpu.sh (its cargo test uses the wrapper)
 ```
 
 - **Builds go through `tools/ww_build.sh`** (agents and people), never a bare `cargo` or `build-image.sh` on the
@@ -72,6 +72,12 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
 - It is **measurement-aware**: it freezes the build while a benchmark is in a timed window (the harness marks them,
   [Benchmarking rules](#benchmarking-rules)) and thaws it afterwards. Builds may therefore run beside a GPU session,
   between its windows; results stay unaltered.
+  - `cargo test` compiles as a freezable build, then runs its tests unfrozen once no window is open (a freeze stops
+    the test threads but not their clocks). Run `tools/test_all.sh` directly, not through the wrapper.
+  - A window of the build's own caller (a session script that builds inside its `ww_measure.py run` window) does not
+    hold the build; any other wait ends after `WW_BUILD_MAX_WAIT_S` (default 7200 s) with exit 2.
+  - A wrapper killed with SIGKILL (systemd-oomd) does not orphan its build: its watchdog stops the build and frees the
+    locks.
 - **Shared target directory** (`~/.cache/white-whale-target`): worktrees reuse each other's compiled dependencies.
   Cargo judges freshness by file times, so the wrapper cleans the workspace's own packages when another checkout
   built last; one build at a time per directory. `WW_BUILD_TARGET=` opts out (the checkout's own `target/`).

@@ -22,7 +22,8 @@ env -u SHELLOPTS bash tools/test_all.sh          # add --quick to skip the debug
 
 It prints a summary with the test counts and exits 1 if any step failed.
 
-- The cargo steps (6, 7, 9) run through `tools/ww_build.sh`: memory-capped, in the shared target directory, and frozen while a benchmark measures ([AGENTS.md, "Build and test"](../AGENTS.md#build-and-test)).
+- The cargo steps (6, 7, 9) run through `tools/ww_build.sh`: memory-capped, in the shared target directory ([AGENTS.md, "Build and test"](../AGENTS.md#build-and-test)). Their compile phase is frozen while a benchmark measures; the tests themselves run unfrozen once no timed window is open ([ops review pass 2, N8](notes/code-review-ops-pass2-2026-12-13.md#n8-frozen-test-runs-fail-on-their-own-timeouts)).
+- Steps 5 and 8 also wait until no timed window is open (`tools/ww_build.sh --wait-windows`). Run `tools/test_all.sh` directly, not through the wrapper: a wrapped run freezes every step, and a frozen test fails its wall-clock timeouts after the thaw.
 - The feature step needs `WW_FLASHINFER_DIR` (FlashInfer `946200de` checkout, on the workstation `/home/theo/.cache/flashinfer-946200de-handoff`; the wrapper finds it in `deploy/.env` or there when unset) and the model pack's `recipe/` (`WW_RECIPE_DIR`, default `/mnt/models/dsv41-flash-exl3/recipe`).
 - Without them the step is reported SKIP.
 
@@ -84,7 +85,9 @@ sha256sum /tmp/serial/release/build/white-whale/*/out/libwhitewhale.a /tmp/paral
 
 ## Ignored tests
 
-102 `#[ignore]` attributes, all with a reason string; all need hardware or local data except one offline helper. With both features 101 library tests plus 1 integration test are ignored (some are compiled only with a feature).
+Every `#[ignore]` attribute carries a reason string; all need hardware or local data except one offline helper. Some tests are compiled only with a feature, so the ignored count differs between the feature sets; the run's summary line gives the current count (`tools/test_all.sh` prints it). The total is not kept here: it drifted with every new GPU test (2026-12-13, [ops review pass 2](notes/code-review-ops-pass2-2026-12-13.md#4-docs-sample-10-claims)).
+
+Counts per reason on 2026-12-09:
 
 | Reason | Count | Notes |
 |---|---|---|
@@ -118,7 +121,7 @@ Pack-dependent CPU tests (since 2026-12-13, [ops review M13](notes/code-review-o
 - **Not in CI:** the engine crate's `cargo test`. Its build script compiles the CUDA kernels with nvcc, and the production features need the pack's `recipe/` kernels and a FlashInfer checkout. It runs on the GPU host with `tools/test_all.sh` before every promotion.
 - Every action is pinned by commit SHA, with the tag in a comment.
 
-`env -u SHELLOPTS bash tools/test_gpu.sh [--no-features] [TEST_FILTER]` runs the ignored tests (`--include-ignored --test-threads=1`) on `WW_GPUS` (default 1,2) with the engine flags of the command below and the production features. It refuses to start while a process holds one of the inference GPUs; stop the serving profile first and restart it afterwards (commands below).
+`env -u SHELLOPTS bash tools/test_gpu.sh [--no-features] [TEST_FILTER]` runs the ignored tests (`--include-ignored --test-threads=1`) on `WW_GPUS` (default 1,2) with the engine flags of the command below and the production features. It refuses to start while a process holds one of the inference GPUs; stop the serving profile first and restart it afterwards (commands below). Its `cargo test` runs through `tools/ww_build.sh` (since 2026-12-13): memory cap and shared target directory, compile frozen in timed windows, tests unfrozen.
 
 ## GPU and checkpoint tests
 

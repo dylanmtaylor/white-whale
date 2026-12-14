@@ -34,6 +34,8 @@ elif a[0] == "ps":
         if c and any(x == "name=^" + c + "$" for x in a):
             print("id-" + c)
 elif a[0] == "compose":
+    with open(os.environ["CALLS"] + ".prefix", "a") as f:
+        f.write(dict(os.environ).get("WW_HOST_PREFIX_DIR", "<unset>") + "\\n")  # the stub's own read
     sys.exit(int(os.environ.get("COMPOSE_RC", "0")))
 """
 
@@ -116,6 +118,56 @@ class Up(WwTestCase):
         prefix = self.t / "home/.cache/ds4-flash-rs/prefix"
         self.assertTrue(prefix.is_dir())
         self.assertEqual(prefix.stat().st_mode & 0o777, 0o700)
+        # no extra setting reaches compose outside sudo (compose's own default is the same directory)
+        self.assertEqual((self.t / "calls.prefix").read_text(), "<unset>\n")
+
+    # Ops review pass 2, N3: under sudo, ~ and $HOME are the invoking user's (SUDO_USER), and a bridge that names a
+    # missing file refuses the start instead of starting an open server without the bridged settings.
+    def test_up_refuses_when_the_bridged_env_file_is_missing(self):
+        self.deploy_env(f"WW_ENV_FILE={self.t / 'gone.env'}\nWW_TP2_IMAGE=white-whale:test\n")
+        r = self.ww("up", "--no-wait", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"env file {self.t / 'gone.env'} not found (the WW_ENV_FILE line of", r.stderr)
+        self.assertEqual(self.compose_calls(), [])
+        self.assertIn("does not exist", self.ww("env").stderr)
+        r = self.ww("up", "--no-wait", env={"WW_ENV_FILE": str(self.t / "gone2.env")}, check=False)
+        self.assertIn("(WW_ENV_FILE in the environment)", r.stderr)
+        self.assertEqual(self.compose_calls(), [])
+
+    def test_sudo_resolves_home_against_the_invoking_user(self):
+        import pwd
+        me = pwd.getpwuid(os.getuid())
+        name = f".ww-test-missing-{os.getpid()}.env"
+        self.assertFalse(Path(me.pw_dir, name).exists())
+        self.deploy_env(f"WW_ENV_FILE=~/{name}\nWW_TP2_IMAGE=white-whale:test\n")
+        sudo = {"HOME": str(self.t / "root-home"), "SUDO_USER": me.pw_name}
+        doc = json.loads(self.ww("env", "--json", env=sudo).stdout)
+        self.assertEqual(doc["WW_ENV_FILE"], f"{me.pw_dir}/{name}")
+        self.assertEqual(doc["settings"]["WW_HOST_PREFIX_DIR"]["value"], f"{me.pw_dir}/.cache/ds4-flash-rs/prefix")
+        r = self.ww("up", "--no-wait", env=sudo, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"env file {me.pw_dir}/{name} not found", r.stderr)
+        self.assertEqual(self.compose_calls(), [])
+        self.assertFalse((self.t / "root-home").exists())
+        # SUDO_USER=root (a root shell) and no SUDO_USER: HOME as before
+        for env in ({"SUDO_USER": "root"}, {}):
+            doc = json.loads(self.ww("env", "--json", env=env).stdout)
+            self.assertEqual(doc["WW_ENV_FILE"], f"{self.t / 'home'}/{name}")
+        # compose up gets the tier ww resolved: compose's own ${HOME} default would be root's home under sudo
+        probe = ("import importlib.machinery as m, importlib.util as u, json, pathlib, sys\n"
+                 "spec = u.spec_from_loader('ww_cli', m.SourceFileLoader('ww_cli', sys.argv[1]))\n"
+                 "ww = u.module_from_spec(spec); spec.loader.exec_module(ww)\n"
+                 "print(json.dumps(ww.compose_overrides(pathlib.Path('/p'))))\n")
+        for extra, want in ((sudo, {"WW_HOST_PREFIX_DIR": "/p"}), ({"HOME": me.pw_dir}, {}),
+                            (sudo | {"WW_HOST_PREFIX_DIR": "/q"}, {})):
+            r = subprocess.run([sys.executable, "-I", "-c", probe, str(self.repo / "tools" / "ww")],
+                               env=self.env | extra, capture_output=True, text=True)
+            self.assertEqual(json.loads(r.stdout or "null"), want, (extra, r.stderr))
+        # the shell side (tools/ww_env.sh ww_env_files, used by lib.sh and build-image.sh) agrees
+        shutil.copy2(REPO / "tools/ww_env.sh", self.repo / "tools/ww_env.sh")
+        r = subprocess.run(["bash", "-c", f'source "{self.repo}/tools/ww_env.sh"; ww_env_files'],
+                           env=self.env | sudo | {"PATH": os.environ["PATH"]}, capture_output=True, text=True)
+        self.assertEqual(r.stdout.splitlines(), [f"{me.pw_dir}/{name}", str(self.repo / "deploy/.env")], r.stderr)
 
     # Ops review M9: the container runs as WW_RUN_UID:WW_RUN_GID and the engine fails its boot on a prefix tier it
     # cannot write, so `ww up` creates the tier for the run ids (chown as root) or warns when they cannot write it.
@@ -437,13 +489,51 @@ class BuildImage(unittest.TestCase):
         words = line.split()
         return [words[i + 1] for i, w in enumerate(words) if w == "-t"]
 
-    def test_default_build_moves_the_moving_tags_when_production_follows_them(self):
-        for deploy_env in (None, "WW_TP2_IMAGE=white-whale:latest\n"):
+    def test_default_build_moves_the_moving_tags_only_from_the_clean_production_checkout(self):
+        moving = [f"white-whale:{self.sha}", "white-whale:latest", "ds4-flash-rs:ww-env-latest"]
+        only = [f"white-whale:{self.sha}"]
+        # the production checkout (deploy/.env, as the harness decides), clean, production follows latest: moved
+        for deploy_env in ("", "WW_TP2_IMAGE=white-whale:latest\n"):
             r = self.build(deploy_env=deploy_env)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(self.tags(r), [f"white-whale:{self.sha}", "white-whale:latest",
-                                            "ds4-flash-rs:ww-env-latest"])
+            self.assertEqual(self.tags(r), moving)
             self.assertNotIn("switch-image", r.stderr)
+        # Ops review pass 2, N4: any other checkout (a linked worktree has no deploy/.env) builds <sha> only
+        (self.repo / "deploy" / ".env").unlink()
+        r = self.build()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tags(r), only)
+        self.assertIn("white-whale:latest not moved", r.stderr)
+        self.assertIn("is not the production checkout (no deploy/.env; FORCE=1 overrides)", r.stderr)
+        self.assertIn(f"tools/ww switch-image white-whale:{self.sha}", r.stderr)
+        self.assertEqual(self.tags(self.build(env={"FORCE": "1"})), moving)
+        # WW_PROD_REPO decides when set (environment or env file)
+        r = self.build(deploy_env="", env={"WW_PROD_REPO": str(self.t)})
+        self.assertEqual(self.tags(r), only)
+        self.assertIn(f"WW_PROD_REPO is {self.t}", r.stderr)
+        self.assertEqual(self.tags(self.build(deploy_env=f"WW_PROD_REPO={self.repo}\n")), moving)
+        # a dirty production checkout (a change or an untracked file): <sha> only, FORCE=1 included
+        (self.repo / "native").mkdir()
+        (self.repo / "native" / "new.cu").write_text("// untracked kernel\n")
+        for env in ({}, {"FORCE": "1"}):
+            r = self.build(deploy_env="", env=env)
+            self.assertEqual(self.tags(r), only, env)
+            self.assertIn("uncommitted changes or untracked files", r.stderr)
+        # LATEST=1 from a dirty checkout needs FORCE=1
+        r = self.build(env={"LATEST": "1"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("LATEST=1 from a checkout with uncommitted changes", r.stderr)
+        self.assertNotIn("docker build", r.stdout)
+        self.assertEqual(self.tags(self.build(env={"LATEST": "1", "FORCE": "1"})), moving)
+        self.assertEqual(self.tags(self.build(env={"LATEST": "0"})), only)
+
+    def test_a_pin_in_the_bridged_env_file_counts(self):
+        bridge = self.t / "bridge.env"
+        bridge.write_text("WW_TP2_IMAGE=white-whale:bridged\n")
+        r = self.build(deploy_env=f"WW_ENV_FILE={bridge}\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"])
+        self.assertIn("production selects white-whale:bridged", r.stderr)
 
     def test_a_pinned_selection_is_never_retagged(self):
         r = self.build(deploy_env="WW_TP2_IMAGE=white-whale:bccab1e8\n")

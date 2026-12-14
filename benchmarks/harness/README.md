@@ -86,8 +86,22 @@ driver calling `server_up` or `stop_production` installs one first, and runs the
 
 | Trap | Drivers |
 |---|---|
-| `lib.sh` `install_restore_trap`: harness engine down, `restore_at_exit`, `production_postcheck` | `decode.sh`, `quality.sh`, `mixed.sh`, `long_ctx.sh`, `prompts.sh`, `agent_tail.sh`, `repro196.sh`, `gate.sh`, `profile.sh`, `perf_capture.sh`, `confidence_trace_boot.sh`; `server_up` installs it itself in a script that set no `EXIT` trap |
-| The driver's own `EXIT` handler, which calls `restore_at_exit` | `warm_bracket.sh`, `verify_rows.sh`, `prefix_share.sh`, `prefix_grid.sh`, `vllm_reference.sh`, `turn_ttft.sh` (at `STEP=end` or a failing step), `clear_mode3_hang.sh` |
+| `lib.sh` `install_restore_trap`: harness engine down, `restore_at_exit`, `production_postcheck` | `decode.sh`, `quality.sh`, `mixed.sh`, `long_ctx.sh`, `prompts.sh`, `agent_tail.sh`, `repro196.sh`, `gate.sh`, `profile.sh`, `perf_capture.sh`, `confidence_trace_boot.sh`; any other script that calls `server_up` (below) |
+| The driver's own `EXIT` handler, which calls `restore_at_exit` (the driver sets `HARNESS_RESTORE_ARMED=1` beside its `trap`) | `warm_bracket.sh`, `verify_rows.sh`, `prefix_share.sh`, `prefix_grid.sh`, `vllm_reference.sh`, `turn_ttft.sh` (end-of-step rule below), `clear_mode3_hang.sh` |
+
+`server_up` never stops production in a script without the rule (since 2026-12-13, [ops review pass 2, N1](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n1-the-server_up-restore-fallback-misses-session-scripts)):
+
+- In a script that has not armed it (no `install_restore_trap`, no `HARNESS_RESTORE_ARMED=1`), `server_up` installs the trap itself.
+- An `EXIT` trap the script already has (`trap auth_cleanup EXIT`, a session script's cleanup) is chained: it runs first, in a subshell, with the run's exit status in `$?`; an `exit` in it cannot skip the restore. `lib.sh`'s own `measure_clear` trap is replaced (`restore_at_exit` clears the markers).
+- In a subshell of an unarmed script it refuses (exit 1) before stopping production: a subshell's trap would restore production as soon as the subshell ends.
+
+`turn_ttft.sh` end-of-step rule (since 2026-12-13, [ops review pass 2, N2](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n2-turn_ttftsh-intermediate-steps-leave-production-down)):
+
+| After the step | Production |
+|---|---|
+| A held boot runs (`boot`, client steps, `pair`) | Down; the hold restores it when it expires (`HOLD_MAX_S`, `RESTORE_IF_EXPIRED=1`), or `STEP=release` / `STEP=end` |
+| `CHAIN=1`, step succeeded, no held boot (`guard`, `cold`, `seed`, `release`, `select`) | Down for the next step; a detached idle restorer applies the restore rule after `WW_TURN_IDLE_RESTORE_S` (default 1800 s) unless another step of the session started (`<out>/last-step`, log `<out>/idle-restore.log`) |
+| Every other step (`end`, a failing step, a step without `CHAIN=1`) | The restore rule, at once |
 
 - **Nested drivers:** a driver started by another driver that installed `install_restore_trap` (`gate.sh` runs six
   of them) only takes its own engine down. The outer driver restores once at its end, so production does not boot
@@ -168,6 +182,11 @@ windows, and never compete with a measurement for CPU, memory bandwidth or disk.
 | Frozen memory | A frozen build keeps its memory: at most the 32 GiB cap (all builds together), which the kernel may swap out under pressure |
 | Protocol marker | A driver that sources `lib.sh` writes its line to `/tmp/ww-measuring-protocol` at start. While a harness engine (`white-whale-bench`, or the vLLM `dsv41-flash-exl3`) runs and no live protocol line exists, builds wait as before (a session started from an older checkout) |
 | Old lock | Builds wait while a session holds `/tmp/ww-cargo.lock`, and hold it shared while they run (transition period) |
+| Own caller's window | A window held by one of the wrapper's ancestors (a session script that builds inside its own `ww_measure.py run` window) protects the build's caller, not a measurement: it neither delays nor freezes the build; the wrapper logs it once ([N7](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n7-a-build-inside-its-own-callers-window-waits-forever)) |
+| Bounded wait | A wrapper that waited `WW_BUILD_MAX_WAIT_S` (default 7200 s) for a start gives up with exit 2 and the reason |
+| Test runs | `cargo test` compiles first (`--no-run`, frozen in windows), then runs its tests unfrozen once no window is open (a freeze stops test threads, not their clocks). `WW_BUILD_NO_FREEZE_TESTS=0`: one phase. `tools/test_all.sh` waits (`--wait-windows`) before its Python and mock steps ([N8](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n8-frozen-test-runs-fail-on-their-own-timeouts)) |
+| Killed wrapper | A watchdog (own session and scope) waits for the wrapper. When it dies without its exit trap (SIGKILL, systemd-oomd), the watchdog stops the build, frees the locks and logs to `/tmp/ww-build.d.orphans.log`; `--status` lists missed orphans, the next wrapper stops them ([N6](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n6-a-killed-wrapper-orphans-its-build)) |
+| Checkout | The source guard keys on the checkout the command builds: a `--manifest-path` directory, else the repository of the first `*.sh` argument, else the working directory ([N5](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n5-the-source-guard-keys-on-the-wrong-checkout)) |
 
 Timed windows per driver (`tests/test_harness_measuring.py` checks that every measuring driver has them, paired, with
 no boot or build inside):

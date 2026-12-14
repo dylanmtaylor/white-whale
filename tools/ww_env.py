@@ -84,14 +84,45 @@ KEY_NAMES = ("WW_API_KEY", "LITELLM_MASTER_KEY", "DSV41_API_KEY")
 DEFAULT_MODEL_DIR = "/mnt/models/dsv41-flash-exl3"
 
 
+def invoking_home(environ=None):
+    """The home directory of the user who runs the tool: under sudo (SUDO_USER set and not root) that user's home
+    from the password database, never root's (ops review pass 2, N3: `sudo tools/ww up` used to look for the
+    bridged file under /root, drop it silently and start an open server on a new tier under /root); else HOME."""
+    env = os.environ if environ is None else environ
+    user = env.get("SUDO_USER")
+    if user and user != "root":
+        import pwd
+        try:
+            return pwd.getpwnam(user).pw_dir
+        except KeyError:
+            pass
+    return env.get("HOME") or os.path.expanduser("~")
+
+
+def expand_home(path, environ=None):
+    """A leading ~/, $HOME/ or ${HOME}/ of `path` expanded with invoking_home()."""
+    for prefix in ("~", "$HOME", "${HOME}"):
+        if path == prefix or path.startswith(prefix + "/"):
+            return invoking_home(environ) + path[len(prefix):]
+    return path
+
+
 def bridge_file(environ=None):
     """The extra env file: WW_ENV_FILE from the environment, else the WW_ENV_FILE line of deploy/.env (the one way
-    to bridge a file outside the checkout, e.g. a workstation's ~/llm/models/.env: docs/workstation.md); None."""
+    to bridge a file outside the checkout, e.g. a workstation's ~/llm/models/.env: docs/workstation.md); None.
+    A leading ~/ in the line is the invoking user's home (expand_home), also under sudo."""
     explicit = get("WW_ENV_FILE", environ=environ)
     if explicit:
         return explicit
     named = _file_values(REPO / "deploy" / ".env").get("WW_ENV_FILE")
-    return os.path.expanduser(named) if named else None
+    return expand_home(named, environ) if named else None
+
+
+def missing_bridge(environ=None):
+    """The bridged env file (bridge_file) when it names a file that does not exist, else None. Callers that start a
+    server refuse then: the bridge holds the key and the host's settings."""
+    bridge = bridge_file(environ)
+    return bridge if bridge and not os.path.isfile(bridge) else None
 
 
 def env_files(environ=None):

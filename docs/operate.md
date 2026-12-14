@@ -51,6 +51,7 @@ Ownership (since 2026-12-13, [ops review M9](notes/code-review-ops-2026-12-13.md
 - A tier directory the engine cannot create, write or lock fails the boot with the reason and the fix. Before, it served without the disk tier and re-prefilled every stored context after each restart.
 - `WW_PREFIX_DISK_OPTIONAL=1` restores the lenient behaviour (one log line, disk tier off); `WW_PREFIX_DISK_MIB=0` turns the tier off on purpose.
 - `tools/ww up` creates a missing directory for the run ids when run as root, and warns when they cannot write it (`sudo chown <uid>:<gid> <dir>`, or set `WW_RUN_UID`/`WW_RUN_GID` in `deploy/.env`). Check after a move of the tier (rename stage 3) too.
+- Under `sudo`, `~` and `$HOME` (the `WW_ENV_FILE` line, the tier default) are the invoking user's home (`SUDO_USER`), not root's. `tools/ww up` refuses to start when the bridged env file is missing: it holds the key and the host's settings (since 2026-12-13, [ops review pass 2, N3](notes/code-review-ops-pass2-2026-12-13.md#n3-sudo-toolsww-up-loses-the-key-and-moves-the-tier)).
 
 The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespace_with`) covers:
 

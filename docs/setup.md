@@ -34,11 +34,16 @@ How to install White Whale on a new host, for anyone setting it up outside the b
 
 ## Build the image
 
-`deploy/build-image.sh` builds the current checkout (revision label = `git rev-parse HEAD`) and reads unset build names from `deploy/.env`.
+`deploy/build-image.sh` builds the current checkout (revision label = `git rev-parse HEAD`) and reads unset build names from the env files (`deploy/.env` and the file its `WW_ENV_FILE` line bridges).
 
-- **Without a tag argument** it tags `white-whale:<short sha>`. While production follows the moving tags (`WW_TP2_IMAGE` unset, `white-whale:latest` or `ds4-flash-rs:ww-env-latest`) it also moves `white-whale:latest` (the Compose default) and the deprecated alias `ds4-flash-rs:ww-env-latest`.
+- **Without a tag argument** it tags `white-whale:<short sha>`. It also moves `white-whale:latest` (the Compose default) and the deprecated alias `ds4-flash-rs:ww-env-latest` only when all three hold (since 2026-12-13, [ops review pass 2, N4](notes/code-review-ops-pass2-2026-12-13.md#n4-a-tag-less-build-moves-productions-tag)):
+  - production follows the moving tags (`WW_TP2_IMAGE` unset, `white-whale:latest` or `ds4-flash-rs:ww-env-latest`);
+  - the checkout is clean (no uncommitted change, no untracked file);
+  - it is the production checkout (`WW_PROD_REPO` when set, else a checkout with `deploy/.env`; a linked worktree has none), or `FORCE=1`.
+
+  Otherwise it prints why the moving tags stayed and the `tools/ww switch-image` line that runs the build.
 - **`WW_TP2_IMAGE` pinned to another image** (`tools/ww switch-image`, `tools/ww rollback`): the build never retags that name. It gets `white-whale:<short sha>` only and prints the `tools/ww switch-image` line that selects it (since 2026-12-13, [ops review M10](notes/code-review-ops-2026-12-13.md#m10-a-default-image-build-can-retag-the-production-selection)).
-- **With a tag argument** it tags only that name (`LATEST=1` also moves the moving tags). Building the selected name itself from a checkout with uncommitted changes needs `FORCE=1`.
+- **With a tag argument** it tags only that name. `LATEST=1` moves the moving tags to the build (from a checkout with uncommitted changes only with `FORCE=1`); `LATEST=0` never moves them. Building the selected name itself from a checkout with uncommitted changes needs `FORCE=1`.
 - **`WW_TARGET_CPU` unset (default)** builds the portable x86-64 binary that every published image uses. **Set** (`znver5`, `native`, `x86-64-v4`) it adds `-C target-cpu=<value>`: a native build that runs only on CPUs with those instructions, labelled `io.whitewhale.target-cpu` on the image. Use it only when a side-by-side measurement shows a significant end-to-end gain; the engine's host path is mostly launch- and wait-bound, so the usual answer is none ([CPU audit](notes/pcie-nvme-bandwidth-audit-2026-12-13.md)).
 
 ```sh

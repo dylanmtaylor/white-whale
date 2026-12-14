@@ -245,7 +245,7 @@ on_exit() {
     echo "$rc" > "$OUT/DONE"
     exit "$rc"
 }
-trap on_exit EXIT
+trap on_exit EXIT; HARNESS_RESTORE_ARMED=1   # lib.sh server_up: this handler applies the restore rule
 trap 'exit 130' INT TERM HUP
 
 read -r -a SE <<< "$SESSION_ENV"
