@@ -2,8 +2,6 @@
 
 ![white-whale top: the live dashboard's overview page, generation and prompt-processing rates, active requests, efficiency gauges and both GPUs](docs/images/dashboard-overview.png)
 
-*`white-whale top`, the built-in terminal dashboard ([docs/dashboard.md](docs/dashboard.md)), on production `white-whale:4c1fe9e` with one 196k-token coding session generating.*
-
 White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs.
 
 - **APIs:** it serves the Anthropic Messages, OpenAI Chat Completions and OpenAI Responses APIs plus DeepSeek-compatible paths directly to harnesses ([API.md](API.md)).
