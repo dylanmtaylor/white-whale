@@ -61,6 +61,20 @@ dependent launch is the model ([note §9](docs/notes/pdl-decode-2026-12-12.md#9-
 - A release tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) needs a `## vX.Y.Z` CHANGELOG section first. The release
   workflow publishes the image and creates the GitHub Release with that section as its notes.
 
+## Builds and harness drivers
+
+Rule (2026-12-13): builds run beside GPU sessions, so measurements must say when they are timed.
+
+- **Builds.** Run cargo and image builds through `tools/ww_build.sh` (memory cap, shared target directory, frozen
+  during timed windows; [AGENTS.md, "Build and test"](AGENTS.md#build-and-test)). Scripts that build call it too
+  (`tools/test_all.sh` does).
+- **Timed windows.** A harness driver that measures calls `measure_begin <label>` / `measure_end` (`lib.sh`) around
+  every client run whose times, rates or step costs are results; Python drivers use `ww_measure.window()`
+  (`tools/ww_measure.py`). Boots, primes, identity-only runs and analysis stay outside, so builds can use that time.
+- **Check.** `tests/test_harness_measuring.py` fails on a driver that sources `lib.sh` without a window (unless it is
+  listed with its reason in `EXEMPT`), on unpaired calls, and on a boot or build inside a window. The windows per
+  driver: [harness README](benchmarks/harness/README.md#builds-beside-a-gpu-session).
+
 ## Secrets
 
 - Keys never go on a command line (every user can read argv): curl through `ww_curl` / `auth_header_file`

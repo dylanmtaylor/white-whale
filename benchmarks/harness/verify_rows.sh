@@ -116,7 +116,9 @@ finish() { # finish NAME RC
 client() { # client DIR TAG CMD...
     local d=$1 tag=$2; shift 2; local r=0
     metrics > "$d/metrics-$tag-before.json"
+    measure_begin "$(basename "$d"):$tag"   # lib.sh: timed window (tools/ww_build.sh freezes builds)
     timeout 5400 "$@" > "$d/$tag.jsonl" 2> "$d/$tag.err" || r=$?
+    measure_end
     metrics > "$d/metrics-$tag-after.json"
     echo "${tag}_rc=$r" >> "$d/meta"; note "$(basename "$d") $tag rc=$r"; return $r
 }
@@ -155,6 +157,8 @@ run_nsys() { # run_nsys NAME SPEC: profiled boot, one short capture during greed
         metrics > "$d/metrics-nsys-before.json"
         local -a extra=()
         read -r -a extra <<< "${NSYS_APP_ARGS:-}"
+        # the whole capture (client start to nsys stop) is one timed window: the trace's kernel times are results
+        measure_begin "$name:nsys"
         "${APP[@]}" --tasks planning "${extra[@]}" > "$d/greedy-partial.jsonl" 2> "$d/greedy-partial.err" & local cl=$!
         local g0; g0=$(metrics | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["generated_tokens"])')
         for i in $(seq 1 120); do
@@ -168,6 +172,7 @@ run_nsys() { # run_nsys NAME SPEC: profiled boot, one short capture during greed
         docker exec "$SERVICE" /opt/nsys/target-linux-x64/nsys stop --session=ds4 >/dev/null || rc=5
         metrics > "$d/metrics-nsys-after.json"
         kill "$cl" 2>/dev/null; wait "$cl" 2>/dev/null
+        measure_end
     fi
     finish "$name" "$rc"; local f=$?
     unset WW_EXTRA_COMPOSE

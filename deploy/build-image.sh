@@ -8,7 +8,9 @@
 #           --env-file deploy/bundled-cuda.env (host CUDA bind moved out of the way).
 #   host    the workstation's fast path: cargo build on the host (Rust 1.100, CUDA 13.5 toolkit, FlashInfer
 #           checkout in WW_FLASHINFER_DIR), then the root Dockerfile copies target/release/white-whale; the
-#           container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda).
+#           container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda). With CARGO_TARGET_DIR set (the
+#           shared target directory of tools/ww_build.sh, the way to build on the workstation), the binary built there
+#           is copied to target/release/white-whale first.
 #   TAG     the image name. Default: WW_TP2_IMAGE when set (the image deploy/profiles/tp2-prefill.yml runs), else the
 #           release scheme white-whale:<short sha> plus the moving tags white-whale:latest (the tp2-prefill.yml and
 #           tools/ww default) and ds4-flash-rs:ww-env-latest (deprecated alias of white-whale:latest, kept for one
@@ -17,7 +19,8 @@
 #
 # Environment: WW_MODEL_DIR (default /mnt/models/dsv41-flash-exl3), WW_RECIPE_DIR (default
 # $WW_MODEL_DIR/recipe), WW_FLASHINFER_DIR (host: required; source: optional offline copy, else fetched),
-# WW_CUDA_DIR (host: toolkit, default /usr/local/cuda), CARGO_BUILD_JOBS, LATEST=1, DRY_RUN=1 (print the commands),
+# WW_CUDA_DIR (host: toolkit, default /usr/local/cuda), CARGO_BUILD_JOBS, CARGO_TARGET_DIR (host), LATEST=1,
+# DRY_RUN=1 (print the commands),
 # WW_TARGET_CPU (empty = the portable x86-64 build, the default and the published image; a value such as znver5, native or
 # x86-64-v4 adds -C target-cpu=<value> to RUSTFLAGS: an opt-in native build that only runs on hosts with that CPU, labelled
 # io.whitewhale.target-cpu on the image; use it only for a measured gain, see docs/setup.md).
@@ -63,11 +66,20 @@ source)
     ;;
 host)
     [[ -n ${WW_FLASHINFER_DIR:-} ]] || die "host build: set WW_FLASHINFER_DIR to a FlashInfer 946200de checkout (csrc/, include/)"
-    [[ -z ${CARGO_TARGET_DIR:-} ]] || die "host build: unset CARGO_TARGET_DIR (the Dockerfile copies target/release/white-whale)"
     rustflags=${RUSTFLAGS:-}
     [[ -n ${WW_TARGET_CPU:-} ]] && rustflags="$rustflags -C target-cpu=$WW_TARGET_CPU"
     run env CUDA_HOME="${WW_CUDA_DIR:-/usr/local/cuda}" WW_RECIPE_DIR="$recipe" WW_FLASHINFER_DIR="$WW_FLASHINFER_DIR" \
         RUSTFLAGS="$rustflags" cargo build --release --locked --features recipe-prefill,flashinfer-prefill
+    # the Dockerfile copies target/release/white-whale (the build context): bring a binary built in another target
+    # directory there (tools/ww_build.sh holds that directory's lock until this script ends, so it is this build's)
+    if [[ -n ${CARGO_TARGET_DIR:-} ]]; then
+        built=$(realpath -m "$CARGO_TARGET_DIR/release/white-whale")
+        if [[ $built != "$(realpath -m target/release/white-whale)" ]]; then
+            run mkdir -p target/release
+            run cp -f "$built" target/release/white-whale.tmp
+            run mv -f target/release/white-whale.tmp target/release/white-whale
+        fi
+    fi
     run docker build --label "org.opencontainers.image.revision=$rev" --build-arg "REVISION=$rev" \
         --build-arg "TARGET_CPU=${WW_TARGET_CPU:-}" "${tags[@]}" .
     ;;

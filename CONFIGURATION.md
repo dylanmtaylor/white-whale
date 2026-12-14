@@ -748,3 +748,16 @@ Driver variables of `benchmarks/harness/` (`lib.sh`, `warm_bracket.sh`). Engine 
 | `PHASES` | c6,c1,25k | warm_bracket.sh phases: any subset/order of pre, c6, c1, 25k, needle. |
 | `BOOT_ENV` | (empty) | warm_bracket.sh: extra session-wide boot env on top of production.env + WW_STEP_TIMING=1 WW_MOE_STATS=0. |
 | `CORES` | 1 | warm_bracket.sh: GPU core dumps (core-compose.yml). |
+| `HOLD_MEASURE` | 1 | warm_bracket.sh HOLD=1: the whole hold is a timed window (builds through tools/ww_build.sh stay frozen). 0 for callers that mark their own windows (turn_ttft.sh boots). |
+| `WW_MEASURING_FILE` | /tmp/ww-measuring | Timed-window marker: one line per process with an open window (lib.sh measure_begin / measure_end, tools/ww_measure.py). tools/ww_build.sh freezes its build while a live line exists. |
+| `WW_MEASURING_PROTOCOL` | /tmp/ww-measuring-protocol | One line per running driver that marks its windows (lib.sh writes it at a driver's start). Without a live line, a running harness engine makes tools/ww_build.sh wait as before the protocol. |
+| `WW_MEASURE_ACK_S` | 30 | measure_begin waits at most this long for every running build to report frozen, then measures anyway with a stderr line. |
+| `WW_BUILD_TARGET` | $HOME/.cache/white-whale-target | tools/ww_build.sh: shared CARGO_TARGET_DIR (dependencies compiled once for every worktree; one build at a time per directory). Empty: the checkout's own target/. A different checkout than the last one cleans the workspace's own packages first. |
+| `WW_BUILD_MEM_HIGH` | 24G | tools/ww_build.sh: MemoryHigh of the build scope and of ww-build.slice (all concurrent builds together). |
+| `WW_BUILD_MEM_MAX` | 32G | tools/ww_build.sh: MemoryMax of the build scope and of ww-build.slice. |
+| `WW_BUILD_CPUS` | 12-23,36-47 | tools/ww_build.sh: CPUs of the build (AllowedCPUs and taskset). Empty: no restriction. |
+| `WW_BUILD_SCOPE` | 1 | tools/ww_build.sh: 1 = transient user scope (memory cap, cgroup v2 freezer); 0 or no user systemd = no cap, frozen with SIGSTOP / SIGCONT of the process group. |
+| `WW_BUILD_LOCK` | /tmp/ww-cargo.lock | tools/ww_build.sh: the pre-wrapper build lock, honoured for a transition period: builds wait while another process holds it exclusively and hold it shared while they run. |
+| `WW_BUILD_BLOCK_CONTAINERS` | white-whale-bench dsv41-flash-exl3 | tools/ww_build.sh: containers that make builds wait while no running driver marks its windows (WW_MEASURING_PROTOCOL). |
+| `WW_BUILD_POLL_S` | 2 | tools/ww_build.sh: poll interval of the markers and containers. |
+| `WW_BUILD_THAW_GRACE_S` | 10 | tools/ww_build.sh: a frozen build thaws this long after the last window closed (back-to-back phases do not thaw it). |

@@ -22,7 +22,7 @@ Code conventions are in [CONTRIBUTING.md](CONTRIBUTING.md); documentation rules 
 | `native/` | CUDA kernels (sm_120 only) |
 | `ww-top/` | CUDA-free dashboard library + `ww-top` binary; the engine exposes it as `white-whale top` ([docs/dashboard.md](docs/dashboard.md)) |
 | `compose.yml`, `deploy/` | Compose files, the TP2 production profile (`deploy/profiles/tp2-prefill.yml`), image build (`deploy/build-image.sh`), `.env.example` |
-| `tools/` | Host-side tools: `configuration.toml` + `gen_configuration.py` (source of CONFIGURATION.md), `app_build.py` (agent fixtures), `check_links.py`, `check_names.py`, `gen_notes_index.py`, `env_rename.py`, `test_all.sh`, `test_gpu.sh` |
+| `tools/` | Host-side tools: `configuration.toml` + `gen_configuration.py` (source of CONFIGURATION.md), `app_build.py` (agent fixtures), `check_links.py`, `check_names.py`, `gen_notes_index.py`, `env_rename.py`, `test_all.sh`, `test_gpu.sh`, `ww_build.sh` (the build wrapper) + `ww_measure.py` (timed-window markers) |
 | `benchmarks/harness/` | The benchmark harness: `warm_bracket.sh`, `lib.sh`, per-lever drivers, `plans/` (written before GPU time), `analysis/` |
 | `benchmarks/experiment-ledger.md` | The experiment record. Its "Open items" section is the to-do list. There is no TODO.md |
 | `benchmarks/reports/` | Dated session records (never rewritten) |
@@ -50,19 +50,36 @@ Dated notes and reports are records: append a dated correction, never rewrite th
 Details: [docs/testing.md](docs/testing.md), [docs/setup.md](docs/setup.md).
 
 ```sh
+# Every cargo or image build on the workstation goes through the wrapper (below)
+B="env -u SHELLOPTS bash tools/ww_build.sh"
 # Host build (CUDA toolkit needed, no GPU): the production features are always on
-WW_FLASHINFER_DIR=/path/to/flashinfer cargo build --release --locked --features recipe-prefill,flashinfer-prefill
+$B cargo build --release --locked --features recipe-prefill,flashinfer-prefill   # WW_FLASHINFER_DIR defaulted
 # Tests (no GPU)
-cargo test --release --locked --features recipe-prefill,flashinfer-prefill
+$B cargo test --release --locked --features recipe-prefill,flashinfer-prefill
 python3 -m unittest discover -s tests -p 'test_*.py'
-env -u SHELLOPTS bash tools/test_all.sh          # every host-side check in one go
+env -u SHELLOPTS bash tools/test_all.sh          # every host-side check in one go (its cargo steps use the wrapper)
+$B deploy/build-image.sh host white-whale:<sha>  # the image
 # Docs checks (run before every docs commit)
 python3 tools/check_links.py && python3 tools/check_names.py
 python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py --check
 # GPU tests (two inference GPUs, the model pack): tools/test_gpu.sh
 ```
 
-- One heavy build at a time on a host that also serves the engine; never beside a running benchmark session.
+- **Builds go through `tools/ww_build.sh`** (agents and people), never a bare `cargo` or `build-image.sh` on the
+  workstation. It runs the command in a memory-capped user scope (24 GiB high / 32 GiB max, also for all concurrent
+  builds together; nice 10; CPUs 12–23, 36–47), so a build can no longer push the host into the memory pressure that
+  got the terminal killed on 2026-12-09.
+- It is **measurement-aware**: it freezes the build while a benchmark is in a timed window (the harness marks them,
+  [Benchmarking rules](#benchmarking-rules)) and thaws it afterwards. Builds may therefore run beside a GPU session,
+  between its windows; results stay unaltered.
+- **Shared target directory** (`~/.cache/white-whale-target`): worktrees reuse each other's compiled dependencies.
+  Cargo judges freshness by file times, so the wrapper cleans the workspace's own packages when another checkout
+  built last; one build at a time per directory. `WW_BUILD_TARGET=` opts out (the checkout's own `target/`).
+- `tools/ww_build.sh --status` shows open windows, waiting reasons and running builds; the interface and every
+  variable: its header and [CONFIGURATION.md](CONFIGURATION.md#harness-variables).
+- Transition: the wrapper still honours `/tmp/ww-cargo.lock` (it waits while a session holds it, and holds it shared
+  while it builds) and waits while a harness engine runs under a driver that predates the timed-window markers. The
+  lock goes away once no session takes it.
 - `cargo test` without the two features links a smaller binary; the image is always built with both.
 - The image: `deploy/build-image.sh host` (fast, host toolchain) or `deploy/build-image.sh source` (self-contained
   Docker build). Release tags `v*` publish `ghcr.io/theogravity/white-whale:<version>` and create the GitHub Release
@@ -100,6 +117,7 @@ ones that produced wrong conclusions when skipped (details in FINDINGS.md, "Trap
 | Leave production on the best qualified configuration after every session, and verify it is healthy | The engine is in daily use |
 | Every harness run restores production at its end (normal exit, error or signal) when it is down on the production host (`deploy/.env`, `STOP_PRODUCTION=1`, or a production stop earlier in the session), whatever its state at the start; `NO_RESTORE=1` is the only opt-out; the last output line is `production: up` or `production: DOWN` (`lib.sh` `restore_at_exit`, decision in `<out>/restore.log`) | Session T: the old rule (restore only when production was up at the run's start) left it down for 2 h 10 min |
 | Every command under ~10 minutes; long jobs in the background with periodic polls | Long foreground commands cannot be interrupted or redirected |
+| Mark every timed window: drivers call `measure_begin <label>` / `measure_end` (`lib.sh`) around each client run whose times are results, not around boots, primes, identity gates, image builds or analysis; session scripts wrap such runs in `python3 tools/ww_measure.py run <label> -- <cmd>` | `tools/ww_build.sh` freezes builds only inside marked windows; an unmarked measurement can share the host with a build |
 
 Production must be restored at the end of every session (an `EXIT` trap in the driver), and scratch prefix tiers
 deleted. Watch the kernel Xid count before and after every boot; a new Xid stops the session.

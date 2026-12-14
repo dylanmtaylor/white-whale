@@ -121,6 +121,7 @@ while IFS='|' read -r name args; do
     [ -n "$name" ] || continue
     alive || { stamp "server_gone_before_$name"; exit 1; }
     stamp "arm_${name}_start"; prom "$name-before"
+    measure_begin "vllm:$name"   # lib.sh: timed window (tools/ww_build.sh freezes builds)
     if [ "${args:0:1}" = "!" ]; then
         # "name|!command": a shell command against the running server (BASE, API_KEY, AUTH_HDR and O exported;
         # ww_curl for HTTP), e.g. the drafter-diff replay (plans/drafter-diff-probe.md)
@@ -133,5 +134,6 @@ while IFS='|' read -r name args; do
         timeout 5400 env -C "$REPO_T" $UV app_build.py --base "$BASE" $args --chat-template-kwargs "$CTK" > "$O/$name.jsonl" 2> "$O/$name.err"
     fi
     echo "arm_${name}_rc=$? $(date -Is)" >> "$O/meta"
+    measure_end
     prom "$name-after"
 done <<< "$ARMS"
