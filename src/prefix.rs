@@ -4114,7 +4114,7 @@ mod tests {
         let limits = persist::Limits { threads: 1, queue: 1, bytes: 1 << 30 };
         c.disk_io.limits = Some(limits);
         let (go, gate) = std::sync::mpsc::channel::<()>();
-        assert!(c.disk_io.persister.submit(1, limits, move || drop(gate.recv())).is_some());
+        assert!(c.disk_io.persister.submit(1, limits, move || { let _ = gate.recv(); }).is_some());
         let refused = persist::stats::refused();
         c.store_for_tests(&tokens, 2, 100, false)?;
         let key = c.key_at(&tokens, 2, 2)?;
