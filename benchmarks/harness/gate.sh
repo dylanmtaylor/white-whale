@@ -5,6 +5,7 @@
 #   the ~505k prompt, the mixed sequence, the essay -> 6 x 100k out-of-memory check,
 #   and C1 / C4 / C6 decode. Results: $OUT/summary.log; then restores production.
 H="$(dirname "$0")"; source "$H/lib.sh"
+gpu_lock_take || exit 75   # lib.sh: the GPU job lock for the whole gate; its nested drivers inherit it
 # end of run, also on error or signal (lib.sh install_restore_trap): harness engine down, restore_at_exit
 # (NO_RESTORE=1 skips), then the `production: up|DOWN` line
 install_restore_trap

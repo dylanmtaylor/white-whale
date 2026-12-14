@@ -27,8 +27,20 @@
 #                     container; the samplers and GPU-in-use checks query them
 #   WW_MEASURING_FILE / WW_MEASURING_PROTOCOL  timed-window and protocol markers read by tools/ww_build.sh
 #                     (default /tmp/ww-measuring, /tmp/ww-measuring-protocol; measure_begin below)
+#   WW_GPU_LOCK      the GPU job lock (default /tmp/ds4-gpu-job.lock): gpu_lock_take below; server_up and
+#                     stop_production take it, reentrant within a session (WW_GPU_LOCK_FD, an inherited descriptor)
 # Every driver takes ENV=VAL arguments; they are exported after production.env, so they win.
 set -o pipefail
+# Test sandbox guard, FIRST (ops review pass 6, U3): WW_TEST_SANDBOX=1 belongs to tests/_sandbox.py, which also sets
+# WW_TEST_SANDBOX_DIR to its live directory (deny stubs in bin/, blocked.log). Leaked into a real shell, it made a
+# driver stop production and then refuse the restore (tools/ww refuses up / down under it). Refuse the whole run here,
+# before anything is stopped or written.
+if [ "${WW_TEST_SANDBOX:-}" = 1 ] && ! { [ -n "${WW_TEST_SANDBOX_DIR:-}" ] && [ -f "$WW_TEST_SANDBOX_DIR/blocked.log" ] \
+        && [ -d "$WW_TEST_SANDBOX_DIR/bin" ]; }; then
+    echo "$(basename "$0"): refused: WW_TEST_SANDBOX=1 is set but no test sandbox is running (it belongs to" \
+         "tests/_sandbox.py, tools/test_all.sh and CI): unset WW_TEST_SANDBOX to run for real; nothing was stopped" >&2
+    exit 3
+fi
 HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HARNESS/../.." && pwd)"
 # WW_* names; legacy-prefix exports and ENV=VAL arguments are mapped (one deprecation line each).
@@ -291,6 +303,27 @@ require_ww_image() {
     return 1
 }
 
+# GPU job lock (ops review pass 6, U1 / U2; README "GPU job lock"): one GPU job at a time. Every harness boot holds
+# WW_GPU_LOCK: server_up and stop_production take it first, before production is stopped, for every driver; drivers
+# that boot otherwise (warm_bracket.sh, vllm_reference.sh) or hold it for a whole session (prefix_grid.sh,
+# verify_rows.sh, prefix_share.sh, gate.sh) call gpu_lock_take themselves. Reentrant within a session (tools/ww_env.sh
+# ww_gpu_lock): a descriptor inherited from the caller (WW_GPU_LOCK_FD; a session script's `exec 9>>"$WW_GPU_LOCK";
+# flock 9; export WW_GPU_LOCK_FD=9`), or a recorded owner that is an ancestor of this process, counts as held, so a
+# session takes it once and every driver and tools/test_gpu.sh it runs proceeds. Held by an unrelated process: the
+# run is refused with that process's pid and command name; it stops nothing, takes no harness engine down and
+# restores nothing (HARNESS_REFUSED; harness_on_exit, _restore_at_exit).
+GPU_LOCK=${WW_GPU_LOCK:-$WW_GPU_LOCK_DEFAULT}
+HARNESS_REFUSED=
+# gpu_lock_take [WAIT_S]: hold the GPU job lock (wait up to WAIT_S for it), else print the refusal and return 1
+gpu_lock_take() {
+    ww_gpu_lock "$GPU_LOCK" "${1:-0}" && return 0
+    HARNESS_REFUSED=$WW_GPU_LOCK_WHY
+    echo "$(date -Is) $(basename "$0") $$: refused: $WW_GPU_LOCK_WHY" >> "$OUT/restore.log"
+    echo "$(basename "$0"): refused: $WW_GPU_LOCK_WHY: one GPU job at a time; production and the GPUs were not" \
+         "touched (benchmarks/harness/README.md, GPU job lock)" >&2
+    return 1
+}
+
 # server_up ENV=VAL...: stop production and any previous harness server, start a fresh one, wait
 # until it serves (fails if the container exits). Drivers install the restore trap (install_restore_trap) first.
 # Restore safety net (ops review pass 2, N1): production is never stopped by a script without the restore rule.
@@ -301,15 +334,13 @@ require_ww_image() {
 #   - Otherwise (a subshell, whose trap would restore production as soon as the subshell ends): refuse, before
 #     production is stopped.
 server_up() {
-    if [ -z "${HARNESS_RESTORE_ARMED:-}" ]; then
-        if [ "$BASH_SUBSHELL" = 0 ]; then
-            install_restore_trap
-        else
-            echo "server_up: refusing to stop production in a subshell without the restore trap: call" \
-                 "install_restore_trap in the script's top-level shell first (benchmarks/harness/README.md, Restore rule)" >&2
-            return 1
-        fi
+    if [ -z "${HARNESS_RESTORE_ARMED:-}" ] && [ "$BASH_SUBSHELL" != 0 ]; then
+        echo "server_up: refusing to stop production in a subshell without the restore trap: call" \
+             "install_restore_trap in the script's top-level shell first (benchmarks/harness/README.md, Restore rule)" >&2
+        return 1
     fi
+    gpu_lock_take || exit 75   # GPU job lock, before the trap and before production is stopped
+    [ -n "${HARNESS_RESTORE_ARMED:-}" ] || install_restore_trap
     load_key || return 1
     apply_env "$@"
     require_ww_image "$WW_TP2_IMAGE" || return 1
@@ -330,14 +361,25 @@ server_up() {
 # project, without any harness setting), then docker stop + rm for any production container still there
 # (WW_PROD_CONTAINER, the pre-rename name, a container started from another copy of the compose files).
 # A production container that exists is recorded in the session marker (PROD_MARKER) and <out>/restore.log first.
+# The GPU job lock comes first (gpu_lock_take; held by another job: exit 75, nothing stopped). A refused `tools/ww down`
+# (exit 3, its WW_TEST_SANDBOX=1 belt) ends the run with exit 3 before the docker fallback: production is never
+# stopped by a run whose restore `tools/ww up` would refuse too (ops review pass 6, U3).
 stop_production() {
-    local c seen=()
+    local c seen=() rc=0 err
+    gpu_lock_take || exit 75
     for c in "${PROD_CONTAINERS[@]}"; do docker ps -aq -f "name=^$c\$" | grep -q . && seen+=("$c"); done
     if [ ${#seen[@]} -gt 0 ]; then
         echo "$(date -Is) $(basename "$0") $$: stopped ${seen[*]} (out $OUT)" >> "$PROD_MARKER"
         echo "$(date -Is) stop_production: stopping ${seen[*]}; session marker $PROD_MARKER" >> "$OUT/restore.log"
     fi
-    production_env "$PROD_REPO/tools/ww" down >/dev/null 2>&1 || true
+    err=$(production_env "$PROD_REPO/tools/ww" down 2>&1 >/dev/null) || rc=$?
+    if [ "$rc" = 3 ]; then
+        HARNESS_REFUSED="tools/ww down refused (exit 3): ${err##*$'\n'}"
+        echo "$(date -Is) stop_production: $HARNESS_REFUSED; nothing stopped" >> "$OUT/restore.log"
+        echo "$(basename "$0"): refused: \`tools/ww down\` refused (exit 3; WW_TEST_SANDBOX=1?): production was not" \
+             "stopped; unset WW_TEST_SANDBOX to run for real" >&2
+        exit 3
+    fi
     for c in "${PROD_CONTAINERS[@]}"; do
         docker ps -aq -f "name=^$c\$" | grep -q . || continue
         { docker stop -t 240 "$c"; docker rm "$c"; } >/dev/null 2>&1 || true
@@ -391,6 +433,16 @@ _restore_at_exit() {
     local force=${1:-} why="" log="$OUT/restore.log"
     _rlog() { echo "$(date -Is) $(basename "$0") $$: $*" >> "$log"; }
     if production_running; then _rlog "end of run: production running, no restore needed"; return 0; fi
+    # a refused run touched nothing, and production never starts on cards another GPU job holds (GPU job lock; the
+    # wait covers a released hold whose lock outlives its DONE file for a moment)
+    if [ -n "$HARNESS_REFUSED" ]; then
+        _rlog "end of run: production DOWN, not restored: this run was refused ($HARNESS_REFUSED)"; return 0
+    fi
+    if ! ww_gpu_lock "$GPU_LOCK" "${WW_GPU_LOCK_RESTORE_WAIT_S:-120}"; then
+        _rlog "end of run: production DOWN, not restored: $WW_GPU_LOCK_WHY (that GPU job owns the cards)"
+        echo "production not restored: $WW_GPU_LOCK_WHY" >&2
+        return 0
+    fi
     if [ -n "$force" ]; then why=$force
     elif [ -n "${NO_RESTORE:-}" ] && [ "$NO_RESTORE" != 0 ]; then
         _rlog "end of run: production DOWN, not restored: NO_RESTORE=$NO_RESTORE"; return 0
@@ -483,15 +535,10 @@ _exit_trap_body() {
 }
 
 # _restore_owner_is_ancestor: WW_RESTORE_OWNER is set, is not this process, and is one of its ancestors (a stale value
-# exported into an interactive shell, or a finished owner, does not count). Reads parent pids only (ps -o ppid=).
+# exported into an interactive shell, or a finished owner, does not count). Reads parent pids only (tools/ww_env.sh
+# _ww_is_ancestor, which the GPU job lock uses too).
 _restore_owner_is_ancestor() {
-    local o=${WW_RESTORE_OWNER:-} p=$PPID n=0
-    [ -n "$o" ] && [ "$o" != "$$" ] || return 1
-    while [ -n "$p" ] && [ "$p" -gt 1 ] && [ $n -lt 64 ]; do
-        [ "$p" = "$o" ] && return 0
-        p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' '); n=$((n + 1))
-    done
-    return 1
+    [ "${WW_RESTORE_OWNER:-}" != "$$" ] && _ww_is_ancestor "${WW_RESTORE_OWNER:-}"
 }
 
 harness_on_exit() {
@@ -504,6 +551,15 @@ harness_on_exit() {
     # shellcheck disable=SC2086  # a pid list; finished pids are fine
     [ -z "${HARNESS_BG_PIDS:-}" ] || kill $HARNESS_BG_PIDS 2>/dev/null || true
     auth_cleanup
+    # refused (GPU job lock held by another job, `tools/ww down` refused) or not holding the lock: the harness engine
+    # that runs, if any, is another job's; take nothing down and restore nothing
+    if [ -n "$HARNESS_REFUSED" ] || ! ww_gpu_lock "$GPU_LOCK"; then
+        echo "$(date -Is) $(basename "$0") $$: end of run (exit $rc): refused (${HARNESS_REFUSED:-$WW_GPU_LOCK_WHY});" \
+             "no engine taken down, production not restored" >> "$log"
+        measure_clear
+        production_postcheck
+        exit "$rc"
+    fi
     if [ -n "${KEEP:-}" ] && [ "$KEEP" != 0 ] && docker ps -q -f "name=^$SERVICE\$" 2>/dev/null | grep -q .; then
         kept=1
     else

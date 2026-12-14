@@ -23,6 +23,7 @@
 #                      AUTH_HDR is empty. Exported, so `bash -c` commands can call it too.
 #   auth_cleanup       remove the file this shell's auth_header_file created (call it in the EXIT trap); an
 #                      inherited file (the caller's) is left alone.
+#   ww_gpu_lock FILE [WAIT_S]  take the GPU job lock, reentrant within a session (section "GPU job lock" below).
 # The key never goes on a command line: every process's argv is readable by every user (ps, /proc/<pid>/cmdline).
 _WW_ENV_REPORTED=${_WW_ENV_REPORTED:-}
 
@@ -126,4 +127,79 @@ auth_cleanup() {
     [ -n "${AUTH_HDR:-}" ] && [ "${AUTH_HDR_OWNER:-}" = "$$" ] || return 0
     case ${AUTH_HDR%/*} in */ww-auth.*) rm -rf -- "${AUTH_HDR%/*}" ;; esac
     unset AUTH_HDR AUTH_HDR_OWNER
+}
+
+# ------------------------------------------------------------------------------------------------ GPU job lock
+# One GPU job at a time (benchmarks/harness/README.md "GPU job lock"; ops review pass 6, U1 / U2). Every harness boot
+# (benchmarks/harness/lib.sh gpu_lock_take: server_up, stop_production, warm_bracket.sh and the session drivers) and
+# every GPU test target (tools/ww_build.sh WW_BUILD_TEST_LOCK, which tools/test_gpu.sh sets to WW_GPU_LOCK) holds the
+# lock file WW_GPU_LOCK (default /tmp/ds4-gpu-job.lock). The lock is reentrant within a session: a session script
+# takes it once and every driver and GPU test it runs proceeds.
+#   1. Inherited descriptor: a descriptor of this process names FILE and holds the lock (WW_GPU_LOCK_FD first, then
+#      any other: `flock FILE cmd`, a session's `exec 9>>FILE; flock 9`). Nothing to take.
+#   2. Ancestor owner: the owner recorded in FILE (`pid=<pid> comm=<name>`, written by step 3) is an ancestor of this
+#      process, still has FILE open, and the lock is held (a child whose descriptors were closed, e.g. by Python's
+#      subprocess). Nothing to take.
+#   3. Otherwise flock -n (-w WAIT_S when given) on a new descriptor; on success the owner line goes to FILE and
+#      WW_GPU_LOCK_FD is exported, so children inherit the lock.
+# ww_gpu_lock FILE [WAIT_S]: status 0 when held (WW_GPU_LOCK_HOW = inherited | ancestor | taken); 1 when another
+# process holds it (WW_GPU_LOCK_WHY names that process by pid and command name, never its arguments); 2 when FILE
+# cannot be opened. Call it in the shell that needs the lock, never in $(...): the descriptor would close with it.
+WW_GPU_LOCK_DEFAULT=/tmp/ds4-gpu-job.lock
+_ww_ppid() { awk '/^PPid:/ {print $2}' "/proc/$1/status" 2>/dev/null; }
+_ww_is_ancestor() { # _ww_is_ancestor PID: PID is a proper ancestor of this shell (parent pids from /proc/<pid>/status)
+    local o=$1 p n=0
+    [ -n "$o" ] && [ "$o" != "$BASHPID" ] || return 1
+    p=$(_ww_ppid "$BASHPID")
+    while [ -n "$p" ] && [ "$p" -gt 1 ] && [ $n -lt 64 ]; do
+        [ "$p" = "$o" ] && return 0
+        p=$(_ww_ppid "$p"); n=$((n + 1))
+    done
+    return 1
+}
+_ww_has_open() { # _ww_has_open PID PATH: PID has a descriptor on PATH (a resolved path)
+    local l
+    for l in /proc/"$1"/fd/*; do [ "$(readlink -- "$l" 2>/dev/null)" = "$2" ] && return 0; done
+    return 1
+}
+_ww_comm() { cat "/proc/$1/comm" 2>/dev/null || echo '?'; }   # the command name only, never the arguments
+ww_gpu_lock() {
+    local f=${1:-} wait=${2:-0} want cand fd rec ino pid cands=()
+    WW_GPU_LOCK_HOW="" WW_GPU_LOCK_WHY=""
+    [ -n "$f" ] || { WW_GPU_LOCK_WHY="no GPU job lock file named"; return 2; }
+    want=$(readlink -m -- "$f")
+    # 1. an inherited (or this shell's own) descriptor that holds it
+    [ -n "${WW_GPU_LOCK_FD:-}" ] && cands+=("$WW_GPU_LOCK_FD")
+    for cand in /proc/"$BASHPID"/fd/*; do cands+=("${cand##*/}"); done
+    for cand in "${cands[@]}"; do
+        [ "$cand" -gt 2 ] 2>/dev/null || continue
+        [ "$(readlink -- "/proc/$BASHPID/fd/$cand" 2>/dev/null)" = "$want" ] || continue
+        if flock -n -x "$cand" 2>/dev/null; then
+            export WW_GPU_LOCK_FD=$cand; WW_GPU_LOCK_HOW=inherited; return 0
+        fi
+    done
+    # 2. the recorded owner is an ancestor that still has the file open, and the lock is held
+    rec=$(sed -n '1s/^pid=\([0-9][0-9]*\).*/\1/p' "$f" 2>/dev/null)
+    if [ -n "$rec" ] && _ww_is_ancestor "$rec" && _ww_has_open "$rec" "$want" && ! flock -n "$f" true 2>/dev/null; then
+        WW_GPU_LOCK_HOW=ancestor; return 0
+    fi
+    # 3. take it
+    exec {fd}>>"$f" || { WW_GPU_LOCK_WHY="cannot open the GPU job lock $f"; return 2; }
+    if { [ "$wait" -gt 0 ] 2>/dev/null && flock -w "$wait" -x "$fd"; } || flock -n -x "$fd"; then
+        printf 'pid=%s comm=%s since=%s\n' "$BASHPID" "$(_ww_comm "$BASHPID")" "$(date -Is)" > "$f"
+        export WW_GPU_LOCK_FD=$fd; WW_GPU_LOCK_HOW=taken; return 0
+    fi
+    exec {fd}>&-
+    # the holder: the recorded owner when it still has the file open, else the kernel's lock table (/proc/locks)
+    pid=""
+    if [ -n "$rec" ] && _ww_has_open "$rec" "$want"; then pid=$rec
+    else
+        ino=$(stat -L -c %i -- "$f" 2>/dev/null)
+        [ -n "$ino" ] && pid=$(awk -v i=":$ino" '$2 == "FLOCK" && substr($6, length($6) - length(i) + 1) == i {
+            print $5; exit }' /proc/locks 2>/dev/null)
+        [ -n "$pid" ] && [ -d "/proc/$pid" ] || pid=""
+    fi
+    if [ -n "$pid" ]; then WW_GPU_LOCK_WHY="the GPU job lock $f is held by pid $pid ($(_ww_comm "$pid"))"
+    else WW_GPU_LOCK_WHY="the GPU job lock $f is held by another process"; fi
+    return 1
 }

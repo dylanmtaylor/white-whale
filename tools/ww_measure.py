@@ -143,6 +143,17 @@ def window(label: str, enabled: bool = True):
         end()
 
 
+def gpu_lock_fds() -> tuple[int, ...]:
+    """The session's GPU job lock descriptor (WW_GPU_LOCK_FD, benchmarks/harness/README.md "GPU job lock") when it is
+    open here: passed down to CMD, which subprocess would otherwise close, so the drivers CMD runs inherit the lock."""
+    try:
+        fd = int(ww_env.get("WW_GPU_LOCK_FD", ""))
+        os.fstat(fd)
+    except (ValueError, OSError):
+        return ()
+    return (fd,) if fd > 2 else ()
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["status"]:
         for name, path in (("windows", measuring_file()), ("protocol", protocol_file())):
@@ -156,7 +167,7 @@ def main(argv: list[str]) -> int:
             print("ww_measure: run LABEL -- CMD [ARGS...]", file=sys.stderr)
             return 64
         with window(label):
-            return subprocess.run(cmd).returncode
+            return subprocess.run(cmd, pass_fds=gpu_lock_fds()).returncode
     print(__doc__.split("\n\n")[1], file=sys.stderr)
     return 64
 

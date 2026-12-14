@@ -202,6 +202,17 @@ class LibMarkers(unittest.TestCase):
         self.assertEqual(r.stdout.strip(), "label=cli")
         self.assertFalse((self.t / "meas").exists())
 
+    def test_cli_run_passes_the_sessions_gpu_lock_descriptor_down(self):
+        # ops review pass 6, U2: a session's WW_GPU_LOCK_FD survives `ww_measure.py run` (subprocess closes descriptors)
+        lock = self.t / "gpu.lock"
+        with open(lock, "a") as fh:
+            fd = fh.fileno()
+            r = subprocess.run([sys.executable, "-I", str(REPO / "tools/ww_measure.py"), "run", "cli", "--", "readlink",
+                                f"/proc/self/fd/{fd}"], env=dict(self.env, WW_GPU_LOCK_FD=str(fd)), pass_fds=[fd],
+                               capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), str(lock))
+
 
 # Real user systemd scopes (WrapperFreezeScope) only when a human opts in: WW_TEST_REAL_SCOPES=1, outside a GPU session
 # (ops review pass 5, I3). The probe runs in the class's setUp, never at import, and with the real PATH (the sandbox's
@@ -581,6 +592,28 @@ class WrapperFreeze(unittest.TestCase):
         r = subprocess.run(["flock", str(lock)] + suite, env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("held by the caller", r.stderr)
+        self.assertEqual(calls.read_text().splitlines()[-1], "lock: held")
+        # ops review pass 6, U2, the same rule as every harness boot (tools/ww_env.sh ww_gpu_lock): a session's
+        # descriptor passed down through WW_GPU_LOCK_FD ...
+        calls.unlink()
+        with open(lock, "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            r = subprocess.run(suite, env=env | {"WW_GPU_LOCK_FD": str(fh.fileno())}, pass_fds=[fh.fileno()],
+                               capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("held by the caller (inherited)", r.stderr)
+        self.assertEqual(calls.read_text().splitlines()[-1], "lock: held")
+        # ... and a session that took it with the library call, whose child lost the descriptor (Python's subprocess
+        # closes it): the recorded owner is an ancestor
+        calls.unlink()
+        # (the wait: the previous wrapper's watchdog can hold the inherited descriptor for a moment)
+        r = subprocess.run(["bash", "-c", 'source "$1"; shift; '
+                            'ww_gpu_lock "$WW_GPU_LOCK" 30 || { echo "$WW_GPU_LOCK_WHY" >&2; exit 9; }; '
+                            'python3 -c "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)" "$@"',
+                            "session", str(REPO / "tools" / "ww_env.sh")] + suite,
+                           env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("held by the caller (ancestor)", r.stderr)
         self.assertEqual(calls.read_text().splitlines()[-1], "lock: held")
 
     def test_pre_protocol_container_waits_and_protocol_line_releases(self):

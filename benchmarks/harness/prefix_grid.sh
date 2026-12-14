@@ -122,11 +122,10 @@ command -v docker >/dev/null || die "docker not found"
 command -v nvidia-smi >/dev/null || die "nvidia-smi not found (needed for the GPU-in-use check)"
 docker image inspect "$WW_IMAGE" >/dev/null 2>&1 || die "image $WW_IMAGE not found (build it first)"
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot create $OUT"
-exec 9>"${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"
-flock -n 9 || die "another GPU job holds ${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}: one GPU job at a time"
 export WW_BENCH_OUT=$OUT
 # shellcheck source=lib.sh
 source "$HERE/lib.sh"
+gpu_lock_take || exit 75   # lib.sh: the GPU job lock for the whole session; the guard's warm_bracket.sh inherits it
 require_ww_image "$WW_IMAGE" || exit 2
 docker ps -q -f "name=^$SERVICE\$" | grep -q . && die "a harness engine ($SERVICE) is already running"
 prod_up=0; production_running && prod_up=1
@@ -237,7 +236,7 @@ run_guard() { # run_guard G|L
     note "guard-$g: warm_bracket.sh C (PRIME=cold PHASES=c1,25k WW_PREFIX_GRID=$v)"
     local xb; xb=$(xid_count)
     WW_BENCH_OUT="$d" PRIME=cold PHASES=c1,25k BOOT_ENV="WW_PREFIX_GRID=$v${EXTRA[*]:+ ${EXTRA[*]}}" \
-        WW_GPU_LOCK="$OUT/guard.lock" NO_RESTORE=1 STOP_PRODUCTION=0 \
+        NO_RESTORE=1 STOP_PRODUCTION=0 \
         env -u SHELLOPTS bash "$HERE/warm_bracket.sh" C > "$d/guard.out" 2>&1
     local rc=$? xa; xa=$(xid_count)
     { echo "rc=$rc"; echo "xid_before=$xb"; echo "xid_after=$xa"; } > "$d/guard.meta"

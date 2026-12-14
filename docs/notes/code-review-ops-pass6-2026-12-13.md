@@ -167,3 +167,42 @@ outlives the run, or a partial run of a module without the import (section 5). F
 - No GPU, Docker, build or `tools/test_all.sh` cargo step; `WrapperFreezeScope` (opt-in) not run.
 - `python3 -m pytest`: not installed (section 1).
 - The production checkout and session AD's files were not opened.
+
+## 6. Fixed (2026-12-13, branch `fix/ops-pass6`)
+
+One mechanism per concern, in `lib.sh` (the lock primitive in `tools/ww_env.sh`, which `lib.sh` and
+`tools/ww_build.sh` both source). Its one place: [harness README, GPU job lock](../../benchmarks/harness/README.md#gpu-job-lock).
+
+| Finding | Change | Removed |
+|---|---|---|
+| U1 | `lib.sh` `gpu_lock_take` (on `tools/ww_env.sh` `ww_gpu_lock`): `server_up` and `stop_production` take `WW_GPU_LOCK` first, before the restore trap and before production is stopped, so all eleven `lib.sh`-booting drivers hold it. Held by an unrelated process: exit 75 with its pid and command name (never its arguments); the run stops nothing, takes no harness engine down and restores nothing. `restore_at_exit` starts production only while the run can hold the lock (`WW_GPU_LOCK_RESTORE_WAIT_S`, 120 s) | — |
+| U2 | Reentrant: held already when a descriptor of the process names the file and holds it (`WW_GPU_LOCK_FD`, exported by the taker, or any inherited one), or when the owner recorded in the file (`pid=… comm=…`) is an ancestor that still has it open. `warm_bracket.sh`, `vllm_reference.sh`, `prefix_grid.sh`, `verify_rows.sh`, `prefix_share.sh` and `gate.sh` call `gpu_lock_take` at their start; `turn_ttft.sh` before each step that stops production. The T3 gate (`ww_build.sh` `test_lock`) uses the same call; `tools/ww_measure.py run` passes `WW_GPU_LOCK_FD` down | Per-driver `exec 9>…; flock -n 9` (four drivers); `turn_ttft.sh` `wait_gpu_lock`; the guards' private `guard.lock`; `ww_build.sh`'s own descriptor scan; `lib.sh`'s `ps`-based ancestor walk |
+| U1 docs | The three "every harness boot holds it" claims (`docs/testing.md`, `ww_build.sh`, `test_gpu.sh`) now hold and name the reentrant rule. Also: harness README section and safety line, the `turn_ttft.sh` "GPU lock" paragraph, an AGENTS.md benchmarking rule (the session pattern), `CONFIGURATION.md` | — |
+| U3 | `lib.sh` checks `WW_TEST_SANDBOX=1` first, at source time: without a live sandbox directory (`WW_TEST_SANDBOX_DIR` with `bin/` and `blocked.log`) the run refuses with exit 3 and one line that says to unset it. `stop_production` treats a `tools/ww down` refusal (exit 3) as fatal: no docker fallback, no restore. The `tools/ww` and `build-image.sh` refusals say "unset WW_TEST_SANDBOX to run for real" | `stop_production`'s `tools/ww down … \|\| true` |
+| U4 | `LATEST=1 deploy/build-image.sh promote` records the image `white-whale:latest` named before (tag, id, promoted image and id, UTC time) in `deploy/.previous-latest` (gitignored; `DRY_RUN=1` prints it). Its pin warning says "production follows the pin, not latest". `tools/ww rollback` (no pin) prefers the record to the CHANGELOG guess while `white-whale:latest` still names the promoted image, takes newer pin-file history instead, and names its source; a stale record is ignored with a note | — |
+
+New tests (13):
+
+- `test_harness_restore.py` `GpuJobLock` (5):
+  - each of the eleven drivers refuses while an unrelated process holds the lock: exit 75, the holder's pid and command name, no stop, no compose call, no restore;
+  - a child driver with the inherited descriptor proceeds;
+  - the session pattern runs a direct and a Python-launched driver (ancestor owner);
+  - two unrelated drivers cannot both boot (the refused one leaves the other's engine up);
+  - no driver opens the lock itself.
+- `test_harness_restore.py` `LeakedSandboxFlag` (2): the reviewer's `probe_leak.py` for `decode.sh` and `warm_bracket.sh` (exit 3, one line, no stop, no `RESTORE-FAILED`); with a sandbox directory, the refused `tools/ww down` never falls back to docker.
+- `test_warm_bracket.py` (1): an inherited lock counts as held. The held-lock refusal is now exit 75 and names the holder.
+- `test_harness_measuring.py` (1): `ww_measure.py run` passes the descriptor down. `test_gpu_suite_takes_the_gpu_job_lock` also covers the test gate with `WW_GPU_LOCK_FD` and with a recorded ancestor owner.
+- `test_ww.py` (4): promote records the replaced image (dry run); rollback uses the record (the reviewer's `aaa` / `ccc` / `bbb` scenario now selects `aaa`); a stale or pinned record is ignored; newer pin history wins.
+
+| Check | Result |
+|---|---|
+| `WW_TEST_SANDBOX=1 python3 -m unittest discover -s tests -p 'test_*.py'` | `Ran 520 tests`, `OK (skipped=21)`; `test sandbox: blocked-command log empty (8 expected calls)` |
+| `bash -n` on every harness script, `tools/ww_env.sh`, `ww_build.sh`, `test_gpu.sh`, `build-image.sh` | Pass |
+| Docs checks, `tools/env_rename.py --check .` | Pass |
+
+- Not run: no GPU, Docker, build or `tools/test_all.sh` cargo step. Session AD's production checkout runs the old
+  drivers until this branch is merged and pulled there.
+- `promote` writes the record into the checkout it runs from: run it from the production checkout, whose `tools/ww`
+  reads it (`docs/operate.md` says so).
+- A session script that opens the lock with `>` instead of `>>` empties a running holder's owner line; the README
+  pattern uses `>>`.

@@ -36,11 +36,10 @@ fi
 [ -n "${WW_IMAGE:-}" ] || die "set WW_IMAGE"
 docker image inspect "$WW_IMAGE" >/dev/null 2>&1 || die "image $WW_IMAGE not found"
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot create $OUT"
-exec 9>"${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"
-flock -n 9 || die "another GPU job holds the GPU lock"
 export WW_BENCH_OUT=$OUT
 # shellcheck source=lib.sh
 source "$HERE/lib.sh"
+gpu_lock_take || exit 75   # lib.sh: the GPU job lock for the whole session
 require_ww_image "$WW_IMAGE" || exit 2
 docker ps -q -f "name=^$SERVICE\$" | grep -q . && die "a harness engine ($SERVICE) is already running"
 prod_up=0; production_running && prod_up=1

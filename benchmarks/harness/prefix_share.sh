@@ -45,11 +45,10 @@ fi
 [ -n "${WW_IMAGE:-}" ] || die "set WW_IMAGE to the engine image under test"
 docker image inspect "$WW_IMAGE" >/dev/null 2>&1 || die "image $WW_IMAGE not found"
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot create $OUT"
-exec 9>"${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"
-flock -n 9 || die "another GPU job holds the GPU lock"
 export WW_BENCH_OUT=$OUT
 # shellcheck source=lib.sh
 source "$HERE/lib.sh"
+gpu_lock_take || exit 75   # lib.sh: the GPU job lock for the whole session; the guard's warm_bracket.sh inherits it
 require_ww_image "$WW_IMAGE" || exit 2
 docker ps -q -f "name=^$SERVICE\$" | grep -q . && die "a harness engine ($SERVICE) is already running"
 prod_up=0; production_running && prod_up=1
@@ -144,7 +143,7 @@ run_guard() {
     local d="$OUT/guard-S"; mkdir -p "$d"; local xb; xb=$(xid_count)
     note "guard-S: warm_bracket.sh C (PRIME=cold PHASES=$GUARD_PHASES WW_PREFIX_SHARE=1, HOLD=1)"
     WW_BENCH_OUT="$d" PRIME=cold PHASES="$GUARD_PHASES" BOOT_ENV="WW_PREFIX_SHARE=1${EXTRA[*]:+ ${EXTRA[*]}}" HOLD=1 \
-        WW_GPU_LOCK="$OUT/guard.lock" NO_RESTORE=1 STOP_PRODUCTION=0 \
+        NO_RESTORE=1 STOP_PRODUCTION=0 \
         env -u SHELLOPTS bash "$HERE/warm_bracket.sh" C > "$d/guard.out" 2>&1 & local wb=$!
     while kill -0 $wb 2>/dev/null && [ ! -e "$d/HOLDING" ]; do sleep 10; done
     if [ -e "$d/HOLDING" ]; then

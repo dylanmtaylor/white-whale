@@ -174,6 +174,32 @@ already serves on `$WW_BASE` (default `127.0.0.1:8001`) instead of starting the 
 Every driver in the table that starts its own engine stops production first and restores it at its end, on any exit
 path, through the trap listed under the [restore rule](#configuration); its last line is `production: up|DOWN`.
 
+## GPU job lock
+
+One GPU job at a time: every harness boot and every GPU test target holds the lock file `WW_GPU_LOCK` (default
+`/tmp/ds4-gpu-job.lock`). Since 2026-12-13 ([ops review pass 6, U1 / U2](../../docs/notes/code-review-ops-pass6-2026-12-13.md#u1-libsh-drivers-boot-without-the-gpu-lock))
+one mechanism takes it for all of them.
+
+| Part | How |
+|---|---|
+| Where | `lib.sh` `gpu_lock_take` (on `tools/ww_env.sh` `ww_gpu_lock`). `server_up` and `stop_production` call it first, before production is stopped, so every driver that boots through `lib.sh` holds it. `warm_bracket.sh`, `vllm_reference.sh` and the session drivers (`prefix_grid.sh`, `verify_rows.sh`, `prefix_share.sh`, `gate.sh`) call it at their start; `turn_ttft.sh` before each step that boots |
+| GPU tests | `tools/test_gpu.sh` passes the same file to `tools/ww_build.sh` (`WW_BUILD_TEST_LOCK`), which takes it with the same call before the test gate |
+| Reentrant | Held already when a descriptor of the process names the file and holds it (`WW_GPU_LOCK_FD`, exported by the taker; `flock FILE cmd`), or when the owner recorded in the file (`pid=… comm=…`) is an ancestor that still has it open. Nested drivers, the guards' `warm_bracket.sh` and Python-launched drivers proceed |
+| Refusal | Held by an unrelated process: exit 75 with that process's pid and command name (never its arguments). The run stops nothing, takes no harness engine down and restores nothing (`restore.log` records it) |
+| Restore | `restore_at_exit` starts production only while the run can hold the lock (waits up to `WW_GPU_LOCK_RESTORE_WAIT_S`, 120 s, for a released hold), never onto cards another GPU job holds |
+
+A session script that runs several drivers or GPU tests takes the lock once and keeps it, so no other job enters
+between its steps:
+
+```sh
+exec 9>>"${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"; flock 9; export WW_GPU_LOCK_FD=9   # or: source tools/ww_env.sh; ww_gpu_lock "$WW_GPU_LOCK"
+env -u SHELLOPTS bash benchmarks/harness/decode.sh a    # inherits fd 9: proceeds
+env -u SHELLOPTS bash tools/test_gpu.sh some_test       # the test gate inherits it too
+```
+
+Open the file with `>>`, not `>`: `>` empties the owner line of a running holder. `tools/ww_measure.py run` passes
+`WW_GPU_LOCK_FD` down.
+
 ## Builds beside a GPU session
 
 Builds on the workstation run through `tools/ww_build.sh` ([AGENTS.md, "Build and test"](../../AGENTS.md#build-and-test)),
@@ -299,8 +325,8 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:WW_MOCK_SPE
     a stderr line when production is not running afterwards.
 - **Safety**:
   - Refuses to start while production is up unless `STOP_PRODUCTION=1`, while another harness engine runs, while
-    another process uses the `WW_GPUS` cards (checked again after production is stopped), or while another
-    warm-bracket run holds `WW_GPU_LOCK` (`flock`, default `/tmp/ds4-gpu-job.lock`; the other drivers do not take it).
+    another process uses the `WW_GPUS` cards (checked again after production is stopped), or while another GPU job
+    holds `WW_GPU_LOCK` ([GPU job lock](#gpu-job-lock); a caller's inherited lock counts as held).
   - No `pkill`; runs under `env -u SHELLOPTS`.
   - The API key is read from `WW_ENV_FILE` at run time and only ever appears in output as `$API_KEY`.
 - **Cold identity gate with the needle** (r79):
@@ -768,9 +794,10 @@ probe is a few-shot multi-turn GSM8K.
   the quality probe of own-output reuse (gold exemplars never hold a generated answer). `tools/needles.py --own-turn`
   is its needle counterpart (a passphrase from the document and a code from the model's own previous answer).
 
-**GPU lock:** a released session can hold `/tmp/ds4-gpu-job.lock` for a moment after its `DONE` file appears.
-`boot` and `guard` therefore wait for the lock (`wait_gpu_lock`, ≤ 120 s) before starting `warm_bracket.sh`. A guard
-whose `warm_bracket.sh` exits non-zero fails the step.
+**GPU lock:** `boot`, `cold`, `seed` and `guard` end the previous hold, then take the [GPU job lock](#gpu-job-lock)
+(waiting up to 120 s: a released hold can keep it for a moment after its `DONE` file appears) before they stop
+production. The held `warm_bracket.sh` inherits it and keeps it after the step exits, until `release` or `end`. A
+guard whose `warm_bracket.sh` exits non-zero fails the step.
 
 Unit tests: `python3 -m unittest tests.test_turn_ttft`. They cover the classifier on the trimmed fixture
 `tests/fixtures/turn_ttft`, chain and re-send against the mock engine's `/v1/chat/completions`, the report and the

@@ -23,6 +23,10 @@ a = sys.argv[1:]
 with open(os.environ["CALLS"], "a") as f:
     f.write(json.dumps(a) + "\\n")
 if a[:2] == ["image", "inspect"]:
+    ids = json.loads(os.environ.get("IMAGE_IDS", "{}"))
+    if "{{.Id}}" in a and a[-1] in ids:
+        print(ids[a[-1]])
+        sys.exit(0)
     if a[-1] in os.environ.get("MISSING_IMAGES", "").split(","):
         sys.exit(1)
     print("sha256:stub" + ("|bundled-13.5" if a[-1] in os.environ.get("BUNDLED_IMAGES", "").split(",") else "|"))
@@ -596,6 +600,57 @@ class Images(WwTestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("oldest image", r.stderr)
 
+    # Ops review pass 6, U4: `deploy/build-image.sh promote` records the image white-whale:latest named before
+    # (deploy/.previous-latest); rollback prefers it to the CHANGELOG guess while latest still names the promoted image.
+    def promote_record(self, previous="white-whale:aaa", promoted_id="sha256:ccc", at="2026-12-13T10:00:00Z"):
+        (self.repo / "deploy" / ".previous-latest").write_text(
+            "# deploy/build-image.sh promote: the image white-whale:latest named before (tools/ww rollback)\n"
+            f"previous={previous}\nprevious_id=sha256:aaa\npromoted=white-whale:ccc\npromoted_id={promoted_id}\n"
+            f"at={at}\n")
+
+    def scenario(self):
+        # probe_rb.py: CHANGELOG rows aaa (= latest) and bbb; production ran aaa; ccc was promoted before its row landed
+        (self.repo / "CHANGELOG.md").write_text(
+            "| Image | Since |\n|---|---|\n| `white-whale:aaa` (= `latest`) | x |\n| `white-whale:bbb` | x |\n")
+        return {"IMAGE_IDS": json.dumps({"white-whale:latest": "sha256:ccc"})}
+
+    def test_rollback_after_a_promote_goes_back_to_the_image_it_replaced(self):
+        env = self.scenario()
+        # without the record: the CHANGELOG guess, one image too far back (the finding)
+        self.assertEqual(self.ww("rollback", "--dry-run", env=env).stdout.strip(), "white-whale:bbb (from CHANGELOG.md)")
+        self.promote_record()
+        r = self.ww("rollback", "--dry-run", env=env)
+        self.assertEqual(r.stdout.strip(), "white-whale:aaa (from deploy/.previous-latest: white-whale:latest before "
+                                           "`promote white-whale:ccc`)")
+        r = self.ww("rollback", env=env)
+        self.assertIn("WW_TP2_IMAGE=white-whale:aaa", r.stdout)
+        self.assertIn("from deploy/.previous-latest", r.stdout)
+        self.assertIn("WW_TP2_IMAGE=white-whale:aaa\n", (self.repo / "deploy/.env").read_text())
+
+    def test_a_stale_or_pinned_record_is_ignored(self):
+        env = self.scenario()
+        # white-whale:latest moved since the promote (a LATEST=1 build): the record no longer describes production
+        self.promote_record(promoted_id="sha256:ddd")
+        r = self.ww("rollback", "--dry-run", env=env)
+        self.assertEqual(r.stdout.strip(), "white-whale:bbb (from CHANGELOG.md)")
+        self.assertIn("moved since `promote white-whale:ccc`", r.stderr)
+        # a pin: production follows the pin, not latest; the record does not apply
+        self.promote_record()
+        self.deploy_env("WW_TP2_IMAGE=white-whale:aaa\n")
+        self.assertEqual(self.ww("rollback", "--dry-run", env=env).stdout.strip(),
+                         "white-whale:bbb (from CHANGELOG.md)")
+
+    def test_the_newer_of_pin_history_and_promote_record_wins(self):
+        env = self.scenario()
+        self.promote_record(at="2026-12-13T10:00:00Z")
+        # unpinned after the promote (history line newer): production ran the pin before
+        self.deploy_env("# ww: previous WW_TP2_IMAGE=white-whale:p (2026-12-13T11:00:00Z)\n")
+        r = self.ww("rollback", "--dry-run", env=env)
+        self.assertEqual(r.stdout.strip(), f"white-whale:p (from {self.repo / 'deploy/.env'} history)")
+        # unpinned before the promote: the promote is the newer change
+        self.deploy_env("# ww: previous WW_TP2_IMAGE=white-whale:p (2026-12-13T09:00:00Z)\n")
+        self.assertTrue(self.ww("rollback", "--dry-run", env=env).stdout.startswith("white-whale:aaa (from deploy/"))
+
     def test_the_real_changelog_parses(self):
         # sandbox: rollback --dry-run prints the target and changes nothing
         out = subprocess.run([sys.executable, "-I", str(REPO / "tools/ww"), "rollback", "--dry-run"],
@@ -732,9 +787,13 @@ class BuildImage(unittest.TestCase):
         bin_ = self.t / "pbin"
         bin_.mkdir(exist_ok=True)
         docker = bin_ / "docker"   # sandbox: a private fake docker first on PATH (tests/_sandbox.py deny stubs behind)
-        docker.write_text(f'#!/bin/sh\necho "docker $*" >> {self.t}/pcalls\n'
-                          'case "$1 $2" in "image inspect") [ -n "$MISSING" ] && exit 1; '
-                          'echo "sha256:0123abcd 89abcdef0123"; exit 0 ;; esac\nexit 0\n')
+        # white-whale:latest names sha256:aaa111 (tags: the two moving ones and white-whale:aaa) unless NO_LATEST
+        docker.write_text(f'#!/bin/bash\necho "docker $*" >> {self.t}/pcalls\n'
+                          'case "$1 $2" in "image inspect") [ -n "$MISSING" ] && exit 1\n'
+                          '  case "${@: -1}" in white-whale:latest) [ -n "$NO_LATEST" ] && exit 1\n'
+                          '    echo "${LATEST_ID:-sha256:aaa111} white-whale:latest,ds4-flash-rs:ww-env-latest,'
+                          'white-whale:aaa" ;;\n'
+                          '  *) echo "sha256:0123abcd 89abcdef0123" ;; esac; exit 0 ;; esac\nexit 0\n')
         docker.chmod(0o755)
         e = self.env | {"PATH": f"{bin_}:{self.env['PATH']}", "LATEST": "1"} | (env or {})
         # sandbox: a scratch checkout copy, a private fake docker, DRY_RUN=1 under WW_TEST_SANDBOX=1
@@ -748,17 +807,38 @@ class BuildImage(unittest.TestCase):
     def test_promote_retags_an_existing_image_only(self):
         r = self.promote("white-whale:abc1234")
         self.assertEqual(r.returncode, 0, r.stderr)
-        tags = [l for l in r.stdout.splitlines() if l.startswith("+ ")]
+        tags = [l for l in r.stdout.splitlines() if l.startswith("+ docker")]
         self.assertEqual(tags, ["+ docker tag white-whale:abc1234 white-whale:latest",
                                 "+ docker tag white-whale:abc1234 ds4-flash-rs:ww-env-latest"])
         self.assertIn("revision 89abcdef0123", r.stdout)
         self.assertNotIn("docker build", r.stdout + r.stderr)
         self.assertNotIn("cargo", r.stdout)
         self.assertIn("tools/ww down && tools/ww up", r.stderr)
-        self.assertEqual([c.split()[:3] for c in self.pcalls()], [["docker", "image", "inspect"]])
+        # the tested image, then the image white-whale:latest names now (the record for tools/ww rollback)
+        self.assertEqual([c.split()[:3] for c in self.pcalls()], [["docker", "image", "inspect"]] * 2)
+        self.assertEqual(self.pcalls()[1].split()[-1], "white-whale:latest")
         # a pin is named (production follows white-whale:latest only once unpinned)
         r = self.promote("white-whale:abc1234", env={"WW_TP2_IMAGE": "white-whale:old"})
-        self.assertIn("production is pinned to white-whale:old", r.stderr)
+        self.assertIn("production is pinned to white-whale:old (WW_TP2_IMAGE): production follows the pin, not latest",
+                      r.stderr)
+
+    # Ops review pass 6, U4: promote records the image it replaces (deploy/.previous-latest, read by tools/ww rollback)
+    def test_promote_records_the_image_it_replaces(self):
+        r = self.promote("white-whale:ccc")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("+ record deploy/.previous-latest: previous=white-whale:aaa previous_id=sha256:aaa111 "
+                      "promoted=white-whale:ccc", r.stdout)
+        self.assertFalse((self.repo / "deploy" / ".previous-latest").exists(), "DRY_RUN=1 writes nothing")
+        # white-whale:latest names the promoted image already: nothing to record
+        r = self.promote("white-whale:ccc", env={"LATEST_ID": "sha256:0123abcd"})
+        self.assertNotIn("+ record", r.stdout)
+        self.assertIn("already names white-whale:ccc", r.stderr)
+        # no white-whale:latest yet
+        r = self.promote("white-whale:ccc", env={"NO_LATEST": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("+ record", r.stdout)
+        self.assertIn("nothing recorded", r.stderr)
+        self.assertIn("/deploy/.previous-latest\n", (REPO / ".gitignore").read_text())
 
     def test_promote_refusals(self):
         for image, env, rc, msg in (
