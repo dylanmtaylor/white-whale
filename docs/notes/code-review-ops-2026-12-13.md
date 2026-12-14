@@ -191,6 +191,9 @@ test programs. A value outside the "After" form now fails the boot.
   check covers `docker run -e`, direct runs and compose file entries. `WW_STRICT_ENV=1` was therefore not added to the
   harness: it would catch nothing the harness can produce. Open: a host-side check of env-file names against
   `tools/configuration.toml` in `tools/ww` and the harness `apply_env`.
+- **Review (2026-12-13):** correction confirmed (no `env_file:` in any service; `--env-file` only feeds interpolation).
+  The host-side check is specified as follow-up F1 in the
+  [env-parsing review](env-parsing-2026-12-13-review.md#5-m5-the-host-side-gap-follow-up-f1).
 
 ### M6. Base compose enables the Xid 31 setting
 
