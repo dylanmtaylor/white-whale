@@ -349,9 +349,8 @@ pub fn run(
     cache: Option<&Cache>,
     out_dir: &Path,
 ) -> Result<Stats, String> {
-    if let Some(c) = cache {
-        fs::create_dir_all(&c.dir).map_err(|e| format!("WW_NVCC_CACHE {}: {e}", c.dir.display()))?;
-    }
+    // An unusable cache directory is not an error: the cache is off and every unit compiles.
+    let cache = cache.filter(|c| fs::create_dir_all(&c.dir).is_ok());
     let digests = Digests::default();
     let next = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);

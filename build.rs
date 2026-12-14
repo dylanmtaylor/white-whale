@@ -53,7 +53,14 @@ fn compile_native(nvcc_path: &Path, units: &[nvcc::Unit], out: &Path) {
         .unwrap_or_else(|e| panic!("{e}"));
     let limit = nvcc::cache_limit(str_var("WW_NVCC_CACHE_MIB").as_deref()).unwrap_or_else(|e| panic!("{e}"));
     let cache = nvcc::cache_dir(build_var("WW_NVCC_CACHE"), env::var_os("HOME"))
-        .map(|dir| nvcc::Cache { dir, limit_bytes: limit });
+        .map(|dir| nvcc::Cache { dir, limit_bytes: limit })
+        .filter(|c| match fs::create_dir_all(&c.dir) {
+            Ok(()) => true,
+            Err(e) => {
+                println!("cargo:warning=nvcc object cache off: {}: {e}", c.dir.display());
+                false
+            }
+        });
     // nvcc's own variables change the compile without appearing on its command line.
     let nvcc_env: Vec<(&str, Option<OsString>)> = ["NVCC_PREPEND_FLAGS", "NVCC_APPEND_FLAGS", "NVCC_CCBIN"]
         .into_iter()

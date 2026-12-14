@@ -190,6 +190,10 @@ fn cached_objects_equal_fresh_compiles() {
     let (s, changed) = build(&nvcc, &src, &t.path().join("header"), &[], Some(&cache));
     assert_eq!((s.compiled, s.hits), (1, 0));
     assert_ne!(changed, fresh);
+    // An unusable cache directory (below a regular file): the unit compiles, nothing is stored.
+    let blocked = nvcc::Cache { dir: src.join("k.cuh").join("cache"), limit_bytes: 64 << 20 };
+    let (s, _) = build(&nvcc, &src, &t.path().join("blocked"), &[], Some(&blocked));
+    assert_eq!((s.compiled, s.hits, s.stored), (1, 0, 0));
 }
 
 /// A failing unit reports nvcc's message and names the file.
