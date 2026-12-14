@@ -169,7 +169,7 @@ session. Nothing was changed; every finding is a proposal.
 
 ## 6. Status of the Medium findings (2026-12-13)
 
-Fixed on branch `fix/native-timeouts` (not merged). The CPU tests are added (engine `cargo test` result: see the branch's last commit); the GPU arms are written and listed in
+Fixed on branch `fix/native-timeouts` (not merged). The CPU tests pass (engine `cargo test`, 2026-12-13: 816 passed, 0 failed); the GPU arms are written and listed in
 [`tools/test_gpu.sh`](../../tools/test_gpu.sh) ("Native code review fixes") but not yet run (no GPU session).
 
 | ID | Status | Fix | Tests |
