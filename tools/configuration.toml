@@ -1958,7 +1958,7 @@ default = "keep"
 status = "active"
 source = "src/moe/tp2.rs"
 doc = "What happens to an expert's host checkpoint pages once a GPU holds it as a full slot: keep, mark cold for reclaim, or drop."
-note = "Any value other than cold/drop means keep. Only acts with WW_TP2_SHARD_FROM_FULL=1 (src/moe/tp2.rs@@pub(super) fn release_host_pages(weights: &Weights, parts: &[*const c_void; 9]) {@@)."
+note = "keep, cold or drop; other values fail the boot (src/env_registry.rs CHOICES, since 2026-12-13; before, any value other than cold/drop meant keep). Only acts with WW_TP2_SHARD_FROM_FULL=1 (src/moe/tp2.rs@@pub(super) fn release_host_pages(weights: &Weights, parts: &[*const c_void; 9]) {@@)."
 
 [flags.WW_HOT_PIN]
 group = "decode"
@@ -1968,7 +1968,7 @@ default = "unset (off)"
 status = "active"
 source = "src/moe.rs"
 doc = "At startup loads every expert not in the cold plan into its device's full slots; 1 pins them, 2 loads without pinning (diagnostic)."
-note = "Other values = off. Needs WW_COLD_PLAN or boot fails (src/moe.rs@@ensure!( ⏎ !cold_experts().is_empty(),@@). compose.yml defaults it to 0, deploy/profiles/tp2-prefill.yml and production.env to 1."
+note = "0 = off; other values fail the boot (src/env_registry.rs CHOICES: 0, 1 or 2, since 2026-12-13; before, any other value read as off). Needs WW_COLD_PLAN or boot fails (src/moe.rs@@ensure!( ⏎ !cold_experts().is_empty(),@@). compose.yml defaults it to 0, deploy/profiles/tp2-prefill.yml and production.env to 1."
 
 [flags.WW_HOT_VERIFY]
 group = "observability"
@@ -2176,7 +2176,7 @@ default = "unset (off: every capacity check queries cudaMemGetInfo)"
 status = "active"
 source = "src/moe/meminfo.rs"
 doc = "Answers the expert cache's free-VRAM checks from engine allocation accounting between real driver queries: 1 = net accounting, 2 = anchored estimator that never credits frees."
-note = "Any other value logs an error and disables the cache. Disabled (logged) when WW_ASYNC_TRANSIENTS or WW_POOL_SLACK_FREE is 1 (the check tests the first character; the boot check admits only 0 or 1 for both since 2026-12-13) (src/moe/meminfo.rs@@pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {@@)."
+note = "0 = off; other values fail the boot (src/env_registry.rs CHOICES: 0, 1 or 2, since 2026-12-13; the reader alone logs an error and disables the cache). Disabled (logged) when WW_ASYNC_TRANSIENTS or WW_POOL_SLACK_FREE is 1 (the check tests the first character; the boot check admits only 0 or 1 for both since 2026-12-13) (src/moe/meminfo.rs@@pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {@@)."
 
 [flags.WW_MEMINFO_CACHE_DRIFT_MIB]
 group = "memory"
@@ -2616,7 +2616,7 @@ default = "unset (off: exact-size transient buffers)"
 status = "experimental"
 source = "src/runtime.rs"
 doc = "Allocates transient buffers with 2^(1/4) size-class capacities so idle buffers are reused: 1 = all transients, 2 = decode allocations only."
-note = "The doc comment at src/runtime.rs@@/// `WW_POOL_CLASSES` (default 1): transient buffers are allocated with a@@ says default 1, but the code enables only on exact \"1\"/\"2\" (unset = off). tp2-prefill profile sets 0; ledger rejected."
+note = "The doc comment at src/runtime.rs@@/// `WW_POOL_CLASSES` (default 1): transient buffers are allocated with a@@ says default 1, but the code enables only on exact \"1\"/\"2\" (unset = off). 0 = off; other values fail the boot (src/env_registry.rs CHOICES: 0, 1 or 2, since 2026-12-13; before, they read as off). tp2-prefill profile sets 0; ledger rejected."
 
 [flags.WW_POOL_EVICT]
 group = "memory"

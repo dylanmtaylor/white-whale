@@ -206,8 +206,22 @@ pub(crate) fn unknown_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec
     out
 }
 
+/// Word settings whose Rust readers do not refuse an unknown word: they read it as the default
+/// silently (`WW_HOT_PIN`, `WW_HOST_PAGE_POLICY`, `WW_POOL_CLASSES`) or log once and turn the feature
+/// off (`WW_MEMINFO_CACHE`). Production sets all four, so a typo used to change production without a
+/// failed boot (env-parsing review, docs/notes/env-parsing-2026-12-13-review.md). The words are the
+/// readers' own; "0" is the off value the readers already treat as unset (the workstation sets
+/// `WW_POOL_CLASSES=0`). Sorted by name.
+pub(crate) static CHOICES: &[(&str, &[&str])] = &[
+    ("WW_HOST_PAGE_POLICY", &["keep", "cold", "drop"]),
+    ("WW_HOT_PIN", &["0", "1", "2"]),
+    ("WW_MEMINFO_CACHE", &["0", "1", "2"]),
+    ("WW_POOL_CLASSES", &["0", "1", "2"]),
+];
+
 /// The refusal for one setting (`None` = valid or not checked here). Order: the runtime flag's
-/// own validator (the one `POST /admin/flags` runs), then the integer table, then the 0/1 switches.
+/// own validator (the one `POST /admin/flags` runs), then the integer table, then the 0/1 switches,
+/// then the word settings of [`CHOICES`].
 pub(crate) fn refusal(name: &str, value: &str) -> Option<String> {
     if value.is_empty() {
         return None;
@@ -220,6 +234,9 @@ pub(crate) fn refusal(name: &str, value: &str) -> Option<String> {
     }
     if BOOL01.binary_search(&name).is_ok() {
         return crate::env::parse_bool01(Some(value)).is_err().then(|| crate::env::invalid(name, value, "0 or 1"));
+    }
+    if let Some((_, words)) = CHOICES.iter().find(|(n, _)| *n == name) {
+        return (!words.contains(&value)).then(|| crate::env::invalid(name, value, &words.join(", ")));
     }
     None
 }

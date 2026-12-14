@@ -683,6 +683,36 @@ fn deploy_values_pass_the_boot_check() {
     assert!(checked > 200 && prod.len() > 150, "deploy scan broke: {checked} compose values, {} production", prod.len());
 }
 
+/// Review of fix/env-parsing: the word settings whose readers fell back silently (or logged and
+/// turned the feature off) fail the boot on an unknown word; every documented value and the
+/// readers' "0" pass. `CHOICES` stays sorted, each name an `enum` flag of the configuration.
+#[test]
+fn silent_word_settings_fail_the_boot() {
+    assert!(CHOICES.windows(2).all(|w| w[0].0 < w[1].0), "CHOICES must stay sorted and unique");
+    let text = configuration_toml();
+    for (name, words) in CHOICES {
+        assert!(FLAGS.binary_search(name).is_ok(), "{name} is not a registered flag");
+        assert_eq!(table_field(&text, "flags", name, "kind").as_deref(), Some("enum"), "{name}");
+        let documented = table_field(&text, "flags", name, "values").unwrap_or_default();
+        for w in documented.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+            assert!(words.contains(&w), "{name}: documented value {w:?} is refused");
+            assert_eq!(refusal(name, w), None, "{name}={w}");
+        }
+        assert_eq!(refusal(name, ""), None);
+        assert!(!BOOL01.contains(name) && crate::env::int_spec(name).is_none());
+        assert!(!crate::runtime_flags::FLAGS.iter().any(|f| f.name == *name), "{name}: the runtime validator owns it");
+    }
+    for (name, value) in [
+        ("WW_HOT_PIN", "true"),            // read as no pin
+        ("WW_HOST_PAGE_POLICY", "Cold"),   // read as keep
+        ("WW_POOL_CLASSES", "on"),         // read as off
+        ("WW_MEMINFO_CACHE", "2 "),        // logged, cache off
+    ] {
+        let err = verdict(&pairs(&[(name, value)]), &[], false).unwrap_err();
+        assert!(err.contains(&format!("{name}={value:?} is invalid: accepted ")), "{err}");
+    }
+}
+
 /// `NAME=value` assignments in shell or env-file text: `WW_*` names whose value is literal (no `$`
 /// expansion, no quotes), the value ending at whitespace, `)` or a line continuation.
 fn literal_assignments(text: &str) -> Vec<(String, String)> {
