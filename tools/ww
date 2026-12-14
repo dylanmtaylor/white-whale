@@ -119,7 +119,7 @@ def resolve(name, environ=None, empty_is_unset=True):
     default = DEFAULTS.get(name)
     if default is None:
         return None, "unset"
-    return default.replace("$HOME", os.path.expanduser("~")), "default"
+    return ww_env.expand_home(default, environ), "default"  # $HOME: the invoking user's, also under sudo
 
 
 def setting(name, environ=None):
@@ -223,7 +223,24 @@ def prepare_prefix_dir(prefix):
              f"in {DEPLOY_ENV} (docs/setup.md)")
 
 
+def compose_overrides(prefix, environ=None):
+    """Extra environment for `compose up`: under sudo (the invoking user's home differs from HOME) the tier default
+    as ww resolved it, since compose's own default (${HOME}/...) would be root's home. Nothing otherwise."""
+    env = os.environ if environ is None else environ
+    if resolve("WW_HOST_PREFIX_DIR", environ)[1] == "default" and ww_env.invoking_home(environ) != env.get("HOME"):
+        return {"WW_HOST_PREFIX_DIR": str(prefix)}
+    return {}
+
+
 def cmd_up(a):
+    # A bridge that names a missing file would drop the key and the host's settings without a word (ops review pass
+    # 2, N3): an open server on a new prefix tier. Refuse instead.
+    missing = ww_env.missing_bridge()
+    if missing and not a.no_env_file:
+        where = "WW_ENV_FILE in the environment" if ww_env.get("WW_ENV_FILE") else f"the WW_ENV_FILE line of {DEPLOY_ENV}"
+        die(f"env file {missing} not found ({where}): it holds the server's key and settings, so `ww up` refuses to "
+            "start without it. Fix the path, or pass --no-env-file to start on the compose defaults alone (an open "
+            "server). Under sudo, ~ is the invoking user's home (SUDO_USER)")
     if not env_files() and not a.no_env_file:
         die(f"no env file: copy deploy/.env.example to {DEPLOY_ENV} and set it up (docs/setup.md), or pass "
             "--no-env-file to start on the compose defaults alone (an open server)")
@@ -234,7 +251,8 @@ def cmd_up(a):
             "another with `ww switch-image TAG` (docs/setup.md)")
     # The self-contained image (deploy/Dockerfile.source) bundles CUDA: label io.whitewhale.cuda=bundled-*.
     bundled = a.bundled_cuda or (not a.host_cuda and (info.split("|") + [""])[1].startswith("bundled"))
-    prepare_prefix_dir(Path(setting("WW_HOST_PREFIX_DIR")).expanduser())
+    prefix = Path(ww_env.expand_home(setting("WW_HOST_PREFIX_DIR")))
+    prepare_prefix_dir(prefix)
     for c in LEGACY_CONTAINERS:
         if docker_out("ps", "-aq", "-f", f"name=^{c}$"):
             note(f"stopping and removing the pre-rename container {c}")
@@ -243,7 +261,7 @@ def cmd_up(a):
     cmd = compose_cmd(a.profile, bundled, a.file) + ["up", "--no-build", "-d"]
     if not a.no_wait:
         cmd += ["--wait", "--wait-timeout", str(a.timeout)]
-    r = run(cmd)
+    r = run(cmd, env=os.environ | compose_overrides(prefix))
     if r.returncode:
         _, container = compose_names()
         die(f"compose up failed (exit {r.returncode}); `ww logs` or `docker logs {container}` shows why", r.returncode)
@@ -354,6 +372,8 @@ def cmd_env(a):
         print(f"{n:<20} {v}  [{s}]")
     print(f"{'API key':<20} {'set' if key else 'not set'}  [{where}]")
     print(f"{'base URL':<20} {doc['base']}")
+    if ww_env.missing_bridge():
+        note(f"warning: the bridged env file {ww_env.missing_bridge()} does not exist (`ww up` refuses to start)")
     return 0
 
 

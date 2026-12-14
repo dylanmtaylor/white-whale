@@ -67,13 +67,26 @@ ww_env_kv() {
 }
 
 _WW_ENV_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# _ww_invoking_home: the home of the user who runs the tool; under sudo (SUDO_USER set, not root) that user's home from
+# the password database, never root's (tools/ww_env.py invoking_home; ops review pass 2, N3)
+_ww_invoking_home() {
+    local h=""
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+        h=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)
+    fi
+    printf '%s\n' "${h:-$HOME}"
+}
 ww_env_files() {
     local named
     if [ -n "${WW_ENV_FILE:-}" ]; then printf '%s\n' "$WW_ENV_FILE"; return 0; fi
     if [ -f "$_WW_ENV_REPO/deploy/.env" ]; then
-        named=$(grep -E '^WW_ENV_FILE=' "$_WW_ENV_REPO/deploy/.env" | head -1 | cut -d= -f2-)
+        named=$(grep -E '^WW_ENV_FILE=' "$_WW_ENV_REPO/deploy/.env" | head -1 | cut -d= -f2-) || named=""  # set -e callers
         # shellcheck disable=SC2088  # a literal ~/ in the file is expanded here, as tools/ww_env.py does
-        case $named in "~/"*) named="$HOME/${named#"~/"}" ;; esac
+        case $named in
+        "~/"*) named="$(_ww_invoking_home)/${named#"~/"}" ;;
+        '$HOME/'*) named="$(_ww_invoking_home)/${named#'$HOME/'}" ;;
+        '${HOME}/'*) named="$(_ww_invoking_home)/${named#'${HOME}/'}" ;;
+        esac
         [ -z "$named" ] || printf '%s\n' "$named"
     fi
     printf '%s\n' "$_WW_ENV_REPO/deploy/.env"

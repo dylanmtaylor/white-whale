@@ -10,8 +10,11 @@
 # cargo test --release with recipe-prefill,flashinfer-prefill (the production feature set), the
 # warm-bracket harness in --dry-run and --mock mode, and cargo test (debug, no features).
 # Every step runs with CUDA_VISIBLE_DEVICES= (no GPU). The cargo steps run through tools/ww_build.sh (memory cap,
-# shared target directory, frozen during benchmark windows; WW_BUILD_TARGET= keeps the checkout's own target/), so
-# they also wait while a GPU session measures. The feature build needs WW_FLASHINFER_DIR (FlashInfer
+# shared target directory; WW_BUILD_TARGET= keeps the checkout's own target/): their compile phase is frozen during
+# benchmark windows, their tests run unfrozen once no window is open (a frozen test fails its wall-clock timeouts
+# after the thaw; ops review pass 2, N8). The Python and harness-mock steps, which have timeouts of their own, start
+# only when no window is open either (tools/ww_build.sh --wait-windows). Run this script directly, not through the
+# wrapper: a wrapped run would freeze every step. The feature build needs WW_FLASHINFER_DIR (FlashInfer
 # 946200de checkout) and the model pack's recipe/ (WW_RECIPE_DIR, default /mnt/models/dsv41-flash-exl3/recipe);
 # without them that step is reported SKIP, not FAIL. Prints a summary; exits 1 if any step failed.
 # GPU-gated tests: tools/test_gpu.sh (docs/testing.md).
@@ -23,12 +26,18 @@ quick=0
 for a in "$@"; do
     case $a in
     --quick) quick=1 ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "test_all: unknown option $a" >&2; exit 64 ;;
     esac
 done
 export CUDA_VISIBLE_DEVICES=
 BUILD=(env -u SHELLOPTS bash tools/ww_build.sh)   # cargo steps: AGENTS.md "Build and test"
+if [[ -n ${WW_BUILD_INSIDE:-} && -d /proc/${WW_BUILD_INSIDE} ]]; then
+    echo "test_all: warning: running inside tools/ww_build.sh (pid $WW_BUILD_INSIDE): a timed window freezes every" \
+         "step, and frozen tests can fail their timeouts. Run env -u SHELLOPTS bash tools/test_all.sh directly" >&2
+fi
+# wait_windows: no timed window open (tools/ww_build.sh --wait-windows; bounded by WW_BUILD_MAX_WAIT_S)
+wait_windows() { "${BUILD[@]}" --wait-windows; }
 logdir=$(mktemp -d /tmp/ww-test-all.XXXXXX)
 declare -a names=() results=() notes=()
 failed=0
@@ -67,6 +76,7 @@ step py-compile py_syntax
 step env-prefix python3 tools/env_rename.py --check .
 step names python3 tools/check_names.py .
 step configuration-md python3 tools/gen_configuration.py --check
+wait_windows || exit 2
 step python-unittest python3 -m unittest discover -s tests -p 'test_*.py'
 step cargo-release "${BUILD[@]}" cargo test --release --locked
 recipe=${WW_RECIPE_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}/recipe}
@@ -84,6 +94,7 @@ else
         "${BUILD[@]}" cargo test --release --locked --features recipe-prefill,flashinfer-prefill
 fi
 step warm-bracket-dry env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --dry-run C X1:WW_FOO=1 C
+wait_windows || exit 2
 step warm-bracket-mock env -u SHELLOPTS WW_BENCH_OUT="$logdir/warm-mock" \
     bash benchmarks/harness/warm_bracket.sh --mock C X1:WW_MOCK_SPEED=0.9 C
 if [[ $quick == 1 ]]; then

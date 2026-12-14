@@ -83,7 +83,7 @@ example = "HTTP port (host networking)."
 [setup.WW_TP2_IMAGE]
 default = "white-whale:latest"
 effect = "Image deploy/profiles/tp2-prefill.yml runs."
-notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha> and moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle) while WW_TP2_IMAGE is unset or one of those two; when WW_TP2_IMAGE pins another image it never retags it (white-whale:<short sha> only, plus a switch-image hint; since 2026-12-13, ops review M10). A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
+notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha>; it moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle) only while WW_TP2_IMAGE is unset or one of those two, from a clean checkout that is the production checkout (WW_PROD_REPO, else one with deploy/.env) or with FORCE=1 (since 2026-12-13, ops review pass 2 N4); when WW_TP2_IMAGE pins another image (also in the bridged env file) it never retags it (white-whale:<short sha> only, plus a switch-image hint; ops review M10). A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
 example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
 
 [setup.WW_TARGET_CPU]
@@ -126,7 +126,7 @@ example_mode = "mention"
 [setup.WW_ENV_FILE]
 default = "(none)"
 effect = "One more env file, read before deploy/.env and winning over it (Compose gets it as the last --env-file): the key and setup variables of a host's own stack. A line in deploy/.env, or the shell (then it is the only env file)."
-notes = "Read by tools/ww, tools/ww_env.py / ww_env.sh (benchmarks/harness/lib.sh) and ww-top, not by Compose. Nothing outside the checkout is read unless it points there (the benchmark workstation bridges its ~/llm/models/.env, docs/workstation.md). A leading ~/ is expanded."
+notes = "Read by tools/ww, tools/ww_env.py / ww_env.sh (benchmarks/harness/lib.sh) and ww-top, not by Compose. Nothing outside the checkout is read unless it points there (the benchmark workstation bridges its ~/llm/models/.env, docs/workstation.md). A leading ~/ (or $HOME/) is the invoking user's home, under sudo SUDO_USER's, never root's; tools/ww up refuses to start when the bridged file is missing (since 2026-12-13, ops review pass 2 N3)."
 example = "Extra env file read first (wins over this one): a host stack's key and settings; ~/ is expanded here."
 example_value = "/home/you/stack/.env"
 
@@ -411,7 +411,7 @@ meaning = "1: never restore production at the end of the run (nested runs under 
 
 [harness.WW_PROD_REPO]
 default = "this checkout"
-meaning = "Checkout production is stopped and restored from (its tools/ww, compose files, plans/ and deploy/.env). Default: this checkout when it has deploy/.env, else the main worktree when that one has deploy/.env and tools/ww (a harness run from a linked worktree, which has no deploy/.env), else this checkout."
+meaning = "Checkout production is stopped and restored from (its tools/ww, compose files, plans/ and deploy/.env). Default: this checkout when it has deploy/.env, else the main worktree when that one has deploy/.env and tools/ww (a harness run from a linked worktree, which has no deploy/.env), else this checkout. deploy/build-image.sh moves white-whale:latest only from this checkout (there: WW_PROD_REPO, else a checkout with deploy/.env; also read from the env files)."
 
 [harness.WW_GPUS]
 default = "1,2"
@@ -508,6 +508,18 @@ meaning = "tools/ww_build.sh: poll interval of the markers and containers."
 [harness.WW_BUILD_THAW_GRACE_S]
 default = "10"
 meaning = "tools/ww_build.sh: a frozen build thaws this long after the last window closed (back-to-back phases do not thaw it)."
+
+[harness.WW_BUILD_MAX_WAIT_S]
+default = "7200"
+meaning = "tools/ww_build.sh: longest wait for a start (timed windows, a pre-protocol session, the locks); then exit 2 with the reason. 0 = no limit. A window held by one of the wrapper's own ancestors never holds the build (ops review pass 2, N7)."
+
+[harness.WW_BUILD_NO_FREEZE_TESTS]
+default = "1"
+meaning = "tools/ww_build.sh: 1 = a cargo test (without --no-run) compiles first as a freezable build (cargo test --no-run), then runs its tests unfrozen once no window is open, since a freeze turns wall-clock timeouts into failures (ops review pass 2, N8). 0 = one freezable phase."
+
+[harness.WW_TURN_IDLE_RESTORE_S]
+default = "1800"
+meaning = "turn_ttft.sh CHAIN=1: after a successful step that leaves no held boot, production stays down for the next step and a detached idle restorer applies the restore rule after this many seconds unless another step of the session started (ops review pass 2, N2)."
 [flags.WW_ACT_TRACE]
 group = "observability"
 kind = "bool"

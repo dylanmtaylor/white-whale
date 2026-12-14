@@ -3,11 +3,16 @@
 #
 # Usage: tools/ww_build.sh [--dry-run] [--] COMMAND [ARGS...]
 #        tools/ww_build.sh --status
+#        tools/ww_build.sh --wait-windows
 #   e.g. tools/ww_build.sh cargo test --release --locked --features recipe-prefill,flashinfer-prefill
 #        tools/ww_build.sh deploy/build-image.sh host white-whale:<sha>
-#        tools/ww_build.sh bash tools/test_all.sh --quick
-#   --dry-run  print the decisions and the command line, run nothing (no locks, no clean)
-#   --status   one line each: open measurement windows, protocol drivers, blocking containers, the old lock, builds
+#   tools/test_all.sh: run it directly (env -u SHELLOPTS bash tools/test_all.sh); its cargo steps use this wrapper,
+#   and a wrapped run would freeze its test steps too.
+#   --dry-run       print the decisions and the command line, run nothing (no locks, no clean)
+#   --status        one line each: open measurement windows, protocol drivers, blocking containers, the old lock,
+#                   builds, orphaned builds
+#   --wait-windows  wait until no timed window (or pre-protocol session) holds builds, then exit 0 (exit 2 after
+#                   WW_BUILD_MAX_WAIT_S); tools/test_all.sh calls it before its timing-sensitive steps
 #
 # What it does (AGENTS.md "Build and test", benchmarks/harness/README.md "Builds beside a GPU session"):
 #   1. Memory cap: COMMAND runs in a transient user scope (systemd-run --user --scope) in ww-build.slice, with
@@ -19,16 +24,32 @@
 #      WW_BUILD_POLL_S and freezes its scope (cgroup v2 freezer: systemctl --user freeze; fallback cgroup.freeze, then
 #      SIGSTOP / SIGCONT of the process group) while a window is open, and thaws WW_BUILD_THAW_GRACE_S after the last
 #      one closed. measure_begin waits until every build reports frozen, so no build overlaps a window.
-#   3. Backward compatibility: while a container of WW_BUILD_BLOCK_CONTAINERS runs and no driver that marks its
+#      - A window held by one of the wrapper's own ancestors (a session script that runs a build inside its
+#        `ww_measure.py run` window) protects the build's own caller, not a measurement: it neither delays nor freezes
+#        the build (logged once; ops review pass 2, N7).
+#      - A wait is bounded: after WW_BUILD_MAX_WAIT_S the wrapper gives up with exit 2 and the reason.
+#   3. Test runs are not frozen (ops review pass 2, N8): a freeze stops the test threads but not their clocks, so a
+#      wall-clock timeout fails after the thaw. `cargo test` (without --no-run) runs in two phases when
+#      WW_BUILD_NO_FREEZE_TESTS=1 (default): `cargo test --no-run` with the same options (a build: frozen in windows),
+#      then, once no window is open, the tests themselves, never frozen (a window that opens meanwhile is logged;
+#      measure_begin waits up to WW_MEASURE_ACK_S for them).
+#   4. Backward compatibility: while a container of WW_BUILD_BLOCK_CONTAINERS runs and no driver that marks its
 #      windows is running (WW_MEASURING_PROTOCOL has no live entry; lib.sh writes one at driver start), it waits /
 #      freezes as before the protocol. While another process holds the old lock WW_BUILD_LOCK exclusively, it waits;
 #      during the build it holds that lock shared, so sessions that still take it exclusively wait for the build.
-#   4. Shared target directory: CARGO_TARGET_DIR=WW_BUILD_TARGET, so worktrees reuse each other's compiled
+#   5. Shared target directory: CARGO_TARGET_DIR=WW_BUILD_TARGET, so worktrees reuse each other's compiled
 #      dependencies. Cargo decides freshness by file times, and two checkouts at different paths share one artefact
 #      key: a checkout whose files are older than another checkout's build would get that build's binary. So when the
 #      checkout that builds differs from the one that built last (path, and not the same clean commit), the wrapper
 #      runs `cargo clean -p` for the workspace's own packages first; dependencies stay. One build at a time per
 #      target directory (an exclusive lock for the whole COMMAND, so build-image.sh copies its own binary).
+#      The checkout is the one COMMAND builds (ops review pass 2, N5): the directory of a `--manifest-path`, else the
+#      repository of the first `*.sh` argument (deploy/build-image.sh changes to its own root), else the working
+#      directory.
+#   6. A killed wrapper does not orphan its build (ops review pass 2, N6): a watchdog (its own session; in scope mode
+#      its own scope, so a kill of the caller's cgroup misses it) waits for the wrapper. When the wrapper dies without
+#      its exit trap (SIGKILL, systemd-oomd), the watchdog thaws and stops the build and frees the locks, and logs it
+#      to WW_BUILD_STATE_DIR.orphans.log. Backstop: --status lists orphaned builds, the next wrapper stops them.
 #   Limit: work the Docker daemon does (deploy/build-image.sh source compiles inside BuildKit) runs outside the scope:
 #   neither capped nor frozen. Use `host` mode on the workstation.
 #
@@ -37,7 +58,7 @@
 #   WW_BUILD_NICE [10]  CARGO_BUILD_JOBS [8]
 #   WW_BUILD_TARGET [$HOME/.cache/white-whale-target]: shared CARGO_TARGET_DIR. Empty: the checkout's own target/ (no
 #     sharing, no source guard, no target lock). When unset and the caller sets CARGO_TARGET_DIR, that one is used.
-#   WW_FLASHINFER_DIR: when unset, the WW_FLASHINFER_DIR line of deploy/.env (this checkout, else the main worktree),
+#   WW_FLASHINFER_DIR: when unset, the WW_FLASHINFER_DIR line of deploy/.env (the checkout, else its main worktree),
 #     else $HOME/.cache/flashinfer-946200de-handoff when it exists
 #   WW_BUILD_SCOPE [1]: 0 = no systemd scope (nice + taskset only; frozen with SIGSTOP)
 #   WW_MEASURING_FILE [/tmp/ww-measuring]  WW_MEASURING_PROTOCOL [/tmp/ww-measuring-protocol]
@@ -46,14 +67,19 @@
 #   WW_BUILD_POLL_S [2]  WW_BUILD_STATUS_S [60] (status line interval while waiting or frozen)
 #   WW_BUILD_THAW_GRACE_S [10]  WW_BUILD_DOCKER [docker]
 #   WW_BUILD_SLICE [ww-build.slice]
-# Exit status: COMMAND's; 130 / 143 when interrupted (the build is stopped first).
+#   WW_BUILD_MAX_WAIT_S [7200]: longest wait before a start (0: no limit)
+#   WW_BUILD_NO_FREEZE_TESTS [1]: 0 = a `cargo test` runs as one freezable build
+# Exit status: COMMAND's; 130 / 143 when interrupted (the build is stopped first); 2 for a usage error or a wait
+# longer than WW_BUILD_MAX_WAIT_S.
 # A login SHELLOPTS with onecmd / posix would run only the next line: re-exec without it (one command, on purpose).
 case :${SHELLOPTS:-}: in *:onecmd:*|*:posix:*) exec env -u SHELLOPTS bash "$0" "$@" ;; esac
 set -uo pipefail
+SELF=$(readlink -f -- "$0")
 MEAS=${WW_MEASURING_FILE:-/tmp/ww-measuring}
 PROTO=${WW_MEASURING_PROTOCOL:-/tmp/ww-measuring-protocol}
 LEGACY_LOCK=${WW_BUILD_LOCK:-/tmp/ww-cargo.lock}
 STATE_DIR=${WW_BUILD_STATE_DIR:-/tmp/ww-build.d}
+ORPHAN_LOG=${STATE_DIR%/}.orphans.log
 BLOCK=${WW_BUILD_BLOCK_CONTAINERS-white-whale-bench dsv41-flash-exl3}
 POLL=${WW_BUILD_POLL_S:-2}
 STATUS_S=${WW_BUILD_STATUS_S:-60}
@@ -65,25 +91,33 @@ CPUS=${WW_BUILD_CPUS-12-23,36-47}
 NICE=${WW_BUILD_NICE:-10}
 JOBS=${CARGO_BUILD_JOBS:-8}
 SLICE=${WW_BUILD_SLICE:-ww-build.slice}
+MAX_WAIT=${WW_BUILD_MAX_WAIT_S:-7200}
+NO_FREEZE_TESTS=${WW_BUILD_NO_FREEZE_TESTS:-1}
 
 say() { echo "ww_build: $(date +%H:%M:%S) $*" >&2; }
 die() { echo "ww_build: $*" >&2; exit 2; }
+case $MAX_WAIT in ""|*[!0-9]*) die "WW_BUILD_MAX_WAIT_S=$MAX_WAIT: whole seconds (0: no limit)" ;; esac
 
 MODE=run
 while [ $# -gt 0 ]; do
     case $1 in
     --dry-run) MODE=dry; shift ;;
     --status) MODE=status; shift ;;
-    -h|--help) sed -n '2,49p' "$0"; exit 0 ;;
+    --wait-windows) MODE=wait; shift ;;
+    --watchdog) MODE=watchdog; shift; break ;;   # internal: tools/ww_build.sh --watchdog WRAPPER_PID STATE_FILE
+    -h|--help) awk 'NR == 1 { next } /^# A login SHELLOPTS/ { exit } { print }' "$0"; exit 0 ;;
     --) shift; break ;;
     -*) die "unknown option $1 (see --help)" ;;
     *) break ;;
     esac
 done
-[ $MODE = status ] || [ $# -gt 0 ] || die "no command (see --help)"
-# Nested call (tools/test_all.sh run through this wrapper calls it again per cargo step): the outer build's scope,
+case $MODE in status|wait) ;; *) [ $# -gt 0 ] || die "no command (see --help)" ;; esac
+# Nested call (a test suite run through this wrapper calls it again per cargo step): the outer build's scope,
 # locks and freezing already cover it.
-if [ $MODE = run ] && [ -n "${WW_BUILD_INSIDE:-}" ] && [ -d "/proc/$WW_BUILD_INSIDE" ]; then exec "$@"; fi
+if [ -n "${WW_BUILD_INSIDE:-}" ] && [ -d "/proc/$WW_BUILD_INSIDE" ]; then
+    [ $MODE = run ] && exec "$@"
+    [ $MODE = wait ] && exit 0
+fi
 
 # ------------------------------------------------------------------------------------- marker files
 # A marker file holds one line per holder: `pid=<pid> session=<name> label=<label> ... since=<time>`
@@ -109,10 +143,32 @@ running_blockers() { # the WW_BUILD_BLOCK_CONTAINERS that run
     names=$("$DOCKER" ps --format '{{.Names}}' 2>/dev/null) || return 0
     for c in $BLOCK; do grep -qx -- "$c" <<< "$names" && echo "$c"; done
 }
+# The wrapper's ancestors (parent pids up to init): a window one of them holds is the build's own caller's (N7).
+ANCESTORS=" "
+_p=$PPID; _n=0
+while [ -n "$_p" ] && [ "$_p" -gt 1 ] 2>/dev/null && [ $_n -lt 64 ]; do
+    ANCESTORS="$ANCESTORS$_p "
+    _p=$(sed 's/.*) //' "/proc/$_p/stat" 2>/dev/null | cut -d' ' -f2); _n=$((_n + 1))
+done
+unset _p _n
+own_line() { [[ $ANCESTORS == *" $(field "$1" pid) "* ]]; }
+own_windows() { # the live windows held by an ancestor of this wrapper
+    local l
+    while IFS= read -r l; do own_line "$l" && echo "$l"; done < <(live_lines "$MEAS")
+}
+OWN_SEEN=""
+note_own() { # log (once per window) that an ancestor's window does not hold this build
+    local o; o=$(own_windows | head -1)
+    if [ -n "$o" ] && [ "$o" != "$OWN_SEEN" ]; then
+        say "inside the timed window $(field "$o" label) of its own caller (pid $(field "$o" pid), session" \
+            "$(field "$o" session)): that window protects this build's caller, not a measurement; not held by it"
+    fi
+    OWN_SEEN=$o
+}
 # reason: why a build must not run now (empty: it may run)
 reason() {
-    local m c
-    m=$(live_lines "$MEAS" | head -1)
+    local m="" l c
+    while IFS= read -r l; do own_line "$l" && continue; m=$l; break; done < <(live_lines "$MEAS")
     if [ -n "$m" ]; then
         echo "measuring: session $(field "$m" session) window $(field "$m" label) (pid $(field "$m" pid))"; return
     fi
@@ -122,6 +178,63 @@ reason() {
     fi
 }
 legacy_held() { [ -e "$LEGACY_LOCK" ] && ! flock -n -s "$LEGACY_LOCK" true 2>/dev/null; }
+
+# ------------------------------------------------------------------------------------- orphaned builds
+# A state file (WW_BUILD_STATE_DIR/<wrapper pid>) records the running phase: unit, process group, scope mode.
+build_alive() { # build_alive UNIT PGID SCOPE
+    [ -n "$2" ] && kill -0 -- "-$2" 2>/dev/null && return 0
+    [ "$3" = 1 ] && [ -n "$1" ] && systemctl --user is-active -q "$1.scope" 2>/dev/null && return 0
+    return 1
+}
+stop_build() { # stop_build UNIT PGID SCOPE: thaw, SIGTERM, SIGKILL after 10 s (scope and process group)
+    local u=$1 g=$2 sc=$3 cg i
+    if [ "$sc" = 1 ] && [ -n "$u" ]; then
+        systemctl --user thaw "$u.scope" >/dev/null 2>&1
+        cg=$(systemctl --user show -p ControlGroup --value "$u.scope" 2>/dev/null)
+        [ -n "$cg" ] && echo 0 > "/sys/fs/cgroup$cg/cgroup.freeze" 2>/dev/null
+        systemctl --user kill --signal=SIGTERM "$u.scope" >/dev/null 2>&1
+    fi
+    if [ -n "$g" ]; then kill -CONT -- "-$g" 2>/dev/null; kill -TERM -- "-$g" 2>/dev/null; fi
+    for i in $(seq 1 20); do build_alive "$u" "$g" "$sc" || return 0; sleep 0.5; done
+    [ "$sc" = 1 ] && [ -n "$u" ] && systemctl --user kill --signal=SIGKILL "$u.scope" >/dev/null 2>&1
+    [ -n "$g" ] && kill -KILL -- "-$g" 2>/dev/null
+    return 0
+}
+orphans() { # orphans: "FILE|LINE" of state files whose wrapper is gone (killed without its exit trap)
+    local f l
+    for f in "$STATE_DIR"/*; do
+        [ -f "$f" ] || continue
+        l=$(head -1 "$f" 2>/dev/null)
+        alive_pid "$(field "$l" pid)" && continue
+        echo "$f|$l"
+    done
+}
+reap_orphans() { # the next wrapper's backstop for a watchdog that died too
+    local o f l u g sc
+    while IFS= read -r o; do
+        f=${o%%|*}; l=${o#*|}; u=$(field "$l" unit); g=$(field "$l" pgid); sc=$(field "$l" scope)
+        if build_alive "$u" "$g" "$sc"; then
+            say "stopping an orphaned build: wrapper $(field "$l" pid) is gone (unit $u, process group $g)"
+            stop_build "$u" "$g" "$sc"
+            echo "$(date -Is) wrapper $(field "$l" pid) gone; build stopped by wrapper $$: unit $u, process group $g" \
+                >> "$ORPHAN_LOG" 2>/dev/null
+        fi
+        rm -f "$f" 2>/dev/null
+    done < <(orphans)
+}
+if [ $MODE = watchdog ]; then
+    W=${1:?} F=${2:?}
+    while alive_pid "$W"; do sleep 1; done
+    [ -f "$F" ] || exit 0   # the wrapper ended through its exit trap: it handled its build
+    l=$(head -1 "$F" 2>/dev/null); u=$(field "$l" unit); g=$(field "$l" pgid); sc=$(field "$l" scope)
+    if build_alive "$u" "$g" "$sc"; then
+        stop_build "$u" "$g" "$sc"
+        echo "$(date -Is) wrapper $W died ($(field "$l" state)); its watchdog stopped the build: unit $u, process" \
+             "group $g" >> "$ORPHAN_LOG" 2>/dev/null
+    fi
+    rm -f "$F"
+    exit 0
+fi
 
 if [ $MODE = status ]; then
     echo "measurement windows ($MEAS): $(live_lines "$MEAS" | sed 's/ since=.*//' | paste -sd';' - | sed 's/^$/none/')"
@@ -135,11 +248,63 @@ if [ $MODE = status ]; then
         echo "build: $l"; n=$((n + 1))
     done
     [ $n = 0 ] && echo "builds: none"
+    while IFS= read -r o; do
+        l=${o#*|}
+        if build_alive "$(field "$l" unit)" "$(field "$l" pgid)" "$(field "$l" scope)"; then
+            echo "orphaned build (wrapper gone; the next wrapper stops it): $l"
+        fi
+    done < <(orphans)
     exit 0
 fi
 
+# wait_until_clear 1|0: until no window holds builds (1: and the target and old locks are taken); bounded by
+# WW_BUILD_MAX_WAIT_S (exit 2)
+wait_until_clear() {
+    local why now t_wait last=0
+    t_wait=$(date +%s)
+    while true; do
+        note_own
+        why=$(reason)
+        if [ -z "$why" ]; then
+            if [ "$1" = 0 ]; then break
+            elif [ "${SHARED:-0}" = 1 ] && ! flock -n -x 8; then why="another build uses the target directory $TARGET"
+            elif ! flock -n -s 9; then
+                [ "${SHARED:-0}" = 1 ] && flock -u 8
+                why="the old build lock $LEGACY_LOCK is held"
+            else break; fi
+        fi
+        now=$(date +%s)
+        if [ "$MAX_WAIT" -gt 0 ] && [ $((now - t_wait)) -ge "$MAX_WAIT" ]; then
+            die "gave up after $((now - t_wait)) s of waiting (WW_BUILD_MAX_WAIT_S=$MAX_WAIT): $why. Run it outside" \
+                "the session's timed windows, or raise WW_BUILD_MAX_WAIT_S (0: no limit)"
+        fi
+        if [ $last = 0 ] || [ $((now - last)) -ge "$STATUS_S" ]; then
+            say "waiting $(( (now - t_wait) / 60 )) min: $why"; last=$now
+        fi
+        sleep "$POLL"
+    done
+    [ $last != 0 ] && say "starting after $(( $(date +%s) - t_wait )) s of waiting"
+    return 0
+}
+if [ $MODE = wait ]; then wait_until_clear 0; exit 0; fi
+
 # ------------------------------------------------------------------------------------- environment
-CHECKOUT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+# The checkout COMMAND builds (N5): --manifest-path's directory, else the repository of the first *.sh argument
+# that exists, else the working directory.
+build_checkout() {
+    local a d="" next=0
+    for a in "$@"; do
+        [ "$a" = -- ] && break
+        if [ $next = 1 ]; then d=$(dirname -- "$a"); break; fi
+        case $a in --manifest-path) next=1 ;; --manifest-path=*) d=$(dirname -- "${a#--manifest-path=}"); break ;; esac
+    done
+    if [ -z "$d" ]; then
+        for a in "$@"; do case $a in *.sh) [ -f "$a" ] && { d=$(dirname -- "$a"); break; } ;; esac; done
+    fi
+    ( cd "${d:-.}" 2>/dev/null && { git rev-parse --show-toplevel 2>/dev/null || pwd -P; } ) \
+        || git rev-parse --show-toplevel 2>/dev/null || pwd
+}
+CHECKOUT=$(build_checkout "$@")
 flashinfer_default() {
     local f d m
     for d in "$CHECKOUT" "$(git -C "$CHECKOUT" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"; do
@@ -169,10 +334,39 @@ if [ "${WW_BUILD_SCOPE:-1}" = 1 ] && command -v systemd-run >/dev/null 2>&1 \
     SCOPE=1
     props=(-p MemoryHigh="$MEM_HIGH" -p MemoryMax="$MEM_MAX")
     [ -n "$CPUS" ] && props+=(-p AllowedCPUs="$CPUS")
-    cmd=(systemd-run --user --scope -q --unit="$UNIT" --slice="$SLICE" "${props[@]}" --nice="$NICE" -- "${inner[@]}" "$@")
 else
     [ "${WW_BUILD_SCOPE:-1}" = 1 ] && say "no user systemd scope available: no memory cap; freezing falls back to SIGSTOP"
-    cmd=(nice -n "$NICE" "${inner[@]}" "$@")
+fi
+mk_cmd() { # mk_cmd COMMAND...: CMD = COMMAND in a scope named UNIT, or under nice
+    if [ $SCOPE = 1 ]; then
+        CMD=(systemd-run --user --scope -q --unit="$UNIT" --slice="$SLICE" "${props[@]}" --nice="$NICE" -- "${inner[@]}" "$@")
+    else
+        CMD=(nice -n "$NICE" "${inner[@]}" "$@")
+    fi
+}
+mk_cmd "$@"
+
+# Test runs (N8): `cargo [+toolchain] test ...` without --no-run is compiled first (TEST_COMPILE, freezable), then
+# run unfrozen.
+TEST_COMPILE=()
+if [ "$NO_FREEZE_TESTS" = 1 ] && [ "$(basename -- "$1")" = cargo ]; then
+    args=("$@"); i=1; sub=""
+    while [ $i -lt ${#args[@]} ]; do
+        case ${args[i]} in
+        --config|-Z|--color|-C) i=$((i + 2)); continue ;;
+        +*|-*) ;;
+        *) sub=${args[i]}; break ;;
+        esac
+        i=$((i + 1))
+    done
+    if [ "$sub" = test ] || [ "$sub" = t ]; then
+        TEST_COMPILE=("${args[@]:0:i+1}" --no-run)
+        for a in "${args[@]:i+1}"; do
+            [ "$a" = -- ] && break
+            [ "$a" = --no-run ] && { TEST_COMPILE=(); break; }
+            TEST_COMPILE+=("$a")
+        done
+    fi
 fi
 
 # ------------------------------------------------------------------------------------- source guard
@@ -214,17 +408,30 @@ if [ $MODE = dry ]; then
     echo "target: ${TARGET:-<checkout>/target}$([ $SHARED = 1 ] && echo " (shared; $(guard_decision))")"
     echo "flashinfer: ${FLASHINFER:-<unset>}"
     echo "scope: $([ $SCOPE = 1 ] && echo "$SLICE MemoryHigh=$MEM_HIGH MemoryMax=$MEM_MAX" || echo none)"
+    o=$(own_windows | head -1)
+    [ -n "$o" ] && echo "own window: $(field "$o" label) (pid $(field "$o" pid), an ancestor): does not hold this build"
     r=$(reason); echo "now: ${r:-may run}$(legacy_held && echo "; old lock $LEGACY_LOCK held")"
-    printf '+'; printf ' %q' "${cmd[@]}"; echo
+    if [ ${#TEST_COMPILE[@]} -gt 0 ]; then
+        echo "test run: compile first (frozen in windows), then the tests unfrozen once no window is open"
+        mk_cmd "${TEST_COMPILE[@]}"; printf '+'; printf ' %q' "${CMD[@]}"; echo
+        UNIT=$UNIT-tests; mk_cmd "$@"
+    fi
+    printf '+'; printf ' %q' "${CMD[@]}"; echo
     exit 0
 fi
 
 # ------------------------------------------------------------------------------------- state + signals
 mkdir -p "$STATE_DIR" 2>/dev/null
+reap_orphans
 STATE_FILE="$STATE_DIR/$$"
 STATE=waiting
-set_state() { STATE=$1; echo "pid=$$ state=$1 unit=$UNIT checkout=$CHECKOUT since=$(date -Is)" > "$STATE_FILE" 2>/dev/null; }
+FREEZE=1
 BPID=""
+set_state() {
+    STATE=$1
+    echo "pid=$$ state=$1 unit=$UNIT pgid=$BPID scope=$SCOPE freeze=$FREEZE checkout=$CHECKOUT since=$(date -Is)" \
+        > "$STATE_FILE" 2>/dev/null
+}
 cg_freeze() { # cg_freeze 1|0: freeze or thaw the build
     local v=$1 cg
     if [ $SCOPE = 1 ]; then
@@ -259,23 +466,14 @@ trap 'on_signal 129' HUP
 if [ $SHARED = 1 ]; then mkdir -p "$TARGET" || die "cannot create $TARGET"; exec 8>"$TARGET/.ww-build.lock"; fi
 { exec 9>>"$LEGACY_LOCK"; } 2>/dev/null || exec 9>/dev/null
 set_state waiting
-t_wait=$(date +%s); last=0
-while true; do
-    why=$(reason)
-    if [ -z "$why" ]; then
-        if [ $SHARED = 1 ] && ! flock -n -x 8; then why="another build uses the target directory $TARGET"
-        elif ! flock -n -s 9; then
-            [ $SHARED = 1 ] && flock -u 8
-            why="the old build lock $LEGACY_LOCK is held"
-        else break; fi
-    fi
-    now=$(date +%s)
-    if [ $last = 0 ] || [ $((now - last)) -ge "$STATUS_S" ]; then
-        say "waiting $(( (now - t_wait) / 60 )) min: $why"; last=$now
-    fi
-    sleep "$POLL"
-done
-[ "$(date +%s)" -gt "$t_wait" ] && [ $last != 0 ] && say "starting after $(( $(date +%s) - t_wait )) s of waiting"
+# The watchdog (N6) inherits fds 8 and 9, so the locks stay held until it has stopped an orphaned build.
+if [ $SCOPE = 1 ]; then
+    setsid systemd-run --user --scope -q --unit="ww-build-watch-$$-$(date +%s)" --slice="$SLICE" -- \
+        bash "$SELF" --watchdog $$ "$STATE_FILE" < /dev/null > /dev/null 2>&1 &
+else
+    setsid bash "$SELF" --watchdog $$ "$STATE_FILE" < /dev/null > /dev/null 2>&1 &
+fi
+wait_until_clear 1
 
 # From here a window that opens waits for this build's first freeze (measure_begin's handshake): the monitor loop
 # below checks the markers before its first sleep, right after the start.
@@ -292,30 +490,51 @@ fi
 # ------------------------------------------------------------------------------------- run + monitor
 # the slice caps every concurrent build together (the 2026-12-09 oomd kill came from two builds' combined pressure)
 [ $SCOPE = 1 ] && systemctl --user set-property --runtime "$SLICE" MemoryHigh="$MEM_HIGH" MemoryMax="$MEM_MAX" >/dev/null 2>&1
-setsid "${cmd[@]}" 8>&- 9>&- &
-BPID=$!
-say "running in $([ $SCOPE = 1 ] && echo "scope $UNIT.scope (MemoryHigh $MEM_HIGH, MemoryMax $MEM_MAX)" || echo "process group $BPID") target ${TARGET:-<checkout>/target}"
-clear_at=0; frozen_at=0; last=0
-while alive_pid "$BPID"; do
-    why=$(reason)
-    now=$(date +%s)
-    if [ -n "$why" ]; then
-        clear_at=0
-        if [ "$STATE" = running ]; then
-            cg_freeze 1; set_state frozen; frozen_at=$now; last=$now
-            say "frozen: $why"
-        elif [ $((now - last)) -ge "$STATUS_S" ]; then
-            say "frozen $(( (now - frozen_at) / 60 )) min: $why"; last=$now
+# run_phase 1|0 COMMAND...: run COMMAND (1: frozen in windows; 0: never frozen, windows only logged); its status
+run_phase() {
+    FREEZE=$1; shift
+    mk_cmd "$@"
+    setsid "${CMD[@]}" 8>&- 9>&- &
+    BPID=$!
+    set_state running
+    say "running in $([ $SCOPE = 1 ] && echo "scope $UNIT.scope (MemoryHigh $MEM_HIGH, MemoryMax $MEM_MAX)" || echo "process group $BPID") target ${TARGET:-<checkout>/target}$([ "$FREEZE" = 0 ] && echo ', not frozen (test run)')"
+    local clear_at=0 frozen_at=0 last=0 why now warned="" rc
+    while alive_pid "$BPID"; do
+        note_own
+        why=$(reason)
+        now=$(date +%s)
+        if [ -n "$why" ]; then
+            clear_at=0
+            if [ "$FREEZE" = 0 ]; then
+                [ -n "$warned" ] || say "a timed window opened during the test run (not frozen: WW_BUILD_NO_FREEZE_TESTS): $why"
+                warned=1
+            elif [ "$STATE" = running ]; then
+                cg_freeze 1; set_state frozen; frozen_at=$now; last=$now
+                say "frozen: $why"
+            elif [ $((now - last)) -ge "$STATUS_S" ]; then
+                say "frozen $(( (now - frozen_at) / 60 )) min: $why"; last=$now
+            fi
+        elif [ "$STATE" = frozen ]; then
+            [ $clear_at = 0 ] && clear_at=$now
+            if [ $((now - clear_at)) -ge "$GRACE" ]; then
+                cg_freeze 0; set_state running
+                say "thawed after $((now - frozen_at)) s frozen"
+            fi
         fi
-    elif [ "$STATE" = frozen ]; then
-        [ $clear_at = 0 ] && clear_at=$now
-        if [ $((now - clear_at)) -ge "$GRACE" ]; then
-            cg_freeze 0; set_state running
-            say "thawed after $((now - frozen_at)) s frozen"
-        fi
-    fi
-    sleep "$POLL"
-done
-wait "$BPID"; rc=$?
-BPID=""
-exit $rc
+        sleep "$POLL"
+    done
+    wait "$BPID"; rc=$?
+    BPID=""
+    return $rc
+}
+if [ ${#TEST_COMPILE[@]} -gt 0 ]; then
+    say "test run: compiling first (frozen in windows), then the tests unfrozen (WW_BUILD_NO_FREEZE_TESTS=1)"
+    run_phase 1 "${TEST_COMPILE[@]}"; rc=$?
+    [ $rc = 0 ] || exit $rc
+    UNIT=$UNIT-tests
+    set_state waiting
+    wait_until_clear 0
+    run_phase 0 "$@"; exit $?
+fi
+run_phase 1 "$@"
+exit $?

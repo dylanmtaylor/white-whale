@@ -105,6 +105,18 @@ class StaticCoverage(unittest.TestCase):
         # turn_ttft.sh holds its boots without the hold window: its steps mark their own
         self.assertIn("HOLD_MEASURE=0", (HARNESS / "turn_ttft.sh").read_text())
 
+    def test_test_scripts_use_the_wrapper_and_wait_for_windows(self):
+        # ops review pass 2: test_gpu.sh's cargo test goes through the wrapper; test_all.sh's Python and harness-mock
+        # steps start only when no window is open (N8)
+        gpu = code((REPO / "tools/test_gpu.sh").read_text())
+        self.assertIn('exec env -u SHELLOPTS bash "$(dirname "${BASH_SOURCE[0]}")/ww_build.sh" cargo test', gpu)
+        self.assertNotRegex(gpu, r"(?m)^exec cargo")
+        lines = code((REPO / "tools/test_all.sh").read_text()).splitlines()
+        for step in ("step python-unittest", "step warm-bracket-mock"):
+            i = next(n for n, l in enumerate(lines) if l.startswith(step))
+            self.assertEqual(lines[i - 1].strip(), "wait_windows || exit 2", step)
+        self.assertIn('wait_windows() { "${BUILD[@]}" --wait-windows; }', "\n".join(lines))
+
     def test_restore_at_exit_clears_the_markers(self):
         lib = (HARNESS / "lib.sh").read_text()
         body = lib[lib.index("restore_at_exit() {"):]
@@ -293,18 +305,133 @@ class WrapperFreeze(unittest.TestCase):
         self.assertFalse(list((self.t / "state").glob("*")), "state file left behind")
 
     def test_measure_begin_waits_until_the_build_is_frozen(self):
+        # the window's owner is not the wrapper's ancestor (this test process is: its windows would not hold the build)
         self.start(rc=0)
         self.assert_running()
-        with ww_vars(self.env):
-            ww_measure.begin("handshake")
-            try:
-                self.assertIn("state=frozen", self.state())
-                a = self.count(); time.sleep(0.5)
-                self.assertEqual(self.count(), a)
-            finally:
-                ww_measure.end()
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import ww_measure; ww_measure.begin('handshake'); "
+                "print('begun', flush=True); sys.stdin.readline(); ww_measure.end()")
+        m = subprocess.Popen([sys.executable, "-I", "-c", code, str(REPO / "tools")], env=self.env, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(m.stdout.readline().strip(), "begun")
+            self.assertIn("state=frozen", self.state())
+            a = self.count(); time.sleep(0.5)
+            self.assertEqual(self.count(), a)
+        finally:
+            m.communicate("\n", timeout=30)
         self.assert_running()
         self.finish(rc=0)
+
+    # Ops review pass 2, N6: a wrapper killed with SIGKILL (systemd-oomd) must not orphan its build: its watchdog
+    # thaws and stops the build, logs it and removes the state file.
+    def kill_wrapper_and_expect_the_build_gone(self):
+        self.w.kill()
+        self.w.wait(timeout=10)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if not self.advancing() and not list((self.t / "state").glob("*")):
+                break
+        a = self.count(); time.sleep(0.6)
+        self.assertEqual(self.count(), a, "the build outlived its killed wrapper")
+        self.assertFalse(list((self.t / "state").glob("*")), "state file left behind")
+        self.assertIn("its watchdog stopped the build", (self.t / "state.orphans.log").read_text())
+        self.w.communicate(timeout=30)   # the build's end closes the inherited pipes
+
+    def test_a_killed_running_wrapper_stops_its_build(self):
+        self.start()
+        self.assert_running()
+        self.kill_wrapper_and_expect_the_build_gone()
+
+    def test_a_killed_frozen_wrapper_stops_its_build(self):
+        self.start()
+        self.assert_running()
+        (self.t / "meas").write_text(f"pid={self.holder()} session=s label=c6 since=x\n")
+        self.assert_frozen()
+        self.kill_wrapper_and_expect_the_build_gone()
+
+    def test_the_next_wrapper_stops_an_orphan_its_watchdog_missed(self):
+        orphan = subprocess.Popen(["sleep", "300"], start_new_session=True)
+        self.holders.append(orphan)
+        (self.t / "state").mkdir()
+        (self.t / "state" / "999999999").write_text(
+            f"pid=999999999 state=running unit=ww-build-x pgid={orphan.pid} scope=0 freeze=1 checkout=/x since=x\n")
+        st = subprocess.run(["bash", str(WRAPPER), "--status"], env=self.env, capture_output=True, text=True)
+        self.assertIn("orphaned build (wrapper gone; the next wrapper stops it): pid=999999999", st.stdout)
+        r = subprocess.run(["bash", str(WRAPPER), "true"], env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("stopping an orphaned build: wrapper 999999999 is gone", r.stderr)
+        orphan.wait(timeout=10)   # stopped (TimeoutExpired otherwise)
+        self.assertFalse((self.t / "state" / "999999999").exists())
+
+    # Ops review pass 2, N7: a window of the wrapper's own caller does not hold the build; other waits are bounded.
+    def test_a_build_inside_its_callers_window_runs(self):
+        r = subprocess.run([sys.executable, "-I", str(REPO / "tools/ww_measure.py"), "run", "phase", "--",
+                            "bash", str(WRAPPER), "bash", "-c", "echo built"], env=self.env, cwd=self.t,
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "built")
+        self.assertIn("inside the timed window phase of its own caller", r.stderr)
+        self.assertNotIn("waiting", r.stderr)
+
+    def test_the_wait_is_bounded(self):
+        (self.t / "meas").write_text(f"pid={self.holder()} session=s label=c6 since=x\n")
+        t0 = time.monotonic()
+        r = subprocess.run(["bash", str(WRAPPER), "true"], env=dict(self.env, WW_BUILD_MAX_WAIT_S="1"), cwd=self.t,
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertLess(time.monotonic() - t0, 20)
+        self.assertIn("gave up after", r.stderr)
+        self.assertIn("WW_BUILD_MAX_WAIT_S=1): measuring: session s window c6", r.stderr)
+        self.assertFalse(list((self.t / "state").glob("*")), "state file left behind")
+        # --wait-windows: the same wait without a command
+        r = subprocess.run(["bash", str(WRAPPER), "--wait-windows"], env=dict(self.env, WW_BUILD_MAX_WAIT_S="1"),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        (self.t / "meas").unlink()
+        r = subprocess.run(["bash", str(WRAPPER), "--wait-windows"], env=self.env, capture_output=True, text=True,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    # Ops review pass 2, N8: `cargo test` compiles as a freezable build, then runs its tests unfrozen once no window
+    # is open (a freeze stops the test threads but not their clocks).
+    def test_cargo_test_compiles_frozen_and_runs_unfrozen(self):
+        bin_ = self.t / "bin"; bin_.mkdir()
+        loop = (f'i=0; while [ ! -e {self.stop} ]; do i=$((i+1)); echo $i > {self.ctr}.tmp; '
+                f'mv {self.ctr}.tmp {self.ctr}; sleep 0.05; done; exit 0')
+        # the compile phase opens a window as its last act: the tests must wait for it to close
+        (bin_ / "cargo").write_text('#!/bin/bash\necho "cargo $*" >> ' + str(self.t / "cargo.calls") + '\n'
+                                    'case " $* " in *" --no-run "*) echo "pid=$HOLDER session=s label=c6 since=x" '
+                                    f'> {self.t}/meas; exit 0 ;; esac\n' + loop + "\n")
+        (bin_ / "cargo").chmod(0o755)
+        env = dict(self.env, PATH=f"{bin_}:{os.environ['PATH']}", HOLDER=str(self.holder()))
+        self.w = subprocess.Popen(["bash", str(WRAPPER), "cargo", "test", "--release", "flt", "--", "--x"], env=env,
+                                  cwd=self.t, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.wait_for(lambda: (self.t / "meas").exists(), "the compile phase")
+        time.sleep(3)
+        self.assertEqual(self.count(), 0, "the tests started inside a window")
+        self.assertRegex(self.state(), r"state=(waiting|frozen)")
+        (self.t / "meas").unlink()
+        self.assert_running()
+        self.assertIn("freeze=0", self.state())
+        (self.t / "meas").write_text(f"pid={self.holder()} session=s label=late since=x\n")
+        time.sleep(0.6)
+        self.assertTrue(self.advancing(), "a test run was frozen")
+        self.stop.touch()
+        out, err = self.w.communicate(timeout=30)
+        self.assertEqual(self.w.returncode, 0, err)
+        calls = (self.t / "cargo.calls").read_text().splitlines()
+        self.assertEqual(calls, ["cargo test --no-run --release flt", "cargo test --release flt -- --x"])
+        self.assertIn("a timed window opened during the test run (not frozen", err)
+        # WW_BUILD_NO_FREEZE_TESTS=0 and --no-run: one phase
+        for extra, argv in (({"WW_BUILD_NO_FREEZE_TESTS": "0"}, ["cargo", "test"]), ({}, ["cargo", "test", "--no-run"]),
+                            ({}, ["cargo", "build"])):
+            r = subprocess.run(["bash", str(WRAPPER), "--dry-run", *argv], env=dict(env, **extra),
+                               capture_output=True, text=True)
+            self.assertNotIn("test run:", r.stdout, argv)
+        r = subprocess.run(["bash", str(WRAPPER), "--dry-run", "cargo", "+stable", "test", "-p", "x", "--", "--y"],
+                           env=env, capture_output=True, text=True)
+        self.assertIn("test run: compile first", r.stdout)
+        self.assertIn("cargo +stable test --no-run -p x\n", r.stdout)
 
     def test_pre_protocol_container_waits_and_protocol_line_releases(self):
         (self.t / "names").write_text("litellm_proxy\nwhite-whale-bench\n")
@@ -438,6 +565,26 @@ class WrapperTargetGuard(unittest.TestCase):
         record = (self.target / ".ww-source").read_text()
         self.assertEqual(record.strip(), f"path={b} commit=dirty")
 
+    # Ops review pass 2, N5: the guard keys on the checkout the command builds, not on the caller's directory.
+    def test_the_checkout_is_the_one_the_command_builds(self):
+        b = self.repo("b")
+        (b / "deploy").mkdir()
+        (b / "deploy" / "build-image.sh").write_text("#!/bin/sh\n")
+        (b / "deploy" / "build-image.sh").chmod(0o755)
+        (self.target / ".ww-source").write_text(f"path={self.a} commit=dirty\n")
+        for argv in ([str(b / "deploy" / "build-image.sh"), "host"],
+                     ["cargo", "build", "--manifest-path", str(b / "Cargo.toml")],
+                     ["cargo", "build", f"--manifest-path={b / 'Cargo.toml'}"]):
+            r = subprocess.run(["bash", str(WRAPPER), "--dry-run", *argv], env=self.env, cwd=self.a,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(f"checkout: {b}\n", r.stdout, argv)
+            self.assertIn(f"(shared; clean (last build from {self.a}))", r.stdout, argv)
+        r = subprocess.run(["bash", str(WRAPPER), "--dry-run", "cargo", "build"], env=self.env, cwd=self.a,
+                           capture_output=True, text=True)
+        self.assertIn(f"checkout: {self.a}\n", r.stdout)
+        self.assertIn("reuse (same checkout)", r.stdout)
+
     def test_empty_target_opts_out(self):
         env = dict(self.env, WW_BUILD_TARGET="")
         r = subprocess.run(["bash", str(WRAPPER), "--dry-run", "cargo", "build"], env=env, cwd=self.a,
@@ -466,6 +613,24 @@ class BuildImageTargetDir(unittest.TestCase):
         self.assertIn("+ mv -f target/release/white-whale.tmp target/release/white-whale", out[i + 1:])
         self.assertLess(out.index("+ mv -f target/release/white-whale.tmp target/release/white-whale"),
                         next(n for n, l in enumerate(out) if "docker build" in l))
+
+    def test_a_target_dir_last_built_for_another_checkout_is_refused(self):
+        # ops review pass 2, N5 backstop: the wrapper's record names the checkout whose binary the directory holds
+        with tempfile.TemporaryDirectory() as tgt:
+            Path(tgt, ".ww-source").write_text("path=/elsewhere/checkout commit=dirty\n")
+            with tempfile.TemporaryDirectory() as t:
+                k = Path(t) / "kernels/xmoe_do_i8"
+                k.mkdir(parents=True)
+                (k / "dof_gemm.cu").touch()
+                r = subprocess.run(["bash", str(REPO / "deploy/build-image.sh"), "host", "white-whale:cand"],
+                                   env=clean_env(DRY_RUN="1", WW_RECIPE_DIR=t, WW_FLASHINFER_DIR=t,
+                                                 CARGO_TARGET_DIR=tgt), capture_output=True, text=True, cwd=REPO)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("was last built for /elsewhere/checkout", r.stderr)
+            self.assertNotIn("docker build", r.stdout)
+            Path(tgt, ".ww-source").write_text(f"path={REPO} commit=dirty\n")
+            out = self.dry(CARGO_TARGET_DIR=tgt)
+            self.assertTrue(any(l.startswith("+ cp ") for l in out))
 
     def test_no_copy_without_cargo_target_dir_or_when_it_is_target(self):
         for env in ({}, {"CARGO_TARGET_DIR": "target"}, {"CARGO_TARGET_DIR": str(REPO / "target")}):

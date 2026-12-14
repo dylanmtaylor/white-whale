@@ -66,7 +66,7 @@ on_exit() {
     production_postcheck
     echo "$rc" > "$OUT/DONE"; exit "$rc"
 }
-trap on_exit EXIT
+trap on_exit EXIT; HARNESS_RESTORE_ARMED=1   # lib.sh server_up: this handler applies the restore rule
 auth_header_file || exit 1  # tools/ww_env.sh (via lib.sh): the key for ww_curl, never on a command line
 trap 'exit 130' INT TERM HUP
 metrics() { ww_curl -s -m 20 "$BASE/metrics"; }
