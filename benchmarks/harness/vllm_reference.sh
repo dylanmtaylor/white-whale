@@ -95,7 +95,7 @@ done
 printf 'services:\n  %s:\n    environment:\n      DSV41_LMCACHE_DIR: /root/.cache/%s\n' "$VS" "$LMC" > "$VO"
 stamp boot_start
 docker compose -p "$VP" --project-directory "$VPD" -f "$VC" -f "$VO" $VX up -d >> "$O/meta" 2>&1 || exit 1
-vram_sampler "$O/vram" & vs=$!
+harness_bg vram_sampler "$O/vram"; vs=$HARNESS_BG_PID   # lib.sh: without the lock descriptor; finish kills it
 up=0
 for _ in $(seq 1 360); do
     ww_curl -sf -m 5 "$BASE/v1/models" >/dev/null && { up=1; break; }

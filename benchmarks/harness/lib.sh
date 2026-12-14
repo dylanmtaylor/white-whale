@@ -595,6 +595,18 @@ harness_on_exit() {
     exit "$rc"
 }
 
-vram_sampler() { # vram_sampler <file> &: free VRAM of the inference GPUs every 2 s
+# harness_bg CMD [ARG...]: the one way the harness starts a background helper (a sampler, a poller, any `while` loop
+# beside a run). CMD runs in a subshell that first closes every descriptor above 2 it inherited (tools/ww_env.sh
+# ww_close_inherited_fds: never the GPU job lock, so a driver killed by pid leaves no helper holding the lock; ops
+# review pass 8, W3); its pid goes to HARNESS_BG_PID and is added to HARNESS_BG_PIDS, which the exit trap kills. CMD
+# writes its output itself (the helpers below take a file) or through fds 0-2 of the call. tests/test_harness_restore.py
+# checks that no harness script backgrounds a loop with a bare `&`.
+harness_bg() {
+    ( ww_close_inherited_fds; "$@" ) &
+    HARNESS_BG_PID=$!
+    HARNESS_BG_PIDS="${HARNESS_BG_PIDS:+$HARNESS_BG_PIDS }$HARNESS_BG_PID"
+}
+
+vram_sampler() { # harness_bg vram_sampler <file>: free VRAM of the inference GPUs every 2 s
     while true; do nvidia-smi --query-gpu=index,memory.free --format=csv,noheader,nounits -i "${WW_GPUS:-1,2}" | tr '\n' ' '; echo; sleep 2; done > "$1"
 }
