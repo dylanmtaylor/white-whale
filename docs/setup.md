@@ -53,6 +53,8 @@ curl -fsSLo plans/cold-planning.json https://raw.githubusercontent.com/theogravi
 
 The engine needs `plans/cold-planning.json`: the production settings load it at boot (`WW_COLD_PLAN`, `WW_HOT_PIN=1`) and refuse to start without it.
 
+Without the repository layout: [README, Run without cloning](../README.md#run-without-cloning) has a standalone `compose.yml` with only the settings that differ from the engine defaults, plus the `.env` and the plan fetch, ready to copy and paste.
+
 ### 4. Set the variables
 
 Compose reads `deploy/.env`, the `.env` beside the compose file; variables exported in the shell win over it. Three variables matter, plus one recommended:
