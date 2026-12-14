@@ -481,7 +481,7 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         ("prefix_tier.ram_bytes", "u64"), ("prefix_tier.ram_capacity", "u64"), ("prefix_tier.disk_bytes", "u64"),
         ("prefix_tier.disk_capacity", "u64"), ("prefix_tier.snapshots_legacy", "u64"),
         ("prefix_tier.snapshots_grid", "u64"), ("prefix_tier.restores", "u64"),
-        ("prefix_tier.restore_tokens", "u64"), ("prefix_tier.stores", "u64"),
+        ("prefix_tier.restore_tokens", "u64"), ("prefix_tier.stores", "u64"), ("prefix_tier.tmp_files_removed", "u64"),
         ("queue.depth", "u64"), ("queue.wait_ms_p50", "f64"), ("queue.wait_ms_max", "f64"),
         ("errors.http_4xx", "u64"), ("errors.http_5xx", "u64"), ("errors.oom_retries", "u64"),
         ("errors.context_length_exceeded", "u64"), ("errors.request_errors", "u64"),
@@ -508,7 +508,7 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         let observed = shape.get(k).copied();
         assert!(t.split('|').any(|alt| observed == Some(alt)), "{k}: observed {observed:?}, expected {t}");
     }
-    assert_eq!(shape.len(), 94, "a new dashboard field needs a type here and in API.md: {shape:?}");
+    assert_eq!(shape.len(), 95, "a new dashboard field needs a type here and in API.md: {shape:?}");
     // The pre-existing fields are untouched (additive change).
     for k in ["engine", "requests_started", "prefix_reused_tokens", "active", "waiting", "batch_steps",
         "processed_tokens", "request_errors", "swap", "runtime_flags"]

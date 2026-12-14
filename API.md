@@ -200,6 +200,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `snapshots_legacy`, `snapshots_grid` | u64 | G | Disk files by class (`<hex>.kv`, `g1-*.kv`; both share the LRU) |
 | `restores`, `restore_tokens` | u64 | C | Target snapshots restored at admission (RAM + disk) and their tokens |
 | `stores` | u64 | C | Snapshot entries saved (targets and DSpark sidecars) |
+| `tmp_files_removed` | u64 | C | Temp files (`.tmp*`) of disk stores a killed process interrupted, removed from the tier directory at boot or at a later trim |
 
 **`prefix_restore_async`** (present when `WW_PREFIX_RESTORE_ASYNC` is set, at boot or at runtime, or a read started; [CONFIGURATION.md](CONFIGURATION.md)):
 
