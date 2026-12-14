@@ -1438,7 +1438,7 @@ kind = "int"
 default = "30"
 status = "active"
 source = "src/api.rs"
-doc = "Seconds the engine keeps answering after it went down (inference thread panicked or exited, lasting GPU fault, sticky CUDA error) before the listener stops and the process exits non-zero, so restart: always restarts it. While down, GET /health answers 503 {\"status\":\"down\",\"reason\":...} and every generation request 503. 0 = report only, never exit."
+doc = "Seconds the engine keeps answering after it went down (inference thread panicked or exited, lasting GPU fault, sticky CUDA error) before the listener stops and the process exits non-zero, so restart: always restarts it. While down, GET /health answers 503 {\"status\":\"down\",\"reason\":...} and every generation request 503. 0 = report only, never exit, also after a step hang (WW_STEP_HANG_S): the engine stays down and refuses admissions until it is stopped. The benchmark harness boots that capture hangs (hang watchdog or GPU cores) use 0 so the exit cannot cut the capture short (lib.sh HANG_CAPTURE_ENV, API pass 4 P1)."
 note = "Boot-only: read once when serve starts its shutdown watcher (src/api.rs@@let fault_exit = liveness::parse_fault_exit(crate::env::var(\"WW_FAULT_EXIT_SECONDS\").ok().as_deref())?;@@); a whole number from 0 to 86400, else the boot fails before the model loads (src/env_registry.rs PARSED, API pass 2 N2). Review H1 (docs/notes/code-review-api-2026-12-13.md)."
 
 [flags.WW_FETCH_EARLY]

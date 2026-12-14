@@ -239,6 +239,16 @@ compose() {
 # multi-turn prompts another cold schedule under turn steps, so BOOT_ENV=WW_PREFIX_TURN_STEPS=1 runs would miss the
 # turn1 references (A1_TURN1, planning c72046787758). turn_ttft.sh arms E / KE / Es pass it explicitly.
 HARNESS_PINS=(WW_THINK_STYLE=none WW_PREFIX_TURN_STEPS=0 WW_IDLE_OWN_OUTPUT=0 WW_DEFAULT_MAX_TOKENS=)
+# Hang-capture boots (code review API pass 4, P1): a boot that runs hang/hang_watchdog.sh or arms GPU cores passes
+# these. With WW_FAULT_EXIT_SECONDS=0 the engine still marks itself down on a step hang (WW_STEP_HANG_S) or a fault,
+# answers /health 503 and refuses admissions, but never exits on its own: its fault exit (about 95 s after a step
+# hang) would otherwise end the process in the middle of the watchdog's stacks, GPU core and cuda-gdb. The watchdog's
+# `docker stop`, the driver's server_down or the operator stops it. Pass WW_FAULT_EXIT_SECONDS=<s> after these to
+# measure the exit itself.
+HANG_CAPTURE_ENV=(WW_FAULT_EXIT_SECONDS=0)
+# Fatal engine log lines (grep -E; warm_bracket.py FATAL is the same list for the Python drivers, tests/test_harness_hang.py
+# keeps them in step). `engine down:` is the engine's own fault line (API.md "Health"), `step hang:` its step-hang reason.
+FATAL_RE='error 700|terminating worker|illegal memory|Could not retire|LSE writes|Warp MMU|POISON CHECK FAILED|engine marked unavailable|engine down:|step hang:'
 apply_env() {
     set -a; source "$HARNESS/production.env"; set +a
     local pin; for pin in "${HARNESS_PINS[@]}"; do export "$pin"; done

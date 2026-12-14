@@ -120,3 +120,25 @@ Checked and sound:
 | Harness `restore_at_exit` | Reads the production container's state, not the process, so `_exit(0)` / `_exit(1)` change nothing there |
 | Concurrent host-only flush and the engine drop's own flush | `flush_process` and `Persister::finish` share one locked job queue (`src/prefix_persist.rs:416-462`); no job runs twice |
 | `WW_STEP_HANG_S` vs runtime flags | Boot-only by design; no runtime flag adoption is expensive enough to approach the bound (cells and native toggles) |
+
+## 5. Status 2026-12-13: P1 and L4 fixed (branch `fix/api-pass4`)
+
+Harness and docs only; no engine change, no GPU run. The fix follows the bounded suggestion in [P1](#p1-the-engine-watchdog-races-the-harnesss-hang-forensics).
+
+| Part | Change |
+|---|---|
+| Hang-capture boots keep the engine up | `lib.sh` `HANG_CAPTURE_ENV` = `WW_FAULT_EXIT_SECONDS=0`. `warm_bracket.sh` adds it to `SESSION_ENV` when `WATCHDOG=1` or `CORES=1` (both defaults; `BOOT_ENV` can override it), `confidence_trace_boot.sh` passes it to `server_up` (the `.env` dump warns when it is missing), `clear_mode3_hang.sh` puts it in every arm |
+| The engine's verdict starts the capture | `hang/hang_watchdog.sh` reads `GET /health` before `/metrics` on every poll. A 503 with `status` `down` (any reason, step hang included) fires the capture with the line `engine down: <reason> (GET /health 503)` in `HANG-<label>`. The capture is one function shared with the silence rule, and the loop ends after it, so a run captures once. `starting` never fires |
+| Fault greps | `lib.sh` `FATAL_RE` (new, used by `confidence_trace_boot.sh`) and `warm_bracket.py` `FATAL` (also `prefix_grid.py scan`, hence `turn_ttft.sh`) include `engine down:` and `step hang:` |
+| L4 | API.md "Health" and the `WW_FAULT_EXIT_SECONDS` entry (CONFIGURATION.md) say that 0 also disables the exit and restart after a step hang; the engine stays down and refuses admissions until it is stopped |
+
+- With 0 the engine still marks itself down, answers `/health` 503 and refuses admissions. The watchdog's
+  `docker stop -t 30`, the driver's teardown or the operator stops it.
+- Not changed: the historical `arm.sh` copies that `clear_mode3_hang.sh` runs keep their own `faulted()` pattern;
+  the watchdog's `HANG-<label>` file, which they read, now covers an engine-down verdict.
+- Tests: `tests/test_harness_hang.py` (19, CPU). Stub runs of `hang_watchdog.sh` against a stub `/health` + `/metrics`:
+  503 `step hang` fires once on the first poll (one stacks, one cores, one `docker stop`); any `down` fires;
+  `starting` does not. The silence rule still fires once and a healthy engine never does. Also:
+  the hang-boot environment (`warm_bracket.sh --dry-run` with each `WATCHDOG` / `CORES` combination, `apply_env`,
+  `BOOT_ENV` override), `FATAL_RE` = `FATAL`, and both match `engine down: step hang: ...` and not healthy lines.
+- Untested: a real silent hang on the GPU with the new setting (no GPU session).

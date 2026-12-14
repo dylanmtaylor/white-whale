@@ -77,8 +77,10 @@ NEEDLE_REF = {0.3: ("e3b0c44298fc", "061524684184"), 0.95: ("4a6fdf5d7a52", "c7a
 PRIME_SEED = 26611502719397
 PRIME_INPUT = 404000
 OUTPUT = 768
+# Fatal engine log lines; lib.sh FATAL_RE is the same list for the shell drivers. `engine down:` is the engine's own
+# fault line and `step hang:` its step-hang reason (API.md "Health"; code review API pass 4, P1).
 FATAL = re.compile(r"error 700|terminating worker|illegal memory|Could not retire|LSE writes|Warp MMU|"
-                   r"POISON CHECK FAILED|engine marked unavailable")
+                   r"POISON CHECK FAILED|engine marked unavailable|engine down:|step hang:")
 # Process-wide fallbacks that stay on for the rest of the process: every later arm (controls too) would run the
 # fallback path, so the bracket is no longer comparable.
 STICKY = re.compile(r"hop fusion: disabled for the process|disabled for this process")

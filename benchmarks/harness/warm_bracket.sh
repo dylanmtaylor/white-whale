@@ -34,6 +34,7 @@
 #   BOOT_ENV="A=1 B=2"  extra session-wide boot env on top of production.env + WW_STEP_TIMING=1 WW_MOE_STATS=0
 #                     WW_THINK_STYLE=none (identity pin)
 #   CORES=1           GPU core dumps on (core-compose.yml); WATCHDOG=1 hang watchdog beside the boot
+#                     (either one adds WW_FAULT_EXIT_SECONDS=0 to the session env: lib.sh HANG_CAPTURE_ENV)
 #   STOP_PRODUCTION=1 required when production (WW_PROD_CONTAINER, default compose.yml's container_name white-whale; or the
 #                     pre-rename dsv41-flash-rust) is up: it is stopped for the session (lib.sh stop_production: tools/ww
 #                     down) and restored by the exit trap (restore_production: tools/ww up; NO_RESTORE=1 skips)
@@ -97,7 +98,11 @@ else
 fi
 # WW_THINK_STYLE=none: identity pin (lib.sh HARNESS_PINS; production injects the terse reasoning style, which changes
 # the reference hashes). BOOT_ENV comes last, so BOOT_ENV="WW_THINK_STYLE=terse" boots a terse session.
-export SESSION_ENV="WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none${BOOT_ENV:+ $BOOT_ENV}"
+# Hang capture (lib.sh HANG_CAPTURE_ENV, sourced further down; code review API pass 4, P1): with the hang watchdog or GPU
+# cores on, WW_FAULT_EXIT_SECONDS=0 keeps a hung or faulted engine up (down, admissions refused) until the watchdog's
+# capture or the teardown stops it. BOOT_ENV=WW_FAULT_EXIT_SECONDS=30 restores the engine's own exit.
+HANG_ENV=; { [ "${WATCHDOG:-1}" = 1 ] || [ "${CORES:-1}" = 1 ]; } && HANG_ENV=" WW_FAULT_EXIT_SECONDS=0"
+export SESSION_ENV="WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none$HANG_ENV${BOOT_ENV:+ $BOOT_ENV}"
 PREFIX_ROOT_DEFAULT=0; [ -n "${PREFIX_ROOT:-}" ] || PREFIX_ROOT_DEFAULT=1
 PREFIX_ROOT=${PREFIX_ROOT:-$HOME/.cache/white-whale-bracket}
 WT=${WT:-$ROOT}

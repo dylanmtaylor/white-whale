@@ -81,7 +81,9 @@ cp "$0" "$O/clear_mode3_hang.sh.used"
 for f in arm.sh session.sh watchdog.sh; do env -u SHELLOPTS bash -n "$O/$f" || die "syntax error in $O/$f"; done
 
 # --- schedule ---
-CB="WT=$WT,WW_IMAGE=$IMG,WW_STEP_TIMING=1"; K="CHECK=--off,CHECK=--arena2"
+# WW_FAULT_EXIT_SECONDS=0 (lib.sh HANG_CAPTURE_ENV; code review API pass 4, P1): every arm runs the watchdog, so a hung
+# engine reports down but stays up for the capture instead of exiting about 95 s after the engine's step-hang verdict.
+CB="WT=$WT,WW_IMAGE=$IMG,WW_STEP_TIMING=1,WW_FAULT_EXIT_SECONDS=0"; K="CHECK=--off,CHECK=--arena2"
 G3="gate,$CB,WW_DECODE_INDEX_MMA=3,$K"; G1="gate,$CB,WW_DECODE_INDEX_MMA=1,$K"; X3="abx,$CB,WW_DECODE_INDEX_MMA=3,$K"
 if [ -n "${ARMS:-}" ]; then read -r -a arms <<< "$ARMS"
 else
