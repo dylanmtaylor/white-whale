@@ -44,8 +44,9 @@ PROFILES = {"tp2": [REPO / "deploy" / "profiles" / "tp2-prefill.yml"], "base": [
 DEPLOY_ENV = REPO / "deploy" / ".env"
 BUNDLED_CUDA = REPO / "deploy" / "bundled-cuda.env"
 CHANGELOG = REPO / "CHANGELOG.md"
-# The image white-whale:latest named before its last move (`LATEST=1 deploy/build-image.sh promote|host|source` tags it
-# first; a host-wide docker tag, no file record): what `ww rollback` reads first while production follows latest
+# The image production ran before white-whale:latest's last move (`LATEST=1 deploy/build-image.sh promote|host|source`
+# tags it, by id, right before the moving tags move: the pinned image when a pin was set, else latest; ops review pass 8,
+# W2): what `ww rollback` reads first while production follows latest. A host-wide docker tag, no file record
 PREVIOUS = "white-whale:previous"
 # Container name of the pre-rename deployment (rename note, stage 2): stopped by `ww up`, one release cycle.
 LEGACY_CONTAINERS = ("dsv41-flash-rust",)
@@ -679,8 +680,8 @@ def changelog_images():
 
 
 def previous_image():
-    """The image white-whale:previous names (tagged by every move of white-whale:latest: deploy/build-image.sh
-    promote and LATEST=1 builds; ops review pass 7, V4): (tag, note). The tag is a stable name of that image
+    """The image white-whale:previous names (the image production ran before the last move of white-whale:latest:
+    deploy/build-image.sh promote and LATEST=1 builds; ops review pass 7, V4; pass 8, W2): (tag, note). The tag is a stable name of that image
     (white-whale:<sha> preferred, never a moving tag), or None with a note when there is nothing to go back to."""
     prev = docker_out("image", "inspect", "-f", "{{.Id}} {{join .RepoTags \",\"}}", PREVIOUS)
     if prev is None:
@@ -700,8 +701,8 @@ def previous_image():
 
 def rollback_target():
     """(tag, how): what production ran before. Pinned: the last `# ww: previous` line of the pin file. Following
-    white-whale:latest: the image white-whale:previous names (its last move; ops review pass 7, V4), else the pin
-    file's history. Else the CHANGELOG entry after the current one."""
+    white-whale:latest: the image white-whale:previous names (what production ran before latest's last move; ops review
+    pass 7, V4; pass 8, W2), else the pin file's history. Else the CHANGELOG entry after the current one."""
     path = pin_file()
     lines = path.read_text().splitlines() if path.exists() else []
     hist = [m.group(1) for line in lines for m in [HISTORY.match(line)] if m]
@@ -709,7 +710,7 @@ def rollback_target():
     if current == LATEST:
         tag, why = previous_image()
         if tag:
-            return tag, f"{PREVIOUS}: the image {LATEST} named before its last move"
+            return tag, f"{PREVIOUS}: the image production ran before the last move of {LATEST}"
         if why:
             if "no other tag" in why:
                 return None, why
@@ -786,7 +787,7 @@ def main(argv=None):
     p = sub.add_parser("unpin", help="same as `switch-image latest`: production follows white-whale:latest")
     p.set_defaults(fn=lambda a: cmd_switch_image(argparse.Namespace(tag="latest")))
     p = sub.add_parser("rollback", help="select the previous image (pinned: the pin file's history; following "
-                       "latest: white-whale:previous, the image latest named before its last move; else CHANGELOG.md)")
+                       "latest: white-whale:previous, the image production ran before latest's last move; else CHANGELOG.md)")
     p.add_argument("--dry-run", action="store_true", help="print the target only")
     p.set_defaults(fn=cmd_rollback)
     argv = sys.argv[1:] if argv is None else argv
