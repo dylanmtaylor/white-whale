@@ -52,6 +52,8 @@ Two modes, chosen at boot:
 
 - The 401 body uses the path's wire shape with `type: "authentication_error"`.
 - An open server answers anyone who can reach the port: `serve` binds `0.0.0.0` by default (host networking in the compose files), and the boot log warns `OPEN SERVER on 0.0.0.0:...`. Set a key, or bind `--host 127.0.0.1`.
+- Open server consequences, when `WW_DEFAULT_MAX_TOKENS` is also unset (the engine default): any client can send an OpenAI-wire request without `max_tokens` that generates up to the whole window (~524k tokens), and a few of them hold every GPU slot for hours. The boot warning says which cap applies.
+- Recommended for any host: a key (`WW_API_KEY`) and `WW_DEFAULT_MAX_TOKENS=65536`. `deploy/.env.example` sets the cap and asks for the key; the engine defaults stay unchanged, so existing installations keep their behaviour ([code review M5](docs/notes/code-review-api-2026-12-13.md#m5-open-server-and-unbounded-output-are-the-public-defaults)).
 - `/metrics` (read-only counters) stays reachable without a key on an open server.
 
 ### Admin routes
@@ -94,11 +96,35 @@ The boot log line is one of `admin flags: enabled (key required)`, `admin flags:
 | GET | `/admin/flags` | | - | key mode | no | See [Admin routes](#admin-routes) ([runtime flags](docs/notes/runtime-flags-2026-12-07.md)) |
 | POST | `/admin/flags` | | - | key mode | no | See [Admin routes](#admin-routes) |
 | POST | `/admin/flags/reset` | | - | key mode | no | See [Admin routes](#admin-routes) |
-| GET | `/health` | | - | never | no | Empty 200 |
+| GET | `/health` | | - | never | no | Empty 200 while the engine serves; 503 otherwise, see [Health](#health) |
 
 - Unknown paths get a JSON 404 and wrong methods a JSON 405, both in the path's wire shape.
+- A handler that panics answers a JSON 500 in its wire's shape, not a reset connection. A panic after a stream's
+  headers were sent cannot become a 500: the connection closes without an error event.
 - Wire by path: `/anthropic/...` and `/v1/messages...` are Anthropic; `/v1/responses...` and `/responses...` are Responses; everything else is OpenAI.
 - Every response carries `request-id` and `x-request-id` (same value, `req_<hex>`).
+
+### Health
+
+`GET /health` (no key) tells readiness and liveness apart; the Compose healthcheck, `tools/ww up` and `tools/ww status`
+read it.
+
+| State | Answer | Other routes |
+|---|---|---|
+| Starting: the port is bound before the model loads | 503 `{"status":"starting","phase":"loading"}`, then `"phase":"warming"` during warm-up | 503 in the path's wire shape, `retry-after: 5`, before any key check (nothing is served yet, so a missing key is not a 401 until the engine serves) |
+| Serving | 200, empty body | As documented |
+| Down: the inference thread panicked or exited while serving, a lasting GPU fault (a failed DSpark snapshot or restore with a sticky CUDA error), or a sticky CUDA error after a failed step, admission or resume | 503 `{"status":"down","reason":"..."}` | Generation routes 503 (`engine is down: <reason>`); requests in flight end with a 500 or the wire's error event |
+
+- A port that is already taken fails the boot at once, before the model loads.
+- `WW_FAULT_EXIT_SECONDS` (default 30, [CONFIGURATION.md](CONFIGURATION.md)) after going down, the listener stops
+  and the process exits non-zero, so `restart: always` restarts the engine; 0 keeps it up and only reports.
+- Before that exit, open connections get 10 s to finish and the inference thread up to 30 s to end, so the prefix
+  tier writes its pending persists; a thread stuck in a faulted device is not waited for longer.
+- A fault that survives a restart (a broken card) repeats the cycle: one full model load, 503 `down`, exit. Docker
+  restarts at once each time (its back-off resets after 10 s of running), so `ww status` and the logs show it.
+- Request errors that are not sticky CUDA errors (an out-of-memory the scratch recovery could not absorb, a cached
+  DSpark state that fails validation) fail only their request; `/health` stays 200.
+- `/metrics` `health` mirrors the down state (`{status: 503, ok: false, reason}`).
 
 ### `/v1/models`
 
@@ -125,16 +151,17 @@ One JSON object, read-only, no engine call.
 | `prompt_tokens` | u64 | C | Prompt rows prefilled (restored prefix rows are in `prefix_reused_tokens`, not here) |
 | `reasoning_tokens` | u64 | C | Output tokens emitted inside thinking segments |
 | `requests_completed` | u64 | C | Requests answered without an error (`requests_started` counts admissions) |
+| `requests_cancelled` | u64 | C | Requests whose client went away: a closed connection (before admission, between steps or while a step's events were sent) or a stream not read for 3 s. Not errors: never in `request_errors`; one `request cancelled` log line each |
 | `draft_proposed`, `draft_accepted` | u64 | C | Speculative draft tokens proposed / accepted (learned + lookup) |
 | `spec` | object | C / G | `learned`, `lookup` (C): `{proposed, accepted, rounds}` per proposal source since boot (the `speculative source=` log lines' counts; `learned + lookup` = `draft_proposed` / `draft_accepted`); `step` (G): the same two for the last engine step alone |
-| `health` | object | G | `{status: 200, ok: true}`: what `GET /health` answers (an empty 200), so one poll covers both |
+| `health` | object | G | What `GET /health` answers, so one poll covers both: `{status: 200, ok: true}`, or `{status: 503, ok: false, reason}` once the engine is down ([Health](#health)) |
 | `ttft_ms_sum`, `ttft_count` | f64, u64 | C | Arrival (request headers received, before body read, JSON parse and tokenization) to the first committed output token, summed over `ttft_count` requests |
-| `uptime_s` | f64 | G | Since the listener was bound |
-| `boot_time_s` | f64 | | Process start to the listener bound (checkpoint open, warm-up) |
+| `uptime_s` | f64 | G | Since the engine started serving (the listener is bound earlier, at process start; [Health](#health)) |
+| `boot_time_s` | f64 | | Process start to serving (checkpoint open, warm-up) |
 | `build` | object | | `engine`, `version` (crate), `revision` (`WW_BUILD_REVISION`, set by the images; else the build's `git rev-parse`; else `unknown`), `image_label` (`WW_IMAGE_TAG`, null when unset) |
 | `image` | object | | `label`, `revision`: the same values under the names `ww-top` reads |
 
-Totals and the request rows are folded in at the scheduler's existing `record()` calls (around every step), so a sample can trail the stream by one step; a request's last step is folded in when it ends. A cancelled request's last step (client gone) is not counted.
+Totals and the request rows are folded in at the scheduler's existing `record()` calls (around every step), so a sample can trail the stream by one step; a request's last step is folded in when it ends. A cancelled request's progress is folded in when the cancellation is noticed.
 
 **`requests[]`** (absent with `WW_METRICS_REQUESTS=0`): every request from arrival (queued) until it ends, then the last 16 finished ones. In-flight rows first (by arrival), then finished rows (oldest first).
 
@@ -143,7 +170,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `id` | string | The response's `request-id` header value |
 | `wire` | string | `anthropic`, `openai`, `responses` |
 | `model_id` | string | The model id as requested |
-| `phase` | string | `queued` (intake or waiting), `prefill`, `decode`, `draining` (resident, its stream is backed up: the client has not read the buffered events), `swapped` (suspended to the swap tier), `done` |
+| `phase` | string | `queued` (intake or waiting), `prefill`, `decode`, `draining` (resident, its stream is backed up: the client has not read the buffered events), `swapped` (suspended to the swap tier), `done`, `cancelled` (finished because its client went away: `requests_cancelled`). Finished rows are `done` or `cancelled` (since 2026-12-13): a consumer that tells live from finished rows tests `finished_at`, not `phase == "done"` |
 | `started_at` | u64 | Arrival (request headers received), unix ms |
 | `prepare_ms` | f64 | Arrival to the request being queued: body read, JSON parse, chat template, tokenization (part of `ttft_ms`) |
 | `context_tokens` | u64 | Prompt + generated tokens |
@@ -281,6 +308,19 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 
 **`errors`**: `http_4xx`, `http_5xx` (u64, C: responses by status, every route), `oom_retries` (= `scratch_recoveries`), `context_length_exceeded` (prompt or output budget over the window), `request_errors` (= `request_errors.total`).
 
+**`tool_call_parse_failures`** (u64, C, top level): tool-call blocks the model wrote malformed or left open, returned as answer text ([Tools](#tools)); not part of `request_errors`.
+
+**`http`** (the connection layer, [Limits](#limits)):
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `connections_open`, `max_connections` | u64 | G | Open connections; the cap (`WW_HTTP_MAX_CONNECTIONS`) |
+| `connections_accepted` | u64 | C | Connections accepted |
+| `closed_header_timeout` | u64 | C | Closed because the request headers did not arrive in time |
+| `closed_idle_timeout` | u64 | C | Kept-alive connections closed after the idle timeout |
+| `closed_body_stalled` | u64 | C | Closed because a request body stopped arriving |
+| `closed_idle_at_cap` | u64 | C | Kept-alive connections with no request in flight, shut down gracefully because every slot was taken |
+
 **`gpu[]`** (absent when no device is visible or with `WW_METRICS_GPU=0`): `index` (engine-visible ordinal), `mem_used`, `mem_total` (bytes, `cudaMemGetInfo` on a short-lived thread, cached 1 s; no NVML, so no UUID, utilisation or power: `ww-top` reads those from `nvidia-smi`).
 
 - Its cost under load is **unmeasured**: before relying on it, the next GPU session runs a decode benchmark with and without a 10 Hz `/metrics` poller (A/B, the usual noise band).
@@ -308,7 +348,7 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 | `seed` | honoured | none | Non-negative integer (else 400): seeds the request's sampling stream (temperature > 0), with or without `WW_SPEC_SAMPLING`; see [Sampling](#sampling) |
 | `thinking_temperature` (OpenAI, Responses) / `thinking.temperature` (Anthropic) | honoured | none | 0 to 2 (else 400); the thinking segment's temperature, see [Thinking temperature](#thinking-temperature). The other wire's spelling is ignored |
 | `think_style` (all wires) / `thinking.style` (Anthropic) | honoured | `WW_THINK_STYLE` | `"none"` or `"terse"` (else 400): the reasoning-style instruction, see [Reasoning style](#reasoning-style). Anthropic: `thinking.style` wins over a top-level `think_style`; the OpenAI wires ignore `thinking.style` |
-| `stop` / `stop_sequences` | honoured | none | String or array; up to 16, each 1-1024 bytes |
+| `stop` / `stop_sequences` | honoured | none | String or array; up to 16, each 1-1024 bytes. Applies to the visible answer only, see [Stop sequences](#stop-sequences) |
 | `n` | honoured | `1` | Only `1` |
 | `tools` | honoured | none | Function tools only, see [Tools](#tools) |
 | `tool_choice` | honoured | `auto` | `auto` / `none` only |
@@ -343,6 +383,10 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 ### OpenAI Responses
 
 The request is converted to the chat form above (`chat::responses_request`); nothing is stored.
+
+- The [fields common to all wires](#fields-common-to-all-wires) are honoured and validated as on chat completions: `seed`, `stop` / `stop_sequences`, `n`, `chat_template_kwargs`, `reasoning_effort`, `thinking`, `response_format` (since 2026-12-13, [ops review M12](docs/notes/code-review-ops-2026-12-13.md#m12-responses-wire-drops-documented-fields); before, they were dropped without an error).
+- `stop` is an extension: the OpenAI Responses API has no such field.
+- `reasoning.effort` wins over a top-level `reasoning_effort`, and `text.format` over `response_format`.
 
 | Field | Status | Default | Notes |
 |---|---|---|---|
@@ -492,6 +536,12 @@ A request that thinks can get a short instruction in front of its system prompt 
 - Before this server rejected them, Anthropic server tools were rendered as plain functions. Through LiteLLM nothing changes: its web-search interception rewrites `web_search_20250305` into a function tool before the request reaches the engine.
 - Call ids: `call-<response id>-<n>` (`n` counts from 0 per response), e.g. `call-msg-6b191f99-6-0`, `call-chatcmpl-6b191f99-2-0`, `call-resp_6b191f99_4-0`.
 - Streaming: each call is sent whole once its DSML block closes (arguments in one delta, never split).
+- A calls block the model writes malformed (a value that is not JSON, an unbalanced tag) or leaves open at the end of the output is returned as answer text, byte for byte, instead of failing the request (since 2026-12-13, [code review M3](docs/notes/code-review-api-2026-12-13.md#m3-a-model-dsml-slip-fails-the-whole-request)):
+  - OpenAI and DeepSeek routes: the raw text in `content`, no `tool_calls` for that block, `finish_reason: "stop"` (or `"tool_calls"` when an earlier block of the same answer parsed);
+  - Anthropic: a `text` block, `stop_reason: "end_turn"` (or `"tool_use"` when an earlier block parsed); Responses: a `message` item;
+  - the text is answer text for the [stop sequences](#stop-sequences) too: it ends before the first match, with the stop reason;
+  - `/metrics` `tool_call_parse_failures` counts such blocks (not `request_errors`), and the server logs one warning line per request.
+- A calls block cut by the output limit is dropped; the answer ends with the length reason.
 - Tool results are rendered in the order of the assistant's calls, matched by id.
 
 ## Streaming events
@@ -578,6 +628,24 @@ Each frame has `event: <type>`, and `data` carries `type` and a `sequence_number
 | Output limit | `max_tokens` | `length` | `incomplete`, `max_output_tokens` |
 | Stop sequence | `stop_sequence` (+ `stop_sequence`) | `stop` | `completed` |
 
+### Stop sequences
+
+A stop sequence ends only the visible answer (since 2026-12-13, [code review M2](docs/notes/code-review-api-2026-12-13.md#m2-stop-sequences-match-inside-the-reasoning-and-inside-tool-calls)):
+
+| Where the text matches | Effect |
+|---|---|
+| The answer text | Generation ends before the match; the match is not returned. The reasoning is returned complete, and calls made before the match are kept |
+| The reasoning (thinking) | Nothing: the reasoning is not searched |
+| A tool call (its DSML block, including the blank line that opens it) | Nothing: the call is parsed and returned |
+| A calls block that does not parse, returned as text ([Tools](#tools)) | Ends generation, as in the answer: the text ends before the match |
+| Text after a tool-call block | Ends generation, as in the answer |
+
+- This matches what OpenAI and Anthropic clients expect: stops apply to the output they show. vLLM searches the whole detokenized output instead, reasoning included.
+- A match that could still be the start of a tool-call block is held back until the block is complete or ruled out, so streamed text never contains a stop sequence.
+- A match held back when the output ends (end of sequence or the output limit) ends the answer with the stop reason on every wire.
+- `stop_sequences` wins when a request sends both spellings. Two stops matching at the same place: the shorter one is reported.
+- A match that begins in answer text already sent and ends inside a calls block (a stop longer than the text before the block) does not fire.
+
 ## Errors
 
 | Status | When | Anthropic `error.type` | OpenAI / Responses `error` |
@@ -590,6 +658,7 @@ Each frame has `event: <type>`, and `data` carries `type` and a `sequence_number
 | 413 | Body over 32 MiB | `request_too_large` | `type: request_too_large` |
 | 429 | Intake full (see [Limits](#limits)) | `rate_limit_error` | `type: rate_limit_error` |
 | 500 | Inference failure (non-streaming) | `api_error` | `type: api_error` |
+| 503 | Engine starting or down ([Health](#health)) | `api_error` | `type: api_error` |
 
 Shapes:
 
@@ -626,9 +695,16 @@ Other request errors (all 400): a final assistant message (`assistant-prefill co
 | Request body | 32 MiB | `BODY_LIMIT` |
 | Stop sequences | 16, each 1-1024 bytes | `prepare` |
 | Slow reader | Stream dropped after 3 s without reading a full buffer | `WRITE_TIMEOUT` |
+| Request headers | 30 s: from the accept on a new connection, from the next request's first byte on a kept-alive one | `WW_HTTP_HEADER_TIMEOUT_S` |
+| Idle connection | 600 s without a request in flight; also a request body that stops arriving for that long | `WW_HTTP_IDLE_TIMEOUT_S` |
+| Open connections | 1024; further clients wait in the kernel's accept queue. While every slot is taken, idle kept-alive connections are shut down within ~1 s to free slots | `WW_HTTP_MAX_CONNECTIONS` |
 
 - 429 `too many pending requests`: every tokenizer slot is busy. 429 `inference queue is full`: the intake queue is full. Neither is retried by the server.
-- With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the benchmark workstation uses 65536).
+- With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the benchmark workstation uses 65536; `deploy/.env.example` sets it).
+- Connection deadlines never cut a request in flight: from its complete headers until its response is written, neither timeout applies. The engine has no request timeout of its own, so a prefill of minutes before the first byte (a 500k-token prompt) and a stream of any length run to the end. Slow readers are handled by the stream's own 3 s limit (since 2026-12-13, [code review M4](docs/notes/code-review-api-2026-12-13.md#m4-no-header-read-timeout-idle-timeout-or-connection-cap)).
+- `0` turns either timeout off. `/metrics` `http` counts the connections each deadline closed.
+- The connection layer runs from the bind on, so the deadlines and the cap also apply while the engine is starting
+  ([Health](#health)); a bad `WW_HTTP_*` value fails the boot before the model loads.
 
 ### Response headers
 

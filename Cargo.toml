@@ -23,6 +23,10 @@ pdl-check = []
 anyhow = "1"
 bytes = "1"
 axum = "0.8"
+# The connection layer under axum (src/api/http_server.rs: header / idle deadlines, connection cap; review M4).
+# Both are already in the tree through axum; no new crate.
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "service", "http1"] }
 tokio = {version="1",features=["rt-multi-thread","net","sync","time","signal","macros"]}
 tokio-stream = "0.1"
 serde = { version="1", features=["derive"] }
@@ -44,6 +48,8 @@ twox-hash = { version = "2", default-features = false, features = ["std", "xxhas
 tempfile = "3.27.0"
 # `white-whale top`: the CUDA-free dashboard as a library (HTTP + nvidia-smi; docs/dashboard.md).
 ww-top = { path = "ww-top" }
+# `ServiceExt::oneshot`: the starting gate hands requests to the engine's router once it serves (src/api/startup.rs).
+tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 debug = 1

@@ -284,3 +284,93 @@ Checked and found sound (verified by reading):
 - **Admission.** FIFO over new and suspended work, one eviction per cooldown, the per-row suspend backoff and the
   intake budget behave as documented. `twelve_live_requests_take_fair_prefill_and_decode_quanta_across_both_tiers`
   covers the rotation.
+
+## Status (2026-12-13): H1, M1, M6, L4 fixed
+
+Fixed on branch `fix/api-liveness` (not merged when written). M2–M5 belong to a separate fix; L1–L3, L5, L6 are out
+of scope.
+
+Tests live in `src/api/liveness_tests.rs` unless named otherwise.
+
+**H1** (`src/api/liveness.rs`):
+
+- The scheduler marks the engine down when its thread panics or exits, or when `Model::gpu_fault` is set.
+- `GET /health` then answers 503 `{"status":"down","reason":...}`; `/metrics` `health` mirrors it.
+- A panic answers every request the thread holds (resident, waiting, queued) with an error. Once down, every new
+  request gets 503.
+- `WW_FAULT_EXIT_SECONDS` (default 30; 0 = report only) after the fault the listener stops and `serve` returns an
+  error, so the process exits non-zero.
+- Tests: `api::liveness::tests` (3), `a_panicking_worker_turns_health_503_and_answers_every_request`,
+  `a_gpu_fault_refuses_queued_requests_with_engine_down`.
+
+**M1:**
+
+- Every `metrics` lock goes through `lock_metrics`: a poisoned lock is recovered (`into_inner`, `clear_poison`, one
+  log line).
+- A `catch_panic` layer turns a panicking handler into a logged JSON 500 in the wire's shape.
+- Tests: `a_poisoned_metrics_lock_does_not_break_later_requests`, `a_panicking_handler_answers_a_json_500`.
+
+**M6:**
+
+- `ClientGone` (disconnected, stopped reading) is never recorded as a request error.
+- Every point that notices a departed client counts it under the new `/metrics` counter `requests_cancelled`, logs
+  one `request cancelled` line, folds the last progress and ends the row in the new phase `cancelled`. ww-top
+  treats `cancelled` like `done`.
+- Tests: `a_disconnect_between_steps_is_a_cancellation`, `a_disconnect_during_a_step_is_a_cancellation`,
+  `a_stream_not_read_for_the_write_timeout_is_a_cancellation`, `a_disconnect_before_admission_is_a_cancellation`.
+
+**L4:** `key_matches` compares both headers, each over every byte of the longer value, with the length folded into
+the accumulator. Test: `key_compare_matches_only_the_exact_key`.
+
+The same branch fixes ops review M7 and runtime review R3 ([ops review](code-review-ops-2026-12-13.md),
+[runtime review](code-review-runtime-2026-12-13.md)).
+
+## Status 2026-12-13: M2, M3, M4 fixed; M5 documented (branch `fix/api-request-semantics`)
+
+Appended record; the findings above are unchanged. The same branch fixes the
+[ops review](code-review-ops-2026-12-13.md)'s H4 (the same defect as M2 and M3) and M12. L3 was dropped from scope
+(Low findings are out of scope).
+
+| Id | Status | Change |
+|---|---|---|
+| M2 | fixed | `Parser::push` searches stops in the answer phase only. A match that reaches into the calls-block marker belongs to the marker; one that could still be the marker's start is held back. Rule: API.md "Stop sequences" |
+| M3 | fixed | A calls block that does not parse, or is still open at end of sequence, becomes answer text (raw). The answer ends `stop` / `end_turn`; `/metrics` `tool_call_parse_failures`; one warning line per request. A block cut by the output limit is still dropped |
+| M4 | fixed | Connection layer `src/api/http_server.rs`: `WW_HTTP_HEADER_TIMEOUT_S` 30, `WW_HTTP_IDLE_TIMEOUT_S` 600, `WW_HTTP_MAX_CONNECTIONS` 1024, `/metrics` `http`. No deadline while a request is in flight: the engine has no request timeout of its own |
+| M5 | documented | Engine defaults unchanged. `deploy/.env.example` sets `WW_DEFAULT_MAX_TOKENS=65536` and asks for a key; README, setup and API.md "Auth" state the consequences; the boot warning names the missing output cap |
+| ops M12 | fixed | `responses_request` carries `seed`, `stop` / `stop_sequences`, `n`, `chat_template_kwargs`, `reasoning_effort`, `thinking`, `response_format`, validated as on chat completions |
+
+M4 uses hyper 1.13 (`http1`) and hyper-util 0.1.21 directly. Both were already in `Cargo.lock` through axum, so no new
+crate was added.
+
+Tests added:
+
+- M2: `chat::tests::stop_sequences_apply_to_the_answer_only`; in `api::semantics_tests`,
+  `a_stop_inside_the_reasoning_is_not_triggered_on_any_wire`,
+  `a_stop_in_the_answer_ends_it_with_the_reasoning_complete_on_every_wire` and
+  `a_stop_inside_a_tool_call_is_not_triggered_on_any_wire`.
+- M3: `chat::tests::malformed_or_unterminated_tool_calls_are_returned_as_text`;
+  `api::semantics_tests::a_malformed_or_unterminated_tool_call_is_answer_text_on_every_wire` (OpenAI, DeepSeek route,
+  Anthropic, Responses; stream and non-stream).
+- M4: `api::http_server::tests`: a slow header is dropped; a stream and an 800 ms first byte outlive a 200 ms idle
+  timeout; an idle keep-alive connection and a stalled body are closed; the connection cap; limit parsing and the
+  deadline rules.
+- M5: `api::semantics_tests::the_open_server_warning_names_the_output_cap`.
+- ops M12: `chat::tests::responses_carries_the_common_fields`;
+  `api::semantics_tests::responses_honours_seed_stop_n_and_chat_template_kwargs`.
+
+Results on the branch (CPU only, 2026-12-13):
+
+- `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: engine 807 passed, 127 ignored;
+  the other test binaries 6 and 14 passed.
+- Python suite: 380 tests, 5 skipped, 1 failure that is already on `main`. `test_ww_env` flags the pre-rename
+  names quoted in the ops review note, not this change.
+
+Recommendation (M5, not applied): bind `127.0.0.1` when no key is set, unless an explicit opt-in such as
+`WW_ALLOW_OPEN=1` is given. Also make 65536 the engine's own OpenAI-wire default. Both change behaviour for existing
+installations, so they need an owner decision and a CHANGELOG entry.
+
+Behaviour changes to note for clients:
+
+- A stop that used to cut the reasoning now waits for the answer.
+- A malformed tool call answers 200 with the text instead of 500.
+- Responses requests with an invalid `seed`, `n` or `stop` now get 400 instead of being ignored.

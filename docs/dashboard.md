@@ -396,7 +396,7 @@ reverse video stay and the text is identical. `--screen` prints text only.
 | Dark grey | Idle, done requests, zero rates, unset flags, labels |
 | Light cyan | Counters that moved in the last interval |
 | Per series | Overview trends: generation green (maximum bar cyan), time to first token magenta (maximum bar yellow); prompt processing light blue; steps page: decode green; GPU utilisation cyan, VRAM light magenta, power light red |
-| Badges | Requests table phase in bold colour: green (generating), cyan (reading prompt), yellow (waiting, draining), magenta (swapped), red (failed); done dim |
+| Badges | Requests table phase in bold colour: green (generating), cyan (reading prompt), yellow (waiting, draining), magenta (swapped), red (failed); done and cancelled dim |
 | Magenta / yellow | Histogram bars / the p50 and p95 bucket marks |
 
 Selected rows are in reverse video. The help overlay dims the page behind it.
@@ -519,7 +519,7 @@ Additive, like v2: no existing field changed. The gaps the paged `ww-top` (`feat
 | `spec.learned`, `spec.lookup` | `{proposed, accepted, rounds}` u64 | C | Draft tokens proposed and accepted and verified rounds by proposal source since boot; `learned + lookup` = `draft_proposed` / `draft_accepted` | The per-request `DraftStats` behind the `speculative source=learned\|lookup` log lines, folded per step like the totals |
 | `spec.step.learned`, `spec.step.lookup` | `{proposed, accepted, rounds}` u64 | G | The same split for the last engine step alone (zero for a step without drafts) | Growth folded by the step's `record()` |
 | `runtime_flags.boot` | object | | Every switchable flag's boot (environment) value, same encoding as `runtime_flags.flags` (`""` = unset); also in `GET /admin/flags`. A flag differs from its boot value when `flags[name] != boot[name]`; `generation` (unchanged) counts the applied changes | `Store::boot` (src/runtime_flags.rs) |
-| `health` | `{status: u64, ok: bool}` | G | What `GET /health` answers (an empty-body 200 while the listener serves), so one `/metrics` poll covers it; a dashboard that cannot reach `/metrics` still has to treat the engine as down | Constant per served sample |
+| `health` | `{status: u64, ok: bool, reason?: string}` | G | What `GET /health` answers (an empty-body 200 while the engine serves; 503 with `reason` once it is down, [API.md, Health](../API.md#health)), so one `/metrics` poll covers it; a dashboard that cannot reach `/metrics` still has to treat the engine as down | `liveness::Liveness` (src/api/liveness.rs) |
 
 What `ww-top` reads from them (older engines keep the fallbacks in [Notes on the data](#notes-on-the-data)):
 

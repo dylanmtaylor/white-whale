@@ -208,6 +208,39 @@ class StatusLogsTop(WwTestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("unreachable", r.stdout)
 
+    def test_status_tells_starting_from_down(self):
+        """A 503 /health while the engine loads is `starting` (not ready, not down); after a fault it is `down`
+        with the reason (src/api/startup.rs, src/api/liveness.rs)."""
+        import http.server
+        import threading
+        answers = {"body": {}}
+
+        class Health(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                raw = json.dumps(answers["body"]).encode()
+                self.send_response(503)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        port = str(server.server_address[1])
+        answers["body"] = {"status": "starting", "phase": "warming"}
+        r = self.ww("status", "--json", env={"WW_PORT": port}, check=False)
+        doc = json.loads(r.stdout)
+        self.assertEqual((r.returncode, doc["health_endpoint"], doc["health_state"], doc["health_detail"]),
+                         (1, 503, "starting", "warming"))
+        answers["body"] = {"status": "down", "reason": "inference thread panicked: boom"}
+        r = self.ww("status", env={"WW_PORT": port}, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("/health: 503 (down: inference thread panicked: boom)", r.stdout)
+
     def test_logs(self):
         self.ww("logs", "-f", "--tail", "5")
         self.assertEqual(self.calls(), [["logs", "-f", "--tail", "5", "white-whale"]])

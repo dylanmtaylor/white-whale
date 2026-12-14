@@ -141,6 +141,8 @@ pub(super) enum Phase {
     Swapped,
     /// Finished (in the finished list).
     Done,
+    /// Ended because its client went away (in the finished list; `requests_cancelled`).
+    Cancelled,
 }
 
 /// One request's row. Strings are set once at arrival; `Arc<str>` so a `/metrics` snapshot copies
@@ -230,7 +232,7 @@ impl Row {
             generated_tokens: self.generated_tokens,
             reasoning_tokens: self.reasoning_tokens,
             ttft_ms: self.ttft_ms,
-            tok_s_recent: if self.phase == Phase::Done { 0.0 } else { self.rate.read(now_s) },
+            tok_s_recent: if matches!(self.phase, Phase::Done | Phase::Cancelled) { 0.0 } else { self.rate.read(now_s) },
             steps: self.steps,
             accepted_draft_tokens: self.accepted_draft_tokens,
             proposed_draft_tokens: self.proposed_draft_tokens,
@@ -336,8 +338,12 @@ impl Table {
     }
     /// Move a row to the finished list (the oldest finished row drops at `FINISHED`; no allocation).
     pub(super) fn finish(&mut self, slot: usize, now_ms: u64) {
+        self.finish_as(slot, now_ms, Phase::Done);
+    }
+    /// `finish` with the final phase (`Done` or `Cancelled`).
+    pub(super) fn finish_as(&mut self, slot: usize, now_ms: u64, phase: Phase) {
         let Some(mut row) = self.live.get_mut(slot).and_then(Option::take) else { return };
-        row.phase = Phase::Done;
+        row.phase = phase;
         row.finished_at_ms = Some(now_ms);
         if self.finished.len() == FINISHED {
             self.finished.pop_front();
@@ -477,16 +483,18 @@ pub(super) struct Spec {
     pub step: crate::model::DraftSplit,
 }
 
-/// `health` (docs/dashboard.md): what `GET /health` answers (an empty 200 while the listener
-/// serves), so a dashboard needs only the `/metrics` poll.
+/// `health` (docs/dashboard.md): what `GET /health` answers (an empty 200 while the engine is up,
+/// 503 with a reason once it is down: `super::liveness`), so a dashboard needs only the `/metrics` poll.
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct Health {
     pub status: u16,
     pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 impl Default for Health {
     fn default() -> Self {
-        Self { status: 200, ok: true }
+        Self { status: 200, ok: true, reason: None }
     }
 }
 
@@ -616,8 +624,15 @@ impl RowGuard {
     }
     /// Finish the row with the owner's lock already held (`m` is the owner's `Metrics`).
     pub(super) fn finish_in(&mut self, m: &mut super::Metrics, now_ms: u64) {
+        self.end_in(m, now_ms, Phase::Done);
+    }
+    /// `finish_in` for a request whose client went away: the row ends `cancelled`.
+    pub(super) fn cancel_in(&mut self, m: &mut super::Metrics, now_ms: u64) {
+        self.end_in(m, now_ms, Phase::Cancelled);
+    }
+    fn end_in(&mut self, m: &mut super::Metrics, now_ms: u64, phase: Phase) {
         if self.open {
-            m.live.table.finish(self.slot, now_ms);
+            m.live.table.finish_as(self.slot, now_ms, phase);
             self.open = false;
         }
     }
@@ -625,9 +640,7 @@ impl RowGuard {
 impl Drop for RowGuard {
     fn drop(&mut self) {
         if self.open {
-            if let Ok(mut m) = self.owner.lock() {
-                m.live.table.finish(self.slot, unix_ms());
-            }
+            super::lock_metrics(&self.owner).live.table.finish(self.slot, unix_ms());
         }
     }
 }

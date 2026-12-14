@@ -744,7 +744,7 @@ impl App {
             Some("decode") => n("tok_s_recent"),
             // Reading its prompt: the prompt read rate (a prompt quantity, drawn in the prompt colour).
             Some("prefill") => prefill_rate(r, now_s),
-            Some("done") => request_avg_tok_s(r, None).or_else(|| {
+            Some("done" | "cancelled") => request_avg_tok_s(r, None).or_else(|| {
                 r.get("id")
                     .and_then(Value::as_str)
                     .and_then(|id| self.last_rate.get(id).copied())
@@ -775,7 +775,7 @@ impl App {
             SortKey::Id => rows.sort_by_key(|r| s(r, "id")),
         }
         // Live rows (generating, prefilling, queued, ...) stay on top in every sort; done rows follow.
-        rows.sort_by_key(|r| s(r, "phase") == "done");
+        rows.sort_by_key(|r| metrics::finished_phase(&s(r, "phase")));
         rows
     }
 
@@ -788,8 +788,8 @@ impl App {
             .unwrap_or_default();
         let started = |r: &Value| r.get("started_at").and_then(Value::as_f64).unwrap_or(0.0);
         rows.sort_by(|a, b| {
-            let pa = a.get("phase").and_then(Value::as_str) == Some("done");
-            let pb = b.get("phase").and_then(Value::as_str) == Some("done");
+            let pa = a.get("phase").and_then(Value::as_str).is_some_and(metrics::finished_phase);
+            let pb = b.get("phase").and_then(Value::as_str).is_some_and(metrics::finished_phase);
             pa.cmp(&pb).then(
                 started(b)
                     .partial_cmp(&started(a))
@@ -1030,7 +1030,7 @@ pub fn phase_rank(p: &str) -> u8 {
         "draining" => 2,
         "queued" => 3,
         "swapped" => 4,
-        "done" => 6,
+        "done" | "cancelled" => 6,
         _ => 5,
     }
 }

@@ -10,7 +10,7 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 |---|---|
 | `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Refuses when the image is missing; creates the prefix directory for `WW_RUN_UID`/`WW_RUN_GID` (chown as root, else a warning when they cannot write it); adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override); stops and removes a container still running under the pre-rename name ([names](names.md)). `--profile base` runs `compose.yml` alone |
 | `ww down [--timeout S]` | `docker compose ... down --timeout 240` (graceful; up to 4 min for in-flight requests) |
-| `ww status [--json]` | `docker inspect` (state, image, health), `GET /health`, `GET /v1/models` with the key; exit 1 unless `/health` answers 200 |
+| `ww status [--json]` | `docker inspect` (state, image, health), `GET /health`, `GET /v1/models` with the key; prints the `/health` state (`starting` with its phase, `down` with the reason); exit 1 unless `/health` answers 200 |
 | `ww logs [-f] [--tail N]` | `docker logs [-f] [--tail N] white-whale` |
 | `ww env [--json]` | Prints the resolved setup variables (`WW_PORT`, `WW_GPUS`, `WW_MODEL_DIR`, `WW_HOST_PREFIX_DIR`, `WW_TP2_IMAGE`, ...) with their source, the env files and where the key comes from (never the key) |
 | `ww client claude\|codex\|pi\|omp\|opencode [--base URL] [--model ID] [--json]` | Prints a launch line against the direct API ([API.md, Client recipes](../API.md#client-recipes)): `eval "$(tools/ww client claude)"`. Model: `deepseek-flash` when accepted, else `WW_MODEL_ID`; key: `WW_API_KEY` (any placeholder for an open server). Pi and omp get a launch-scoped provider extension, opencode a config file, in `$XDG_CACHE_HOME/white-whale/` |
@@ -20,7 +20,7 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 
 Further operations:
 
-- `GET /health`: 200 once the engine serves; no key needed (the Compose healthcheck uses it).
+- `GET /health`: 200 once the engine serves; 503 `starting` while it loads and 503 `down` with the reason after a fault (the process then exits after `WW_FAULT_EXIT_SECONDS` and the restart policy restarts it; [API.md, Health](../API.md#health)). No key needed (the Compose healthcheck uses it).
 - `GET /metrics`: JSON engine counters (prefix tiers, runtime flags, the `engine` name); needs the bearer token. Live view: [`ww-top`](dashboard.md).
 - Reasoning style: `WW_THINK_STYLE`. The engine default is `none`, and this installation has used `none` since 2026-12-11. `terse` puts a short bullet-style reasoning instruction in front of the system prompt of thinking requests. Clients opt in per request with `think_style: "terse"` / `thinking.style: "terse"` ([API.md](../API.md#reasoning-style)).
 - `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](../CONFIGURATION.md#runtime-flags-endpoint)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.

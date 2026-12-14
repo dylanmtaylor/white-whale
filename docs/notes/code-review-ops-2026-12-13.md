@@ -359,3 +359,24 @@ Dated correction to this record: these five findings are fixed on the branch (no
 
 - Not done from the M13 bounded fix: a CUDA-toolkit job for the engine crate and `rust-toolchain.toml` (the engine crate stays on the GPU host; CI pins Rust 1.100.0 itself).
 - `tools/env_rename.py --check` failed on this note's legacy-name examples (`DS4_*`, `DS4_X`); the note is now listed with the other records that name the alias on purpose.
+
+## Status (2026-12-13): H1 and M7 fixed
+
+Fixed on branch `fix/api-liveness` (not merged when written); details and tests in the
+[API review status](code-review-api-2026-12-13.md#status-2026-12-13-h1-m1-m6-l4-fixed).
+
+- **H1** (= API review H1): `/health` answers 503 `{"status":"down","reason":...}` after a worker panic or exit, a
+  lasting GPU fault or a sticky CUDA error; the process exits non-zero `WW_FAULT_EXIT_SECONDS` (default 30) later.
+- **M7:** `main` binds the port with `api::Startup::bind` before `Model::open`; a taken port fails the boot at once
+  with a message naming the likely holders. Until the engine serves, `/health` answers 503
+  `{"status":"starting","phase":"loading"|"warming"}` and every other route 503 (`retry-after: 5`). No signal handler
+  is installed before serving, so SIGTERM during the load stops the process as before. `tools/ww status` prints
+  `starting` (with the phase) and `down` (with the reason) apart. Tests: `api::startup::tests` (2),
+  `tests/test_ww.py` `test_status_tells_starting_from_down`.
+
+## Status 2026-12-13: H4 and M12 fixed (branch `fix/api-request-semantics`)
+
+Appended record. Details, tests and behaviour changes: [API review status](code-review-api-2026-12-13.md#status-2026-12-13-m2-m3-m4-fixed-m5-documented-branch-fixapi-request-semantics).
+
+- **H4:** fixed together with the API review's M2 and M3. Stops apply to the answer only, and a malformed calls block is answer text, not a 500. Tests cover a stop in the reasoning, in the answer and in a tool argument, plus malformed and unterminated DSML, on every wire.
+- **M12:** the Responses wire carries and validates `seed`, `stop` / `stop_sequences`, `n`, `chat_template_kwargs`, `reasoning_effort`, `thinking` and `response_format`, as chat completions does. `stop` is documented as an extension; `n: 2` and `seed: -1` get 400.

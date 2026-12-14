@@ -1678,6 +1678,29 @@ impl Model {
     pub fn max_context(&self) -> usize {
         self.max_ctx
     }
+    /// The lasting GPU fault (a failed cache snapshot/restore), once set: every later admission
+    /// and step fails, so the server reports itself down (`api::liveness`, review H1).
+    pub fn gpu_fault(&self) -> Option<&str> {
+        self.gpu_fault.as_deref()
+    }
+    /// A failed DSpark snapshot or restore. `gpu_fault` latches (every later admission and step
+    /// fails, and the server reports itself down and restarts) only when the devices hold a sticky
+    /// CUDA error (`crate::cuda_fault::probe`). Anything else, such as a sidecar that fails
+    /// `validate_snapshot` or an allocation failure the runtime reset, fails this request only:
+    /// since the fault exit, a latch on a stale sidecar would restart production every time that
+    /// prefix is requested (review of fix/api-liveness, F5). Returns the error context's outcome.
+    fn draft_fault(&mut self, error: &anyhow::Error) -> &'static str {
+        match crate::cuda_fault::probe() {
+            Some(sticky) => {
+                self.gpu_fault = Some(format!("{error:#} ({sticky})"));
+                "engine marked unavailable"
+            }
+            None => {
+                eprintln!("DSpark state error without a sticky CUDA error: this request fails, the engine stays up: {error:#}");
+                "no sticky CUDA error: this request fails, the engine stays up"
+            }
+        }
+    }
     /// `WW_WARMUP=1`: before serving, run one synthetic prompt (two full
     /// chunks and a tail) so the first request after a boot does not pay the
     /// first-use cost of the prompt kernels (~1 s at 60k). With
@@ -2200,10 +2223,9 @@ impl Model {
                 match DraftState::restore(&mut self.rt, pos, window) {
                     Ok(state) => draft = Some(state),
                     Err(error) => {
-                        let message = format!("{error:#}");
-                        self.gpu_fault = Some(message.clone());
+                        let outcome = self.draft_fault(&error);
                         return Err(error).context(format!(
-                            "restoring an own-output DSpark window at {pos} tokens; engine marked unavailable"
+                            "restoring an own-output DSpark window at {pos} tokens; {outcome}"
                         ));
                     }
                 }
@@ -2227,10 +2249,9 @@ impl Model {
                         draft = Some(state);
                     }
                     Err(error) => {
-                        let message = format!("{error:#}");
-                        self.gpu_fault = Some(message.clone());
+                        let outcome = self.draft_fault(&error);
                         return Err(error).context(format!(
-                            "restoring cached DSpark state at {pos} tokens; engine marked unavailable"
+                            "restoring cached DSpark state at {pos} tokens; {outcome}"
                         ));
                     }
                 }
@@ -3416,10 +3437,10 @@ impl Model {
                             draft = state;
                         }
                         Err(error) => {
-                            self.gpu_fault = Some(format!("{error:#}"));
+                            let outcome = self.draft_fault(&error);
                             session.draft = Some(draft);
                             return Err(error).context(format!(
-                                "restoring cached DSpark state at {pos} tokens; engine marked unavailable"
+                                "restoring cached DSpark state at {pos} tokens; {outcome}"
                             ));
                         }
                     }
@@ -3594,11 +3615,8 @@ impl Model {
                 let data = match draft.snapshot(&mut self.rt, pos) {
                     Ok(data) => data,
                     Err(error) => {
-                        let message = format!("{error:#}");
-                        self.gpu_fault = Some(message);
-                        return Err(error).context(
-                            "snapshotting cached DSpark state; engine marked unavailable",
-                        );
+                        let outcome = self.draft_fault(&error);
+                        return Err(error).context(format!("snapshotting cached DSpark state; {outcome}"));
                     }
                 };
                 cached(
@@ -3630,9 +3648,8 @@ impl Model {
             Some(draft) => match draft.snapshot(&mut self.rt, pos) {
                 Ok(data) => Some((self.prefix.draft_key_at(prompt, pos, span)?, pos, data)),
                 Err(error) => {
-                    let message = format!("{error:#}");
-                    self.gpu_fault = Some(message);
-                    return Err(error).context("snapshotting cached DSpark state; engine marked unavailable");
+                    let outcome = self.draft_fault(&error);
+                    return Err(error).context(format!("snapshotting cached DSpark state; {outcome}"));
                 }
             },
             None => None,

@@ -2076,6 +2076,8 @@ dependencies = [
  "bytes",
  "clap",
  "half",
+ "hyper",
+ "hyper-util",
  "memmap2",
  "onig",
  "rand 0.8.8",
