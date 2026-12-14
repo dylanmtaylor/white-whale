@@ -7,20 +7,27 @@ How to install White Whale on a new host, for anyone setting it up outside the b
 1. Download the pack (any NVMe path; ~328 GiB):
    `hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /data/dsv41-flash-exl3`
 2. `cp deploy/.env.example deploy/.env` (gitignored) and set (every variable: [CONFIGURATION.md](../CONFIGURATION.md#setup-variables)):
-   - `WW_API_KEY`: any bearer token (e.g. `openssl rand -hex 32`); no LiteLLM is needed, it is just the token clients send. Left empty, the server is open: it binds `0.0.0.0` with host networking, so anyone who can reach the port can generate ([API.md, Auth](../API.md#auth)).
-   - `WW_DEFAULT_MAX_TOKENS`: keep the example's `65536`. Empty means an OpenAI-wire request without `max_tokens` may generate up to the whole window (~524k tokens) and hold a GPU slot for hours ([API.md, Limits](../API.md#limits)).
+   - `WW_API_KEY`: any bearer token, e.g. `openssl rand -hex 32`. It is just the token clients send; no LiteLLM is needed. Left empty, the server is open: it binds `0.0.0.0` with host networking, so anyone who can reach the port can generate ([API.md, Auth](../API.md#auth)).
+   - `WW_DEFAULT_MAX_TOKENS`: keep the example's `65536`. If it is empty, an OpenAI-wire request without `max_tokens` may generate up to the whole window (~524k tokens) and hold a GPU slot for hours ([API.md, Limits](../API.md#limits)).
    - `WW_GPUS`: the two RTX PRO 6000 cards, as host indices or UUIDs from `nvidia-smi -L`.
    - `WW_MODEL_DIR`: the pack.
    - Where they differ from the defaults: `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS`.
-3. Build the image ([next section](#build-the-image)): `LATEST=1 env -u SHELLOPTS bash deploy/build-image.sh source` (`LATEST=1`: the build becomes `white-whale:latest`, the image Compose runs).
-4. Start it: `tools/ww up` ([Operate](operate.md#commands) lists every `ww` subcommand). It creates the prefix directory (mode 700; owned by `WW_RUN_UID`/`WW_RUN_GID` when run as root, else by you, with a warning when those ids differ from `id -u`/`id -g`; the engine refuses to boot on a tier it cannot write, [Operate](operate.md#prefix-tier-and-live-swap)) and runs this, which returns once the container is healthy:
+3. Build the image ([next section](#build-the-image)): `LATEST=1 env -u SHELLOPTS bash deploy/build-image.sh source`. With `LATEST=1` the build becomes `white-whale:latest`, the image Compose runs.
+4. Start it: `tools/ww up` ([Operate](operate.md#commands) lists every `ww` subcommand). It runs this command and returns once the container is healthy:
    ```sh
    docker compose -p models --env-file deploy/.env --env-file deploy/bundled-cuda.env \
      -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
    ```
-   `deploy/bundled-cuda.env` is added because the self-contained image does not need the host CUDA toolkit (label `io.whitewhale.cuda=bundled-*`; a host-built image runs without it, `--bundled-cuda` / `--host-cuda` override). `tools/ww env` shows every resolved setup variable and where it came from.
+   - **Prefix directory:** `tools/ww up` creates it with mode 700. Run as root, it is owned by `WW_RUN_UID`/`WW_RUN_GID`; otherwise you own it, with a warning when those ids differ from `id -u`/`id -g`.
+   - **Unwritable tier:** the engine refuses to boot on a tier it cannot write ([Operate](operate.md#prefix-tier-and-live-swap)).
+   - **`deploy/bundled-cuda.env`** is added because the self-contained image does not need the host CUDA toolkit (label `io.whitewhale.cuda=bundled-*`). A host-built image runs without it; `--bundled-cuda` / `--host-cuda` override the choice.
+   - **Resolved settings:** `tools/ww env` shows every resolved setup variable and where it came from.
 
-   Boot pins ~70 GB of [cold experts](glossary.md#cold-plan) in host RAM (in total) and loads a static [hot set](glossary.md#hot-set) of ~67 GiB per GPU into VRAM ([static expert placement](notes/static-expert-placement.md)). Boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
+   What the boot does ([static expert placement](notes/static-expert-placement.md)):
+
+   - it pins ~70 GB of [cold experts](glossary.md#cold-plan) in host RAM (in total);
+   - it loads a static [hot set](glossary.md#hot-set) of ~67 GiB per GPU into VRAM;
+   - boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
 5. Smoke test: `tools/ww status` (container, image, `GET /health`, `GET /v1/models` with the key), then one request:
    ```sh
    set -a; . deploy/.env; set +a
@@ -40,7 +47,10 @@ How to install White Whale on a new host, for anyone setting it up outside the b
 - **Without `LATEST=1`** it prints the two ways to run the build: `LATEST=1 deploy/build-image.sh …` (production follows `white-whale:latest`) or `tools/ww switch-image white-whale:<short sha>` (a pin). A pin in the env files or the shell is named; it changes no tag.
 - **Uncommitted changes or untracked files** only print a warning that names them: the image carries them under HEAD's revision label.
 - Which image production runs: [Operate, Image selection](operate.md#image-selection).
-- **`WW_TARGET_CPU` unset (default)** builds the portable x86-64 binary that every published image uses. **Set** (`znver5`, `native`, `x86-64-v4`) it adds `-C target-cpu=<value>`: a native build that runs only on CPUs with those instructions, labelled `io.whitewhale.target-cpu` on the image. Use it only when a side-by-side measurement shows a significant end-to-end gain; the engine's host path is mostly launch- and wait-bound, so the usual answer is none ([CPU audit](notes/pcie-nvme-bandwidth-audit-2026-12-13.md)).
+- **`WW_TARGET_CPU`** picks the CPU target of the binary:
+  - unset (default): the portable x86-64 binary that every published image uses;
+  - set (`znver5`, `native`, `x86-64-v4`): adds `-C target-cpu=<value>`. This native build runs only on CPUs with those instructions and is labelled `io.whitewhale.target-cpu` on the image.
+- Use a native build only when a side-by-side measurement shows a significant end-to-end gain. The engine's host path is mostly launch- and wait-bound, so the usual answer is none ([CPU audit](notes/pcie-nvme-bandwidth-audit-2026-12-13.md)).
 
 ```sh
 # Self-contained (deploy/Dockerfile.source): pinned nvidia/cuda:13.5.0-devel builder, CUDA runtime libraries bundled.
@@ -90,9 +100,12 @@ Cache layout and key:
 
 ## Pull a published image
 
-Release tags are built by [`.github/workflows/release-image.yml`](../.github/workflows/release-image.yml) from `deploy/Dockerfile.source` (the self-contained image; no GPU is used by the build) and pushed to the GitHub container registry with build provenance and an SBOM.
+Release tags are built by [`.github/workflows/release-image.yml`](../.github/workflows/release-image.yml) and pushed to the GitHub container registry with build provenance and an SBOM.
 
-The repository and its package are private today: log in first with a token that has `read:packages` (`echo "$GHCR_TOKEN" | docker login ghcr.io -u <github user> --password-stdin`); a public package needs no login. Artifact attestations are only created once the repository is public.
+- The workflow builds `deploy/Dockerfile.source`, the self-contained image; the build uses no GPU.
+- The repository and its package are private today. Log in first with a token that has `read:packages`: `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github user> --password-stdin`.
+- A public package needs no login.
+- Artifact attestations are only created once the repository is public.
 
 ```sh
 docker pull ghcr.io/theogravity/white-whale:<version>          # also :<major>.<minor>, :latest (non-prerelease), :sha-<short>
@@ -100,7 +113,9 @@ tools/ww switch-image ghcr.io/theogravity/white-whale:<version>  # WW_TP2_IMAGE 
 tools/ww up                                                      # it bundles CUDA: ww adds bundled-cuda.env
 ```
 
-- `WW_TP2_IMAGE` selects the image: a line in the pin file (the bridged env file, else `deploy/.env`), written by `tools/ww switch-image`, or the shell ([Operate, Image selection](operate.md#image-selection)). Without it production runs the local `white-whale:latest`, which `LATEST=1 deploy/build-image.sh` moves.
-- Licences: the engine is MIT; the image also contains NVIDIA's CUDA runtime libraries (`libcudart`, `libcublas`, `libcublasLt`) under the NVIDIA CUDA EULA (label `org.opencontainers.image.licenses=MIT AND LicenseRef-NVIDIA-CUDA-EULA`; details in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
+- `WW_TP2_IMAGE` selects the image ([Operate, Image selection](operate.md#image-selection)). It is a line in the pin file (the bridged env file, else `deploy/.env`), written by `tools/ww switch-image`, or set in the shell.
+- Without `WW_TP2_IMAGE`, production runs the local `white-whale:latest`, which `LATEST=1 deploy/build-image.sh` moves.
+- Licences: the engine is MIT. The image also contains NVIDIA's CUDA runtime libraries (`libcudart`, `libcublas`, `libcublasLt`) under the NVIDIA CUDA EULA. Its label is `org.opencontainers.image.licenses=MIT AND LicenseRef-NVIDIA-CUDA-EULA`; details in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 - The build fetches the model pack's `recipe/kernels/` at the [pinned revision](requirements.md#requirements-table) and FlashInfer 946200de; the weights are not in the image.
-- Release procedure: `git tag v0.1.0 && git push origin v0.1.0` runs the workflow and publishes `ghcr.io/theogravity/white-whale:0.1.0` (`workflow_dispatch` with the tag republishes it). Pull requests that touch the Dockerfiles or the workflow only run `docker build --check`.
+- Release procedure: `git tag v0.1.0 && git push origin v0.1.0` runs the workflow and publishes `ghcr.io/theogravity/white-whale:0.1.0`. A `workflow_dispatch` with the tag republishes it.
+- Pull requests that touch the Dockerfiles or the workflow only run `docker build --check`.
