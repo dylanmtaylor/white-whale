@@ -47,11 +47,37 @@ dependent launch is the model ([note §9](docs/notes/pdl-decode-2026-12-12.md#9-
   `pdl-check` (nvcc gets `-DWW_PDL_CHECK`). Production builds refuse `check` at boot and through `/admin/flags`.
   GPU identity and racecheck runs use `tools/test_gpu.sh --pdl-check`.
 
+## Prefix-tier epoch
+
+Rule (2026-12-13, [review P1](docs/notes/code-review-prefix-2026-12-13.md#p1-the-namespace-misses-the-engine-build-and-most-prompt-path-flags-high)):
+**a change that can alter the KV bytes a prompt chunk writes bumps `PROMPT_PATH_EPOCH` (`src/prefix.rs`) in the same
+commit.** The epoch and the boot values of `PROMPT_NUMERICS_FLAGS` are part of every snapshot key, so a tier written
+under other arithmetic is a miss (a cold prefill), never a restore. The build itself is not hashed: a docs-only or
+decode-only roll keeps the tier warm.
+
+Checklist for a change on the prompt path (prefill kernels in `native/`, `src/attention*.rs`, `src/moe*.rs` prompt
+groups, `src/residual.rs`, `src/model.rs` chunk handling):
+
+- **Kernel or arithmetic change** (a new kernel, a different reduction order or tile split, a precision, a fused
+  epilogue) on the prompt path: bump `PROMPT_PATH_EPOCH` and add a row to its table, even when the change is gated
+  by a flag that is off by default (the flag's default path may still move).
+- **New flag** that selects a prompt-path kernel, precision, row split or expert placement: add it to
+  `PROMPT_NUMERICS_FLAGS` (sorted). A flag that only moves I/O, staging, memory, threads or decode stays out.
+- **New default** of a listed flag: bump the epoch (the key hashes the raw value, so an unset flag whose default
+  changed would otherwise keep its key).
+- **Runtime-switchable** prompt-numerics flag: list it in `RUNTIME_PROMPT_NUMERICS` (the test
+  `prompt_numerics_flags_are_registered_and_the_runtime_ones_listed` enforces it) and say in its `note` that a
+  runtime flip is not in the key. Prefer boot-only for new ones.
+- **Bit-identical by construction** (shown by the identity gate on the cold path, with the same KV bytes): no bump;
+  say so in the commit message.
+
+When unsure, bump: the cost is one cold prefill per conversation, the alternative is restored KV of other arithmetic.
+
 ## Production promotions
 
 - A promoted setting goes into `deploy/profiles/tp2-prefill.yml` (the production settings); roll it out with
-  `tools/ww down`, the prefix-tier wipe when the prompt path changed, and `tools/ww up`
-  ([docs/operate.md](docs/operate.md#upgrade-and-rollback)).
+  `tools/ww down` and `tools/ww up` ([docs/operate.md](docs/operate.md#upgrade-and-rollback)). A change to the
+  prompt path's arithmetic bumps the prefix-tier epoch ([below](#prefix-tier-epoch)) instead of a manual wipe.
 - Repo scripts and docs use only public tools: `tools/ww`, Docker Compose with this repo's compose files, the HTTP
   API. When a host-private tool (such as a workstation's model rotation) offers something the repo needs, add it to
   `tools/ww` (or another tool in this repo) and use that; host integrations are described only in

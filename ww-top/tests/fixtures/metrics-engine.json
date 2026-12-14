@@ -490,7 +490,8 @@
     "snapshots_grid": 0,
     "restores": 0,
     "restore_tokens": 0,
-    "stores": 0
+    "stores": 0,
+    "tmp_files_removed": 0
   },
   "queue": {
     "depth": 0,

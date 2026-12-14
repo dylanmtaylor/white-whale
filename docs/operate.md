@@ -33,10 +33,9 @@ Upgrade:
 1. update the checkout;
 2. rebuild (`env -u SHELLOPTS bash deploy/build-image.sh source`), or pull a release and `tools/ww switch-image TAG`;
 3. `tools/ww down`;
-4. wipe the prefix tier ([below](#prefix-tier-and-live-swap));
-5. `tools/ww up`.
+4. `tools/ww up`.
 
-Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback. `tools/ww rollback` selects the previous image (`--dry-run` prints it), `tools/ww switch-image TAG` any other; switching images needs the same `tools/ww down` and prefix-tier wipe as an upgrade.
+Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback. `tools/ww rollback` selects the previous image (`--dry-run` prints it), `tools/ww switch-image TAG` any other; switching images needs the same `tools/ww down` as an upgrade. A rollback to an image older than the prompt-path epoch (2026-12-13) also needs the prefix-tier wipe ([below](#prefix-tier-and-live-swap)).
 
 ## Prefix tier and live swap
 
@@ -46,21 +45,30 @@ The KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
 - `live/`: the live-KV swap of interrupted requests (128 GiB disk tier). It holds anonymous files only, so nothing in it survives the process.
 - `.cache.lock`: the store's lock file.
 
-The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespace`) covers only:
+The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespace_with`) covers:
 
-- four base switches (`WW_FAST_RMS`, `WW_PACKED_DENSE`, `WW_FAST_ATTN`, `WW_TP_DENSE`);
-- the prefill-path switches `WW_PREFILL_LT`, `WW_PREFILL_BLAS`, `WW_PREFILL_BOUNDED_REPLAY`, `WW_PREFILL_GPU_POOL_PAIRS`, `WW_FLASHINFER_PREFILL`, `WW_PREFILL_BATCHED_MQA` / `WW_PREFILL_INDEX_FP8` / `WW_PREFILL_INDEX_MMA`, `WW_RECIPE_PREFILL` and `WW_TP2_PREFILL`;
-- the chunk size;
+- the prompt-path epoch `PROMPT_PATH_EPOCH`, bumped in every change that alters the arithmetic of a prompt chunk ([CONTRIBUTING.md](../CONTRIBUTING.md#prefix-tier-epoch));
+- the boot values of every prompt-numerics flag (`PROMPT_NUMERICS_FLAGS`: for example `WW_H_BF16`, `WW_Q_BF16`, `WW_PROMPT_INDEX_V2`, `WW_GPU_ROUTER`; the list and the reasons: [review P1](notes/code-review-prefix-2026-12-13.md#p1-the-namespace-misses-the-engine-build-and-most-prompt-path-flags-high));
+- the chunk size and `WW_PREFIX_GRID`;
 - the contents of `tokenizer.json`, `config.json` and the safetensors index;
 - each checkpoint shard's size, inode, mtime and ctime (not its contents).
 
-It does not cover the engine binary or other prompt-path flags (for example `WW_H_BF16`, `WW_Q_BF16`, `WW_PROMPT_INDEX_V2`, `WW_GPU_ROUTER`), so a new image or such a flag change restores the old snapshots as-is. When you switch images or change any prompt-path flag, stop the server and wipe the tier (the next boot starts cold):
+A snapshot stored under another epoch or other flag values is a miss, not an error: the next boot starts cold for those prompts, and the old files age out of the LRU. The key does not cover the engine build: an image that keeps the epoch keeps the tier (a docs-only roll stays warm).
+
+When to wipe the tier:
+
+- for correctness: no longer after an upgrade or a flag change, only after a rollback to an image older than the epoch (2026-12-13), whose key does not cover the flags;
+- for space: whenever the old files should go at once instead of aging out.
+
+Runtime flips of the flags in `RUNTIME_PROMPT_NUMERICS` (`/admin/flags`) are not in the key: on a production tier, change them at boot instead. To wipe, stop the server first:
 
 ```sh
 tools/ww down
 tools/ww env | grep WW_HOST_PREFIX_DIR    # the tier directory
-find "<that directory>" -maxdepth 1 -name '*.kv' -delete
+find "<that directory>" -maxdepth 1 \( -name '*.kv' -o -name '.tmp*' \) -delete
 ```
+
+Temp files (`.tmp*`) of a disk store interrupted by a kill are also removed at every boot (`/metrics` `prefix_tier.tmp_files_removed`).
 
 `.cache.lock` and `live/` can stay. The benchmark harness keeps a separate tier per image id instead ([`benchmarks/harness/README.md`](../benchmarks/harness/README.md)).
 
