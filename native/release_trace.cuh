@@ -39,8 +39,7 @@ struct State {
 inline State &state() { static State *s = new State; return *s; }
 inline bool enabled() {
     static const bool on = [] {
-        const char *v = ds_getenv_flag("WW_RELEASE_TRACE");
-        return v && v[0] == '1';
+        return ww_env_bool01("WW_RELEASE_TRACE", false);
     }();
     return on;
 }

@@ -309,12 +309,9 @@ Result slot_trial(const Stream &writer, const Stream &reader, unsigned char orig
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::puts("Starting CUDA allocation lifetime probe");
-    const char *async = ds_getenv_flag("WW_ASYNC_TRANSIENTS");
-    const char *cross_device = ds_getenv_flag("WW_FREE_ALL_DEVICES");
-    const char *async_slots = ds_getenv_flag("WW_SLOT_ASYNC_ALLOC");
-    require((async && async[0] == '1') || (cross_device && cross_device[0] == '1'),
+    require(ww_env_bool01("WW_ASYNC_TRANSIENTS", false) || ww_env_bool01("WW_FREE_ALL_DEVICES", false),
             "enable async transients or cross-device plain-allocation retirement");
-    require(async_slots && async_slots[0] == '1', "enable stream-ordered expert-slot allocation");
+    require(ww_env_bool01("WW_SLOT_ASYNC_ALLOC", false), "enable stream-ordered expert-slot allocation");
     int count = 0;
     CUDA(cudaGetDeviceCount(&count));
     require(count == 2, "make exactly two inference GPUs visible");

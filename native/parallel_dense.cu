@@ -195,8 +195,7 @@ extern "C" int ds_tp_project_split(Link *l, Context *home_ctx, Context *peer_ctx
 // ordering of peer copies), costing one 67 MB transfer per layer.
 static bool halves_concurrent() {
   static const bool on = [] {
-    const char *v = ds_getenv_flag("WW_HALVES_CONCURRENT");
-    return v && v[0] == '1';
+    return ww_env_bool01("WW_HALVES_CONCURRENT", false);
   }();
   return on;
 }
@@ -204,9 +203,7 @@ static bool halves_concurrent() {
 // least 2048 tokens.
 static int halves_slices(int batch) {
   static const int slices_env = [] {
-    const char *v = ds_getenv_flag("WW_WOB_SLICES");
-    int n = v ? std::atoi(v) : 1;
-    return n < 1 ? 1 : (n > 8 ? 8 : n);
+    return ww_env_int("WW_WOB_SLICES", 1, 1, 8);
   }();
   return batch >= 2048 ? slices_env : 1;
 }
@@ -735,8 +732,7 @@ extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx
   // Opt-in until stage 0's `store-signal-kernel` mode has shown it on this
   // platform (review 2026-12-06).
   static const bool direct_on = [] {
-    const char *v = ds_getenv_flag("WW_HOP_FUSION_TP_RETURN");
-    return v && std::string(v) == "direct";
+    return ww_env_choice("WW_HOP_FUSION_TP_RETURN", "push,direct", 0) == 1;
   }();
   const bool direct = direct_on && (mode == 3 || mode == 4 || mode == 7);
   // `WW_DECODE_FUSE=hop` (native/decode_fuse.cuh): the peer's input wait is

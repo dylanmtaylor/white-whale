@@ -17,7 +17,6 @@ mod draft;
 mod draft_attention;
 mod engram;
 mod env;
-#[cfg(test)]
 mod env_registry;
 mod hop;
 mod upload_stream;
@@ -216,6 +215,12 @@ fn engine_main(args: Args) -> Result<()> {
     }
     if let Some(k) = args.spec_k {
         std::env::set_var("WW_SPEC_K", k.to_string());
+    }
+    // Every WW_* value in its accepted form (integers, 0/1 switches, runtime flags, the native
+    // table) before anything reads one; unknown names warn (WW_STRICT_ENV=1: fail).
+    let strict = env::var("WW_STRICT_ENV").as_deref() == Ok("1");
+    for line in env_registry::check_boot(strict).map_err(|e| anyhow!(e))? {
+        eprintln!("{line}");
     }
     // `WW_CUBLAS_WORKSPACE_MIB`: set the cuBLAS pool variable while the
     // process is still single-threaded (Runtime::open repeats it as a no-op).

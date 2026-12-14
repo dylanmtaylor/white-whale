@@ -98,3 +98,16 @@ $F classes && $F scalars && $F random 4242 20000000 && $F added
 RUST_MIN_STACK=67108864 $F long 31337 20000
 cd /tmp/ww-tok-fixtures && $F bench *.json
 ```
+
+## Environment reads (CPU, 2026-12-13)
+
+`env-read-cost-20261213.rs` measures one `crate::env::var` read before and after the strict-env change, a cached
+`OnceLock` switch and an eager stage `format!`, for [code review M14](../../docs/notes/code-review-ops-2026-12-13.md#m14-environment-lookups-on-the-decode-hot-path).
+It compiles the engine's `src/env.rs` by path: no CUDA, safe beside a GPU session.
+
+```sh
+rustc -O --edition 2021 benchmarks/micro/env-read-cost-20261213.rs -o /tmp/env-read-cost
+/tmp/env-read-cost benchmarks/harness/production.env
+```
+
+Results: [`benchmarks/results/agents/env-parsing-20261213/env-read-cost.txt`](../results/agents/env-parsing-20261213/env-read-cost.txt).

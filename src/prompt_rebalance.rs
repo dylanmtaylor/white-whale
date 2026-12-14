@@ -126,17 +126,10 @@ pub(crate) const DEFAULT_ENGRAM_SLICES: usize = 4;
 /// `Link` has eight slice events per direction (`pd`, `od`).
 pub(crate) const MAX_ENGRAM_SLICES: usize = 8;
 
-fn parse_slices(value: Option<&str>) -> usize {
-    match value.map(str::trim).and_then(|v| v.parse::<usize>().ok()) {
-        Some(n) if (1..=MAX_ENGRAM_SLICES).contains(&n) => n,
-        _ => DEFAULT_ENGRAM_SLICES,
-    }
-}
-
 /// `WW_ENGRAM_RETURN_SLICES` (1–8, default 4).
 pub(crate) fn engram_slices() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| parse_slices(crate::env::var("WW_ENGRAM_RETURN_SLICES").ok().as_deref()))
+    *N.get_or_init(|| crate::env::int_or("WW_ENGRAM_RETURN_SLICES", DEFAULT_ENGRAM_SLICES as u64) as usize)
 }
 
 /// Token boundaries of the return slices: `n` = `slices` clamped to [1, 8]
@@ -218,11 +211,12 @@ mod tests {
         for off in [None, Some(""), Some("0"), Some("true"), Some("2"), Some(" 1")] {
             assert!(!parse_enabled(off), "{off:?}");
         }
-        assert_eq!(parse_slices(None), DEFAULT_ENGRAM_SLICES);
-        assert_eq!(parse_slices(Some("8")), 8);
-        assert_eq!(parse_slices(Some(" 2 ")), 2);
-        for bad in ["0", "9", "-1", "x", ""] {
-            assert_eq!(parse_slices(Some(bad)), DEFAULT_ENGRAM_SLICES, "{bad}");
+        // A strict integer setting (src/env.rs INTS): out of range or garbage fails the boot.
+        let spec = crate::env::int_spec("WW_ENGRAM_RETURN_SLICES").unwrap();
+        assert_eq!((spec.min, spec.max), (1, MAX_ENGRAM_SLICES as u64));
+        assert_eq!(spec.parse("8"), Ok(8));
+        for bad in ["0", "9", "-1", "x", " 2 "] {
+            assert!(spec.parse(bad).is_err(), "{bad}");
         }
         let names: Vec<_> = Flag::ALL.iter().map(|f| f.env()).collect();
         assert_eq!(names, ["WW_PROMPT_PEER_WORK", "WW_PREFIX_STORE_ASYNC", "WW_ENGRAM_RETURN_SLICED"]);

@@ -1,0 +1,27 @@
+# benchmarks/micro/env-read-cost-20261213.rs, 2026-12-13 15:18 PST, AMD Ryzen Threadripper PRO 9965WX,
+# rustc -O, branch fix/env-parsing (src/env.rs after the change; "before" replays the old read through
+# env::resolve + env::message). Two runs. A white-whale-bench GPU session was running on the host (CPU noise).
+# run 1
+environment: 285 variables
+before: crate::env::var, unset name (WW_ACT_TRACE)                506.1 ns
+before: crate::env::var, set name (WW_Y_BF16)                     531.4 ns
+after normalisation: crate::env::var, unset name                  336.2 ns
+after normalisation: crate::env::var, set name                    370.3 ns
+OnceLock switch (runtime::act_trace_on, debug_sync_on)              0.2 ns
+eager format!("moe layer {layer} rows {rows}")                     24.7 ns
+lazy stage text, switch off (the closure never runs)                0.5 ns
+decode layer loop per step: before 45.4 us, after 0.11 us
+draft step: before 3.0 us, after 0.001 us
+any other read after normalisation: 170 ns saved per read
+# run 2
+environment: 285 variables
+before: crate::env::var, unset name (WW_ACT_TRACE)                517.3 ns
+before: crate::env::var, set name (WW_Y_BF16)                     537.6 ns
+after normalisation: crate::env::var, unset name                  311.2 ns
+after normalisation: crate::env::var, set name                    357.0 ns
+OnceLock switch (runtime::act_trace_on, debug_sync_on)              0.2 ns
+eager format!("moe layer {layer} rows {rows}")                     24.9 ns
+lazy stage text, switch off (the closure never runs)                0.5 ns
+decode layer loop per step: before 46.4 us, after 0.11 us
+draft step: before 3.1 us, after 0.001 us
+any other read after normalisation: 206 ns saved per read

@@ -4,11 +4,9 @@
 #include <initializer_list>
 
 int main() {
-    static_assert(pool_slack_setting(nullptr) == PoolSlack::Default);
-    static_assert(pool_slack_setting("") == PoolSlack::Default);
-    static_assert(pool_slack_setting("0") == PoolSlack::Off);
-    static_assert(pool_slack_setting("00") == PoolSlack::Default);
-    static_assert(pool_slack_setting("1") == PoolSlack::On);
+    static_assert(pool_slack_choice(-1) == PoolSlack::Default);
+    static_assert(pool_slack_choice(0) == PoolSlack::Off);
+    static_assert(pool_slack_choice(1) == PoolSlack::On);
     for (bool scratch : {false, true}) {
         for (bool slots : {false, true}) {
             for (auto setting : {PoolSlack::Default, PoolSlack::Off, PoolSlack::On}) {

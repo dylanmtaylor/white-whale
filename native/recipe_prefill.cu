@@ -150,8 +150,7 @@ int upload_descriptors(Job *dst_jobs, const Job *jobs, size_t job_bytes,
                        RoutedRow *dst_routes, const RoutedRow *routes, size_t route_bytes,
                        cudaStream_t st = nullptr) {
     static const bool async = [] {
-        const char *v = ds_getenv_flag("WW_RECIPE_ASYNC_META");
-        return !v || v[0] != '0';
+        return ww_env_bool01("WW_RECIPE_ASYNC_META", true);
     }();
     int device = 0;
     CHECK(cudaGetDevice(&device));

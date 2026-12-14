@@ -3674,7 +3674,7 @@ impl Model {
         if session.points.get(session.next_point) == Some(&pos) {
             self.rt.debug_sync("before prefix store")?;
             self.store_prefill(session, ram_only)?;
-            self.rt.debug_sync(&format!("prefix store at {pos}"))?;
+            self.rt.debug_sync_with(|| format!("prefix store at {pos}"))?;
             session.next_point += 1;
         }
         // The next step end: a store point or (`WW_PREFIX_TURN_STEPS`) a
@@ -3734,7 +3734,7 @@ impl Model {
     fn prefill_finish(&mut self, session: &mut Session, plan: &ChunkPlan, target: Result<Target>) -> Result<Step> {
         let ChunkPlan { pos, n, last, replay, observe, skip_decoder, .. } = *plan;
         let target = target?;
-        self.rt.debug_sync(&format!(
+        self.rt.debug_sync_with(|| format!(
             "prefill chunk pos {pos} rows {n} skip_decoder {skip_decoder}"
         ))?;
         if let Some(draft) = session.draft.as_mut().filter(|_| observe) {
@@ -6277,10 +6277,7 @@ mod tests {
             !racecheck || crate::pdl::CHECK_BUILT,
             "WW_TEST_PDL_RACECHECK=1 runs the check arm: build with the cargo feature pdl-check"
         );
-        let max_tokens = crate::env::var("WW_TEST_PDL_TOKENS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(if racecheck { 4 } else { 1200 });
+        let max_tokens = crate::env::int_or("WW_TEST_PDL_TOKENS", if racecheck { 4 } else { 1200 }) as usize;
         let min_steps = if racecheck { 1 } else { 200 };
         let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
         let launches = || crate::pdl::stats().map_or(0, |s| s.pdl_launches);
@@ -6395,7 +6392,7 @@ mod tests {
             long.len()
         );
         let max_tokens =
-            crate::env::var("WW_TEST_PDL_TOKENS").ok().and_then(|v| v.parse().ok()).unwrap_or(1200);
+            crate::env::int_or("WW_TEST_PDL_TOKENS", 1200) as usize;
         let min_steps = 200;
         let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
         let saved = || {
@@ -6609,7 +6606,7 @@ mod tests {
             long.len()
         );
         let max_tokens =
-            crate::env::var("WW_TEST_PDL_TOKENS").ok().and_then(|v| v.parse().ok()).unwrap_or(1200);
+            crate::env::int_or("WW_TEST_PDL_TOKENS", 1200) as usize;
         let min_steps = 200;
         let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
         // (dispatch on, forced misses, decode fuse mask)

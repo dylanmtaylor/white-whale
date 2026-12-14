@@ -566,8 +566,7 @@ static void cold_recipe_errors() {
     size_t capacity = bytes;
     clocks[0] = 17;
     recipe_copies = track_copies = true;
-    const char *async_meta = ds_getenv_flag("WW_RECIPE_ASYNC_META");
-    check_pageable_copies = async_meta && async_meta[0] == '0';
+    check_pageable_copies = !ww_env_bool01("WW_RECIPE_ASYNC_META", true);
     // After a failed second copy or failed pinned-slab event record, the
     // default stream must have finished reading any borrowed host storage.
     for (bool record : {false, true}) {

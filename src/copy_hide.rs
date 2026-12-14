@@ -46,18 +46,11 @@ pub(crate) fn enabled() -> bool {
 pub(crate) const DEFAULT_SLICES: i32 = 8;
 pub(crate) const MAX_SLICES: i32 = 16;
 
-fn parse_slices(value: Option<&str>) -> i32 {
-    match value.map(str::trim).and_then(|v| v.parse::<i32>().ok()) {
-        Some(n) if (1..=MAX_SLICES).contains(&n) => n,
-        _ => DEFAULT_SLICES,
-    }
-}
-
 /// `WW_PREFILL_COPY_HIDE_SLICES` (1–16, default 8): row slices of the x
 /// staging and of the layer-20 hand-off.
 pub(crate) fn slices() -> i32 {
     static N: OnceLock<i32> = OnceLock::new();
-    *N.get_or_init(|| parse_slices(crate::env::var("WW_PREFILL_COPY_HIDE_SLICES").ok().as_deref()))
+    *N.get_or_init(|| crate::env::int_or("WW_PREFILL_COPY_HIDE_SLICES", DEFAULT_SLICES as u64) as i32)
 }
 
 /// The row ranges the native copies use (`ds_copy_hide_slice`): `n` clamped
@@ -231,11 +224,14 @@ mod tests {
         for off in [None, Some(""), Some("0"), Some("true"), Some("2"), Some(" 1")] {
             assert!(!parse_enabled(off), "{off:?}");
         }
-        assert_eq!(parse_slices(None), DEFAULT_SLICES);
-        assert_eq!(parse_slices(Some("4")), 4);
-        assert_eq!(parse_slices(Some(" 16 ")), 16);
-        for bad in ["0", "17", "-1", "x", ""] {
-            assert_eq!(parse_slices(Some(bad)), DEFAULT_SLICES, "{bad}");
+        // The slice count is a strict integer setting (src/env.rs INTS): out of range or garbage
+        // fails the boot instead of reading the default (code-review-ops-2026-12-13 H3).
+        let spec = crate::env::int_spec("WW_PREFILL_COPY_HIDE_SLICES").unwrap();
+        assert_eq!((spec.min, spec.max), (1, MAX_SLICES as u64));
+        assert_eq!(spec.parse("4"), Ok(4));
+        assert_eq!(spec.parse("16"), Ok(16));
+        for bad in ["0", "17", "-1", "x", " 16 "] {
+            assert!(spec.parse(bad).is_err(), "{bad}");
         }
     }
 

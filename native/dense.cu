@@ -162,10 +162,8 @@ extern "C" int ds_dense_create(int device, void **out) {
   if (!c)
     return -1;
   c->device = device;
-  const char *wide = ds_getenv_flag("WW_PREFILL_LT");
-  c->wide_mx = wide && std::strcmp(wide, "1") == 0;
-  const char *wide_blas = ds_getenv_flag("WW_PREFILL_BLAS");
-  c->wide_blas = wide_blas && std::strcmp(wide_blas, "1") == 0;
+  c->wide_mx = ww_env_bool01("WW_PREFILL_LT", false);
+  c->wide_blas = ww_env_bool01("WW_PREFILL_BLAS", false);
   // cuBLAS allocates its default workspace pool inside cublasCreate (64 MiB
   // per handle with cuBLAS 13.1 on this GPU), outside the tracked wrappers.
   // Measure it, so the boot log names the untracked bytes of every context.
@@ -229,7 +227,7 @@ namespace {
 // the same all-stream fence; freed together with `ptr`.
 struct DeferredFree { void *ptr; cudaEvent_t done; cudaEvent_t peer = nullptr; std::vector<void *> more{}; };
 bool free_all_devices() {
-  static const bool on = [] { const char *v = ds_getenv_flag("WW_FREE_ALL_DEVICES"); return v && v[0] == '1'; }();
+  static const bool on = ww_env_bool01("WW_FREE_ALL_DEVICES", false);
   return on;
 }
 // A destructor cannot report an unknown device or an undrained reader.
@@ -506,9 +504,7 @@ extern "C" size_t ds_dense_release_prompt(Context *c, size_t floor) {
 // difference, never an output difference.
 static int free_batch_spin_us() {
   static const int us = [] {
-    const char *v = ds_getenv_flag("WW_FREE_BATCH_SPIN_US");
-    int n = v ? std::atoi(v) : 15;
-    return n < 0 ? 0 : n;
+    return ww_env_int("WW_FREE_BATCH_SPIN_US", 15, 0, 2147483647);
   }();
   return us;
 }
@@ -781,8 +777,7 @@ struct PinnedRing {
 PinnedRing pinned_rings[16];
 bool pinned_h2d_on() {
   static const bool on = [] {
-    const char *v = ds_getenv_flag("WW_PINNED_H2D");
-    return !v || v[0] != '0';
+    return ww_env_bool01("WW_PINNED_H2D", true);
   }();
   return on;
 }
@@ -942,8 +937,7 @@ static int mx_splits(int rows, int cols) {
 // tail than the parallel `mx_sum`, and the FP32 B operand doubles its L2 reads.
 static bool fused_gemv_on() {
   static const bool on = [] {
-    const char *v = ds_getenv_flag("WW_FUSED_GEMV");
-    return v && v[0] == '1';
+    return ww_env_bool01("WW_FUSED_GEMV", false);
   }();
   return on;
 }
@@ -960,8 +954,7 @@ static std::atomic<unsigned long long> stable_dot_ws_launches{0};
 extern "C" unsigned long long ds_stable_dot_ws_launches() { return stable_dot_ws_launches.load(); }
 static bool stable_dot_ws_on() {
   static const bool env = [] {
-    const char *v = ds_getenv_flag("WW_STABLE_DOT_WS");
-    return v && v[0] == '1';
+    return ww_env_bool01("WW_STABLE_DOT_WS", false);
   }();
   const int f = stable_dot_ws_forced.load(std::memory_order_relaxed);
   return f < 0 ? env : f != 0;
@@ -1246,7 +1239,7 @@ static int project_impl(Context *c, const void *w, const float *x, float *y,
     if(c->partial.resize(size_t(splits)*ny*sizeof(float)))return -1;
     // `WW_DOT_TILE=1`: more tokens per block for larger batches (fewer
     // weight re-reads; identical sums).
-    static const bool adaptive = [] { const char *v = ds_getenv_flag("WW_DOT_TILE"); return v && v[0] == '1'; }();
+    static const bool adaptive = ww_env_bool01("WW_DOT_TILE", false);
     const int tile = !adaptive ? 4 : batch >= 32 ? 16 : batch >= 12 ? 8 : 4;
     dim3 grid(rows,(batch+tile-1)/tile,splits);
     auto parts=static_cast<float*>(c->partial.ptr);

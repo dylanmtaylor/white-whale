@@ -74,44 +74,25 @@ impl Gate {
         policy: Option<&'static policy::Configured>,
     ) -> Result<Option<Self>> {
         // A runtime override (`POST /admin/flags`) wins over the environment.
-        let unit = |name: &str, cell: &crate::runtime_flags::Override, default: f32| -> Result<f32> {
-            if let Some(bits) = cell.get() {
-                return Ok(f32::from_bits(bits as u32));
-            }
-            match crate::env::var(name) {
-                Ok(v) => parse_unit(name, Some(&v), default),
-                Err(std::env::VarError::NotPresent) => parse_unit(name, None, default),
-                Err(e) => Err(e.into()),
+        let env = env_part();
+        let unit = |boot: &std::result::Result<f32, String>, cell: &crate::runtime_flags::Override| -> Result<f32> {
+            match cell.get() {
+                Some(bits) => Ok(f32::from_bits(bits as u32)),
+                None => boot.clone().map_err(anyhow::Error::msg),
             }
         };
-        let mut threshold = unit("WW_CONFIDENCE_THRESHOLD", threshold_cell, 0.)?;
-        let batch_delta = unit("WW_CONFIDENCE_BATCH_DELTA", delta_cell, 0.1)?;
+        let mut threshold = unit(&env.threshold, threshold_cell)?;
+        let batch_delta = unit(&env.batch_delta, delta_cell)?;
         // A runtime override (`POST /admin/flags`, idle engines only) wins.
-        let trace = crate::runtime_flags::CONFIDENCE_TRACE
-            .flag()
-            .unwrap_or_else(|| crate::env::var_os("WW_CONFIDENCE_TRACE").is_some_and(|v| v == "1"));
+        let trace = crate::runtime_flags::CONFIDENCE_TRACE.flag().unwrap_or(env.trace);
         // `WW_SPEC_PROBE=1` keeps the curve of solo rounds (its first score
         // feeds the probe's histogram); what is kept is unchanged.
         let trace = trace || (concurrent_sessions == 1 && crate::model::spec_probe::enabled());
         // `WW_TREE_LOWCONF`: likewise (`WW_TREE_LOWCONF_MAX_CONF` reads the
         // first score); what is kept is unchanged.
         let trace = trace || (concurrent_sessions == 1 && crate::model::spec_tree::config().is_some());
-        let batch_budget_per_request = match crate::env::var("WW_BATCH_DRAFT_BUDGET_PER_REQUEST") {
-            Ok(v) if v.is_empty() => None,
-            Ok(v) => {
-                let value = v
-                    .parse::<usize>()
-                    .context("invalid WW_BATCH_DRAFT_BUDGET_PER_REQUEST")?;
-                ensure!(
-                    value > 0,
-                    "WW_BATCH_DRAFT_BUDGET_PER_REQUEST must be positive"
-                );
-                Some(value)
-            }
-            Err(std::env::VarError::NotPresent) => None,
-            Err(e) => return Err(e.into()),
-        };
-        let adaptive_budget = switch("WW_ADAPTIVE_DRAFT_BUDGET", false)? && draft_batch_size > 1;
+        let batch_budget_per_request = env.budget_per_request.clone().map_err(anyhow::Error::msg)?;
+        let adaptive_budget = env.adaptive_budget.clone().map_err(anyhow::Error::msg)? && draft_batch_size > 1;
         let fixed_budget_active = batch_budget_active(batch_budget_per_request, draft_batch_size);
         ensure!(
             !(adaptive_budget && fixed_budget_active),
@@ -468,6 +449,43 @@ impl CostProfile {
             sampling_requests,
         })
     }
+}
+
+/// The environment's part of [`Gate::configured_with`], read once: every value is boot-only or the
+/// boot side of a runtime flag (whose override cell is consulted per step), and the process
+/// environment does not change after boot. It used to be read on every draft step, five
+/// `crate::env` lookups (code-review-ops-2026-12-13 M14). Errors keep the per-step `Err`.
+struct EnvPart {
+    threshold: std::result::Result<f32, String>,
+    batch_delta: std::result::Result<f32, String>,
+    trace: bool,
+    budget_per_request: std::result::Result<Option<usize>, String>,
+    adaptive_budget: std::result::Result<bool, String>,
+}
+
+fn text<T>(r: Result<T>) -> std::result::Result<T, String> {
+    r.map_err(|e| format!("{e:#}"))
+}
+
+fn env_part() -> &'static EnvPart {
+    static PART: std::sync::OnceLock<EnvPart> = std::sync::OnceLock::new();
+    PART.get_or_init(|| {
+        let unit = |name: &str, default: f32| {
+            text(match crate::env::var(name) {
+                Ok(v) => parse_unit(name, Some(&v), default),
+                Err(std::env::VarError::NotPresent) => parse_unit(name, None, default),
+                Err(e) => Err(e.into()),
+            })
+        };
+        EnvPart {
+            threshold: unit("WW_CONFIDENCE_THRESHOLD", 0.),
+            batch_delta: unit("WW_CONFIDENCE_BATCH_DELTA", 0.1),
+            trace: crate::env::var_os("WW_CONFIDENCE_TRACE").is_some_and(|v| v == "1"),
+            // A positive integer (env::INTS: validated at boot, 0 and garbage fail it).
+            budget_per_request: Ok(crate::env::int_opt("WW_BATCH_DRAFT_BUDGET_PER_REQUEST").map(|n| n as usize)),
+            adaptive_budget: text(switch("WW_ADAPTIVE_DRAFT_BUDGET", false)),
+        }
+    })
 }
 
 /// `WW_CONFIDENCE_THRESHOLD` / `WW_CONFIDENCE_BATCH_DELTA`: unset = `default`,

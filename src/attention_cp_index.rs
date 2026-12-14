@@ -72,7 +72,7 @@ unsafe extern "C" {
 }
 
 fn env_usize(name: &str, default: usize) -> usize {
-    crate::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    crate::env::int_or(name, default as u64) as usize
 }
 
 /// `WW_CP_INDEX=1`: decode index scans of long contexts run on both GPUs.

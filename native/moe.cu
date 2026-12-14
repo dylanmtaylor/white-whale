@@ -653,13 +653,13 @@ static std::atomic<int> epilogue_forced{-1}, draft_group_forced{-1};
 static bool epilogue_fuse_on() {
     const int f = epilogue_forced.load(std::memory_order_relaxed);
     if (f >= 0) return f != 0;
-    static const bool on = [] { const char *v = ds_getenv_flag("WW_EXPERT_EPILOGUE_FUSE"); return v && v[0] == '1' && !v[1]; }();
+    static const bool on = ww_env_bool01("WW_EXPERT_EPILOGUE_FUSE", false);
     return on;
 }
 static bool draft_group_on() {
     const int f = draft_group_forced.load(std::memory_order_relaxed);
     if (f >= 0) return f != 0;
-    static const bool on = [] { const char *v = ds_getenv_flag("WW_DRAFT_EXPERT_GROUP"); return v && v[0] == '1' && !v[1]; }();
+    static const bool on = ww_env_bool01("WW_DRAFT_EXPERT_GROUP", false);
     return on;
 }
 // The epilogue flag that governs a pass: the target's experts (MUL1 codebook)
@@ -674,7 +674,7 @@ static std::atomic<int> expert_flat_forced{-1};
 static bool expert_flat_on() {
     const int f = expert_flat_forced.load(std::memory_order_relaxed);
     if (f >= 0) return f != 0;
-    static const bool on = [] { const char *v = ds_getenv_flag("WW_EXPERT_FLAT"); return v && v[0] == '1' && !v[1]; }();
+    static const bool on = ww_env_bool01("WW_EXPERT_FLAT", false);
     return on;
 }
 // Looping flat projection launches (gate/up and down each count one; work
@@ -932,8 +932,7 @@ struct GraphContext {
 static std::mutex graph_mutex;
 static std::unordered_map<void *, std::unique_ptr<GraphContext>> graph_contexts;
 static bool graph_trace_enabled() {
-    const char *value = ds_getenv_flag("WW_MOE_CUDA_GRAPH_TRACE");
-    return value && value[0] == '1' && value[1] == '\0';
+    return ww_env_bool01("WW_MOE_CUDA_GRAPH_TRACE", false);
 }
 static int graph_error(const char *stage, cudaError_t error) {
     std::fprintf(stderr, "moe-cuda-graph error stage=%s code=%d message=%s\n",
@@ -1080,7 +1079,7 @@ static int available_bytes(int device, size_t *free_bytes, bool cache_budget, bo
     size_t total;
     status = cudaMemGetInfo(free_bytes, &total);
     if (status != cudaSuccess) return int(status);
-    static const PoolSlack count_slack = pool_slack_setting(ds_getenv_flag("WW_POOL_SLACK_FREE"));
+    static const PoolSlack count_slack = pool_slack_choice(ww_env_choice("WW_POOL_SLACK_FREE", "0,1", -1));
     if (count_slot_slack(ds_async_transients(), slot_async(), cache_budget, count_slack, transient)) {
         cudaMemPool_t pool;
         unsigned long long reserved = 0, used = 0;
@@ -1161,8 +1160,7 @@ extern "C" void ds_moe_free(int device, void *allocation) {
 // freed bytes from the pool. The pool keeps at most 256 MiB across syncs.
 static bool slot_async() {
     static const bool on = [] {
-        const char *v = ds_getenv_flag("WW_SLOT_ASYNC_ALLOC");
-        return v && v[0] == '1';
+        return ww_env_bool01("WW_SLOT_ASYNC_ALLOC", false);
     }();
     return on;
 }
@@ -1181,8 +1179,7 @@ static bool slot_async() {
 // grows the pool.
 static bool slot_pool_internal_deps() {
     static const bool on = [] {
-        const char *v = ds_getenv_flag("WW_SLOT_POOL_INTERNAL_DEPS");
-        return !v || v[0] != '0';
+        return ww_env_bool01("WW_SLOT_POOL_INTERNAL_DEPS", true);
     }();
     return on;
 }
@@ -1290,8 +1287,7 @@ extern "C" int ds_slot_alloc(int device, void **slot, size_t bytes) {
 // and a late reader faulted (Xid 31 FAULT_PDE during 6 x 400k prompts).
 static bool slot_free_all() {
     static const bool on = [] {
-        const char *v = ds_getenv_flag("WW_SLOT_FREE_ALL");
-        return v && v[0] == '1';
+        return ww_env_bool01("WW_SLOT_FREE_ALL", false);
     }();
     return on;
 }
@@ -1929,8 +1925,7 @@ __global__ void __launch_bounds__(E) build_decode_descriptors_fast(const float *
 
 static bool fast_build() {
     static const bool on = [] {
-        const char *v = ds_getenv_flag("WW_FAST_BUILD");
-        return v && v[0] == '1';
+        return ww_env_bool01("WW_FAST_BUILD", false);
     }();
     return on;
 }
@@ -2770,8 +2765,7 @@ static std::atomic<unsigned long long> route_topk_v2_launches{0};
 extern "C" unsigned long long ds_route_topk_v2_launches() { return route_topk_v2_launches.load(); }
 static bool route_topk_v2_on() {
     static const bool env = [] {
-        const char *v = ds_getenv_flag("WW_ROUTE_TOPK_V2");
-        return v && v[0] == '1';
+        return ww_env_bool01("WW_ROUTE_TOPK_V2", false);
     }();
     const int f = route_topk_v2_forced.load(std::memory_order_relaxed);
     return f < 0 ? env : f != 0;
@@ -3024,8 +3018,7 @@ extern "C" int ds_moe_run_dev(void **scratch, size_t *scratch_bytes, const Job *
     // Wide groups (concurrent verification) pass up to 256 descriptors as a
     // 10 KiB kernel parameter instead of a synchronous copy that drains the stream.
     static const bool wide_inline = [] {
-        const char *v = ds_getenv_flag("WW_MOE_INLINE_WIDE");
-        return !v || v[0] != '0';
+        return ww_env_bool01("WW_MOE_INLINE_WIDE", true);
     }();
     const bool inline_desc = inline_metadata && (rows <= 64 || (wide_inline && rows <= 256));
     unsigned *counters = nullptr;
@@ -3143,7 +3136,7 @@ struct PeerEvents {
 // at this point covers every earlier use of that memory.
 extern "C" int ds_moe_peer_mark_compact(PeerEvents *p) {
     if (!p) return int(cudaErrorInvalidValue);
-    static const bool on = [] { const char *v = ds_getenv_flag("WW_XFER_COLLECT"); return !v || v[0] != '0'; }();
+    static const bool on = ww_env_bool01("WW_XFER_COLLECT", true);
     if (!on) return 0;
     CHECK(cudaSetDevice(p->primary));
     if (!p->xfer) CHECK(ds_create_stream(&p->xfer, cudaStreamNonBlocking));
@@ -3265,11 +3258,11 @@ __global__ void reduce_rows(const float *rows, const int *offsets, const int *id
 // `finish` rounds the K-slot total to BF16, so the 11-bit sum rounding is far
 // below the output rounding; a separate output class (quality-probed).
 static int collect_slices() {
-    static const int n = [] { const char *v = ds_getenv_flag("WW_COLLECT_SLICES"); int x = v ? std::atoi(v) : 1; return x < 1 ? 1 : (x > 8 ? 8 : x); }();
+    static const int n = ww_env_int("WW_COLLECT_SLICES", 1, 1, 8);
     return n;
 }
 static bool half_collect() {
-    static const bool on = [] { const char *v = ds_getenv_flag("WW_HALF_COLLECT"); return v && v[0] == '1'; }();
+    static const bool on = ww_env_bool01("WW_HALF_COLLECT", false);
     return on;
 }
 __global__ void reduce_rows_h(const float *rows, const int *offsets, const int *ids, __half *sum, int tokens,
@@ -3842,7 +3835,7 @@ extern "C" int ds_moe_peer_stage_early(PeerEvents *p, const void *input, size_t 
     struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{p->primary};
     CHECK(cudaSetDevice(p->peer));
     if (p->x_early_capacity < bytes) return int(cudaErrorInvalidValue);
-    static const bool own_stream = [] { const char *v = ds_getenv_flag("WW_STAGE_STREAM"); return v && v[0] == '1'; }();
+    static const bool own_stream = ww_env_bool01("WW_STAGE_STREAM", false);
     if (own_stream) {
         if (!p->x_stream) CHECK(ds_create_stream(&p->x_stream, cudaStreamNonBlocking));
         if (!p->x_free) CHECK(cudaEventCreateWithFlags(&p->x_free, cudaEventDisableTiming));

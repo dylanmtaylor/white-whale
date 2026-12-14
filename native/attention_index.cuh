@@ -68,8 +68,7 @@ inline bool wide_index_sort(int stride, int rows) {
 constexpr int sort_tile = 4096;
 inline bool use_tiled_selection(int width, int rows, int keep) {
     static const bool enabled = [] {
-        const char *v = ds_getenv_flag("WW_BATCH_TOPK");
-        return v && std::strcmp(v, "1") == 0;
+        return ww_env_bool01("WW_BATCH_TOPK", false);
     }();
     return enabled && rows > 1 && !wide_index_sort(width, rows) &&
            (width <= sort_tile || (keep == top && width <= sort_tile * (sort_tile / top)));
@@ -273,8 +272,7 @@ inline cudaError_t sampled_selection(Ranks source, unsigned long long *input, un
 
 inline bool prompt_sampled_topk(int score_mode, int width, int rows) {
     static const bool enabled = [] {
-        const char *value = ds_getenv_flag("WW_PREFILL_SAMPLED_TOPK");
-        return value && std::strcmp(value, "1") == 0;
+        return ww_env_bool01("WW_PREFILL_SAMPLED_TOPK", false);
     }();
     return enabled && score_mode >= 2 && rows > 1 && width >= 8192;
 }

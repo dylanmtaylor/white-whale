@@ -1,10 +1,11 @@
 #pragma once
 
 enum class PoolSlack { Default, Off, On };
-constexpr PoolSlack pool_slack_setting(const char *value) {
-    if (value && value[0] == '0' && value[1] == '\0') return PoolSlack::Off;
-    // Keep the legacy enable rule for nonasync callers.
-    return value && value[0] == '1' ? PoolSlack::On : PoolSlack::Default;
+// `WW_POOL_SLACK_FREE` as read by ww_env_choice(name, "0,1", -1) (native/env_flag.cuh): -1 = unset
+// (the automatic rule), 0 = off, 1 = on. Any other value fails the boot (2026-12-13; it used to read
+// `10` as on and `00` as the automatic rule).
+constexpr PoolSlack pool_slack_choice(int choice) {
+    return choice == 0 ? PoolSlack::Off : choice == 1 ? PoolSlack::On : PoolSlack::Default;
 }
 
 // Pooled scratch can use slack even if the expert cache budgets only physical bytes.
