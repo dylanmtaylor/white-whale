@@ -19,8 +19,11 @@
 //!   `WW_PREFIX_PERSIST_MIB` (default 2048) of image bytes. One image larger
 //!   than the budget is accepted when nothing else is pending, so a large
 //!   snapshot is never refused for good.
-//! - **Refusal.** A store that does not fit is not written: the caller keeps
-//!   it in RAM only (`/metrics` `prefix_disk_io.persist_refused`).
+//! - **Refusal.** A store that does not fit is not written now: the caller
+//!   keeps it in RAM only (`/metrics` `prefix_disk_io.persist_refused`) and
+//!   retries it from the RAM bytes when the pool has room, or at exit
+//!   (`persist_deferred_written`; `persist_deferred_dropped` when the entry
+//!   left RAM first).
 //! - **Accounting.** A persist's bytes count until its write ends (success,
 //!   error or panic); `/metrics` `prefix_disk_io` shows the pending count and
 //!   bytes and their peaks.
@@ -231,6 +234,13 @@ impl Persister {
         Some(rx)
     }
 
+    /// Whether `submit(bytes, limits, ..)` would accept now (no refusal counted).
+    pub(crate) fn fits(&self, bytes: usize, limits: Limits) -> bool {
+        let st = lock(&self.shared);
+        let over_bytes = st.pending > 0 && st.pending_bytes.saturating_add(bytes) > limits.bytes;
+        st.pending < limits.queue && !over_bytes
+    }
+
     /// Wait until every accepted persist has ended, then join the workers.
     pub(crate) fn finish(&mut self) {
         let mut st = lock(&self.shared);
@@ -308,6 +318,8 @@ pub(crate) mod stats {
     static PEAK_PENDING_BYTES: AtomicU64 = AtomicU64::new(0);
     static TOUCHES: AtomicU64 = AtomicU64::new(0);
     static DURABLE_UPGRADES: AtomicU64 = AtomicU64::new(0);
+    static DEFERRED_WRITTEN: AtomicU64 = AtomicU64::new(0);
+    static DEFERRED_DROPPED: AtomicU64 = AtomicU64::new(0);
     /// Set when a disk tier is configured (`PrefixCache::new`).
     static DISK_TIER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -325,6 +337,18 @@ pub(crate) mod stats {
     /// that entry to disk (review P5).
     pub(crate) fn durable_upgrade() {
         DURABLE_UPGRADES.fetch_add(1, Relaxed);
+    }
+    /// A refused persist was retried from RAM and accepted.
+    pub(crate) fn deferred_written() {
+        DEFERRED_WRITTEN.fetch_add(1, Relaxed);
+    }
+    /// A refused persist's entry left RAM before its retry: no copy is left.
+    pub(crate) fn deferred_dropped() {
+        DEFERRED_DROPPED.fetch_add(1, Relaxed);
+    }
+    #[cfg(test)]
+    pub(crate) fn deferred_counts() -> (u64, u64) {
+        (DEFERRED_WRITTEN.load(Relaxed), DEFERRED_DROPPED.load(Relaxed))
     }
     #[cfg(test)]
     pub(crate) fn refused() -> u64 {
@@ -355,6 +379,9 @@ pub(crate) mod stats {
         pub disk_touches: u64,
         /// Durable stores that wrote a RAM-only entry of the same key to disk.
         pub durable_upgrades: u64,
+        /// Refused persists later written from their RAM bytes, and those whose entry left RAM first (lost).
+        pub persist_deferred_written: u64,
+        pub persist_deferred_dropped: u64,
     }
 
     /// Present when a disk tier is configured or a persist was accepted.
@@ -378,6 +405,8 @@ pub(crate) mod stats {
             peak_persist_pending_bytes: PEAK_PENDING_BYTES.load(Relaxed),
             disk_touches: TOUCHES.load(Relaxed),
             durable_upgrades: DURABLE_UPGRADES.load(Relaxed),
+            persist_deferred_written: DEFERRED_WRITTEN.load(Relaxed),
+            persist_deferred_dropped: DEFERRED_DROPPED.load(Relaxed),
         })
     }
 }

@@ -226,7 +226,8 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `persist_threads`, `persist_queue`, `persist_budget_bytes` | u64 | G | The persist pool bounds in effect: worker threads, writes pending at most, their image bytes at most |
 | `disk_touch_s` | u64 | G | `WW_PREFIX_DISK_TOUCH_S` in effect (0 = off) |
 | `persist_accepted`, `persist_finished` | u64 | C | Disk writes accepted; writes ended (written, failed or panicked) |
-| `persist_refused` | u64 | C | Durable stores not written because the pool was full: kept in RAM only |
+| `persist_refused` | u64 | C | Durable stores not written at once because the pool was full: kept in RAM only and retried from RAM when the pool has room (and at exit) |
+| `persist_deferred_written`, `persist_deferred_dropped` | u64 | C | Refused stores written later from their RAM bytes; refused stores whose entry left RAM before the retry (no copy left) |
 | `persist_panicked` | u64 | C | Writes that panicked (their accounting is released) |
 | `persist_pending`, `persist_pending_bytes` | u64 | G | Writes waiting or running now, and their image bytes |
 | `peak_persist_pending`, `peak_persist_pending_bytes` | u64 | G | The most at once since boot |

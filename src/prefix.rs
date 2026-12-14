@@ -752,6 +752,12 @@ struct DiskIo {
     /// instead of the process flags.
     touch_s: Option<u64>,
     limits: Option<persist::Limits>,
+    /// Durable stores the pool refused (review P6), oldest first: retried
+    /// from their RAM bytes when the pool has room (`land`), flushed at
+    /// exit. A key that left RAM before its retry is dropped and counted
+    /// (`prefix_disk_io.persist_deferred_dropped`). `forget_share_point`
+    /// never drops a key listed here: it is a durable checkpoint.
+    deferred: VecDeque<Key>,
 }
 
 /// An asynchronous store not yet published (`crate::prefix_store`).
@@ -767,6 +773,10 @@ pub(crate) struct Inflight {
 impl Drop for PrefixCache {
     fn drop(&mut self) {
         self.land(true);
+        // Refused persists still in RAM are written at exit, beyond the
+        // pending bounds (their bytes are already resident), as the old
+        // per-store threads would have; then every pending write is joined.
+        self.flush_deferred();
         self.disk_io.persister.finish();
     }
 }
@@ -1037,7 +1047,7 @@ impl PrefixCache {
             return false;
         }
         for k in [*key, self.draft_key_of(key)] {
-            if self.pinned(&k) || !self.disk_io.ram_only.contains(&k) {
+            if self.pinned(&k) || !self.disk_io.ram_only.contains(&k) || self.disk_io.deferred.contains(&k) {
                 continue;
             }
             if let Some(i) = self.ram.iter().position(|(e, _)| e == &k) {
@@ -2365,6 +2375,9 @@ impl PrefixCache {
                 }
             }
         }
+        if !self.disk_io.deferred.is_empty() {
+            self.retry_deferred();
+        }
         landed
     }
     #[cfg(test)]
@@ -2394,8 +2407,10 @@ impl PrefixCache {
             if !path.exists() {
                 if !self.persist(key, path, data.clone()) {
                     // Review P6: the persist pool is full. The entry stays
-                    // in RAM only (it has no disk copy), counted.
+                    // in RAM only (it has no disk copy), counted, and its
+                    // write is retried from RAM when the pool has room.
                     self.disk_io.ram_only.insert(key);
+                    self.defer(key);
                     self.remember(key, data, false);
                     return;
                 }
@@ -2409,16 +2424,26 @@ impl PrefixCache {
     /// Queue the disk write of `bytes` under `key` at `path` on the persist
     /// pool (src/prefix_persist.rs). False: refused (the pool is full).
     fn persist(&mut self, key: Key, path: PathBuf, bytes: Bytes) -> bool {
+        let limits = self.disk_io.limits.unwrap_or_else(persist::limits_now);
+        self.persist_with(key, path, bytes, limits)
+    }
+    fn persist_with(&mut self, key: Key, path: PathBuf, bytes: Bytes, limits: persist::Limits) -> bool {
         // Hash and write in the background: the serving thread (and
         // both GPUs) otherwise wait ~0.6 s per store point.
         let disk_limit = self.disk_limit;
         // `WW_PREFIX_CHECKSUM`, read at the store; the file names it.
         let checksum = checksum_now();
-        let limits = self.disk_io.limits.unwrap_or_else(persist::limits_now);
         let size = bytes.len();
         let done = self.disk_io.persister.submit(size, limits, move || {
             let persist = || -> Result<()> {
                 let dir = path.parent().unwrap();
+                if path.exists() {
+                    return Ok(());
+                }
+                // Hash before the directory lock: a second worker hashes
+                // while the first writes, and the lock (which `discard` and
+                // other writers wait on) is held only for trim and write.
+                let digest = checksum.digest(&bytes);
                 let _lock = Self::lock_dir(dir)?;
                 if path.exists() {
                     return Ok(());
@@ -2427,7 +2452,7 @@ impl PrefixCache {
                 let mut f = tempfile::NamedTempFile::new_in(dir)?;
                 f.write_all(checksum.magic())?;
                 f.write_all(&key)?;
-                f.write_all(&checksum.digest(&bytes))?;
+                f.write_all(&digest)?;
                 f.write_all(&bytes)?;
                 f.persist(&path)?;
                 Self::note_disk_write(&path, (bytes.len() + HEADER) as u64);
@@ -2453,10 +2478,58 @@ impl PrefixCache {
             return;
         }
         let Some(data) = self.ram.iter().find(|(k, _)| k == key).map(|(_, d)| d.clone()) else { return };
-        persist::stats::durable_upgrade();
         if let Some(path) = self.file(key).filter(|p| data.len() + HEADER <= self.disk_limit && !p.exists()) {
-            self.persist(*key, path, data);
+            persist::stats::durable_upgrade();
+            if !self.persist(*key, path, data) {
+                self.defer(*key);
+            }
         }
+    }
+    /// Review P6: retry `key`'s refused persist later (`retry_deferred`).
+    fn defer(&mut self, key: Key) {
+        if !self.disk_io.deferred.contains(&key) {
+            self.disk_io.deferred.push_back(key);
+        }
+    }
+    /// Review P6: submit refused persists, oldest first, while the pool has
+    /// room. Runs at every `land` (each step and before every lookup or
+    /// store). Their bytes are the RAM tier's own (`Bytes` clones), so a
+    /// retry adds no memory while the entry stays in RAM.
+    fn retry_deferred(&mut self) {
+        while let Some(key) = self.disk_io.deferred.front().copied() {
+            let data = self.ram.iter().find(|(k, _)| *k == key).map(|(_, d)| d.clone());
+            let path = self.file(&key).filter(|_| data.as_ref().is_some_and(|d| d.len() + HEADER <= self.disk_limit));
+            let (Some(data), Some(path)) = (data, path) else {
+                // Evicted from RAM before its write: the checkpoint is gone.
+                self.disk_io.deferred.pop_front();
+                persist::stats::deferred_dropped();
+                continue;
+            };
+            if path.exists() {
+                self.disk_io.deferred.pop_front();
+                self.disk_io.ram_only.remove(&key);
+                continue;
+            }
+            let limits = self.disk_io.limits.unwrap_or_else(persist::limits_now);
+            if !self.disk_io.persister.fits(data.len(), limits) {
+                return;
+            }
+            self.disk_io.deferred.pop_front();
+            if self.persist_with(key, path, data, limits) {
+                self.disk_io.ram_only.remove(&key);
+                persist::stats::deferred_written();
+            } else {
+                self.disk_io.deferred.push_front(key);
+                return;
+            }
+        }
+    }
+    /// At exit: write every deferred persist whose entry is still in RAM.
+    fn flush_deferred(&mut self) {
+        let base = self.disk_io.limits.unwrap_or_else(persist::limits_now);
+        self.disk_io.limits = Some(persist::Limits { threads: base.threads, queue: usize::MAX, bytes: usize::MAX });
+        self.retry_deferred();
+        self.disk_io.limits = Some(base);
     }
     /// Forget RAM-only marks of keys that left RAM (bounded by the RAM tier).
     fn prune_ram_only(&mut self) {
@@ -4347,6 +4420,91 @@ mod tests {
         c.store_for_tests(&tokens, 2, 100, false)?;
         assert!(c.file(&key).unwrap().exists());
         assert!(!c.disk_io.ram_only.contains(&key));
+        Ok(())
+    }
+
+    /// Blocks the tier's persist pool (queue 1) until the returned sender sends.
+    fn block_persists(c: &mut PrefixCache) -> std::sync::mpsc::Sender<()> {
+        let limits = persist::Limits { threads: 1, queue: 1, bytes: 1 << 30 };
+        c.disk_io.limits = Some(limits);
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        assert!(c
+            .disk_io
+            .persister
+            .submit(1, limits, move || {
+                let _ = gate.recv();
+            })
+            .is_some());
+        go
+    }
+    fn persists_idle(c: &PrefixCache) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while c.disk_io.persister.counts().0 > 0 {
+            assert!(std::time::Instant::now() < deadline, "the persist pool did not drain");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// Review of the P6 fix (docs/notes/prefix-async-2026-12-13-review.md,
+    /// R1): a refused persist is retried from its RAM bytes at the next
+    /// `land` once the pool has room, without a second store of the key; a
+    /// share-point forget of the same key leaves it (it is a durable
+    /// checkpoint with no disk copy yet); an entry that leaves RAM before its
+    /// retry is counted as dropped.
+    #[test]
+    fn a_refused_persist_is_retried_from_ram_and_kept_from_share_point_forgets() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let tokens = [10u32, 11];
+        let mut c = PrefixCache::disk_for_tests(dir.path(), 1 << 20);
+        let go = block_persists(&mut c);
+        c.store_for_tests(&tokens, 2, 100, false)?;
+        let key = c.key_at(&tokens, 2, 2)?;
+        assert!(!c.file(&key).unwrap().exists() && c.disk_io.deferred.contains(&key));
+        assert!(c.forget_share_point(&key));
+        assert!(c.in_ram_for_tests(&tokens, 2)?, "a refused durable checkpoint was dropped as a share point");
+        let (written, _) = persist::stats::deferred_counts();
+        go.send(()).unwrap();
+        persists_idle(&c);
+        c.land(false);
+        assert!(c.file(&key).unwrap().exists(), "the refused persist was not retried");
+        assert!(c.disk_io.deferred.is_empty() && !c.disk_io.ram_only.contains(&key));
+        assert!(persist::stats::deferred_counts().0 > written);
+
+        // A RAM tier of one entry: the first refused store is evicted by the
+        // second before the pool has room, so only the second is written.
+        let dir = tempfile::tempdir()?;
+        let mut c = PrefixCache::disk_for_tests(dir.path(), 150).with_evict_mode_for_tests(evict::Mode::Oldest);
+        let go = block_persists(&mut c);
+        let (a, b) = ([12u32, 13], [14u32, 15]);
+        c.store_for_tests(&a, 2, 100, false)?;
+        c.store_for_tests(&b, 2, 100, false)?;
+        assert!(!c.in_ram_for_tests(&a, 2)? && c.in_ram_for_tests(&b, 2)?);
+        let (_, dropped) = persist::stats::deferred_counts();
+        go.send(()).unwrap();
+        persists_idle(&c);
+        c.land(false);
+        assert!(persist::stats::deferred_counts().1 > dropped, "the evicted entry is counted as dropped");
+        assert!(!c.file(&c.key_at(&a, 2, 2)?).unwrap().exists());
+        assert!(c.file(&c.key_at(&b, 2, 2)?).unwrap().exists());
+        c.check_invariants();
+        Ok(())
+    }
+
+    /// R1 at exit: a refused persist whose entry is still in RAM is written
+    /// when the tier drops (the old per-store threads were joined at exit).
+    #[test]
+    fn a_refused_persist_is_written_at_exit() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let tokens = [16u32, 17];
+        let mut c = PrefixCache::disk_for_tests(dir.path(), 1 << 20);
+        let go = block_persists(&mut c);
+        c.store_for_tests(&tokens, 2, 100, false)?;
+        let path = c.file(&c.key_at(&tokens, 2, 2)?).unwrap();
+        go.send(()).unwrap();
+        persists_idle(&c);
+        assert!(!path.exists());
+        drop(c);
+        assert!(path.exists(), "the refused persist was lost at exit");
         Ok(())
     }
 }

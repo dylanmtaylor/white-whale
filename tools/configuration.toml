@@ -2855,7 +2855,7 @@ kind = "int"
 default = "2048"
 status = "active"
 source = "src/prefix_persist.rs"
-doc = "Byte budget in MiB of the snapshot images waiting for or in their disk write. A disk store that would exceed it is not written: the snapshot stays in the RAM tier only (counted in /metrics prefix_disk_io.persist_refused). One image larger than the budget is accepted when no other write is pending. Before the bound every disk store held its image in its own thread, outside the RAM tier's budget, for as long as the writes queued on the directory lock (code review P6, docs/notes/code-review-prefix-2026-12-13.md). At ~401k tokens an image is ~0.72 GB, so the default holds two."
+doc = "Byte budget in MiB of the snapshot images waiting for or in their disk write. A disk store that would exceed it is not written at once: the snapshot stays in the RAM tier only (counted in /metrics prefix_disk_io.persist_refused) and its write is retried from the RAM bytes when the pool has room, and at exit (persist_deferred_written; persist_deferred_dropped when the entry left RAM first). One image larger than the budget is accepted when no other write is pending. Before the bound every disk store held its image in its own thread, outside the RAM tier's budget, for as long as the writes queued on the directory lock (code review P6, docs/notes/code-review-prefix-2026-12-13.md). At ~401k tokens an image is ~0.72 GB, so the default holds two."
 note = "An integer in 1..=1048576, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_mib(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time; writes already accepted finish. Its bytes come on top of WW_PREFIX_RAM_MIB only for images the RAM tier no longer holds."
 
 [flags.WW_PREFIX_PERSIST_QUEUE]
@@ -2864,7 +2864,7 @@ kind = "int"
 default = "8"
 status = "active"
 source = "src/prefix_persist.rs"
-doc = "The most disk snapshot writes accepted and not finished (waiting or writing). A store beyond it stays in the RAM tier only (counted in /metrics prefix_disk_io.persist_refused); a later durable store of the same snapshot writes it once there is room."
+doc = "The most disk snapshot writes accepted and not finished (waiting or writing). A store beyond it stays in the RAM tier only (counted in /metrics prefix_disk_io.persist_refused) and is written from its RAM bytes once there is room, as long as the RAM tier still holds it."
 note = "An integer in 1..=64, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_queue(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time."
 
 [flags.WW_PREFIX_PERSIST_THREADS]
@@ -2873,7 +2873,7 @@ kind = "int"
 default = "2"
 status = "active"
 source = "src/prefix_persist.rs"
-doc = "Worker threads that hash and write disk prefix snapshots off the serving thread. They start when a write is queued and end when the queue is empty. Every write still takes the tier directory's lock for its trim and write, so writes to one tier stay serialised; a second worker hashes while the first writes only when the lock is free."
+doc = "Worker threads that hash and write disk prefix snapshots off the serving thread. They start when a write is queued and end when the queue is empty. Every write still takes the tier directory's lock for its trim and write, so writes to one tier stay serialised; the checksum is computed before the lock, so a second worker hashes while the first writes."
 note = "An integer in 1..=8, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_threads(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time; a lower value takes effect as workers end."
 
 [flags.WW_PREFIX_PROTECT_LAST]
