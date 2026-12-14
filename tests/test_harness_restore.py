@@ -498,7 +498,7 @@ class GpuJobLock(StubFixture):
                                     f"{p.name}:{n}")
         self.assertIn("gpu_lock_take || exit 75", (HARNESS / "lib.sh").read_text())
 
-    # Ops review pass 7, V1: the ancestor rule reads the kernel's lock table (/proc/locks), never the owner line.
+    # Ops review pass 7, V1: the ancestor rule reads the kernel (pass 8, W5: the holders' fdinfo), never the owner line.
     def test_a_stale_owner_line_never_admits_a_boot_beside_another_holder(self):
         # probe_ancestor.py A: the session took the lock (its owner line stays) and released it; an unrelated flock(1)
         # holder has it now; the session's driver is refused, the holder named, production untouched

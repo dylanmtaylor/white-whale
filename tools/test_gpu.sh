@@ -198,7 +198,7 @@ export WW_DRAFTER=code WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PREFIX_DIR
 # process: exit 75 (ops review pass 5, T3). A caller that holds the lock already passes it down, by the harness's
 # reentrant rule (tools/ww_env.sh ww_gpu_lock; ops review pass 6, U2): an inherited descriptor (a session script's
 # `exec 9>>"$WW_GPU_LOCK"; flock 9; export WW_GPU_LOCK_FD=9`, or `flock /tmp/ds4-gpu-job.lock tools/test_gpu.sh ...`)
-# or an ancestor that holds it (the kernel's lock table, /proc/locks; ops review pass 7, V1). The
+# or an ancestor that holds it (its descriptor's /proc fdinfo shows the lock; ops review pass 7, V1; pass 8, W5). The
 # exported WW_* engine flags above pass through to the test binaries.
 build=(env -u SHELLOPTS bash tools/ww_build.sh)
 cargo=(cargo test --release --locked "${features[@]}")

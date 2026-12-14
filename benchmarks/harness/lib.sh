@@ -310,8 +310,8 @@ require_ww_image() {
 # drivers that boot otherwise (warm_bracket.sh, vllm_reference.sh) or hold it for a whole session (prefix_grid.sh,
 # verify_rows.sh, prefix_share.sh, gate.sh, clear_mode3_hang.sh) call gpu_lock_take themselves. Reentrant within a
 # session (tools/ww_env.sh ww_gpu_lock): a descriptor inherited from the caller (WW_GPU_LOCK_FD; a session script's
-# `exec 9>>"$WW_GPU_LOCK"; flock 9; export WW_GPU_LOCK_FD=9`), or a holder in the kernel's lock table (/proc/locks)
-# that is an ancestor of this process, counts as held, so a session takes it once and every driver and
+# `exec 9>>"$WW_GPU_LOCK"; flock 9; export WW_GPU_LOCK_FD=9`), or a process that holds the lock (its descriptor's
+# /proc fdinfo shows the FLOCK; ops review pass 8, W5) and is an ancestor of this process, counts as held, so a session takes it once and every driver and
 # tools/test_gpu.sh it runs proceeds (the owner line in the file is informational). Held by an unrelated process: the
 # run is refused with that process's pid and command name; it stops nothing, takes no harness engine down and
 # restores nothing (HARNESS_REFUSED; harness_on_exit, _restore_at_exit).
