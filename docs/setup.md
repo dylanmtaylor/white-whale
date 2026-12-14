@@ -131,7 +131,7 @@ With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: 
 |---|---|
 | Logs | `docker logs -f white-whale` (or `C logs -f`) |
 | Stop | `C down`: graceful. Open requests get up to `WW_SHUTDOWN_DRAIN_S` (120 s) to finish, and the 4 min `stop_grace_period` lets the prefix tier flush |
-| Upgrade | Take the newer release's compose file (`git pull`, or fetch it again as in [step 3](#3-get-the-compose-file)), whose `WW_VERSION` default is that release, or set `WW_VERSION=<version>` in `deploy/.env`; then `C up -d` |
+| Upgrade | The default tag is `latest`: `C pull && C up -d` after taking the newer release's compose file (`git pull`, or fetch it again as in [step 3](#3-get-the-compose-file)) so new settings come along; or set `WW_VERSION=<version>` in `deploy/.env`; then `C up -d` |
 | Rollback | Set `WW_VERSION=<older version>` in `deploy/.env`, then `C up -d`. Versions: the `## vX.Y.Z` sections of [CHANGELOG.md](../CHANGELOG.md) |
 
 - `C up -d` recreates the container when the image changes; `C pull` first fetches a moved tag.

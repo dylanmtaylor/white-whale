@@ -199,13 +199,19 @@ class ReadmeCompose(unittest.TestCase):
         self.assertEqual(len(expected), len(self.base["volumes"]) - 1)
         self.assertEqual(self.svc["volumes"], expected)
 
-    def test_plans_fetched_from_the_release_tag(self):
-        version = re.search(r"WW_VERSION:-([\d.]+)\}", self.svc["image"][0])[1]
-        self.assertEqual(version, re.search(r"WW_VERSION:-([\d.]+)\}", self.pub["image"][0])[1])
+    def test_plans_fetched_from_the_ref_the_image_follows(self):
+        # The image default is `latest` (moved by every non-prerelease release), so the plan comes from `main`,
+        # the ref releases are cut from; a pinned WW_VERSION pairs with the tag in the URL (README says so).
+        version = re.search(r"WW_VERSION:-(latest|[\d.]+)\}", self.svc["image"][0])[1]
+        self.assertEqual(version, re.search(r"WW_VERSION:-(latest|[\d.]+)\}", self.pub["image"][0])[1])
         shell = "\n".join(blocks("sh"))
-        self.assertIn(f"\nWW_VERSION={version}\n", shell)
+        ref = "main" if version == "latest" else "v" + version
+        if version == "latest":
+            self.assertIn("WW_VERSION=0.1.0", shell)   # the pin example in the .env block
+        else:
+            self.assertIn(f"\nWW_VERSION={version}\n", shell)
         fetched = set(re.findall(
-            rf"curl -fsSL -o (plans/\S+) https://raw\.githubusercontent\.com/theogravity/white-whale/v{re.escape(version)}/(\S+)",
+            rf"curl -fsSL -o (plans/\S+) https://raw\.githubusercontent\.com/theogravity/white-whale/{re.escape(ref)}/(\S+)",
             shell))
         self.assertTrue(fetched)
         self.assertTrue(all(local == remote for local, remote in fetched), fetched)
@@ -217,7 +223,8 @@ class ReadmeCompose(unittest.TestCase):
     def test_env_file_names_the_setup_variables(self):
         shell = "\n".join(blocks("sh"))
         names = set(re.findall(r"^(WW_[A-Z_]+)=", shell, re.M))
-        self.assertEqual(names, {"WW_API_KEY", "WW_GPUS", "WW_MODEL_DIR", "WW_HOST_PREFIX_DIR", "WW_VERSION"})
+        self.assertEqual(names, {"WW_API_KEY", "WW_GPUS", "WW_MODEL_DIR", "WW_HOST_PREFIX_DIR"})
+        self.assertRegex(shell, r"(?m)^# Optional: pin a release \(default latest\), e\.g\. WW_VERSION=0\.1\.0")
         self.assertIn("WW_API_KEY=$(openssl rand -hex 32)", shell)
 
     def test_default_rules(self):

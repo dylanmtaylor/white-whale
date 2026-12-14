@@ -138,12 +138,12 @@ compile in parallel and come from a shared object cache ([Native build](docs/set
 - A promoted setting goes into `deploy/profiles/tp2-prefill.yml` (the production settings); roll it out with
   `tools/ww down` and `tools/ww up` ([docs/operate.md](docs/operate.md#upgrade-and-rollback)).
 - The same setting goes into `deploy/compose.published.yml`, the single-file copy for the published image;
-  `tests/test_compose_published.py` fails until both carry it. A release that ships new settings also moves that
-  file's `WW_VERSION` default to the new release.
+  `tests/test_compose_published.py` fails until both carry it. Its image default is `latest`, so a release needs no
+  version edit there.
 - A promoted value that differs from the engine default also goes into the README's no-clone `compose.yml`
   ([Run without cloning](README.md#run-without-cloning)), copied from `deploy/compose.published.yml`;
-  `tests/test_readme_compose.py` fails until it does. A release moves that block's `WW_VERSION` default, its `.env`
-  line `WW_VERSION=` and the tag in its plan URL together with the published file's default.
+  `tests/test_readme_compose.py` fails until it does. The block's image default is `latest` and its plan URL points
+  at `main`, so a release needs no version edit there either.
 - A promoted image is the one the session tested, never a rebuild of HEAD at roll time
   ([Image selection](docs/operate.md#image-selection)). Two commands do it, and nothing else moves `latest` or the pin:
   - `LATEST=1 deploy/build-image.sh promote white-whale:<sha>`: a retag; production follows `white-whale:latest`.

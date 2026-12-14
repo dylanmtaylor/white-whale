@@ -87,7 +87,7 @@ notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build
 example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
 
 [setup.WW_VERSION]
-default = "0.1.0"
+default = "latest"
 effect = "Release tag deploy/compose.published.yml runs: image ghcr.io/theogravity/white-whale:${WW_VERSION}."
 notes = "Only that file reads it; compose.yml + the TP2 profile (tools/ww) select their image with WW_TP2_IMAGE. The default is the release whose production settings the file carries; a newer release ships its own copy of the file. Upgrade or roll back: set it, then docker compose -f deploy/compose.published.yml up -d (docs/operate.md, Without tools/ww)."
 example = "Release deploy/compose.published.yml runs (ghcr.io/theogravity/white-whale:<version>); tools/ww uses WW_TP2_IMAGE."

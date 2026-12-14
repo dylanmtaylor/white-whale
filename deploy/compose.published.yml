@@ -14,9 +14,10 @@
 name: models
 services:
   white-whale:
-    # WW_VERSION defaults to the release whose production settings this file carries; a newer release ships its own
-    # copy of this file. Upgrade or roll back: set WW_VERSION, then up -d (docs/operate.md, Without tools/ww).
-    image: ghcr.io/theogravity/white-whale:${WW_VERSION:-0.1.0}
+    # WW_VERSION defaults to latest (every non-prerelease release moves that tag; this file follows the current
+    # release's settings on main). Pin a release with WW_VERSION=0.1.0; upgrade or roll back: set WW_VERSION (or
+    # `pull` for latest), then up -d (docs/operate.md, Without tools/ww).
+    image: ghcr.io/theogravity/white-whale:${WW_VERSION:-latest}
     init: true
     restart: always
     # In-flight requests get up to 4 min on a stop (WW_SHUTDOWN_DRAIN_S below drains them first).

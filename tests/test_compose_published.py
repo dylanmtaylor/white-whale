@@ -18,7 +18,7 @@ BASE = REPO / "compose.yml"
 PROFILE = REPO / "deploy" / "profiles" / "tp2-prefill.yml"
 BUNDLED = REPO / "deploy" / "bundled-cuda.env"
 PUBLISHED = REPO / "deploy" / "compose.published.yml"
-IMAGE = re.compile(r"^ghcr\.io/theogravity/white-whale:\$\{WW_VERSION:-(\d+\.\d+\.\d+)\}$")
+IMAGE = re.compile(r"^ghcr\.io/theogravity/white-whale:\$\{WW_VERSION:-(latest|\d+\.\d+\.\d+)\}$")
 VAR = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):-((?:[^{}]|\{[^{}]*\})*)\}")
 
 

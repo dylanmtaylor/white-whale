@@ -93,8 +93,7 @@ WW_GPUS=1,2
 WW_MODEL_DIR=/mnt/models/dsv41-flash-exl3
 # Prefix tier and live KV swap (~192 GiB, NVMe)
 WW_HOST_PREFIX_DIR=$HOME/.cache/ds4-flash-rs/prefix
-# The image release; plans/ and compose.yml come from the same release tag
-WW_VERSION=0.1.0
+# Optional: pin a release (default latest), e.g. WW_VERSION=0.1.0; versions: CHANGELOG.md
 EOF
 chmod 600 .env
 ```
@@ -106,10 +105,10 @@ Create the prefix tier and plans directories. The container runs as `1000:1000`;
 mkdir -p "$WW_HOST_PREFIX_DIR" plans && chmod 700 "$WW_HOST_PREFIX_DIR"
 ```
 
-Fetch the cold-expert plan the engine loads at boot, from the release tag:
+Fetch the cold-expert plan the engine loads at boot (the image does not bundle it; `main` is what the current release was cut from, pin the tag `v0.1.0` in the URL if you pin `WW_VERSION`):
 
 ```sh
-curl -fsSL -o plans/cold-planning.json https://raw.githubusercontent.com/theogravity/white-whale/v0.1.0/plans/cold-planning.json
+curl -fsSL -o plans/cold-planning.json https://raw.githubusercontent.com/theogravity/white-whale/main/plans/cold-planning.json
 ```
 
 Save this as `compose.yml`. It sets only the production settings that differ from the engine defaults; `tests/test_readme_compose.py` checks that it runs the same engine settings as `deploy/compose.published.yml`.
@@ -123,7 +122,7 @@ Save this as `compose.yml`. It sets only the production settings that differ fro
 name: models
 services:
   white-whale:
-    image: ghcr.io/theogravity/white-whale:${WW_VERSION:-0.1.0}
+    image: ghcr.io/theogravity/white-whale:${WW_VERSION:-latest}
     container_name: white-whale
     init: true
     restart: always
@@ -379,7 +378,7 @@ Point a client at it: send `"model": "DeepSeek V4.1 Flash"` with `Authorization:
 | Start / stop | `C up -d`, `C down` (graceful; up to 4 min for in-flight requests) | `tools/ww up`, `tools/ww down` |
 | State, logs | `C ps`, `GET /health`, `docker logs -f white-whale` | `tools/ww status`, `tools/ww logs -f`, `tools/ww env` |
 | Metrics / dashboard | `GET /metrics` (bearer token), `docker exec -it white-whale white-whale top` ([dashboard](docs/dashboard.md)) | The same, or `tools/ww top` |
-| Upgrade | Set `WW_VERSION=<version>` in `deploy/.env`, or use a newer copy of the compose file; then `C up -d` | `tools/ww switch-image TAG`, then `tools/ww down` + `tools/ww up` |
+| Upgrade | `C pull && C up -d` (the default tag is `latest`), or set `WW_VERSION=<version>` in `deploy/.env` and `C up -d` | `tools/ww switch-image TAG`, then `tools/ww down` + `tools/ww up` |
 | Rollback | Set `WW_VERSION=<older version>` (versions: [CHANGELOG.md](CHANGELOG.md)); then `C up -d` | `tools/ww rollback`, then `tools/ww down` + `tools/ww up` |
 
 Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wipe rule: [docs/operate.md](docs/operate.md).
