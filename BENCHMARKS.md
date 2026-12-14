@@ -9,17 +9,17 @@ with the same client scripts, prompts and seeds.
 | White Whale image | `white-whale:4c1fe9e` (production), with production's own flags |
 | Runs | **two fresh boots per engine, by the user's decision on 2026-12-14 (not three)**, interleaved N1, V1, N2, V2 |
 | Statistic | run 1 / run 2 and their mean; Δ % = (White Whale − vLLM) ÷ vLLM on the means (time rows: negative = White Whale faster; rate rows: positive = White Whale faster) |
-| Drafters | on for both engines, as served (White Whale production settings; vLLM DSpark k = 5) |
+| [Drafters](docs/glossary.md#drafter) | on for both engines, as served (White Whale production settings; vLLM [DSpark](docs/glossary.md#dspark) k = 5) |
 | Caveat | vLLM's prefill rows ran with its Engram tables mostly out of the page cache ([below](#vllm-prefill-depends-on-the-page-cache)) |
 | Records | [session record](benchmarks/reports/final-native-vs-vllm-20261214.md) · [raw data](benchmarks/results/agents/final-vllm-20261214/) · [older numbers](docs/notes/benchmark-history.md) |
 
-**Summary.** White Whale is faster on every prefill, TTFT and decode row of the standard suite. vLLM is faster on
+**Summary.** White Whale is faster on every prefill, [TTFT](docs/glossary.md#ttft) and decode row of the standard suite. vLLM is faster on
 planning decode at ~40–55k context, on tool-turn TTFT and on the first client of a six-prompt burst.
 
-- Cold single prompts 2.1–2.2x and the six-client 404k prime 2.2x, against a vLLM whose Engram tables were mostly out
+- Cold single prompts 2.1–2.2x and the six-client 404k [prime](docs/glossary.md#prime) 2.2x, against a vLLM whose Engram tables were mostly out
   of the page cache;
 - exact repeats 2.5–3.6x; restoring six cached ~401k contexts 0.85 against 1.55 s;
-- decode at 404k: C1 +18 %, C6 +49 %; 25.6k edits +62 % / +92 %; short coding decode +60 % to +77 %;
+- decode at 404k: [C1](docs/glossary.md#c1-c6) +18 %, C6 +49 %; 25.6k edits +62 % / +92 %; short coding decode +60 % to +77 %;
 - six cold 25.6k edits sharing a prefix: 2.64 against 3.07 s;
 - 400k essays: +73 % (vLLM's second pass) and +123 % (its first pass).
 
@@ -31,7 +31,7 @@ vLLM still wins on these ([details](#where-vllm-still-wins)):
 - the C1 404k step: 17.89 against 18.31 ms.
 
 Both engines retrieved 5/5 needles at ~401k tokens in every run. White Whale's outputs were identical across runs on
-every hashed fixture and equal to the frozen references. Neither engine faulted: Xid 0 before and after.
+every hashed fixture and equal to the frozen references. Neither engine faulted: [Xid](docs/glossary.md#xid) 0 before and after.
 
 ## Results
 
@@ -110,9 +110,13 @@ shares nothing with the reply, so the learned drafter does all the drafting). Re
 
 - In the decode table, six-client essays run at 294–330 tok/s against 591 for six-client coding (the essay fixture
   differs in prompts, context and output length, so the ratio is not the drafter alone).
-- Loosening the gate does not fix prose: at ~400k ×6 essays, gate 0.2/0.1 and 0.1/0 lost 8 % and 33 % against 0.4/0.1
-  ([ledger](benchmarks/experiment-ledger.md), "Draft confidence gate at ~400k ×6 essays"). The released drafter head is
-  no better on prose (+0.01–0.02 tokens). The drafter attends to a 128-position window of target features (study §2).
+- Loosening the [confidence gate](docs/glossary.md#confidence-gate) does not fix prose
+  ([ledger](benchmarks/experiment-ledger.md), "Draft confidence gate at ~400k ×6 essays"). At ~400k ×6 essays, against
+  gate 0.4/0.1:
+  - gate 0.2/0.1 lost 8 %;
+  - gate 0.1/0 lost 33 %.
+- The released drafter head is no better on prose (+0.01–0.02 tokens).
+- The drafter attends to a 128-position window of target features (study §2).
 - The 2026-12-09 live probes and the 2026-12-10 think-style runs are in the [benchmark history](docs/notes/benchmark-history.md#throughput-by-content-class).
 
 ### Planning set: White Whale vs vLLM (same drafter)
@@ -137,21 +141,36 @@ through `chat_template_kwargs`.
 | Default set, T = 0 | 3.13 (4.48) | 3.00 / 3.03 |
 
 - The texts differ between the engines (sampler, rng, thinking enablement), so these rows compare speed, not
-  same-text cost. On the default set at T = 1 White Whale's tasks thought 6.6k tokens per task against vLLM's 18.4k /
-  10.2k; that row reflects the drawn texts more than the engines.
-- vLLM's per-position acceptance on planning T = 1 is 0.77–0.79 / 0.54–0.57 / 0.35–0.40 / 0.23–0.28 / 0.15–0.20: the
-  drafters are equal per proposed position, and the gap is chain length at equal step time
-  ([FINDINGS.md §6](FINDINGS.md#6-where-vllm-still-wins-and-what-is-left)).
+  same-text cost.
+- On the default set at T = 1 the row reflects the drawn texts more than the engines. Thinking tokens per task:
+
+  | Engine | Thinking tokens per task |
+  |---|---|
+  | White Whale | 6.6k |
+  | vLLM | 18.4k / 10.2k |
+
+- The drafters are equal per proposed position; the gap is chain length at equal step time
+  ([FINDINGS.md §6](FINDINGS.md#6-where-vllm-still-wins-and-what-is-left)). vLLM's per-position acceptance on planning
+  T = 1:
+
+  | Draft position | 1 | 2 | 3 | 4 | 5 |
+  |---|---|---|---|---|---|
+  | Acceptance | 0.77–0.79 | 0.54–0.57 | 0.35–0.40 | 0.23–0.28 | 0.15–0.20 |
 
 ### Run-to-run spread
 
 Two runs per engine; spread = |run 1 − run 2| ÷ mean.
 
-- **White Whale:** ≤ 2.3 % on prime, C1, C6, 25.6k, short decode, essays pass 2, planning and user turns; tool-turn
-  median 6 %; essays pass 1 decode 3.6 %; warm repeats 13–35 % (N1 0.090 / 0.097 / 0.127 s against N2 0.063 / 0.085 /
-  0.111 s).
-- **vLLM:** decode within 1–4 % (C1 2.9 %, C6 0.4 %, 25.6k C6 4.1 %); prefill 11–13 % (V2 slower than V1 on every cold
-  row), planning T = 0 5.8 %, T = 1 seed 20261210 4.5 %.
+| Engine | Rows | Spread |
+|---|---|---|
+| White Whale | prime, C1, C6, 25.6k, short decode, essays pass 2, planning and user turns | ≤ 2.3 % |
+| White Whale | tool-turn median | 6 % |
+| White Whale | essays pass 1 decode | 3.6 % |
+| White Whale | warm repeats (N1 0.090 / 0.097 / 0.127 s against N2 0.063 / 0.085 / 0.111 s) | 13–35 % |
+| vLLM | decode (C1 2.9 %, C6 0.4 %, 25.6k C6 4.1 %) | within 1–4 % |
+| vLLM | prefill (V2 slower than V1 on every cold row) | 11–13 % |
+| vLLM | planning T = 0 | 5.8 % |
+| vLLM | planning T = 1 seed 20261210 | 4.5 % |
 
 ## vLLM prefill depends on the page cache
 
@@ -183,42 +202,63 @@ control how much of them was cached.
 - **vLLM:** prime, 400k needles and essay primes identical across runs; every decode fixture, most single prompts and
   the T = 0 app sets differed between runs (as on 2026-12-08).
 - **100k needle at 400 tokens:** White Whale spends the budget reasoning at depth 0.3 (1/2; it answers at 2,000
-  tokens, r78); vLLM's answers differed between runs.
+  tokens, r78). vLLM's answers differed between runs.
 
 ## Where vLLM still wins
 
-1. **Planning decode at ~40–55k context** (T = 0 −4.3 %, T = 1 −5.5 % / −8.6 %, C3 aggregate −14.2 %). The drafters
-   accept the same per proposed position; vLLM verifies 5 drafts per step at White Whale's step time, White Whale's
-   gate cuts chains near 3 because extra rows cost it ~0.9 ms each ([FINDINGS.md §6](FINDINGS.md#6-where-vllm-still-wins-and-what-is-left)).
-2. **Tool-turn TTFT** (0.189 against 0.238 s median). White Whale restores at the previous request's step end and
-   prefills the tail; vLLM restores to the 64-token block. User turns are the other way round (0.215 against 0.253 s)
-   since own-output reuse.
-3. **Burst TTFT.** vLLM serves the six prime prompts one at a time: first client 70 s against 184 s. White Whale's round
-   robin finishes all six together, 229 s sooner to the last first token in this comparison. Arrival order was
-   measured in sessions W and X (first client ~31 s, identical outputs) and not promoted
-   ([session X](benchmarks/reports/session-x-20261213.md)).
+1. **Planning decode at ~40–55k context** (T = 0 −4.3 %, T = 1 −5.5 % / −8.6 %, C3 aggregate −14.2 %;
+   [FINDINGS.md §6](FINDINGS.md#6-where-vllm-still-wins-and-what-is-left)).
+   - The drafters accept the same per proposed position.
+   - vLLM verifies 5 drafts per step at White Whale's step time.
+   - White Whale's gate cuts chains near 3 because extra rows cost it ~0.9 ms each.
+2. **Tool-turn TTFT** (0.189 against 0.238 s median).
+   - White Whale restores at the previous request's step end and prefills the tail; vLLM restores to the 64-token block.
+   - User turns are the other way round (0.215 against 0.253 s) since own-output reuse.
+3. **Burst TTFT.** vLLM serves the six prime prompts one at a time: first client 70 s against 184 s.
+   - White Whale's round robin finishes all six together, 229 s sooner to the last first token in this comparison.
+   - Arrival order was measured in sessions W and X (first client ~31 s, identical outputs) and not promoted
+     ([session X](benchmarks/reports/session-x-20261213.md)).
 4. **C1 404k step** (17.89 against 18.31 ms); White Whale commits 6.10 tokens per step against 5.07.
 5. **Default set C1 at T = 0:** level (232.2 against 232.7 tok/s).
 
 ## Method
 
 - **White Whale:** `white-whale:4c1fe9e` (`sha256:8ae23507…`, revision `4c1fe9e6`), booted by the harness with the 182
-  `WW_*` values of the running production container as boot arguments, plus `WW_STEP_TIMING=1` and `WW_MOE_STATS=0`
-  (observability), GPU core dumps, the hang watchdog and a fresh prefix tier per boot. The bench container's env held
-  every production value unchanged, plus 16 engine defaults the harness compose passes explicitly.
+  `WW_*` values of the running production container as boot arguments. On top of those:
+  - `WW_STEP_TIMING=1` and `WW_MOE_STATS=0` (observability);
+  - GPU core dumps and the hang watchdog;
+  - a fresh [prefix tier](docs/glossary.md#prefix-tier) per boot.
+
+  The bench container's env held every production value unchanged, plus 16 engine defaults the harness compose passes
+  explicitly.
 - **vLLM:** the recipe compose `~/llm/models/dsv41-flash-exl3.yml` (sha256 `047bd9b4fa55b758…`) and image
-  `dsv41-flash-1017-exl3-3bpw-sm120-lmcache` (`sha256:3689a42b…`): TP2, 512k context, `--max-num-seqs 6`, chunk
-  8192, fp8 KV, DSpark k = 5, CPU decode experts, NVMe Engram, LMCache 48 GiB RAM + 128 GiB disk; a fresh LMCache disk
-  dir per run, deleted after it. The same configuration as the 2026-12-08 and 2026-12-13 runs.
-- **Same for both:** GPUs 1 and 2 (600 W limit, no clock lock; peak 479–525 W, 48–53 °C), GPU 0 running Winnow and the
-  desktop, port 8001, the same key, one warm-up request after boot, production stopped for the session.
-- **Run sequence:** [`final.sh`](benchmarks/results/agents/final-vllm-20261214/final.sh) — prime (six cold 404k), C6
-  and C1 404k, 25.6k edits, 100k needles, single prompts (cold set a, exact repeats, cold set b), short decode, the
-  400k essays twice, the 400k needles, agent turns, then the app fixture (planning T = 0, T = 1 at seed bases 1000 and
-  20261210, default set T = 0 / T = 1, planning C3 T = 1). The fixtures are the 2026-12-08 ones plus the app phases.
-- **Metric definitions:** prefill rate = prompt tokens ÷ TTFT; step times = decode span ÷ engine steps (White Whale
-  `/metrics`; vLLM DSpark drafts per sequence); vLLM renders the six prime prompts 26 tokens shorter each, which fails
-  the prime client's exact-length check once per vLLM run without affecting timing.
+  `dsv41-flash-1017-exl3-3bpw-sm120-lmcache` (`sha256:3689a42b…`). The same configuration as the 2026-12-08 and
+  2026-12-13 runs:
+  - [TP2](docs/glossary.md#tp2), 512k context, `--max-num-seqs 6`, chunk 8192, fp8 KV;
+  - DSpark k = 5, CPU decode experts, NVMe Engram;
+  - LMCache 48 GiB RAM + 128 GiB disk; a fresh LMCache disk dir per run, deleted after it.
+- **Same for both:**
+  - GPUs 1 and 2 (600 W limit, no clock lock; peak 479–525 W, 48–53 °C);
+  - GPU 0 running Winnow and the desktop;
+  - port 8001, the same key, one warm-up request after boot, production stopped for the session.
+- **Run sequence:** [`final.sh`](benchmarks/results/agents/final-vllm-20261214/final.sh), in this order. The fixtures
+  are the 2026-12-08 ones plus the app phases.
+  1. prime (six cold 404k);
+  2. C6 and C1 404k;
+  3. 25.6k edits;
+  4. 100k needles;
+  5. single prompts (cold set a, exact repeats, cold set b);
+  6. short decode;
+  7. the 400k essays twice;
+  8. the 400k needles;
+  9. agent turns;
+  10. the app fixture (planning T = 0, T = 1 at seed bases 1000 and 20261210, default set T = 0 / T = 1, planning C3
+      T = 1).
+- **Metric definitions:**
+  - prefill rate = prompt tokens ÷ TTFT;
+  - step times = decode span ÷ engine steps (White Whale `/metrics`; vLLM DSpark drafts per sequence).
+- vLLM renders the six prime prompts 26 tokens shorter each. That fails the prime client's exact-length check once per
+  vLLM run without affecting timing.
 
 ## Faults
 
@@ -234,8 +274,15 @@ None.
 
 ## How the engine got here
 
-White Whale went from about 220 tok/s (C1, measured on the r68c image on 2026-12-05/06; the ledger's first C1 404k
-measurements) and 276–303 tok/s (C6) to the 2026-12-08 numbers in rounds r68c–r82 ([benchmark history](docs/notes/benchmark-history.md#benchmarksmd-2026-12-08-comparison-r82-three-runs-per-engine)), then through the sessions of Phases H and I ([FINDINGS.md](FINDINGS.md)) to the numbers above. Each change was A/B-gated with bit-identical outputs. The main changes:
+White Whale's C1 and C6 decode rates rose in three stages. Each change was A/B-gated with bit-identical outputs.
+
+| Stage | Where it stood |
+|---|---|
+| Start: the r68c image, 2026-12-05/06 (the ledger's first C1 404k measurements) | about 220 tok/s (C1), 276–303 tok/s (C6) |
+| Rounds r68c–r82 | the 2026-12-08 numbers ([benchmark history](docs/notes/benchmark-history.md#benchmarksmd-2026-12-08-comparison-r82-three-runs-per-engine)) |
+| The sessions of Phases H and I ([FINDINGS.md](FINDINGS.md)) | the numbers above |
+
+The main changes:
 
 - decode arena v2, lazy capacity and batched reclaim;
 - session-aware drafter width, early staging and fetch hiding;

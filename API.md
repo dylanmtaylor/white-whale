@@ -113,21 +113,25 @@ read it.
 |---|---|---|
 | Starting: the port is bound before the model loads | 503 `{"status":"starting","phase":"loading"}`, then `"phase":"warming"` during warm-up | 503 in the path's wire shape, `retry-after: 5`, before any key check (nothing is served yet, so a missing key is not a 401 until the engine serves) |
 | Serving | 200, empty body | As documented |
-| Down: the inference thread panicked or exited while serving, a lasting GPU fault (a failed DSpark snapshot or restore with a sticky CUDA error), a sticky CUDA error after a failed step, admission or resume, or a step hang (below) | 503 `{"status":"down","reason":"..."}` | Generation routes 503 (`engine is down: <reason>`); requests in flight end with a 500 or the wire's error event |
+| Down: the inference thread panicked or exited while serving, a lasting GPU fault (a failed [DSpark](docs/glossary.md#dspark) snapshot or restore with a sticky CUDA error), a sticky CUDA error after a failed step, admission or resume, or a step hang (below) | 503 `{"status":"down","reason":"..."}` | Generation routes 503 (`engine is down: <reason>`); requests in flight end with a 500 or the wire's error event |
 
 - A port that is already taken fails the boot at once, before the model loads.
 - `WW_FAULT_EXIT_SECONDS` (default 30, [CONFIGURATION.md](CONFIGURATION.md)) after going down, the listener stops
-  and the process exits non-zero, so `restart: always` restarts the engine; 0 keeps it up and only reports.
-  That includes a step hang: with 0 the engine stays down and refuses admissions until it is stopped, and is never
-  restarted on its own (the benchmark harness's hang captures rely on that).
-- **Step hang:** with a request admitted or queued, no inference step (nor admission or resume) completing for
-  `WW_STEP_HANG_S` (default 300 s; 0 = off) marks the engine down with the reason `step hang: ...`. It catches a
-  thread blocked in the driver without an error. An idle engine, a decode-graph recording, boot and warm-up never
-  count; the longest legitimate gap measured is 8.4 s per step in production
-  ([API pass 3, Q2](docs/notes/code-review-api-pass3-2026-12-13.md#q2-fixed-the-step-watchdog)).
-  `/metrics` shows `step_hang_s`, `last_step_age_s` and `step_stall_s`.
-- Before that exit, open connections get 10 s to finish and the inference thread up to 30 s to end, so the prefix
-  tier writes its pending persists; a thread stuck in a faulted device is not waited for longer.
+  and the process exits non-zero, so `restart: always` restarts the engine.
+  - 0 keeps it up and only reports.
+  - That includes a step hang: with 0 the engine stays down and refuses admissions until it is stopped.
+    It is never restarted on its own (the benchmark harness's hang captures rely on that).
+- **Step hang:** the engine goes down when no inference step completes for `WW_STEP_HANG_S` while a request is
+  admitted or queued.
+  - An admission or a resume also counts as progress. Default 300 s; 0 = off. The reason is `step hang: ...`.
+  - It catches a thread blocked in the driver without an error.
+  - An idle engine, a decode-graph recording, boot and warm-up never count.
+  - The longest legitimate gap measured is 8.4 s per step in production
+    ([API pass 3, Q2](docs/notes/code-review-api-pass3-2026-12-13.md#q2-fixed-the-step-watchdog)).
+  - `/metrics` shows `step_hang_s`, `last_step_age_s` and `step_stall_s`.
+- Before that exit, open connections get 10 s to finish and the inference thread up to 30 s to end, so the
+  [prefix tier](docs/glossary.md#prefix-tier) writes its pending persists; a thread stuck in a faulted device is
+  not waited for longer.
 - When the thread is still busy after those 30 s (stuck in the driver):
   - the prefix tier's parked and pending disk writes are written host-only for up to 20 s; only writes still
     pending after that are lost (their temporary files are removed at the next boot);
@@ -197,7 +201,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `id` | string | The response's `request-id` header value |
 | `wire` | string | `anthropic`, `openai`, `responses` |
 | `model_id` | string | The model id as requested |
-| `phase` | string | `queued` (intake or waiting), `prefill`, `decode`, `draining` (resident, its stream is backed up: the client has not read the buffered events), `swapped` (suspended to the swap tier), `done`, `cancelled` (finished because its client went away: `requests_cancelled`). Finished rows are `done` or `cancelled` (since 2026-12-13): a consumer that tells live from finished rows tests `finished_at`, not `phase == "done"` |
+| `phase` | string | The request's state; the values are listed under the table |
 | `started_at` | u64 | Arrival (request headers received), unix ms |
 | `prepare_ms` | f64 | Arrival to the request being queued: body read, JSON parse, chat template, tokenization (part of `ttft_ms`) |
 | `context_tokens` | u64 | Prompt + generated tokens |
@@ -220,6 +224,17 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `think_style` | string or null | The reasoning style in effect, `none` or `terse` (the request field, else `WW_THINK_STYLE`; see [Reasoning style](#reasoning-style)); null when the request does not think |
 | `finished_at` | u64 or null | Unix ms; null while in flight |
 
+`phase` values:
+
+- `queued`: intake or waiting.
+- `prefill`, `decode`.
+- `draining`: resident, its stream is backed up (the client has not read the buffered events).
+- `swapped`: suspended to the swap tier.
+- `done`.
+- `cancelled`: finished because its client went away (`requests_cancelled`).
+- Finished rows are `done` or `cancelled` (since 2026-12-13). A consumer that tells live from finished rows tests
+  `finished_at`, not `phase == "done"`.
+
 **`step_time_ms`**: the wall clock of the last 256 scheduler steps (`engine.step`, prompt chunks included), host `Instant` only (no device sync, so no flag gates it).
 
 | Field | Type | Meaning |
@@ -231,7 +246,14 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `histogram.bounds_ms` | f64[] | Bucket upper bounds: 5, 10, 20, 50, 100, 200, 500 |
 | `histogram.counts` | u64[] | C: steps per bucket since boot, one more entry than `bounds_ms` (the last is `+Inf`) |
 
-**`expert_cache`**: in full-expert units throughout. Host-side lookups of full (decode-format) slots in `acquire_for_group` (a resident slot is a hit, an upload a miss; TP2 prompt rank shards and cold-plan experts served from pinned host memory count as neither), and in the deferred bookkeeping of `WW_RESIDENT_DISPATCH` layers (a resident slot is a hit, an expert the device read from its pinned copy a miss). Per-device counters on their own cache lines (each TP2 rank thread writes its own), relaxed atomics, no device sync.
+**`expert_cache`**: the [expert cache](docs/glossary.md#expert-cache), in full-expert units throughout.
+
+- Hits and misses are host-side lookups of full (decode-format) slots in two places:
+  - `acquire_for_group`: a resident slot is a hit, an upload a miss. [TP2](docs/glossary.md#tp2) prompt rank
+    shards and [cold-plan](docs/glossary.md#cold-plan) experts served from pinned host memory count as neither.
+  - The deferred bookkeeping of `WW_RESIDENT_DISPATCH` layers: a resident slot is a hit, an expert the device read
+    from its pinned copy a miss.
+- Per-device counters on their own cache lines (each TP2 rank thread writes its own), relaxed atomics, no device sync.
 
 | Field | Type | Kind | Meaning |
 |---|---|---|---|
@@ -240,10 +262,17 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `resident_experts` | u64 | G | Resident bytes in full-slot equivalents (`resident_bytes / SLOT_BYTES`, rank shards by size), summed over devices |
 | `capacity` | u64 | G | The `WW_MOE_CACHE_GIB` budget in full slots, summed over devices; the budget keeps `resident_experts` <= `capacity` unless `WW_MOE_CACHE_ADAPTIVE=1` grew the cache (`above_budget`) |
 | `above_budget` | u64 | G | Full slots resident above the `WW_MOE_CACHE_GIB` budget (`WW_MOE_CACHE_ADAPTIVE=1`), summed over devices; 0 with the flag off |
-| `capacity_free_mib` | u64 | G | Free VRAM in MiB that each device's last full-slot capacity check measured before any reclaim (the driver's free bytes; pooled slot slack is added only when the cache budget counts it, `WW_POOL_SLACK_FREE=1` or `WW_ASYNC_TRANSIENTS=1`, neither set in production; with `WW_MEMINFO_CACHE` it can be the step's estimate), summed over devices: the room the adaptive cap can grow into beyond headroom + reserve |
+| `capacity_free_mib` | u64 | G | Free VRAM in MiB that each device's last full-slot capacity check measured before any reclaim, summed over devices: the room the adaptive cap can grow into beyond headroom + reserve (details under the table) |
 | `cold_from_cache` | u64 | C | Cold-plan experts of wide (>= 128-row, host-descriptor) prompt groups run from a resident full slot (`WW_COLD_RESIDENT_FIRST=1`; a peek, counted neither as hit nor miss), summed over devices |
 | `cold_from_host` | u64 | C | Cold-plan experts of wide prompt groups read from their pinned host copy through the cold ring (13.3 MB each over PCIe) |
 | `cold_host_resident` | u64 | C | Of `cold_from_host`, those whose expert had a resident slot copy (counted only with `WW_COLD_RESIDENT_FIRST=probe`): the share `=1` would serve from VRAM |
+
+`capacity_free_mib` details:
+
+- It is the driver's free bytes.
+- Pooled slot slack is added only when the cache budget counts it: `WW_POOL_SLACK_FREE=1` or
+  `WW_ASYNC_TRANSIENTS=1`, neither set in production.
+- With `WW_MEMINFO_CACHE` it can be the step's estimate.
 
 **`prefix_tier`** (the prefix store, not the live swap tier `swap.*`)
 
@@ -323,8 +352,13 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 |---|---|---|---|
 | `enabled`, `chunk_mib`, `hash_threads` | bool, u64, u64 | G | The flag, `WW_PREFIX_RESTORE_CHUNK_MIB` and `WW_PREFIX_RESTORE_HASH_THREADS` in effect |
 | `reads`, `bytes`, `read_ms` | u64, u64, f64 | C | `O_DIRECT` snapshot reads that landed verified bytes, their payload bytes and wall time (read + checksum) |
-| `failed` | u64 | C | `O_DIRECT` reads that failed (size, identity, checksum, I/O, a reader thread panic); the caller's fallback follows, as for a failed buffered read (an asynchronous read's admission reads again; a synchronous restore discards the file after a buffered re-check fails and tries the next shallower snapshot) |
+| `failed` | u64 | C | `O_DIRECT` reads that failed (size, identity, checksum, I/O, a reader thread panic); the caller's fallback follows, as for a failed buffered read (see under the table) |
 | `fallbacks` | u64 | C | Reads that found `O_DIRECT` unsupported (`EINVAL`) and read buffered; 0 on this workstation's ext4 |
+
+The fallback after a `failed` read:
+
+- an asynchronous read's admission reads again;
+- a synchronous restore discards the file after a buffered re-check fails and tries the next shallower snapshot.
 
 **`prefix_queue_pin`** (present when `WW_PREFIX_QUEUE_PIN` is set, at boot or at runtime, or a pin was taken):
 
@@ -469,9 +503,11 @@ Input items:
 
 `temperature` > 0 samples every token from the target's softmax(logits / temperature) over the full vocabulary (`top_p` / `top_k` are ignored); `0` is greedy. Speculative drafts never change what is sampled: a draft token is committed only as a valid sample of the target.
 
-- **Greedy floor:** a `temperature` or thinking temperature (request field or `WW_THINKING_TEMPERATURE`) below 1e-6 is treated as `0` (greedy) on every wire. At such a value sampling already picks the argmax except between logits less than ~3e-5 apart (the Gumbel noise is at most 16.6 x the temperature), where greedy now takes the lower id; a tiny positive value used to overflow the `WW_SPEC_SAMPLING` verifier ([code review F2](docs/notes/code-review-native-2026-12-13.md#f2-spec-sampling-verifier-follows-the-drafter-at-a-tiny-temperature)).
+- **Greedy floor:** a `temperature` or thinking temperature (request field or `WW_THINKING_TEMPERATURE`) below 1e-6 is treated as `0` (greedy) on every wire.
+  - At such a value sampling already picks the argmax, except between logits less than ~3e-5 apart (the Gumbel noise is at most 16.6 x the temperature). There, greedy now takes the lower id.
+  - A tiny positive value used to overflow the `WW_SPEC_SAMPLING` verifier ([code review F2](docs/notes/code-review-native-2026-12-13.md#f2-spec-sampling-verifier-follows-the-drafter-at-a-tiny-temperature)).
 - **Default acceptance:** a draft token x is accepted when the target's own draw equals it (probability p(x)).
-- **`WW_SPEC_SAMPLING=1`** (runtime-switchable, default off): the learned drafter instead *samples* its chain from its own distribution q and each token is accepted with probability min(1, p(x)/q(x)), a rejection committing a draw from norm(max(0, p - q)) (speculative sampling, Leviathan et al. 2023).
+- **`WW_SPEC_SAMPLING=1`** (runtime-switchable, default off): the learned [drafter](docs/glossary.md#drafter) instead *samples* its chain from its own distribution q and each token is accepted with probability min(1, p(x)/q(x)), a rejection committing a draw from norm(max(0, p - q)) (speculative sampling, Leviathan et al. 2023).
   - Tokens are still distributed exactly as p, but a position is accepted with probability sum min(p, q), so more draft tokens survive on high-entropy text (thinking, prose).
   - Greedy requests are byte-identical with the flag on; sampled outputs differ from the flag-off path (both are valid samples).
 - **`seed`** (a non-negative integer, else 400) makes a sampled request reproducible given the same logits, with the flag on or off (without it the stream is seeded from entropy, as before).
@@ -480,7 +516,12 @@ Input items:
   - The choice depends only on q, so tokens stay distributed exactly as p.
 - **`WW_SPEC_VERIFY_SPLIT=<blocks per row>`** (runtime-switchable, default off) spreads the verification of each row over that many GPU blocks. **`WW_SPEC_SAMPLING_DEVICE=1`** (runtime-switchable, default off) keeps the sampled draft ids on the GPU until the host needs them. With either, outputs are bit-identical to the default path; only the step time changes.
 - **Counters:** `/metrics` `spec_sampling` (`steps`, `proposed`, `accepted`, `residual_resamples`, `fallback_resamples`, and server-wide `adaptive_argmax_positions` / `adaptive_sampled_positions`, counted at proposal time, so rounds later dropped or verified with the plain rule still count) and a `spec_sampling` suffix on the request's `speculative source=learned` log line.
-  - Server-wide round-trip counters (`WW_SPEC_SAMPLING_DEVICE`): `host_roundtrips` (blocking draft-id read-backs before the verify forward, one per step with sampled chains when the flag is off), `device_feed_steps` (draws whose ids stayed on the GPU), `device_feed_stalls` (of those, the host waited for the ids at the layer-0 Engram gather) and `device_feed_eager` (sessions resolved before the forward because the step could not take device ids); `verify_split_rounds` (verifications run by the split kernel, `WW_SPEC_VERIFY_SPLIT`).
+  - Server-wide round-trip counters (`WW_SPEC_SAMPLING_DEVICE`):
+    - `host_roundtrips`: blocking draft-id read-backs before the verify forward, one per step with sampled chains when the flag is off;
+    - `device_feed_steps`: draws whose ids stayed on the GPU;
+    - `device_feed_stalls`: of those, the host waited for the ids at the layer-0 Engram gather (the lookup in the int4 Engram tables, memory-mapped on the host);
+    - `device_feed_eager`: sessions resolved before the forward because the step could not take device ids;
+    - `verify_split_rounds`: verifications run by the split kernel (`WW_SPEC_VERIFY_SPLIT`).
   - Split-verification normaliser counters (runtime-switchable levers, default off): `verify_hoisted_rounds` and `verify_hoist_declined` (`WW_SPEC_VERIFY_HOIST_Q`: verifications whose q normaliser ran at the draw; draws that could not hoist it), `verify_prefetch_rounds` (`WW_SPEC_VERIFY_PREFETCH`: verifications with a prefetch depth).
 - **Design and measurements:** `docs/notes/spec-sampling-2026-12-10.md`.
 
@@ -490,11 +531,18 @@ Input items:
 
 **Outputs are then no longer the model's own distribution**: greedy requests no longer return the target's argmax sequence and sampled requests are no longer samples of p. It is a speed-for-quality trade, off by default, and must pass the quality gates below before any use.
 
-- Rule, per draft position (from the first draft token on; the last committed token is the root): with P = softmax(logits / T) of the target at that position (T = the request temperature, 1 for greedy) and H its entropy in nats, the draft token x is accepted iff x equals the target's own token for that position (its argmax, or its sample with the request's seed) **or** P(x) > min(`WW_SPEC_ACCEPT_EPS`, `WW_SPEC_ACCEPT_DELTA` · exp(−H)). Defaults: eps 0.09, delta 0.3. High-entropy positions (prose, planning) accept any token the target finds plausible; peaked positions (code) still need the target's token in practice.
+- Rule, per draft position (from the first draft token on; the last committed token is the root):
+  - P = softmax(logits / T) of the target at that position, with T = the request temperature (1 for greedy); H is its entropy in nats.
+  - The draft token x is accepted iff x equals the target's own token for that position (its argmax, or its sample with the request's seed) **or** P(x) > min(`WW_SPEC_ACCEPT_EPS`, `WW_SPEC_ACCEPT_DELTA` · exp(−H)).
+  - Defaults: eps 0.09, delta 0.3.
+  - High-entropy positions (prose, planning) accept any token the target finds plausible; peaked positions (code) still need the target's token in practice.
 - The first rejected position commits the target's own token and ends the round, as today; when every draft is accepted the target's token after the last draft is committed. An EOS draft is accepted only when the target's own token is EOS.
 - Everything the exact rule accepts is still accepted (the target's own token is computed exactly as in `exact` mode), so `typical` commits at least as many drafts per round.
 - Scope: learned and lookup chain rounds. While `typical` is on, the learned drafter proposes greedy chains (`WW_SPEC_SAMPLING` drafting is suspended) and the sessions sit out the batched split selection (rows are gathered and verified by one kernel). Tree rounds (`WW_TREE_LOWCONF`) and a round proposed with a sampled chain before a flip stay exact (counted as `exact_fallbacks`).
-- With a thinking temperature ([Thinking temperature](#thinking-temperature)): T is the step's effective temperature, so a thinking step at 0 is a greedy step and computes P at T = 1 (the greedy rule), with the argmax as the own token. The `</think>` boundary cut applies to typically accepted chains too (a leniently accepted `</think>` is committed as the round's last token, nothing after it); the counters are taken after the cut.
+- With a thinking temperature ([Thinking temperature](#thinking-temperature)): T is the step's effective temperature.
+  - A thinking step at 0 is a greedy step: it computes P at T = 1 (the greedy rule), with the argmax as the own token.
+  - The `</think>` boundary cut applies to typically accepted chains too: a leniently accepted `</think>` is committed as the round's last token, nothing after it.
+  - The counters are taken after the cut.
 - `exact` (the default) is today's code path, byte-identical.
 - Counters: `/metrics` `spec_accept` (`typical_steps`, `proposed`, `accepted`, `typical_accepted` = drafts accepted only by the lenient rule, `exact_fallbacks`) and a `spec_accept` suffix on the request's first `speculative source=` log line. The boot log names the mode when `typical` is set at boot.
 - Gates before using it anywhere (`benchmarks/harness/plans/lenient-accept-bracket.md`): GSM8K-200 at T = 1 with thinking within ±5 points of `exact`, needles at 100k / 400k unchanged, HumanEval-164 not worse, and a readability read of planning outputs. The default stays `exact` whatever the speed result: enabling it is the operator's quality decision.
@@ -509,7 +557,11 @@ The thinking segment can sample at its own temperature while the visible answer 
 | `thinking.temperature` | Anthropic Messages | 0 to 2 (else 400 `invalid_request_error`); below 1e-6 = 0 ([greedy floor](#sampling)) |
 
 - Precedence: the request field, else the flag, else off (the request `temperature` everywhere).
-- Semantics: while the request's output is still inside its reasoning (before `</think>`), each step samples at the thinking temperature; afterwards at the request temperature. Everything sampled in the step follows: the target draws and, with `WW_SPEC_SAMPLING=1`, its p and its gate (a thinking step at 0 is greedy and drafts the greedy chain; a sampled one draws its chain at that temperature times `WW_SPEC_SAMPLING_DRAFT_TEMP`). `0` makes the reasoning greedy; a greedy request with a sampled thinking temperature gets its random stream (from `seed`, if set) at its first sampled step.
+- Semantics: while the request's output is still inside its reasoning (before `</think>`), each step samples at the thinking temperature; afterwards at the request temperature.
+  - Everything sampled in the step follows: the target draws and, with `WW_SPEC_SAMPLING=1`, its p and its gate.
+  - A thinking step at 0 is greedy and drafts the greedy chain; a sampled one draws its chain at that temperature times `WW_SPEC_SAMPLING_DRAFT_TEMP`.
+  - `0` makes the reasoning greedy.
+  - A greedy request with a sampled thinking temperature gets its random stream (from `seed`, if set) at its first sampled step.
 - Step granularity and the boundary cut: the value is chosen per engine step from this request's output committed so far.
   - While the thinking value differs from the request's, a verified chain (learned or lookup drafts, up to `WW_LOOKUP_K` tokens) that accepts `</think>` is committed only up to and including `</think>`.
   - The accepted drafts after it are dropped (the kept tokens are the same valid samples: a shorter acceptance, as a rejection there would be) and the next step samples the answer at the request temperature.
@@ -542,10 +594,17 @@ A request that thinks can get a short instruction in front of its system prompt 
 
 - Where: the text, a blank line, then the request's first system prompt (Anthropic `system` after the billing-header strip, the first `system`/`developer` message, Responses `instructions`). Without a system prompt the text becomes the system prompt (in front of the tool schemas when tools are sent). Later system messages are untouched.
 - Only when the request thinks: thinking disabled, `reasoning_effort: "none"`, or `deepseek-chat` without enabling thinking renders exactly as with `none`. The field is still validated then.
-- No double injection: when the first system prompt already starts with the text (a client that applied the style itself, e.g. `tools/app_build.py --think-style terse`, `QUALITY_THINK_STYLE=terse`, `needles.py --think-style terse`), nothing is added. The check is an exact prefix match on the first system prompt after a leading BOM and whitespace: the text placed anywhere else (later in that prompt, or in a later system message) is not recognised and appears twice. The repo's tools also send `think_style` explicitly (`"none"` for their plain runs), so their prompts do not depend on the server's default.
+- No double injection: when the first system prompt already starts with the text, nothing is added.
+  - This covers a client that applied the style itself, e.g. `tools/app_build.py --think-style terse`, `QUALITY_THINK_STYLE=terse`, `needles.py --think-style terse`.
+  - The check is an exact prefix match on the first system prompt after a leading BOM and whitespace.
+  - The text placed anywhere else (later in that prompt, or in a later system message) is not recognised and appears twice.
+  - The repo's tools also send `think_style` explicitly (`"none"` for their plain runs), so their prompts do not depend on the server's default.
 - Identity: `none` is byte-identical to a server without this feature. `terse` changes the rendered prompt, so greedy outputs and their hashes differ from `none` by design (the benchmark harness pins `WW_THINK_STYLE=none` for its identity arms).
 - Prefix cache: the text is part of the prompt, so a terse request's prefix differs from the same request under `none`. The first requests after enabling (or switching) the style miss the stored prefixes for their system prompt once; later turns of the same conversation reuse their prefix as before.
-- Measured: the style is a request for a reasoning format, not a speed setting. Paired planning-set runs at temperature 1 (2026-12-10, ledger "Think-style verification") found no change in thinking tokens, thinking share, bullet share or tok/s beyond draw-to-draw noise; session E's single draw (thinking tokens per task 22.8k to 10.8k, 182 tok/s, `benchmarks/reports/session-e-20261210.md`) did not reproduce. Session E's single quality runs: GSM8K 96.5 % (-1), HumanEval 98.2 % (+1.9), needles 5/5.
+- Measured: the style is a request for a reasoning format, not a speed setting.
+  - Paired planning-set runs at temperature 1 (2026-12-10, ledger "Think-style verification") found no change in thinking tokens, thinking share, bullet share or tok/s beyond draw-to-draw noise.
+  - Session E's single draw did not reproduce: thinking tokens per task 22.8k to 10.8k, 182 tok/s (`benchmarks/reports/session-e-20261210.md`).
+  - Session E's single quality runs: GSM8K 96.5 % (-1), HumanEval 98.2 % (+1.9), needles 5/5.
 - Through LiteLLM (`~/llm` proxy; LiteLLM's request transformation checked 2026-12-10 with a recording upstream, then confirmed in the production rollout smoke the same day against the engine's `/metrics` `requests[].think_style`, image `white-whale:e7f7602`, server default `terse`):
 
   | Route | Client sends | Reaches the engine | `/metrics` think_style (rollout smoke): default / opt-out |
@@ -737,10 +796,11 @@ Other request errors (all 400): a final assistant message (`assistant-prefill co
 
 - 429 `too many pending requests`: every tokenizer slot is busy. 429 `inference queue is full`: the intake queue is full. Neither is retried by the server.
 - With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the benchmark workstation uses 65536; `deploy/.env.example` sets it).
-- The header and idle deadlines never cut a request in flight: from its complete headers until its response is written, neither applies. The engine has no request timeout of its own, so a prefill of minutes before the first byte (a 500k-token prompt) and a stream of any length run to the end (since 2026-12-13, [code review M4](docs/notes/code-review-api-2026-12-13.md#m4-no-header-read-timeout-idle-timeout-or-connection-cap)).
+- The header and idle deadlines never cut a request in flight: from its complete headers until its response is written, neither applies.
+- The engine has no request timeout of its own. A prefill of minutes before the first byte (a 500k-token prompt) and a stream of any length run to the end (since 2026-12-13, [code review M4](docs/notes/code-review-api-2026-12-13.md#m4-no-header-read-timeout-idle-timeout-or-connection-cap)).
 - Slow readers meet two limits:
   - the stream's own 3 s limit cancels the generation (`requests_cancelled`) when the client does not take the next events;
-  - the write timeout closes the connection when the socket accepts no byte for 60 s. The client stopped reading (a suspended process, a sleeping laptop, a dead path), so without it the connection would hold its slot and a stop until the kernel gave up on the peer ([API pass 2, N1](docs/notes/code-review-api-pass2-2026-12-13.md#n1-the-graceful-stop-has-no-drain-or-write-deadline)).
+  - the write timeout closes the connection when the socket accepts no byte for 60 s. Such a client stopped reading (a suspended process, a sleeping laptop, a dead path). Without the timeout the connection would hold its slot and a stop until the kernel gave up on the peer ([API pass 2, N1](docs/notes/code-review-api-pass2-2026-12-13.md#n1-the-graceful-stop-has-no-drain-or-write-deadline)).
 - A stream that keeps reading is never cut by either: the write clock restarts at every accepted byte.
 - `0` turns any of the three timeouts off, and `WW_SHUTDOWN_DRAIN_S=0` waits for open requests without a deadline. Keep the drain below the Compose `stop_grace_period` (4 min), or Docker's SIGKILL ends the process before the prefix tier flushes. `/metrics` `http` counts the connections each deadline closed.
 - The connection layer runs from the bind on, so the deadlines and the cap also apply while the engine is starting
@@ -803,7 +863,10 @@ codex -c model='"deepseek-flash"' -c model_provider='"whitewhale"' \
 
 ### Pi and omp
 
-- `eval "$(tools/ww client pi)"` / `eval "$(tools/ww client omp)"` load a launch-scoped provider extension (written to `$XDG_CACHE_HOME/white-whale/`, credentials only in the launch environment): OpenAI chat completions on `<base>/v1`, DeepSeek reasoning fields, model `deepseek-flash` (else `WW_MODEL_ID`). The provider settings are those validated on 2026-12-09 with the workstation's launcher; the `tools/ww` lines themselves have not had a live run yet.
+- `eval "$(tools/ww client pi)"` / `eval "$(tools/ww client omp)"` load a launch-scoped provider extension:
+  - written to `$XDG_CACHE_HOME/white-whale/`, credentials only in the launch environment;
+  - OpenAI chat completions on `<base>/v1`, DeepSeek reasoning fields, model `deepseek-flash` (else `WW_MODEL_ID`).
+  - The provider settings are those validated on 2026-12-09 with the workstation's launcher. The `tools/ww` lines themselves have not had a live run yet.
 - Any other OpenAI chat provider: base `http://127.0.0.1:8001/v1`, model `deepseek-flash`.
 
 ### DeepSeek and OpenAI SDKs

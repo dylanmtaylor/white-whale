@@ -30,10 +30,12 @@ vLLM reference drivers:
 
 - The engine image under test (build per the top-level README) and its Compose files (this repo).
 - Two inference GPUs as in `deploy/profiles/tp2-prefill.yml`, Docker Compose, `nvidia-smi`, Python 3.
-- An env file with the server API key: `WW_API_KEY=...` (or `LITELLM_MASTER_KEY=...` / `DSV41_API_KEY=...`)
-  and any machine setup (`WW_GPUS`, `WW_MODEL_DIR`, `WW_PORT`, ...; see `deploy/.env.example`):
-  `deploy/.env`, plus the file its `WW_ENV_FILE` line names (that one wins), or only `$WW_ENV_FILE` when the shell
-  sets it (`tools/ww_env.sh` `ww_env_files`). Compose reads them with `--env-file`, as `tools/ww` does.
+- An env file with the server API key and any machine setup:
+  - the key: `WW_API_KEY=...` (or `LITELLM_MASTER_KEY=...` / `DSV41_API_KEY=...`);
+  - machine setup: `WW_GPUS`, `WW_MODEL_DIR`, `WW_PORT`, ... (see `deploy/.env.example`);
+  - which files: `deploy/.env`, plus the file its `WW_ENV_FILE` line names (that one wins), or only `$WW_ENV_FILE`
+    when the shell sets it (`tools/ww_env.sh` `ww_env_files`);
+  - Compose reads them with `--env-file`, as `tools/ww` does.
 - Where the key goes ([key handling](#key-handling)): `lib.sh` `load_key` resolves it into `API_KEY`; clients read it
   from the environment, curl from a private header file. It never appears on a command line.
 - Optional: Nsight Systems (`profile.sh`), `perf` with `kernel.perf_event_paranoid <= 1`
@@ -67,19 +69,36 @@ it runs: a 900 s request would expose the key for 15 minutes. So the key never g
 |---|---|
 | Source | `load_key` (`lib.sh`): `API_KEY`, then the first non-empty `WW_API_KEY` / `LITELLM_MASTER_KEY` / `DSV41_API_KEY` from the environment, then from the `WW_ENV_FILE` files (`tools/ww_env.sh` `ww_api_key`); empty for an open server |
 | Python clients | Read `API_KEY` / `WW_API_KEY` from the environment (`tools/ww_env.py`); no `--api-key` options. `mock_engine.py --key` takes `env:NAME` or `file:PATH` |
-| curl | `auth_header_file` (`tools/ww_env.sh`, sourced by `lib.sh`) writes `Authorization: Bearer` and `x-api-key` lines to a mode-0600 file in a private `mktemp -d` directory under `$XDG_RUNTIME_DIR` (else `$TMPDIR`, `/tmp`) and exports `AUTH_HDR`; `ww_curl ARGS...` runs `curl -H @"$AUTH_HDR" ARGS...` (curl 7.55 or newer). Open server: no file, plain curl |
+| curl | A private header file, `$AUTH_HDR` ([curl header file](#curl-header-file)); open server: no file, plain curl |
 | Cleanup | `auth_cleanup` in the driver's `EXIT` trap removes the file; a nested driver writes and removes its own |
 | Saved outputs | `scrub_key FILE...` (`lib.sh`) replaces the key with the text `$API_KEY` |
 | Check | `tests/test_harness_keys.py` fails on a key variable in a curl `Authorization` / `x-api-key` header, an `--api-key` / `--key` option or a grep / sed argument, in the scripts and current docs (dated records excluded) |
 
-**Restore rule** (`lib.sh` `restore_at_exit`, since 2026-12-13): at the end of every harness run (normal exit, error
-or signal) production is restored with `tools/ww up` whenever it is not running and this is the production host: the
-production checkout (`WW_PROD_REPO`) has `deploy/.env`, the run was started with `STOP_PRODUCTION=1`, or a production
-container was stopped earlier in the session (the `WW_SESSION_DIR` marker). Production's state at the run's start no
-longer matters: session T left it down for 2 h 10 min because a later boot found it already stopped by an earlier
-one. `NO_RESTORE=1` never restores (nested runs under a session driver use it); `RESTORE=always` restores on any host.
-The decision and the outcome go to `<out>/restore.log` (`RESTORE-FAILED` + a stderr line on failure), and every
-driver prints `production: up` or `production: DOWN` (`tools/ww status`) as its last line.
+<a id="curl-header-file"></a>The curl header file:
+
+- `auth_header_file` (`tools/ww_env.sh`, sourced by `lib.sh`) writes `Authorization: Bearer` and `x-api-key` lines
+  to a mode-0600 file.
+- The file sits in a private `mktemp -d` directory under `$XDG_RUNTIME_DIR` (else `$TMPDIR`, `/tmp`); the function
+  exports its path as `AUTH_HDR`.
+- `ww_curl ARGS...` runs `curl -H @"$AUTH_HDR" ARGS...` (curl 7.55 or newer).
+
+**Restore rule** (`lib.sh` `restore_at_exit`, since 2026-12-13): every harness run ends with production running on
+the production host. At the end of the run (normal exit, error or signal), `tools/ww up` restores production whenever
+it is not running and this is the production host. It counts as the production host when any of these holds:
+
+- the production checkout (`WW_PROD_REPO`) has `deploy/.env`;
+- the run was started with `STOP_PRODUCTION=1`;
+- a production container was stopped earlier in the session (the `WW_SESSION_DIR` marker).
+
+Production's state at the run's start no longer matters. Session T left it down for 2 h 10 min because a later boot
+found it already stopped by an earlier one.
+
+| Setting or output | Effect |
+|---|---|
+| `NO_RESTORE=1` | Never restores (nested runs under a session driver use it) |
+| `RESTORE=always` | Restores on any host |
+| `<out>/restore.log` | The decision and the outcome (`RESTORE-FAILED` + a stderr line on failure) |
+| Last line of every driver | `production: up` or `production: DOWN` (`tools/ww status`) |
 
 Which trap applies the rule (since 2026-12-13, ops review H2; `tests/test_harness_restore.py` checks that every
 driver calling `server_up` or `stop_production` installs one first, and runs the drivers against a failing stub boot):
@@ -106,9 +125,26 @@ After arming (since 2026-12-13, [ops review pass 3, R2](../../docs/notes/code-re
 | After the step | Production |
 |---|---|
 | A held boot runs (`boot`, client steps, `pair`) | Down; the hold restores it when it expires (`HOLD_MAX_S`, `RESTORE_IF_EXPIRED=1`), or `STEP=release` / `STEP=end` |
-| `CHAIN=1`, step succeeded, no held boot (`guard`, `cold`, `seed`, `release`, `select`) | Down: an explicit opt-out, like `NO_RESTORE=1`. It stays down until the next step without `CHAIN=1` or a manual `tools/ww up`; the last line is `production: DOWN (CHAIN=1)`. Nothing restores it later (the detached idle restorer was removed on 2026-12-13, [pass 3, R3 / R4](../../docs/notes/code-review-ops-pass3-2026-12-13.md#r3-a-refused-step-cancels-the-idle-restorer)) |
+| `CHAIN=1`, step succeeded, no held boot (`guard`, `cold`, `seed`, `release`, `select`) | Down: an explicit opt-out, like `NO_RESTORE=1` ([details](#chain1-steps)) |
 | Every other step (`end`, a failing step, a step without `CHAIN=1`) | The restore rule, at once |
-| A step refused by its checks (exit 2: a bad argument, no `WW_BENCH_OUT`, `FAULT`, no `WW_IMAGE`, image missing, no key, a used `BOOT=` name, no pick, no held boot) or `STEP=report` | Untouched: never stopped (the checks run first), never started (another session may hold it down). The last line is still `production: up\|DOWN`; after a `CHAIN=1` step (`<out>/CHAIN-DOWN`) `production: DOWN (CHAIN=1 from the previous step)`. Exception: `STEP=end` needs no `WW_IMAGE` and applies the restore rule even when refused ([pass 4, S3](../../docs/notes/code-review-ops-pass4-2026-12-13.md#s3-a-refused-step-after-chain1-leaves-production-down-without-a-word)) |
+| A step refused by its checks, or `STEP=report` | Untouched ([details](#refused-steps)) |
+
+<a id="chain1-steps"></a>After a successful `CHAIN=1` step without a held boot:
+
+- Production stays down until the next step without `CHAIN=1` or a manual `tools/ww up`.
+- The last line is `production: DOWN (CHAIN=1)`.
+- Nothing restores it later: the detached idle restorer was removed on 2026-12-13
+  ([pass 3, R3 / R4](../../docs/notes/code-review-ops-pass3-2026-12-13.md#r3-a-refused-step-cancels-the-idle-restorer)).
+
+<a id="refused-steps"></a>A refused step exits 2. The checks that refuse it: a bad argument, no `WW_BENCH_OUT`,
+`FAULT`, no `WW_IMAGE`, image missing, no key, a used `BOOT=` name, no pick, no held boot. For such a step, and for
+`STEP=report`:
+
+- Production is never stopped (the checks run first) and never started (another session may hold it down).
+- The last line is still `production: up|DOWN`.
+- After a `CHAIN=1` step (`<out>/CHAIN-DOWN`) the last line is `production: DOWN (CHAIN=1 from the previous step)`.
+- Exception: `STEP=end` needs no `WW_IMAGE` and applies the restore rule even when refused
+  ([pass 4, S3](../../docs/notes/code-review-ops-pass4-2026-12-13.md#s3-a-refused-step-after-chain1-leaves-production-down-without-a-word)).
 
 - **Nested drivers:** a driver started by another driver that installed `install_restore_trap` (`gate.sh` runs six
   of them) only takes its own engine down. The outer driver restores once at its end, so production does not boot
@@ -182,13 +218,63 @@ one mechanism takes it for all of them.
 
 | Part | How |
 |---|---|
-| Where | `lib.sh` `gpu_lock_take` (on `tools/ww_env.sh` `ww_gpu_lock`). `server_up` and `stop_production` call it first, before production is stopped, so every driver that boots through `lib.sh` holds it. `warm_bracket.sh`, `vllm_reference.sh` and the session drivers (`prefix_grid.sh`, `verify_rows.sh`, `prefix_share.sh`, `gate.sh`) call it at their start; `turn_ttft.sh` before each step that boots |
+| Where | `lib.sh` `gpu_lock_take` (on `tools/ww_env.sh` `ww_gpu_lock`), called by every booting driver ([callers](#gpu-lock-callers)) |
 | GPU tests | `tools/test_gpu.sh` passes the same file to `tools/ww_build.sh` (`WW_BUILD_TEST_LOCK`), which takes it with the same call before the test gate |
-| Reentrant | Held already when a descriptor of the process names the file and holds it (`WW_GPU_LOCK_FD`, exported by the taker; `flock FILE cmd`), or when a process that holds it is an ancestor: a live process with a descriptor whose `/proc/<pid>/fdinfo` shows the `FLOCK` (the open file description that holds the lock; since 2026-12-14 not the pid `/proc/locks` records, which is only the taker, [pass 8, W5](../../docs/notes/code-review-ops-pass8-2026-12-13.md#6-fixed-2026-12-14-branch-fixops-pass8)). Nested drivers, the guards' `warm_bracket.sh` and Python-launched drivers proceed. The owner line in the file (`pid=… comm=… since=…`) is for people: no decision reads it (since 2026-12-13, [ops review pass 7, V1](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v1-the-ancestor-rule-trusts-a-truncatable-owner-record)) |
-| Refusal | Held by an unrelated process: exit 75 with the live holders' pids and command names (never their arguments; a process that inherited a dead taker's descriptor is named too). The run stops nothing, takes no harness engine down and restores nothing (`restore.log` records it) |
-| Restore | `restore_at_exit` starts production only while the run can hold the lock (waits up to `WW_GPU_LOCK_RESTORE_WAIT_S`, 120 s, for a released hold), never onto cards another GPU job holds. A `white-whale-bench` still running under no live job (a hold killed without its trap) goes down first; one that stays up leaves production `DOWN` with the reason ([pass 7, V2](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v2-the-restore-rule-starts-production-beside-an-orphaned-harness-engine)) |
-| Helpers | A background helper of a lock holder keeps none of its descriptors, so a driver killed by pid leaves no helper holding the lock. `lib.sh` `harness_bg CMD...` starts every background loop (`vram_sampler`, `verify_rows.sh`'s `poller`): `ww_close_inherited_fds` first, pid in `HARNESS_BG_PIDS`; a static test rejects a bare `&` loop ([pass 8, W3](../../docs/notes/code-review-ops-pass8-2026-12-13.md#w3-the-sampler-and-poller-helpers-keep-the-lock)). `hang/hang_watchdog.sh` closes its own ([pass 7, V3](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v3-the-hang-watchdog-inherits-the-lock-and-can-hold-it-forever)) |
-| Manual restore | `tools/ww up` refuses with exit 75 while `white-whale-bench` runs or another job holds the lock, and holds the lock for its compose call; the restore rule's own `tools/ww up` passes as the lock holder's descendant (`production_env` keeps `WW_GPU_LOCK`). `--force` overrides ([pass 8, W4](../../docs/notes/code-review-ops-pass8-2026-12-13.md#w4-toolsww-up-starts-production-beside-a-running-harness-engine)) |
+| Reentrant | A process that already holds the lock, or whose ancestor holds it, proceeds ([reentrancy](#gpu-lock-reentrancy)) |
+| Refusal | Held by an unrelated process: exit 75, and the run stops, takes down and restores nothing ([refusal](#gpu-lock-refusal)) |
+| Restore | `restore_at_exit` starts production only while the run can hold the lock ([restore](#gpu-lock-restore)) |
+| Helpers | A background helper of a lock holder keeps none of its descriptors ([helpers](#gpu-lock-helpers)) |
+| Manual restore | `tools/ww up` refuses with exit 75 while `white-whale-bench` runs or another job holds the lock ([manual restore](#gpu-lock-manual-restore)) |
+
+<a id="gpu-lock-callers"></a>**Callers:**
+
+- `server_up` and `stop_production` call `gpu_lock_take` first, before production is stopped, so every driver that
+  boots through `lib.sh` holds the lock.
+- `warm_bracket.sh`, `vllm_reference.sh` and the session drivers (`prefix_grid.sh`, `verify_rows.sh`,
+  `prefix_share.sh`, `gate.sh`) call it at their start.
+- `turn_ttft.sh` calls it before each step that boots.
+
+<a id="gpu-lock-reentrancy"></a>**Reentrancy.** The lock counts as held already in two cases:
+
+- A descriptor of the process names the file and holds it (`WW_GPU_LOCK_FD`, exported by the taker; `flock FILE cmd`).
+- A process that holds it is an ancestor: a live process with a descriptor whose `/proc/<pid>/fdinfo` shows the
+  `FLOCK` (the open file description that holds the lock).
+- Since 2026-12-14 the check no longer uses the pid `/proc/locks` records, which is only the taker
+  ([pass 8, W5](../../docs/notes/code-review-ops-pass8-2026-12-13.md#6-fixed-2026-12-14-branch-fixops-pass8)).
+- So nested drivers, the guards' `warm_bracket.sh` and Python-launched drivers proceed.
+- The owner line in the file (`pid=… comm=… since=…`) is for people: no decision reads it (since 2026-12-13,
+  [ops review pass 7, V1](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v1-the-ancestor-rule-trusts-a-truncatable-owner-record)).
+
+<a id="gpu-lock-refusal"></a>**Refusal.** When an unrelated process holds the lock:
+
+- The run exits 75 with the live holders' pids and command names, never their arguments.
+- A process that inherited a dead taker's descriptor is named too.
+- The run stops nothing, takes no harness engine down and restores nothing (`restore.log` records it).
+
+<a id="gpu-lock-restore"></a>**Restore:**
+
+- `restore_at_exit` waits up to `WW_GPU_LOCK_RESTORE_WAIT_S` (120 s) for a released hold, and never starts production
+  onto cards another GPU job holds.
+- A `white-whale-bench` still running under no live job (a hold killed without its trap) goes down first.
+- One that stays up leaves production `DOWN` with the reason
+  ([pass 7, V2](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v2-the-restore-rule-starts-production-beside-an-orphaned-harness-engine)).
+
+<a id="gpu-lock-helpers"></a>**Helpers:**
+
+- A driver killed by pid leaves no helper holding the lock, because helpers keep none of its descriptors.
+- `lib.sh` `harness_bg CMD...` starts every background loop (`vram_sampler`, `verify_rows.sh`'s `poller`): it runs
+  `ww_close_inherited_fds` first and records the pid in `HARNESS_BG_PIDS`.
+- A static test rejects a bare `&` loop
+  ([pass 8, W3](../../docs/notes/code-review-ops-pass8-2026-12-13.md#w3-the-sampler-and-poller-helpers-keep-the-lock)).
+- `hang/hang_watchdog.sh` closes its own
+  ([pass 7, V3](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v3-the-hang-watchdog-inherits-the-lock-and-can-hold-it-forever)).
+
+<a id="gpu-lock-manual-restore"></a>**Manual restore:**
+
+- `tools/ww up` holds the lock for its compose call.
+- The restore rule's own `tools/ww up` passes as the lock holder's descendant (`production_env` keeps `WW_GPU_LOCK`).
+- `--force` overrides the refusal
+  ([pass 8, W4](../../docs/notes/code-review-ops-pass8-2026-12-13.md#w4-toolsww-up-starts-production-beside-a-running-harness-engine)).
 
 A session script that runs several drivers or GPU tests takes the lock once and keeps it, so no other job enters
 between its steps:
@@ -199,11 +285,12 @@ env -u SHELLOPTS bash benchmarks/harness/decode.sh a    # inherits fd 9: proceed
 env -u SHELLOPTS bash tools/test_gpu.sh some_test       # the test gate inherits it too
 ```
 
-Open the file with `>>`, not `>`: `>` empties the owner line, which is there for people reading the file (the lock
-decisions come from the kernel's table, so a `>` breaks nothing else). `tools/ww_measure.py run` passes
-`WW_GPU_LOCK_FD` down. A helper the session starts in the background (`cmd &`) inherits the descriptor and keeps the
-lock alive after the session exits: start such helpers after `exec 9>&-` in a subshell, or have them close every
-inherited descriptor as `hang/hang_watchdog.sh` does (`source tools/ww_env.sh; ww_close_inherited_fds`).
+- Open the file with `>>`, not `>`. A `>` empties the owner line, which is there for people reading the file; the
+  lock decisions come from the kernel's table, so a `>` breaks nothing else.
+- `tools/ww_measure.py run` passes `WW_GPU_LOCK_FD` down.
+- A helper the session starts in the background (`cmd &`) inherits the descriptor and keeps the lock alive after the
+  session exits. Start such helpers after `exec 9>&-` in a subshell, or have them close every inherited descriptor as
+  `hang/hang_watchdog.sh` does (`source tools/ww_env.sh; ww_close_inherited_fds`).
 
 ## Builds beside a GPU session
 
@@ -214,17 +301,48 @@ windows, and never compete with a measurement for CPU, memory bandwidth or disk.
 | Part | How |
 |---|---|
 | Window marker | `lib.sh` `measure_begin <label>` / `measure_end` (Python: `tools/ww_measure.py` `window()`; session scripts: `python3 tools/ww_measure.py run <label> -- <cmd>`) add / remove this process's line in `/tmp/ww-measuring` (`WW_MEASURING_FILE`): `pid=… session=… label=… driver=… since=…` |
-| Nesting, cleanup | A per-process depth counter (only the outermost pair edits the file); `measure_end` at depth 0 is a no-op; `restore_at_exit` and the default exit trap run `measure_clear`. `restore_at_exit` closes the windows first and removes the protocol line last, once production is up or known DOWN ([pass 4, S4](../../docs/notes/code-review-ops-pass4-2026-12-13.md#s4-the-gpu-tests-can-start-on-cards-production-is-booting-on)). A line counts only while its pid lives, so a killed driver blocks nothing |
+| Nesting, cleanup | A per-process depth counter; a line counts only while its pid lives ([nesting](#window-nesting)) |
 | Handshake | `measure_begin` returns once every running build reports frozen (`/tmp/ww-build.d`, at most `WW_MEASURE_ACK_S`, 30 s; usually one 2 s poll), so no build overlaps the window's start |
 | Freeze | The wrapper polls every 2 s and freezes its scope (`systemctl --user freeze`, cgroup v2; else `cgroup.freeze`, else SIGSTOP of the process group); it thaws 10 s after the last window closed, so back-to-back phases do not thaw it |
 | Frozen memory | A frozen build keeps its memory: at most the 32 GiB cap (all builds together), which the kernel may swap out under pressure |
 | Protocol marker | A driver that sources `lib.sh` writes its line to `/tmp/ww-measuring-protocol` at start. While a harness engine (`white-whale-bench`, or the vLLM `dsv41-flash-exl3`) runs and no live protocol line exists, builds wait as before (a session started from an older checkout) |
 | Old lock | Builds wait while a session holds `/tmp/ww-cargo.lock`, and hold it shared while they run (transition period) |
-| Own caller's window | A window held by one of the wrapper's ancestors (a session script that builds inside its own `ww_measure.py run` window) protects the build's caller, not a measurement: it neither delays nor freezes the build; the wrapper logs it once ([N7](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n7-a-build-inside-its-own-callers-window-waits-forever)) |
+| Own caller's window | A window held by one of the wrapper's ancestors neither delays nor freezes the build ([own window](#own-callers-window)) |
 | Bounded wait | A wrapper that waited `WW_BUILD_MAX_WAIT_S` (default 7200 s) for a start gives up with exit 2 and the reason |
-| Test runs | `cargo test` compiles first (`--no-run`, frozen in windows), then runs its tests unfrozen once no GPU session is in progress: no window, no live protocol driver, so a gap between two windows does not count ([pass 3, R5](../../docs/notes/code-review-ops-pass3-2026-12-13.md#r5-the-unfrozen-test-phase-overlaps-later-windows); a freeze stops test threads, not their clocks). `WW_BUILD_TEST_GATE` (a command; `tools/test_gpu.sh` passes its GPU-free check) runs after that wait, right before the tests. `WW_BUILD_NO_FREEZE_TESTS=0`: one phase. `tools/test_all.sh` waits (`--wait-windows`) before its Python and mock steps ([N8](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n8-frozen-test-runs-fail-on-their-own-timeouts)) |
-| Killed wrapper | A watchdog (own session and scope) waits for the wrapper. When it dies without its exit trap (SIGKILL, systemd-oomd), the watchdog stops the build, frees the locks and logs to `/tmp/ww-build.d.orphans.log`; `--status` lists missed orphans, the next wrapper stops them ([N6](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n6-a-killed-wrapper-orphans-its-build)) |
+| Test runs | `cargo test` compiles frozen in windows, then runs its tests unfrozen once no GPU session is in progress ([test runs](#build-test-runs)) |
+| Killed wrapper | A watchdog (own session and scope) waits for the wrapper and cleans up after it ([killed wrapper](#build-killed-wrapper)) |
 | Checkout | The source guard keys on the checkout the command builds: a `--manifest-path` directory, else the repository of the first `*.sh` argument, else the working directory ([N5](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n5-the-source-guard-keys-on-the-wrong-checkout)) |
+
+<a id="own-callers-window"></a>**Own caller's window.** Example: a session script that builds inside its own
+`ww_measure.py run` window. That window protects the build's caller, not a measurement, so the build goes ahead; the
+wrapper logs it once ([N7](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n7-a-build-inside-its-own-callers-window-waits-forever)).
+
+<a id="window-nesting"></a>**Nesting and cleanup:**
+
+- Only the outermost `measure_begin` / `measure_end` pair edits the file; `measure_end` at depth 0 is a no-op.
+- `restore_at_exit` and the default exit trap run `measure_clear`.
+- `restore_at_exit` closes the windows first and removes the protocol line last, once production is up or known DOWN
+  ([pass 4, S4](../../docs/notes/code-review-ops-pass4-2026-12-13.md#s4-the-gpu-tests-can-start-on-cards-production-is-booting-on)).
+- A line counts only while its pid lives, so a killed driver blocks nothing.
+
+<a id="build-test-runs"></a>**Test runs:**
+
+- `cargo test` compiles first (`--no-run`, frozen in windows).
+- It then runs its tests unfrozen once no GPU session is in progress: no window and no live protocol driver, so a gap
+  between two windows does not count. A freeze stops test threads, not their clocks
+  ([pass 3, R5](../../docs/notes/code-review-ops-pass3-2026-12-13.md#r5-the-unfrozen-test-phase-overlaps-later-windows)).
+- `WW_BUILD_TEST_GATE` (a command; `tools/test_gpu.sh` passes its GPU-free check) runs after that wait, right before
+  the tests.
+- `WW_BUILD_NO_FREEZE_TESTS=0`: one phase.
+- `tools/test_all.sh` waits (`--wait-windows`) before its Python and mock steps
+  ([N8](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n8-frozen-test-runs-fail-on-their-own-timeouts)).
+
+<a id="build-killed-wrapper"></a>**Killed wrapper.** When the wrapper dies without its exit trap (SIGKILL,
+systemd-oomd):
+
+- the watchdog stops the build, frees the locks and logs to `/tmp/ww-build.d.orphans.log`;
+- `--status` lists missed orphans, and the next wrapper stops them
+  ([N6](../../docs/notes/code-review-ops-pass2-2026-12-13.md#n6-a-killed-wrapper-orphans-its-build)).
 
 Timed windows per driver (`tests/test_harness_measuring.py` checks that every measuring driver has them, paired, with
 no boot or build inside):
@@ -284,10 +402,13 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:WW_MOCK_SPE
     hash-checked but never used for a verdict (r77 ran every kernel bracket as `PHASES=pre,c6,c1,25k`).
   - After every phase: a `/metrics` snapshot (`runtime_flags_generation` must stay at the arm's generation) and
     Xid / fatal-line / hang / container checks.
-  - Per arm and phase: counter deltas (batch steps, fills, arena v2, hop fusion, upload stream, split argmax,
-    meminfo cache, spec-k, prefix reuse), C1 step ms (decode span / batch steps), C6 step ms, C6 forward ms and
-    rows/step (step timing), tokens/step, 25k tok/s, VRAM floor, row hashes vs the frozen references (prime, A1 per
-    client, `e0-e2-20261205/C2-c6-25k-c6.jsonl`), Xid before/after, recovery lines.
+  - Per arm and phase, the report records:
+    - counter deltas (batch steps, fills, arena v2, hop fusion, upload stream, split argmax, meminfo cache, spec-k,
+      prefix reuse);
+    - C1 step ms (decode span / batch steps), C6 step ms, C6 forward ms and rows/step (step timing), tokens/step,
+      25k tok/s, VRAM floor;
+    - row hashes vs the frozen references (prime, A1 per client, `e0-e2-20261205/C2-c6-25k-c6.jsonl`);
+    - [Xid](../../docs/glossary.md#xid) before/after, recovery lines.
 - **100k needle phase** (`needle`, r79, optional: `PHASES=pre,c6,c1,25k,needle`):
   - `tools/needle_hash.py` sends the `needles.py` prompts of seed 3901 (32,000 words, ~101k tokens, depths 0.3 and
     0.95, 400 tokens, greedy).
@@ -315,11 +436,11 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:WW_MOCK_SPE
   - The step-timing log lines cover 256 multi-session steps and carry partial windows across arm boundaries (one line
     per C6 phase in r73), so a log-sourced forward ms mixes two arms and is shown but not used for verdicts.
 - **Faults**:
-  - An Xid change, a fatal log line, the hang watchdog or a dead container stops the session (`FAULT`): host stacks
-    are saved (`hang/hang_stacks.sh stacks` -> `fault.*`), the log is saved, cores move from the prefix tier to
-    `cores/`, the container is stopped and production is restored by the exit trap (the restore rule under
-    [Configuration](#configuration): whenever production is down on the production host; `RESTORE=always` forces
-    it, `NO_RESTORE=1` skips).
+  - An Xid change, a fatal log line, the hang watchdog or a dead container stops the session (`FAULT`). Then:
+    - host stacks are saved (`hang/hang_stacks.sh stacks` -> `fault.*`) and the log is saved;
+    - cores move from the prefix tier to `cores/`, and the container is stopped;
+    - the exit trap restores production (the restore rule under [Configuration](#configuration): whenever
+      production is down on the production host; `RESTORE=always` forces it, `NO_RESTORE=1` skips).
   - A flag that cannot be applied or verified (400, 409 after retries, mismatching `GET`) stops the session too
     (`ARM-ERROR`).
   - A process-wide fallback in the log (`hop fusion: disabled for the process`, `... disabled for this process`) is a
@@ -360,10 +481,11 @@ The engine's prefix tier (`WW_PREFIX_DIR=/prefix`, bind-mounted from `WW_HOST_PR
 and restores them for an identical token prefix, across boots.
 
 - The other drivers empty `prefix-scratch/` before every boot on purpose (independent arms).
-- `PRIME=warm` instead mounts a persistent tier, `$PREFIX_ROOT/<image id>` (`~/.cache/white-whale-bracket/...`; an existing pre-rename `~/.cache/ds4-warm-bracket` is moved there once by the first real run;
-  `PREFIX_SCOPE=shared` or `PREFIX_DIR=` to choose), so the second and later sessions on the same image restore the
-  six 404k prime prompts, the six coding prompts and the 25k edits instead of recomputing them (~7 min of cold
-  prefill per boot).
+- `PRIME=warm` instead mounts a persistent tier, `$PREFIX_ROOT/<image id>` (`~/.cache/white-whale-bracket/...`;
+  `PREFIX_SCOPE=shared` or `PREFIX_DIR=` to choose).
+  - The second and later sessions on the same image then restore the six 404k prime prompts, the six coding prompts
+    and the 25k edits instead of recomputing them (~7 min of cold prefill per boot).
+  - An existing pre-rename `~/.cache/ds4-warm-bracket` is moved there once by the first real run.
 - The first session on an image primes cold and fills it.
 - The live-swap subdirectory (`live/`), stale core pipes and cores are cleared before boot.
 - Prime wall time, `prefix_reused_tokens` and `restored` are recorded either way.
@@ -433,22 +555,27 @@ Rule (binding since 2026-12-11): **if a flag is runtime-switchable, its arm is a
 - The list is `GET /admin/flags` `switchable` (CONFIGURATION.md, "Runtime flags endpoint").
 - The boot-only ones and why: [runtime flags 2026-12-11](../../docs/notes/runtime-flags-2026-12-11.md).
 
-- **Runtime arm** = a set of flag flips: `NAME:FLAG=VAL[,FLAG=VAL]` in a `warm_bracket.sh` arm list (reset to the
-  boot values, then set, then the effective values are verified). On an engine held with `HOLD=1`, the same arm by
-  hand: `python3 -I benchmarks/harness/warm_bracket.py flip 'NAME:FLAG=VAL'` (`flip C` resets). Values may
-  contain `:` and `+` (`WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/cap:5`); a `,` inside a value continues it.
+- **Runtime arm** = a set of flag flips: `NAME:FLAG=VAL[,FLAG=VAL]` in a `warm_bracket.sh` arm list.
+  - The flags are reset to the boot values, then set, then the effective values are verified.
+  - On an engine held with `HOLD=1`, the same arm by hand:
+    `python3 -I benchmarks/harness/warm_bracket.py flip 'NAME:FLAG=VAL'` (`flip C` resets).
+  - Values may contain `:` and `+` (`WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/cap:5`); a `,` inside a value
+    continues it.
 - **When a flip takes effect** (CONFIGURATION.md, "Runtime flags endpoint"): kernel and gate flags at the next step;
   the lookup knobs and `WW_THINK_STYLE` at the next admitted request; `WW_IDLE_TOOL_PREFILL_MAX_TOKENS` at the next
   finished turn; *idle only* flags (`WW_PREFIX_SHARE`, `WW_CONFIDENCE_TRACE`) after the drain the harness already
   does (a 409 is retried after another drain).
 - **Shortest identity fixture for narrow levers.** A slope-only or solo-only arm (a solo gate cap, a solo policy
-  side, a thinking-only setting) runs only `plan1`: ONE planning task of the app fixture (C1, greedy, its hash is the
-  identity check against the session's `prime-plan1` pass, a difference invalidates the arm). Scope the arm and its
-  controls with `@`: `PHASES=plan1 ... C S3@plan1:WW_CONFIDENCE_POLICY_SOLO=cap:3 S5@plan1:...=cap:5 C@plan1`.
-- **Skip guards the lever cannot touch.** A solo cap or a solo policy side cannot change C6, 25k or the prime (they
-  never verify a single session alone), so do not run `c6` / `25k` for it. Run a guard only where the lever's code
-  path runs (`c6` / `25k` for anything multi-session, `needle` for prompt-path flags, `app` for the full fixture).
-  The plan warns when a scoped arm's controls do not run its phases (those metrics then get no verdict).
+  side, a thinking-only setting) runs only `plan1`: ONE planning task of the app fixture.
+  - `plan1` is C1 and greedy. Its hash is the identity check against the session's `prime-plan1` pass; a difference
+    invalidates the arm.
+  - Scope the arm and its controls with `@`: `PHASES=plan1 ... C S3@plan1:WW_CONFIDENCE_POLICY_SOLO=cap:3 S5@plan1:...=cap:5 C@plan1`.
+- **Skip guards the lever cannot touch.** Run a guard only where the lever's code path runs.
+  - A solo cap or a solo policy side cannot change C6, 25k or the prime (they never verify a single session alone),
+    so do not run `c6` / `25k` for it.
+  - Guards by lever: `c6` / `25k` for anything multi-session, `needle` for prompt-path flags, `app` for the full
+    fixture.
+  - The plan warns when a scoped arm's controls do not run its phases (those metrics then get no verdict).
 - **Boot arm** only for boot-only flags (sizes, namespaces, captured graphs, streams; the list above) and for the
   final promotion check (production boots cold). Identity of a runtime flip with a boot at the same value is checked
   once per flag on the GPU (the note's "GPU identity checks"), not per bracket.
@@ -604,11 +731,12 @@ PHASES=c1,25k,app WW_IMAGE=... STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmark
     C2/C3) are only valid with the flag off.
   - A C3 run after C1/C2 on the same boot restores most prompts and is a different (repeat) regime either way
     ([head-parallel mixed](../reports/head-parallel-mixed-20261211.md), [identity](../reports/identity-concurrency-20261211.md)).
-- In a bracket the `app` phase's verdict metric is app decode tok/s (`app_tok_s`); the report adds `app t/s`,
-  `app a/st` (accepted per drafted step), `think%` and `app ref` (hash identity against the session's own prime-app
-  pass: `session ok`) columns. An app hash difference fails the app phase only: its tok/s leaves the verdict and the
-  verdict notes it, while the arm's c1 / c6 / 25k / needle verdicts stay valid.
-  `app-short` is identity-checked against its own prime pass and reported as `app_short_tok_s` (no verdict).
+- In a bracket the `app` phase's verdict metric is app decode tok/s (`app_tok_s`).
+  - The report adds the columns `app t/s`, `app a/st` (accepted per drafted step), `think%` and `app ref` (hash
+    identity against the session's own prime-app pass: `session ok`).
+  - An app hash difference fails the app phase only: its tok/s leaves the verdict and the verdict notes it. The arm's
+    c1 / c6 / 25k / needle verdicts stay valid.
+  - `app-short` is identity-checked against its own prime pass and reported as `app_short_tok_s` (no verdict).
 - The fixture has no frozen reference hashes yet: identity is checked within a session. Freeze them (as `A1` and
   `NEEDLE_REF`) after the first GPU session. v2 hashes differ from v1 (the prompts changed); `app-short` keeps v1's.
 - Budget: ~810 s per `app` pass, ~120 s per `app-short` pass (estimates, not measurements). `--transcripts DIR` saves
@@ -637,19 +765,27 @@ prefix tier (`server_up`), driven unattended by `prefix_grid.sh`:
   C1, greedy) with transcripts and the engine log; `IDLE=1` (default) adds I1 (grid +
   `WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072`), `SHORT=1` the same-block pair S0/S1 (`--tool-results short`, idle cap 0 /
   131072).
-- Cold identity: `prefix_grid.py select` picks `COLD_TURNS` (3) crossing requests from G1 (predicted grid restore
-  beyond the legacy one, confirmed `restore=grid` first, one per task first). Each is re-sent verbatim from G1's
-  transcript as the first request of its own fresh boot K1..K3 (nothing stored yet, `restored` must be 0), alternating
-  grid / legacy boots (`COLD_MODES=alternate|grid|legacy|both`). There is no endpoint that empties the tier, and on one
-  boot every later request would restore the shared 40k history, so one boot per cold request is the only way.
+- Cold identity: one fresh boot per cold request.
+  - `prefix_grid.py select` picks `COLD_TURNS` (3) crossing requests from G1: predicted grid restore beyond the
+    legacy one, confirmed `restore=grid` first, one per task first.
+  - Each is re-sent verbatim from G1's transcript as the first request of its own fresh boot K1..K3 (nothing stored
+    yet, `restored` must be 0).
+  - The boots alternate grid / legacy (`COLD_MODES=alternate|grid|legacy|both`).
+  - Why one boot each: there is no endpoint that empties the tier, and on one boot every later request would restore
+    the shared 40k history.
 - Guard: `warm_bracket.sh C` with `PRIME=cold PHASES=c1,25k` on a grid boot (`GUARD=both` adds a legacy boot and the
   ±8 % tok/s check).
-- `prefix_grid.py report` writes `report.md` / `summary.json`: per-request table (prompt, predicted and measured legacy
-  and grid restore, rows saved, TTFT L vs G, Δ), totals per arm (Σ TTFT, mean TTFT of crossing and other requests,
-  `/metrics` `prefix_grid` deltas), the identity tables, guards, boots (Xid before/after, boot and app seconds).
-  Verdict: `stop` (Xid or fatal line; the driver stops at once), `reject` (any per-request hash difference across
-  the arms, or a cold re-send differing), `incomplete`, `promote` (crossing TTFT lower on both G samples than on both
-  L samples, other requests within +8 %, guards ok) or `no-gain`.
+- `prefix_grid.py report` writes `report.md` / `summary.json` with:
+  - a per-request table: prompt, predicted and measured legacy and grid restore, rows saved,
+    [TTFT](../../docs/glossary.md#ttft) L vs G, Δ;
+  - totals per arm: Σ TTFT, mean TTFT of crossing and other requests, `/metrics` `prefix_grid` deltas;
+  - the identity tables, guards, and boots (Xid before/after, boot and app seconds).
+- The report's verdict is one of:
+  - `stop`: Xid or fatal line; the driver stops at once;
+  - `reject`: any per-request hash difference across the arms, or a cold re-send differing;
+  - `incomplete`;
+  - `promote`: crossing TTFT lower on both G samples than on both L samples, other requests within +8 %, guards ok;
+  - `no-gain`.
 
 ```bash
 WW_IMAGE=white-whale:<sha> STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/prefix_grid.sh
@@ -765,9 +901,11 @@ The session runs one step per invocation, so every command stays under 10 min an
 - **Seeded re-sends** (`STEP=seed ARM=B|K`) send a pick at T = 1 with a fixed seed. On B the previous request goes
   first with `max_tokens` 1, so the pick restores at its clip; on K the pick runs cold.
 - **Paired chain re-send** (`STEP=pair HALF=a|b` on fresh `L-pair` / `B-pair` boots): `turn_ttft.py chain` replays
-  B's `t1a` / `t1b` in recorded order, open loop. It sends the exact recorded messages with the same seeds,
-  temperature, `max_tokens` and think style, and waits the recorded tool delays. `TSET=t2` re-sends the seed-1000 runs (`pair2-*`);
-  `MIN_GAP=S` waits at least S s before every request but the first (`pair-*-gapS`: a user slower than the fixture).
+  B's `t1a` / `t1b` in recorded order, open loop.
+  - It sends the exact recorded messages with the same seeds, temperature, `max_tokens` and think style, and waits
+    the recorded tool delays.
+  - `TSET=t2` re-sends the seed-1000 runs (`pair2-*`).
+  - `MIN_GAP=S` waits at least S s before every request but the first (`pair-*-gapS`: a user slower than the fixture).
 - **Own-output picks** (`STEP=select KIND=own-exact`, `turn_ttft.py select --kind own-exact` on E's g1/g2): requests
   restored at an end clip (`restore=own-output-exact`); `STEP=cold ARM=KE|KW PICK=i KIND=own-exact` re-sends them
   cold. `turn_ttft.py classes` counts `own-output-exact` and `own-output-kv` restores per class.
@@ -799,12 +937,15 @@ probe is a few-shot multi-turn GSM8K.
   the quality probe of own-output reuse (gold exemplars never hold a generated answer). `tools/needles.py --own-turn`
   is its needle counterpart (a passphrase from the document and a code from the model's own previous answer).
 
-**GPU lock:** `boot`, `cold`, `seed` and `guard` end the previous hold, then take the [GPU job lock](#gpu-job-lock)
-(waiting up to 120 s: a released hold can keep it for a moment after its `DONE` file appears) before they stop
-production. The held `warm_bracket.sh` inherits it and keeps it after the step exits, until `release` or `end`. A
-guard whose `warm_bracket.sh` exits non-zero fails the step. A hold that writes no `DONE` within 10 min of its
-`RELEASE` (dead without its trap, or stuck) has its engine taken down by `release` (log saved first), so the restore
-never meets it on the cards ([pass 7, V2](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v2-the-restore-rule-starts-production-beside-an-orphaned-harness-engine)).
+**GPU lock:** `boot`, `cold`, `seed` and `guard` take the [GPU job lock](#gpu-job-lock) before they stop production.
+
+- They end the previous hold first, then wait up to 120 s for the lock: a released hold can keep it for a moment
+  after its `DONE` file appears.
+- The held `warm_bracket.sh` inherits the lock and keeps it after the step exits, until `release` or `end`.
+- A guard whose `warm_bracket.sh` exits non-zero fails the step.
+- A hold that writes no `DONE` within 10 min of its `RELEASE` (dead without its trap, or stuck) has its engine taken
+  down by `release` (log saved first). So the restore never meets it on the cards
+  ([pass 7, V2](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v2-the-restore-rule-starts-production-beside-an-orphaned-harness-engine)).
 
 Unit tests: `python3 -m unittest tests.test_turn_ttft`. They cover the classifier on the trimmed fixture
 `tests/fixtures/turn_ttft`, chain and re-send against the mock engine's `/v1/chat/completions`, the report and the
@@ -830,10 +971,15 @@ SERVER=external ./prompts.sh vllm-prompts                 # uses --no-metrics au
 ```
 
 The app fixture (planning and default sets, C1 and C3, T = 0 / 1) and the six-edit cold wave against vLLM have their
-own driver, [`vllm_reference.sh`](vllm_reference.sh): it stops production (and refuses while the inference GPUs are
-still busy), boots `VLLM_COMPOSE` (the recipe's compose file; required) with a fresh LMCache disk dir, warms up, runs each arm of `ARMS` with vLLM's `/metrics`
-(`vllm:spec_decode_*` counters) saved before and after, and restores production on EXIT. vLLM reads thinking and
-effort from `chat_template_kwargs` (`app_build.py --chat-template-kwargs`, `CTK` in the driver). Run it with nohup:
+own driver, [`vllm_reference.sh`](vllm_reference.sh). It:
+
+1. stops production (and refuses while the inference GPUs are still busy);
+2. boots `VLLM_COMPOSE` (the recipe's compose file; required) with a fresh LMCache disk dir and warms up;
+3. runs each arm of `ARMS` with vLLM's `/metrics` (`vllm:spec_decode_*` counters) saved before and after;
+4. restores production on EXIT.
+
+vLLM reads thinking and effort from `chat_template_kwargs` (`app_build.py --chat-template-kwargs`, `CTK` in the
+driver). Run it with nohup:
 
 ```bash
 VLLM_COMPOSE=<recipe compose file> nohup env -u SHELLOPTS bash benchmarks/harness/vllm_reference.sh benchmarks/results/agents/<dir> > <dir>/driver.out 2>&1 &
@@ -859,15 +1005,23 @@ captures `DUR` seconds after `DELAY`. Analyse the export with `analysis/nsys_vll
 | `nsys_range_api.py` | nsys sqlite, comma-separated NVTX range names | per step: host time inside each range on the engine thread, split into CUDA API calls (one row per correlation id, calls and ms) and host code |
 | `nsys_vllm_step.py` | nsys sqlite of a graph-replay decode (vLLM under `nsys-vllm.yml`), or of the engine with `STEP_KERNEL=^gather_embed$` | per step and device: kernels in target replays / other replays / eager, runtime API, kernel families (all-reduce, router, experts, attention, GEMM, norm, sampling, drafter), copies, the largest idle gaps by kernel transition, both / one / neither busy ([round-2 note](../../docs/notes/planning-gap-round2-2026-12-13.md)) |
 | `nsys_overlap.py` | nsys sqlite (`WW_NVTX=1`) | per decode step: time both GPUs run work, one GPU alone, neither (`hop_poll` spins are not work), and the kernel families that run while the other GPU has no work ([planning gap ledger](../../docs/notes/planning-gap-ledger-2026-12-12.md)) |
-| `nsys_select_phase.py` | nsys sqlite | per drafter window: the select phase on the host clock split into the forward's GPU tail and the device span; kernels by family, device-B idle by what precedes and follows it, host time blocked per synchronous copy (`--dump N`: one window's timeline) ([round-2 note §10](../../docs/notes/planning-gap-round2-2026-12-13.md#10-measured-the-drafters-select-phase-the-device-side-gate-not-built-2026-12-13)) |
+| `nsys_select_phase.py` | nsys sqlite | per drafter window: the select phase on the host clock, split into the forward's GPU tail and the device span; more breakdowns below ([round-2 note §10](../../docs/notes/planning-gap-round2-2026-12-13.md#10-measured-the-drafters-select-phase-the-device-side-gate-not-built-2026-12-13)) |
 | `nsys_route_readback.py` | nsys sqlite (`WW_NVTX=1`) | route read-back (`res_wait`) split into GPU wait (until the awaited copy and the kernel before it finish) and API overhead (copy done → call returns), per step and per call, from CUPTI event-sync and event-record rows |
 | `nsys_dep_gaps.py` | nsys sqlite | which cross-GPU copy or kernel a dependency gap waited for |
 | `nsys_callchains.py` | nsys sqlite, API names | time per API call by native caller (CUDA backtraces) |
 | `nsys_kernel_shapes.py` | nsys sqlite | distinct launch shapes per kernel (CUDA-graph feasibility) |
 | `perf_cuda_api.py` | `perf script` output | engine thread samples per CUDA call vs host code |
 | `prefill_timing.py` | server log with `docker logs -t` timestamps from a `WW_PREFILL_TIMING=1` boot (+ the prime JSONL) | per prompt chunk: time by position bucket, host phase split, inter-chunk gaps (prefix stores), session order (round robin), prefill ends and first-token delays (r78) |
-| `prefix_tier_replay.py` | a session W-style burst arm (`runs/server.log.gz`, `runs/metrics-*-after.json`, `runs/flags-boot.json`, `prefix.ls`) | the RAM prefix tier replayed entry by entry through the prime, C6 wave 0 and wave 1 under `oldest`, `burst` or `chain` (+ protect): which `last_prefix` is lost and why, wave-1 RAM / disk; under the measured rule it checks RAM bytes, burst counters and restore sources against `/metrics` ([note §9](../../docs/notes/burst-ttft-and-share-extents-2026-12-13.md#9-round-2-what-the-ram-tier-held-and-the-chain-rule-2026-12-13-cpu)) |
+| `prefix_tier_replay.py` | a session W-style burst arm (`runs/server.log.gz`, `runs/metrics-*-after.json`, `runs/flags-boot.json`, `prefix.ls`) | the RAM prefix tier replayed entry by entry through the prime, C6 wave 0 and wave 1; more below ([note §9](../../docs/notes/burst-ttft-and-share-extents-2026-12-13.md#9-round-2-what-the-ram-tier-held-and-the-chain-rule-2026-12-13-cpu)) |
 | `nsys_prefill.py` | nsys sqlite of a `WW_NVTX=1` prompt capture + the same timestamped log | per prompt chunk: per-GPU busy, both / one / neither busy, kernel families, copies by kind (pinned host → device counted as H2D even when CUPTI says PtoP) with the time no kernel ran, NVTX host ranges (r78) |
+
+More output of two of the tools:
+
+- `nsys_select_phase.py` also shows kernels by family, device-B idle by what precedes and follows it, and host time
+  blocked per synchronous copy (`--dump N`: one window's timeline).
+- `prefix_tier_replay.py` runs the replay under `oldest`, `burst` or `chain` (+ protect). It shows which
+  `last_prefix` is lost and why, and wave-1 RAM / disk. Under the measured rule it checks RAM bytes, burst counters
+  and restore sources against `/metrics`.
 
 ## Kernel microbenchmarks
 
@@ -883,12 +1037,29 @@ Per-kernel micro harnesses from earlier rounds are in `../micro/`.
 
 | Script | Does |
 |---|---|
-| `hang/hang_watchdog.sh <out-dir> <label>` | Beside a boot: when `/health` answers 503 `down` (the engine's step hang or another fault) or `/metrics` shows active requests and `processed_tokens` frozen for 5 min, writes `HANG-<label>`, dumps host stacks, triggers a user GPU core if the boot armed one, runs cuda-gdb on any core, saves the log, stops the container. Whichever comes first fires, once. It closes every inherited descriptor first (never the holder of the [GPU job lock](#gpu-job-lock)) and ends on its own once the container is gone; `confidence_trace_boot.sh` registers it in `HARNESS_BG_PIDS`, `warm_bracket.sh` kills it in its own handler |
+| `hang/hang_watchdog.sh <out-dir> <label>` | Beside a boot: captures a hang once and stops the container ([watchdog](#hang-watchdog)) |
 | `hang/hang_stacks.sh stacks <container> <out-prefix>` | gdb sidecar (`ds4-gdb:local`, `--pid=container:`, `SYS_PTRACE` only): 2 symbolised `thread apply all bt` samples 5 s apart, per-thread state/wchan, `/proc/<pid>/maps`, a `verdict=symbolised` line |
 | `hang/hang_stacks.sh cudacore <core> <binary\|container\|image> <out>` | `cuda-gdb target cudacore` on a GPU core (exception, kernel, `$errorpc` disassembly, warps, registers), no GPU used |
-| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores). Holds the [GPU job lock](#gpu-job-lock) for the whole run (its arms inherit it); production restored at the end by its exit trap alone (the `session.sh` copy's own restore line is dropped; [pass 7, V5](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v5-clear_mode3_hangsh-runs-a-session-without-the-lock-and-restores-around-the-rule)). Defaults to `${WW_IMAGE:-white-whale:latest}` + the main checkout (`IMG=` / `WT=` override); see the note below the table |
+| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores) ([clearance run](#clear-mode3-hang)); see [hang-capture boots](#hang-capture-boots) |
 
-- **Hang-capture boots keep the engine up** (since 2026-12-13,
+<a id="hang-watchdog"></a>`hang/hang_watchdog.sh`:
+
+- It fires once, on whichever comes first: `/health` answers 503 `down` (the engine's step hang or another fault),
+  or `/metrics` shows active requests and `processed_tokens` frozen for 5 min.
+- It then writes `HANG-<label>`, dumps host stacks, triggers a user GPU core if the boot armed one, runs cuda-gdb on
+  any core, saves the log and stops the container.
+- It closes every inherited descriptor first (never the holder of the [GPU job lock](#gpu-job-lock)) and ends on its
+  own once the container is gone.
+- `confidence_trace_boot.sh` registers it in `HARNESS_BG_PIDS`; `warm_bracket.sh` kills it in its own handler.
+
+<a id="clear-mode3-hang"></a>`clear_mode3_hang.sh`:
+
+- It holds the [GPU job lock](#gpu-job-lock) for the whole run; its arms inherit it.
+- Its exit trap alone restores production at the end; the `session.sh` copy's own restore line is dropped
+  ([pass 7, V5](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v5-clear_mode3_hangsh-runs-a-session-without-the-lock-and-restores-around-the-rule)).
+- It defaults to `${WW_IMAGE:-white-whale:latest}` + the main checkout (`IMG=` / `WT=` override).
+
+- <a id="hang-capture-boots"></a>**Hang-capture boots keep the engine up** (since 2026-12-13,
   [API pass 4, P1](../../docs/notes/code-review-api-pass4-2026-12-13.md#p1-the-engine-watchdog-races-the-harnesss-hang-forensics)):
   - Boots with the watchdog or GPU cores pass `lib.sh` `HANG_CAPTURE_ENV` (`WW_FAULT_EXIT_SECONDS=0`):
     `warm_bracket.sh` (`WATCHDOG=1` or `CORES=1`, in `SESSION_ENV`), `confidence_trace_boot.sh`, `clear_mode3_hang.sh`.
