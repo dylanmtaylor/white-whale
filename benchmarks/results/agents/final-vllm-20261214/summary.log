@@ -1,2 +1,4 @@
 N1-400k prime=181.28857443299967s decode=292.3 305.9  request_errors=0 xids=0
 N1-400k2 prime=0.8473312530004478s decode=327.9 332.5  request_errors=0 xids=0
+V1-400k prime=380.64743047400043s decode=103.9 165.7  request_errors=0 xids=0
+V1-400k2 prime=1.5403318789994955s decode=196.0 179.3  request_errors=0 xids=0

@@ -1,2 +1,3 @@
 2026-12-14T03:00:56-08:00 stop_production: stopping white-whale; session marker /home/theo/llm/white-whale/benchmarks/results/agents/final-vllm-20261214/production-stopped
 2026-12-14T04:21:12-08:00 final.sh 676517: end of run (exit 0): nested under 675147, which applies the restore rule at its end
+2026-12-14T06:05:20-08:00 final.sh 1290434: end of run (exit 0): nested under 675147, which applies the restore rule at its end
