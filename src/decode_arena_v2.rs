@@ -58,6 +58,15 @@ pub(super) struct Config {
     pub(super) max_slice: usize,
 }
 
+/// [`config`]'s verdict only: the boot check (`env_registry::PARSED`) runs it before the model opens.
+pub(crate) fn validate(
+    flag: Result<String, std::env::VarError>,
+    mib: Result<String, std::env::VarError>,
+    max_slice_mib: Result<String, std::env::VarError>,
+) -> anyhow::Result<()> {
+    config(flag, mib, max_slice_mib).map(drop)
+}
+
 /// Parse `WW_DECODE_ARENA`, `WW_DECODE_ARENA_MIB` and
 /// `WW_DECODE_ARENA_MAX_SLICE_MIB`: `Ok(Some)` only for
 /// `WW_DECODE_ARENA=2`. `0`, `1` and unset are not this arena (`1` is v1,

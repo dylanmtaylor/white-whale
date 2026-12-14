@@ -120,6 +120,16 @@ read it.
   and the process exits non-zero, so `restart: always` restarts the engine; 0 keeps it up and only reports.
 - Before that exit, open connections get 10 s to finish and the inference thread up to 30 s to end, so the prefix
   tier writes its pending persists; a thread stuck in a faulted device is not waited for longer.
+- When the thread is still busy after those 30 s (stuck in the driver), the process ends with `_exit(1)` after
+  flushing its logs: no exit handlers and no CUDA runtime teardown, which could block on a lock the stuck thread
+  holds and keep the container from exiting and restarting. Its pending prefix persists are lost; their temporary
+  files are removed at the next boot. A thread that ended takes the normal exit (since 2026-12-13,
+  [API pass 2, N3](docs/notes/code-review-api-pass2-2026-12-13.md#n3-the-fault-exit-with-a-busy-worker-runs-process-exit-teardown)).
+- A bad `WW_FAULT_EXIT_SECONDS` (or any serving setting read after the load) fails the boot before the model loads.
+- A stop (SIGTERM or SIGINT: `tools/ww down`, `docker stop`) is no fault: open requests get `WW_SHUTDOWN_DRAIN_S`
+  (default 120 s) to finish, then the remaining connections are closed; the inference thread is joined (the prefix
+  tier flushes) and the exit code is 0. A second signal during the drain shortens the rest to 5 s
+  ([Limits](#limits)).
 - A fault that survives a restart (a broken card) repeats the cycle: one full model load, 503 `down`, exit. Docker
   restarts at once each time (its back-off resets after 10 s of running), so `ww status` and the logs show it.
 - Request errors that are not sticky CUDA errors (an out-of-memory the scratch recovery could not absorb, a cached
@@ -320,6 +330,8 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `closed_idle_timeout` | u64 | C | Kept-alive connections closed after the idle timeout |
 | `closed_body_stalled` | u64 | C | Closed because a request body stopped arriving |
 | `closed_idle_at_cap` | u64 | C | Kept-alive connections with no request in flight, shut down gracefully because every slot was taken |
+| `closed_write_stalled` | u64 | C | Closed because a response write made no progress for `WW_HTTP_WRITE_TIMEOUT_S` (the client stopped reading) |
+| `closed_at_shutdown` | u64 | C | Still open when a stop's drain deadline (`WW_SHUTDOWN_DRAIN_S`) passed, closed |
 
 **`gpu[]`** (absent when no device is visible or with `WW_METRICS_GPU=0`): `index` (engine-visible ordinal), `mem_used`, `mem_total` (bytes, `cudaMemGetInfo` on a short-lived thread, cached 1 s; no NVML, so no UUID, utilisation or power: `ww-top` reads those from `nvidia-smi`).
 
@@ -694,15 +706,21 @@ Other request errors (all 400): a final assistant message (`assistant-prefill co
 | Requests being tokenized at once | `max(WW_MAX_LIVE_SEQS, 8)` | encoder semaphore |
 | Request body | 32 MiB | `BODY_LIMIT` |
 | Stop sequences | 16, each 1-1024 bytes | `prepare` |
-| Slow reader | Stream dropped after 3 s without reading a full buffer | `WRITE_TIMEOUT` |
+| Slow reader, per event | The request is cancelled when its stream's buffer is not read for 3 s | `WRITE_TIMEOUT` |
+| Slow reader, per connection | 60 s without progress on a response write closes the connection, in flight or not | `WW_HTTP_WRITE_TIMEOUT_S` |
 | Request headers | 30 s: from the accept on a new connection, from the next request's first byte on a kept-alive one | `WW_HTTP_HEADER_TIMEOUT_S` |
 | Idle connection | 600 s without a request in flight; also a request body that stops arriving for that long | `WW_HTTP_IDLE_TIMEOUT_S` |
 | Open connections | 1024; further clients wait in the kernel's accept queue. While every slot is taken, idle kept-alive connections are shut down within ~1 s to free slots | `WW_HTTP_MAX_CONNECTIONS` |
+| Stop drain | 120 s for open requests after SIGTERM or SIGINT, then the rest are closed; 5 s after a second signal | `WW_SHUTDOWN_DRAIN_S` |
 
 - 429 `too many pending requests`: every tokenizer slot is busy. 429 `inference queue is full`: the intake queue is full. Neither is retried by the server.
 - With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the benchmark workstation uses 65536; `deploy/.env.example` sets it).
-- Connection deadlines never cut a request in flight: from its complete headers until its response is written, neither timeout applies. The engine has no request timeout of its own, so a prefill of minutes before the first byte (a 500k-token prompt) and a stream of any length run to the end. Slow readers are handled by the stream's own 3 s limit (since 2026-12-13, [code review M4](docs/notes/code-review-api-2026-12-13.md#m4-no-header-read-timeout-idle-timeout-or-connection-cap)).
-- `0` turns either timeout off. `/metrics` `http` counts the connections each deadline closed.
+- The header and idle deadlines never cut a request in flight: from its complete headers until its response is written, neither applies. The engine has no request timeout of its own, so a prefill of minutes before the first byte (a 500k-token prompt) and a stream of any length run to the end (since 2026-12-13, [code review M4](docs/notes/code-review-api-2026-12-13.md#m4-no-header-read-timeout-idle-timeout-or-connection-cap)).
+- Slow readers meet two limits:
+  - the stream's own 3 s limit cancels the generation (`requests_cancelled`) when the client does not take the next events;
+  - the write timeout closes the connection when the socket accepts no byte for 60 s. The client stopped reading (a suspended process, a sleeping laptop, a dead path), so without it the connection would hold its slot and a stop until the kernel gave up on the peer ([API pass 2, N1](docs/notes/code-review-api-pass2-2026-12-13.md#n1-the-graceful-stop-has-no-drain-or-write-deadline)).
+- A stream that keeps reading is never cut by either: the write clock restarts at every accepted byte.
+- `0` turns any of the three timeouts off, and `WW_SHUTDOWN_DRAIN_S=0` waits for open requests without a deadline. Keep the drain below the Compose `stop_grace_period` (4 min), or Docker's SIGKILL ends the process before the prefix tier flushes. `/metrics` `http` counts the connections each deadline closed.
 - The connection layer runs from the bind on, so the deadlines and the cap also apply while the engine is starting
   ([Health](#health)); a bad `WW_HTTP_*` value fails the boot before the model loads.
 

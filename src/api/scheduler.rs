@@ -99,10 +99,14 @@ pub(super) struct PrefixWait {
 }
 impl PrefixWait {
     pub(super) fn configured() -> Result<Option<Self>> {
-        let ms: u64 = match crate::env::var("WW_PREFIX_WAIT_MS") {
-            Ok(value) => value.parse().context("WW_PREFIX_WAIT_MS must be an integer")?,
-            Err(std::env::VarError::NotPresent) => 0,
-            Err(error) => return Err(error.into()),
+        Self::parse(crate::env::var("WW_PREFIX_WAIT_MS").ok().as_deref())
+    }
+    /// `WW_PREFIX_WAIT_MS`: unset or empty = 0 (off), else 0..=10000. The boot check runs it before
+    /// the model loads (`api::boot_env`, review pass 2 N2).
+    pub(super) fn parse(value: Option<&str>) -> Result<Option<Self>> {
+        let ms: u64 = match value.filter(|v| !v.is_empty()) {
+            Some(value) => value.parse().context("WW_PREFIX_WAIT_MS must be an integer")?,
+            None => 0,
         };
         ensure!(ms <= 10_000, "WW_PREFIX_WAIT_MS must be between 0 and 10000");
         Ok((ms != 0).then(|| Self { max_ms: ms, ..Self::default() }))
@@ -117,15 +121,17 @@ pub(super) struct Limits {
 }
 impl Limits {
     pub(super) fn configured() -> Result<Self> {
-        fn setting(name: &str, default: usize) -> Result<usize> {
-            match crate::env::var(name) {
-                Ok(s) => s
-                    .parse()
-                    .with_context(|| format!("{name} must be an integer")),
-                Err(std::env::VarError::NotPresent) => Ok(default),
-                Err(e) => Err(e.into()),
+        Self::from_lookup(&|name| crate::env::var(name).ok())
+    }
+    /// `WW_MAX_SEQS`, `WW_MAX_LIVE_SEQS`, `WW_SWAP_QUANTUM_STEPS` from `var` (unset or empty = the
+    /// default). The boot check runs it before the model loads (`api::boot_env`, review pass 2 N2).
+    pub(super) fn from_lookup(var: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
+        let setting = |name: &str, default: usize| -> Result<usize> {
+            match var(name).filter(|s| !s.is_empty()) {
+                Some(s) => s.parse().with_context(|| format!("{name} must be an integer, got {s:?}")),
+                None => Ok(default),
             }
-        }
+        };
         let resident = setting("WW_MAX_SEQS", MAX_SEQS)?;
         let live = setting("WW_MAX_LIVE_SEQS", 32)?;
         let quantum = setting("WW_SWAP_QUANTUM_STEPS", 32)?;

@@ -47,7 +47,7 @@ pub(crate) static FLAGS: &[&str] = &[
     "WW_HOP_FUSION_TP_RETURN", "WW_HOP_STAGE0_BATCHES", "WW_HOP_STAGE0_CHECK_STRIDE",
     "WW_HOP_STAGE0_JSON", "WW_HOP_STAGE0_ROUNDS", "WW_HOP_STAGE0_SIZES",
     "WW_HOP_STAGE0_STRESS_HOPS", "WW_HOP_STAGE0_TIMEOUT_MS", "WW_HOST_PAGE_POLICY", "WW_HOT_PIN",
-    "WW_HOT_VERIFY", "WW_HTTP_HEADER_TIMEOUT_S", "WW_HTTP_IDLE_TIMEOUT_S", "WW_HTTP_MAX_CONNECTIONS", "WW_H_BF16", "WW_IDLE_OWN_OUTPUT", "WW_IDLE_OWN_OUTPUT_FIRST", "WW_IDLE_OWN_OUTPUT_MAX_ROWS",
+    "WW_HOT_VERIFY", "WW_HTTP_HEADER_TIMEOUT_S", "WW_HTTP_IDLE_TIMEOUT_S", "WW_HTTP_MAX_CONNECTIONS", "WW_HTTP_WRITE_TIMEOUT_S", "WW_H_BF16", "WW_IDLE_OWN_OUTPUT", "WW_IDLE_OWN_OUTPUT_FIRST", "WW_IDLE_OWN_OUTPUT_MAX_ROWS",
     "WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", "WW_IDLE_OWN_OUTPUT_STEP_ROWS", "WW_IDLE_TOOL_PREFILL_MAX_TOKENS", "WW_IMAGE_TAG", "WW_INDEX_SCORE_EPILOGUE",
     "WW_INDEX_SELECT_BATCH", "WW_INDEX_SELECT_BATCH_MIB", "WW_INDEX_SELECT_RADIX",
     "WW_LANES_TEST_CHUNK", "WW_LANES_TEST_CHUNKS", "WW_LANES_TEST_DECODE", "WW_LANES_TEST_WARM",
@@ -83,7 +83,7 @@ pub(crate) static FLAGS: &[&str] = &[
     "WW_RENDER_OUT", "WW_RESERVE_LOG",
     "WW_RESERVE_ON_FAIL", "WW_RESIDENCY_CENSUS", "WW_RESIDENT_DISPATCH", "WW_RESIDENT_NOWAIT", "WW_RES_ACQUIRE_LITE",
     "WW_REUSE_QUANT", "WW_ROUTER_VERIFY", "WW_ROUTE_TOPK_V2", "WW_SCRATCH_PREFLIGHT",
-    "WW_SCRATCH_RECOVERY_MARGIN_MIB", "WW_SCRATCH_RECOVERY_TRACE", "WW_SHARD_VERIFY",
+    "WW_SCRATCH_RECOVERY_MARGIN_MIB", "WW_SCRATCH_RECOVERY_TRACE", "WW_SHARD_VERIFY", "WW_SHUTDOWN_DRAIN_S",
     "WW_SLOT_ASYNC_ALLOC", "WW_SLOT_FREE_ALL", "WW_SLOT_POOL_INTERNAL_DEPS", "WW_SLOT_TABLE_BATCH",
     "WW_SLOT_TABLE_VERIFY", "WW_SPEC_ACCEPT", "WW_SPEC_ACCEPT_DELTA", "WW_SPEC_ACCEPT_EPS", "WW_SPEC_K", "WW_SPEC_K_SOLO", "WW_SPEC_PROBE", "WW_SPEC_SAMPLING", "WW_SPEC_SAMPLING_ADAPTIVE_TAU", "WW_SPEC_SAMPLING_DEVICE", "WW_SPEC_SAMPLING_DRAFT_TEMP", "WW_SPEC_VERIFY_HOIST_Q", "WW_SPEC_VERIFY_PREFETCH", "WW_SPEC_VERIFY_SPLIT", "WW_SPLIT_ARGMAX", "WW_STABLE_DOT_WS",
     "WW_STABLE_DOT_WS_R", "WW_STABLE_DOT_WS_TB", "WW_STAGE_FULL", "WW_STAGE_STREAM",
@@ -220,6 +220,133 @@ pub(crate) static CHOICES: &[(&str, &[&str])] = &[
     ("WW_POOL_CLASSES", &["0", "1", "2"]),
 ];
 
+/// A view of the environment: the value of a name, `None` when unset.
+pub(crate) type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// Settings whose reader has its own strict parse, often over several names at once (a bound that
+/// depends on another setting): the boot check runs that parse over the environment before the
+/// model opens (code review API pass 2, N2). Before, `WW_FAULT_EXIT_SECONDS=30s` or
+/// `WW_MAX_LIVE_SEQS=32x` failed only after the multi-minute load, and `restart: always` repeated
+/// the load. A check runs when one of its `names` is set (empty included: the readers decide what
+/// an empty value means); it reads any other name it needs through the lookup.
+pub(crate) struct Parsed {
+    pub names: &'static [&'static str],
+    pub check: fn(Lookup) -> Result<(), String>,
+}
+
+fn anyhow_text<T>(r: anyhow::Result<T>) -> Result<(), String> {
+    r.map(drop).map_err(|e| format!("{e:#}"))
+}
+fn var_result(var: Lookup, name: &str) -> Result<String, std::env::VarError> {
+    var(name).ok_or(std::env::VarError::NotPresent)
+}
+
+pub(crate) static PARSED: &[Parsed] = &[
+    // Read by `serve` after the model load (review pass 2, N2).
+    Parsed { names: &["WW_FAULT_EXIT_SECONDS"], check: crate::api::boot_env::fault_exit },
+    Parsed { names: &["WW_SHUTDOWN_DRAIN_S"], check: crate::api::boot_env::shutdown_drain },
+    Parsed {
+        names: &["WW_MAX_LIVE_SEQS", "WW_MAX_SEQS", "WW_SWAP_QUANTUM_STEPS"],
+        check: crate::api::boot_env::sequence_limits,
+    },
+    Parsed { names: &["WW_PREFIX_WAIT_MS"], check: crate::api::boot_env::prefix_wait },
+    Parsed { names: &["WW_SWAP_DISK_MIB", "WW_SWAP_RAM_MIB"], check: crate::api::boot_env::swap_budgets },
+    // Read by `Startup::bind`, before the load; listed so every integer has one boot-time check.
+    Parsed {
+        names: &["WW_HTTP_HEADER_TIMEOUT_S", "WW_HTTP_IDLE_TIMEOUT_S", "WW_HTTP_MAX_CONNECTIONS", "WW_HTTP_WRITE_TIMEOUT_S"],
+        check: crate::api::boot_env::http_limits,
+    },
+    // Read while the model opens (minutes into the load).
+    Parsed {
+        names: &["WW_DECODE_ARENA_IDLE_STEPS", "WW_DECODE_ARENA_MAX_SLICE_MIB", "WW_DECODE_ARENA_MIB"],
+        check: |var| {
+            let flag = || var_result(var, "WW_DECODE_ARENA");
+            anyhow_text(crate::runtime::decode_arena::validate(
+                flag(),
+                var_result(var, "WW_DECODE_ARENA_MIB"),
+                var_result(var, "WW_DECODE_ARENA_IDLE_STEPS"),
+            ))?;
+            anyhow_text(crate::runtime::decode_arena_v2::validate(
+                flag(),
+                var_result(var, "WW_DECODE_ARENA_MIB"),
+                var_result(var, "WW_DECODE_ARENA_MAX_SLICE_MIB"),
+            ))
+        },
+    },
+    Parsed {
+        names: &["WW_HOP_FUSION_ROWS", "WW_HOP_FUSION_STAGING_X_ROWS", "WW_HOP_FUSION_TIMEOUT_MS"],
+        check: |var| {
+            anyhow_text(crate::hop::parse_rows(var("WW_HOP_FUSION_ROWS").as_deref()))?;
+            anyhow_text(crate::hop::parse_staging_x_rows(var("WW_HOP_FUSION_STAGING_X_ROWS").as_deref()))?;
+            anyhow_text(crate::hop::parse_timeout_ms(var("WW_HOP_FUSION_TIMEOUT_MS").as_deref()))
+        },
+    },
+    Parsed {
+        names: &["WW_MEMINFO_CACHE_DRIFT_MIB", "WW_MEMINFO_CACHE_EVERY"],
+        check: |var| {
+            crate::moe::meminfo::parse_with(
+                var("WW_MEMINFO_CACHE").as_deref(),
+                var("WW_MEMINFO_CACHE_EVERY").as_deref(),
+                var("WW_MEMINFO_CACHE_DRIFT_MIB").as_deref(),
+                var("WW_MEMINFO_CACHE_VERIFY").as_deref(),
+                var("WW_MEMINFO_CACHE_STRICT").as_deref(),
+                var("WW_MEMINFO_CACHE_PREQUERY").as_deref(),
+            )
+            .map(drop)
+        },
+    },
+    Parsed {
+        names: &["WW_PEER_OUTPUT_RING", "WW_PEER_OUTPUT_RING_MAX_MIB"],
+        check: |var| {
+            crate::moe::peer_ring::parse(var("WW_PEER_OUTPUT_RING").as_deref(), var("WW_PEER_OUTPUT_RING_MAX_MIB").as_deref())
+                .map(drop)
+        },
+    },
+    Parsed {
+        names: &["WW_PROMPT_BUFFER_RELEASE_FLOOR_MIB", "WW_PROMPT_BUFFER_RELEASE_IDLE_STEPS"],
+        check: |var| {
+            crate::runtime::prompt_release::parse(
+                var("WW_PROMPT_BUFFER_RELEASE").as_deref(),
+                var("WW_PROMPT_BUFFER_RELEASE_FLOOR_MIB").as_deref(),
+                var("WW_PROMPT_BUFFER_RELEASE_IDLE_STEPS").as_deref(),
+            )
+            .map(drop)
+        },
+    },
+    Parsed {
+        names: &["WW_SCRATCH_RECOVERY_MARGIN_MIB"],
+        check: |var| anyhow_text(crate::runtime::scratch_recovery_margin(var_result(var, "WW_SCRATCH_RECOVERY_MARGIN_MIB"))),
+    },
+    Parsed {
+        names: &["WW_SPEC_K", "WW_SPEC_K_SOLO"],
+        check: |var| {
+            let multi = crate::model::spec_k_from(var).map_err(|e| format!("{e:#}"))?;
+            anyhow_text(crate::model::spec_width::SpecWidth::parse(multi, var("WW_SPEC_K_SOLO").as_deref()))
+        },
+    },
+    Parsed {
+        names: &["WW_TP2_PRELOAD_LAYERS"],
+        check: |var| {
+            let tp2 = var("WW_TP2_PREFILL").as_deref() == Some("1");
+            anyhow_text(crate::moe::encoder_preload_layers(var_result(var, "WW_TP2_PRELOAD_LAYERS"), tp2))
+        },
+    },
+    Parsed {
+        names: &["WW_TRANSIENT_POOL_MIB"],
+        check: |var| anyhow_text(crate::runtime::transient_pool_limit(var_result(var, "WW_TRANSIENT_POOL_MIB"))),
+    },
+];
+
+/// The refusals of the [`PARSED`] checks over `vars`.
+pub(crate) fn parsed_refusals(vars: &[(String, String)]) -> Vec<String> {
+    let lookup = |name: &str| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+    PARSED
+        .iter()
+        .filter(|p| p.names.iter().any(|n| lookup(n).is_some()))
+        .filter_map(|p| (p.check)(&lookup).err())
+        .collect()
+}
+
 /// The refusal for one setting (`None` = valid or not checked here). Order: the runtime flag's
 /// own validator (the one `POST /admin/flags` runs), then the integer table, then the 0/1 switches,
 /// then the word settings of [`CHOICES`].
@@ -247,6 +374,8 @@ pub(crate) fn refusal(name: &str, value: &str) -> Option<String> {
 /// (`WW_STRICT_ENV=1`): unknown names are refusals instead of one warning line.
 pub(crate) fn verdict(vars: &[(String, String)], native: &[String], strict: bool) -> Result<Vec<String>, String> {
     let mut errors: Vec<String> = vars.iter().filter_map(|(k, v)| refusal(k, v)).collect();
+    // The readers' own parses (review pass 2, N2), once per check.
+    errors.extend(parsed_refusals(vars));
     // The native table parses with its own functions; add what it refuses and Rust did not.
     for line in native {
         let name = line.split('=').next().unwrap_or_default();

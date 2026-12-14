@@ -1158,7 +1158,7 @@ pub(crate) struct Pool {
     /// `WW_DECODE_ARENA=2`: the per-step bump arena (no reader fence).
     arena2: decode_arena_v2::Arena,
 }
-fn transient_pool_limit(value: Result<String, std::env::VarError>) -> Result<usize> {
+pub(crate) fn transient_pool_limit(value: Result<String, std::env::VarError>) -> Result<usize> {
     let mib = match value {
         Ok(v) => v
             .parse::<usize>()

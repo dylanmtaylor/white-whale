@@ -38,6 +38,7 @@ boot; it is never read as the default.**
 | Value kind | Rust reader | Native reader | Registered in |
 |---|---|---|---|
 | Integer | `env::int_or(name, default)` / `env::int_opt(name)` | `ww_env_int(name, default, lo, hi)` | `env::INTS` (range, unit) |
+| Integer with its own parse (a bound that depends on another setting) | the module's strict parse, over a lookup | — | `env_registry::PARSED` (the boot check runs that parse) |
 | 0/1 switch | exact `"1"` / `"0"` test, or `env::bool01_or` | `ww_env_bool01(name, default)` | `env_registry::BOOL01` (= `kind = "bool"` in the toml) |
 | Word list | the module's own strict parser | `ww_env_choice(name, "a,b", default)` | the native table `native/env_check.cu` |
 | Runtime flag | the flag's `encode` | the force cell | `runtime_flags::FLAGS` (its `valid` runs at boot too) |
@@ -48,6 +49,9 @@ boot; it is never read as the default.**
   the native table (`ds_env_native_check`), and lists unknown names (`WW_STRICT_ENV=1` makes them fatal). Add a
   new name to `FLAGS` and its kind to the table above; the registry tests fail until both agree with
   `tools/configuration.toml`.
+- **Every integer is checked before the load** (2026-12-13, [API pass 2 N2](docs/notes/code-review-api-pass2-2026-12-13.md#n2-serve-time-settings-are-validated-after-the-model-load)):
+  a `kind = "int"` setting without an entry in one of the tables above fails
+  `every_integer_setting_is_checked_before_the_load`, even when its reader parses strictly after the load.
 - **No environment reads in hot paths.** Code that runs per layer, per step or per draft call reads a boot-only
   value through a `OnceLock` (as `runtime::debug_sync_on`) and a runtime flag through its `Override` cell. Stage
   text for diagnostics is built lazily (`debug_sync_with(|| format!(..))`). `env_registry` tests lint `batch.rs`,

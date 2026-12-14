@@ -580,7 +580,8 @@ fn reads_are_strict() {
     // (attention_cp_index env_usize, the lanes test's env_n), by the native table, or by a reader
     // that clamps (attention_prompt_index parse_budget: boot-validated only).
     let native: BTreeSet<String> = native_table().into_iter().map(|t| t.0).collect();
-    let indirect = ["WW_CP_INDEX_BACKOFF", "WW_CP_INDEX_BLOCK", "WW_CP_INDEX_MIN_ROWS", "WW_LANES_TEST_CHUNK", "WW_LANES_TEST_CHUNKS", "WW_PROMPT_INDEX_V2_MIB"];
+    // src/prefix.rs mib_env reads the two prefix-tier budgets with its own parse (boot-validated here).
+    let indirect = ["WW_CP_INDEX_BACKOFF", "WW_CP_INDEX_BLOCK", "WW_CP_INDEX_MIN_ROWS", "WW_LANES_TEST_CHUNK", "WW_LANES_TEST_CHUNKS", "WW_PREFIX_DISK_MIB", "WW_PREFIX_RAM_MIB", "WW_PROMPT_INDEX_V2_MIB"];
     for s in crate::env::INTS {
         let read = named.contains(s.name) || native.contains(s.name) || indirect.contains(&s.name);
         assert!(read, "env::INTS {} is read by no typed getter", s.name);
@@ -662,6 +663,10 @@ fn deploy_values_pass_the_boot_check() {
                 continue;
             }
             let v = v.split(" #").next().unwrap().trim().trim_matches('"');
+            // A bare `WW_X:` passes the caller's value through, or leaves the name unset.
+            if v.is_empty() {
+                continue;
+            }
             // `${WW_X:-default}` / `${WW_X-default}`: the default is what an unset setting gives.
             let v = match v.strip_prefix("${").and_then(|x| x.strip_suffix('}')) {
                 Some(inner) => inner.split_once(":-").or_else(|| inner.split_once('-')).map_or("", |(_, d)| d),
@@ -836,5 +841,108 @@ fn hot_paths_read_no_environment() {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+}
+
+/// Integer settings with no boot-time parse of their own, and why none is needed. Every other
+/// `kind = "int"` setting is in env::INTS, a runtime flag's validator, the native table or
+/// [`PARSED`] (`every_integer_setting_is_checked_before_the_load`).
+const INT_NO_BOOT_CHECK: &[(&str, &str)] = &[
+    ("WW_DEFAULT_MAX_TOKENS", "parsed by ApiConfig::from_env in src/main.rs, before the bind and the load"),
+    ("WW_HOP_STAGE0_BATCHES", "tests/hop_fusion_stage0.rs only"),
+    ("WW_HOP_STAGE0_CHECK_STRIDE", "tests/hop_fusion_stage0.rs only"),
+    ("WW_HOP_STAGE0_ROUNDS", "tests/hop_fusion_stage0.rs only"),
+    ("WW_HOP_STAGE0_STRESS_HOPS", "tests/hop_fusion_stage0.rs only"),
+    ("WW_HOP_STAGE0_TIMEOUT_MS", "tests/hop_fusion_stage0.rs only"),
+    ("WW_NVCC_CACHE_MIB", "build.rs only (the native build, not the engine)"),
+    ("WW_NVCC_JOBS", "build.rs only (the native build, not the engine)"),
+    ("WW_TEST_CUDA_DEVICE", "a GPU unit test in src/moe.rs only"),
+];
+
+/// Code review API pass 2, N2: every integer setting is validated by the boot check, before the
+/// model loads; a new one fails this test until it is (or is listed above with its reason). No
+/// listed name may be read by `serve` or the scheduler, the code that runs after the load. The
+/// other direction (every typed-getter call names an env::INTS entry) is `reads_are_strict`.
+#[test]
+fn every_integer_setting_is_checked_before_the_load() {
+    let text = configuration_toml();
+    let native: BTreeSet<String> = native_table().into_iter().map(|t| t.0).collect();
+    let parsed: BTreeSet<&str> = PARSED.iter().flat_map(|p| p.names.iter().copied()).collect();
+    let exempt: BTreeSet<&str> = INT_NO_BOOT_CHECK.iter().map(|e| e.0).collect();
+    let mut missing = Vec::new();
+    for name in table_keys(&text, "flags") {
+        if table_field(&text, "flags", &name, "kind").as_deref() != Some("int") {
+            continue;
+        }
+        let checked = crate::env::int_spec(&name).is_some()
+            || crate::runtime_flags::FLAGS.iter().any(|f| f.name == name)
+            || native.contains(&name)
+            || parsed.contains(name.as_str());
+        if checked {
+            assert!(!exempt.contains(name.as_str()), "{name} is checked at boot: drop it from INT_NO_BOOT_CHECK");
+        } else if !exempt.contains(name.as_str()) {
+            missing.push(name);
+        }
+    }
+    assert!(missing.is_empty(), "integer settings without a boot-time check (add them to env::INTS or env_registry::PARSED): {missing:?}");
+    for (name, _) in INT_NO_BOOT_CHECK {
+        assert_eq!(table_field(&text, "flags", name, "kind").as_deref(), Some("int"), "{name}");
+    }
+    // Every PARSED name is a registered integer flag, listed once.
+    let all: Vec<&str> = PARSED.iter().flat_map(|p| p.names.iter().copied()).collect();
+    assert_eq!(all.len(), parsed.len(), "a name is in two PARSED checks");
+    for name in &all {
+        assert!(FLAGS.binary_search(name).is_ok(), "PARSED {name} is not a registered flag");
+        assert_eq!(table_field(&text, "flags", name, "kind").as_deref(), Some("int"), "PARSED {name}");
+        assert!(crate::env::int_spec(name).is_none(), "{name} is in env::INTS and PARSED");
+    }
+    // The code that runs after the load reads none of the unchecked names.
+    let api = std::fs::read_to_string(root().join("src/api.rs")).unwrap();
+    let start = api.find("pub fn serve(").expect("api::serve");
+    let serve = &api[start..start + api[start..].find("\n}\n").unwrap()];
+    let mut late = vec![("src/api.rs fn serve".to_string(), serve.to_string())];
+    for f in ["src/api/scheduler.rs", "src/api/live.rs", "src/api/liveness.rs", "src/api/shutdown.rs", "src/swap.rs"] {
+        let body = std::fs::read_to_string(root().join(f)).unwrap();
+        late.push((f.to_string(), body.split("#[cfg(test)]").next().unwrap().to_string()));
+    }
+    for (file, body) in &late {
+        for name in literals(body, PREFIX) {
+            assert!(!exempt.contains(name), "{file} reads {name}, which has no boot-time check");
+        }
+    }
+}
+
+/// Review pass 2, N2, the failing scenarios: each serving setting read after the load is refused
+/// by the boot check, with the reader's own message; the deploy defaults pass.
+#[test]
+fn serve_settings_fail_before_the_load() {
+    for (env, needle) in [
+        (&[("WW_FAULT_EXIT_SECONDS", "30s")][..], "WW_FAULT_EXIT_SECONDS must be a whole number"),
+        (&[("WW_FAULT_EXIT_SECONDS", "-1")][..], "WW_FAULT_EXIT_SECONDS must be a whole number"),
+        (&[("WW_SHUTDOWN_DRAIN_S", "2m")][..], "WW_SHUTDOWN_DRAIN_S must be a whole number"),
+        (&[("WW_MAX_LIVE_SEQS", "32x")][..], "WW_MAX_LIVE_SEQS must be an integer"),
+        (&[("WW_MAX_LIVE_SEQS", "0")][..], "WW_MAX_LIVE_SEQS must be between WW_MAX_SEQS and 64"),
+        (&[("WW_MAX_SEQS", "6"), ("WW_MAX_LIVE_SEQS", "4")][..], "WW_MAX_LIVE_SEQS must be between WW_MAX_SEQS and 64"),
+        (&[("WW_MAX_SEQS", "7")][..], "WW_MAX_SEQS must be between 1 and 6"),
+        (&[("WW_SWAP_QUANTUM_STEPS", "0")][..], "WW_SWAP_QUANTUM_STEPS must be positive"),
+        (&[("WW_PREFIX_WAIT_MS", "10001")][..], "WW_PREFIX_WAIT_MS must be between 0 and 10000"),
+        (&[("WW_SWAP_RAM_MIB", "48G")][..], "invalid WW_SWAP_RAM_MIB"),
+        (&[("WW_HTTP_WRITE_TIMEOUT_S", "x")][..], "WW_HTTP_WRITE_TIMEOUT_S must be an integer"),
+        (&[("WW_PREFIX_RAM_MIB", "2G")][..], "WW_PREFIX_RAM_MIB=\"2G\" is invalid"),
+        (&[("WW_HOP_FUSION_TIMEOUT_MS", "0")][..], "WW_HOP_FUSION_TIMEOUT_MS must be in 1..=3600000"),
+        (&[("WW_DRAFTER", "code"), ("WW_SPEC_K", "99")][..], "WW_SPEC_K must be in 1..="),
+    ] {
+        let err = verdict(&pairs(env), &[], false).unwrap_err();
+        assert!(err.contains(needle), "{env:?}: {err}");
+        assert!(err.starts_with("invalid environment (1 setting(s)):"), "{env:?}: {err}");
+    }
+    for env in [
+        &[("WW_FAULT_EXIT_SECONDS", "0"), ("WW_SHUTDOWN_DRAIN_S", "0")][..],
+        &[("WW_FAULT_EXIT_SECONDS", ""), ("WW_SHUTDOWN_DRAIN_S", "")][..],
+        &[("WW_MAX_SEQS", "6"), ("WW_MAX_LIVE_SEQS", "32"), ("WW_SWAP_QUANTUM_STEPS", "32")][..],
+        &[("WW_MAX_SEQS", ""), ("WW_MAX_LIVE_SEQS", ""), ("WW_PREFIX_WAIT_MS", ""), ("WW_SWAP_RAM_MIB", "")][..],
+        &[("WW_HTTP_WRITE_TIMEOUT_S", "0"), ("WW_SWAP_DISK_MIB", "0")][..],
+    ] {
+        assert_eq!(verdict(&pairs(env), &[], false), Ok(vec![]), "{env:?}");
     }
 }

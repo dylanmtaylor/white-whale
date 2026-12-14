@@ -62,17 +62,21 @@ struct Target {
 }
 
 pub(crate) fn spec_k() -> Result<usize> {
-    let mode = crate::env::var("WW_DRAFTER").unwrap_or_else(|_| "none".into());
+    spec_k_from(&|name| crate::env::var(name).ok())
+}
+
+/// [`spec_k`] over a lookup: the boot check runs it before the model opens (review pass 2, N2).
+pub(crate) fn spec_k_from(var: crate::env_registry::Lookup) -> Result<usize> {
+    let mode = var("WW_DRAFTER").unwrap_or_else(|| "none".into());
     let default = match mode.as_str() {
         "none" => return Ok(0),
         "released" => 5,
         "code" => 7,
         _ => bail!("WW_DRAFTER must be none, released or code"),
     };
-    let width = match crate::env::var("WW_SPEC_K") {
-        Ok(v) => v.parse::<usize>().context("invalid WW_SPEC_K")?,
-        Err(std::env::VarError::NotPresent) => default,
-        Err(e) => return Err(e.into()),
+    let width = match var("WW_SPEC_K").filter(|v| !v.is_empty()) {
+        Some(v) => v.parse::<usize>().with_context(|| format!("invalid WW_SPEC_K {v:?}"))?,
+        None => default,
     };
     ensure!(
         (1..=draft::MAX_DRAFT_WIDTH).contains(&width),

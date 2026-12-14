@@ -43,6 +43,15 @@ pub(super) struct Config {
     pub(super) idle_steps: u64,
 }
 
+/// [`config`]'s verdict only: the boot check (`env_registry::PARSED`) runs it before the model opens.
+pub(crate) fn validate(
+    flag: Result<String, std::env::VarError>,
+    mib: Result<String, std::env::VarError>,
+    idle_steps: Result<String, std::env::VarError>,
+) -> anyhow::Result<()> {
+    config(flag, mib, idle_steps).map(drop)
+}
+
 /// Parse `WW_DECODE_ARENA`, `WW_DECODE_ARENA_MIB` and
 /// `WW_DECODE_ARENA_IDLE_STEPS`: `Ok(None)` when the arena is off.
 pub(super) fn config(

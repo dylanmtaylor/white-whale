@@ -89,20 +89,26 @@ impl AsRef<[u8]> for SwapRead {
 }
 
 fn budget(name: &str, default_mib: usize) -> Result<usize> {
-    let mib = match env::var(name) {
-        Ok(value) => value
+    parse_budget(name, env::var(name).ok().as_deref(), default_mib)
+}
+/// `WW_SWAP_RAM_MIB` (default 49152) and `WW_SWAP_DISK_MIB` (default 131072), in bytes: unset or
+/// empty = the default. The boot check runs it before the model loads (review pass 2, N2).
+pub(crate) fn parse_budget(name: &str, value: Option<&str>, default_mib: usize) -> Result<usize> {
+    let mib = match value.filter(|v| !v.is_empty()) {
+        Some(value) => value
             .parse::<usize>()
-            .with_context(|| format!("invalid {name}"))?,
-        Err(std::env::VarError::NotPresent) => default_mib,
-        Err(e) => return Err(e.into()),
+            .with_context(|| format!("invalid {name}: {value:?} is not a whole number of MiB"))?,
+        None => default_mib,
     };
     mib.checked_mul(1 << 20)
         .with_context(|| format!("{name} overflows byte count"))
 }
+pub(crate) const RAM_MIB_DEFAULT: usize = 48 * 1024;
+pub(crate) const DISK_MIB_DEFAULT: usize = 128 * 1024;
 impl SwapStore {
     pub(crate) fn configured() -> Result<Self> {
-        let ram = budget("WW_SWAP_RAM_MIB", 48 * 1024)?;
-        let disk = budget("WW_SWAP_DISK_MIB", 128 * 1024)?;
+        let ram = budget("WW_SWAP_RAM_MIB", RAM_MIB_DEFAULT)?;
+        let disk = budget("WW_SWAP_DISK_MIB", DISK_MIB_DEFAULT)?;
         let directory = env::var_os("WW_SWAP_DIR")
             .filter(|p| !p.is_empty())
             .map(PathBuf::from)

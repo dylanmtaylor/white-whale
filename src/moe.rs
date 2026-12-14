@@ -16,8 +16,8 @@ use crate::{
 mod adaptive_cap;
 mod balance;
 mod dispatch;
-mod meminfo;
-mod peer_ring;
+pub(crate) mod meminfo;
+pub(crate) mod peer_ring;
 mod scratch_preflight;
 
 pub(crate) use meminfo::Stats as MeminfoStats;
@@ -1862,12 +1862,7 @@ impl DeviceCache {
             decoders_active: false,
             prompt_remaining: 0,
             prompt_full_path: false,
-            prefill_shard_min_remaining: match crate::env::var("WW_PREFILL_SHARD_MIN_REMAINING") {
-                Ok(v) => v
-                    .parse()
-                    .context("invalid WW_PREFILL_SHARD_MIN_REMAINING")?,
-                Err(_) => 16384,
-            },
+            prefill_shard_min_remaining: crate::env::int_or("WW_PREFILL_SHARD_MIN_REMAINING", 16384) as usize,
             retired_collect: None,
             peer_ring: peer_ring::config().map(peer_ring::PeerRing::new),
             meminfo: meminfo::Model::default(),
