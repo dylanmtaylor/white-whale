@@ -217,3 +217,112 @@ Low items, no analysis:
 - **Graceful shutdown order.** `Drop for PrefixCache`: land every in-flight store, flush deferred writes beyond the
   bounds, then wait for every accepted write and join the workers. The store workers are host-only after
   `finish_store_copies`, so `land(true)` cannot wait on a faulted GPU.
+
+## 6. Fix status (appended 2026-12-13)
+
+All five medium findings are fixed on branch `fix/prefix-pass2` (base `main` `f64c21e5`, with the liveness merge).
+Each fix has a test that fails with the fix reverted (checked by reverting all five at once: 9 new tests failed).
+
+| Id | Status | Change |
+|---|---|---|
+| N1 | fixed 2026-12-13 | Seven more flags in the key, gate pairs listed and tested ([6.1](#61-n1-gates-in-the-key)) |
+| N2 | fixed 2026-12-13 | Idle tick on the scheduler; host-only flush at a stuck fault exit ([6.2](#62-n2-idle-tick-and-fault-exit-flush)) |
+| N3 | fixed 2026-12-13 | One cap over every pin kind; refused stores without RAM go to an overflow budget ([6.3](#63-n3-one-pin-cap-and-the-overflow-budget)) |
+| N4 | fixed 2026-12-13 | Failures counted and handed back; RAM-only retry with backoff; trim skips unremovable files ([6.4](#64-n4-write-failures)) |
+| N5 | fixed 2026-12-13 | A durable store makes an in-flight or issued RAM-only store durable; one RAM entry per key ([6.5](#65-n5-in-flight-upgrade)) |
+
+### 6.1 N1: gates in the key
+
+- `PROMPT_NUMERICS_FLAGS` gains `WW_TP2_PEER_BOUNDARY`, `WW_MOE_OVERLAP_ROUTER`, `WW_EXPERT_PARALLEL`,
+  `WW_EXPERT_STAGED`, `WW_WIDE_STAGE`, `WW_HOME` and `WW_HALF_COLLECT` (94 names). The audit of every listed flag's
+  read site found the gates below; adding names changes every key, so `PROMPT_PATH_EPOCH` stays 1 (one cold tier on
+  the first boot of the new image, as with P1).
+
+| Gate | Gated | Read | Label |
+|---|---|---|---|
+| `WW_TP2_PEER_BOUNDARY` | `WW_MOVE_BF16` | `move_activation_bf16` needs `peer_prefill_boundary` | verified |
+| `WW_MOE_OVERLAP_ROUTER` | `WW_GPU_ROUTER`, `WW_GPU_ROUTER_FULL` | `use_gpu_router` ends with `cache.overlap_router` | verified |
+| `WW_EXPERT_PARALLEL`, `WW_EXPERT_STAGED`, `WW_WIDE_STAGE` | `WW_PEER_REDUCE` | `reduce` needs `stage_copy = parallel && staged && !wide_prefill` | verified |
+| `WW_HOME` | `WW_PEER_REDUCE` | the home picks the expert parity the peer pre-sums (`swapped_roles`) | suspected |
+
+- `WW_HALF_COLLECT` is no gate: it selects FP16 peer sums on the prompt reduce path and was missing from the list.
+- Correction to the first pass ([code-review-prefix-2026-12-13.md](code-review-prefix-2026-12-13.md), P1 table):
+  `WW_WIDE_STAGE` is listed there as staging only; it also switches the peer reduce off for wide prompt batches.
+- Considered and left out: `WW_GPU_SLOT_TABLE` and `WW_EXPERT_STATS` (conditions of `WW_GPU_PROMPT_DESC`, which
+  is bit-identical by its own record), decode-only and copy-placement flags.
+- `PROMPT_NUMERICS_GATES` (`src/prefix.rs`) holds the pairs; the rule is in
+  [CONTRIBUTING.md](../../CONTRIBUTING.md#prefix-tier-epoch).
+- Test: `prompt_numerics_gates_partition_the_tier` (every gate keyed; gated flag on, gate 0, 1 or unset: three
+  different keys).
+
+### 6.2 N2: idle tick and fault-exit flush
+
+- **Idle tick.** `BatchEngine::prefix_idle_work` / `prefix_idle_tick` (`Model` → `PrefixCache::idle_work` /
+  `idle_tick`). While the tier has in-flight stores, parked writes, pending persists or uncollected failures, the
+  idle scheduler's wait also ends after `PREFIX_IDLE_TICK` (1 s) and runs `land(false)`; otherwise it sleeps until
+  the next request as before.
+- **Parked writes.** A refused persist's write is parked in the persist pool with its bytes (`Persister::park`;
+  `Bytes` clones, so no extra memory while the entry stays in RAM) instead of being rebuilt from RAM at the retry.
+- **Fault exit.** When the inference thread is still busy after `FLUSH_WAIT` (30 s), `src/api.rs` calls
+  `persist::flush_process(PERSIST_FLUSH_WAIT)` (20 s): it queues every parked write beyond the bounds on fresh
+  threads and waits for every pending write. The log line says how many were written or abandoned
+  (`prefix_disk_io.persist_abandoned`). A thread that finishes in time flushes through `Drop` as before.
+- **Left open:** a store whose image lands after the thread stuck is still in `inflight` on that thread; the idle
+  tick shortens that window to at most 1 s while idle.
+- Tests: `the_idle_scheduler_ticks_the_prefix_tier_while_it_has_work` (two ticks, the first within 2 s, none after
+  the work is done), `deferred_persists_are_written_on_the_idle_tick`,
+  `a_fault_exit_writes_parked_persists_without_the_inference_thread` (the tier is never dropped; a write still
+  blocked is reported as left), `the_stuck_fault_exit_reports_the_prefix_flush`.
+
+### 6.3 N3: one pin cap and the overflow budget
+
+- **One cap.** `pinned_total_bytes` sums the pending, share and queue pins, each key once (in-flight queue pins at
+  their bound). `pin_key`, `set_share_pins` and `queue_pin` each refuse a pin that would take the total over 3/4 of
+  the RAM tier (`prompt_order.prefix_pins_total_capped`); the per-kind caps stay. A fixed rule, no new flag; it is
+  stated in the notes of `WW_PREFIX_PENDING_PIN`, `WW_PREFIX_SHARE` and `WW_PREFIX_QUEUE_PIN`.
+  `check_invariants` asserts it.
+- **Overflow budget.** A refused store that `remember` cannot place, or a deferred entry that the LRU evicts, has
+  its parked write submitted beyond the pool bounds, within a second budget of `WW_PREFIX_PERSIST_MIB`
+  (`prefix_disk_io.persist_overflow`). Only with that full too is it dropped (`persist_deferred_dropped`, logged
+  once).
+- Tests: `pins_of_every_kind_share_one_cap_and_a_refused_persist_reaches_disk` (the P9 scenario: share pins at 1/2,
+  a second queue pin refused at 3/4, the refused persist evicts an unpinned entry and reaches disk),
+  `a_refused_persist_without_ram_goes_to_the_overflow_budget` (written; dropped and counted when the budget is
+  full). The R1 test now expects the evicted deferred entry on disk.
+
+### 6.4 N4: write failures
+
+- **Count and hand back.** A failed write returns its error and bytes to the pool (`Failure`);
+  `prefix_disk_io.persist_failed` counts it. The tier collects failures at every `land`: the key is RAM-only again
+  (not durable), its bytes re-enter RAM if they had left, and its write is parked for a retry after 1, 2 and 4 s.
+- **Give up.** After four failed writes the key stays RAM-only (`persist_given_up`, one log line). Failure lines
+  are rate-limited to one per 10 s with a count of the quiet ones.
+- **Trim.** A snapshot file the trim cannot remove is skipped (counted against the limit, `trim_skipped`) and
+  remembered, so later trims skip it without a retry; the persist goes on with the next oldest file.
+- Tests (faults injected with `test_faults`, so they also run as root): `a_failed_disk_write_is_counted_kept_in_ram_and_retried`
+  (ENOSPC), `a_disk_write_that_keeps_failing_is_given_up_after_max_attempts` (EIO),
+  `an_unremovable_oldest_file_does_not_stop_later_writes` (EIO on unlink).
+
+### 6.5 N5: in-flight upgrade
+
+- **Correction to the scenario.** G's store was not dropped outright: on `None` the asynchronous path fell back to
+  the synchronous store, whose `land(true)` waited for every in-flight image (a host stall) and then took the P5
+  upgrade. A store issued in the same step (in `Model::store_pending`, not yet in flight) was not seen at all: it
+  was encoded a second time and its RAM-only landing re-marked the durable key RAM-only, with a second RAM entry.
+- **Fix.** `needs_encode` sets `ram_only = false` on an in-flight or issued store of the key when the new store is
+  durable (`prefix_disk_io.inflight_durable_upgrades`); the model records issued stores (`note_issued`, applied in
+  `push_inflight`). A covered asynchronous store returns without the synchronous fallback unless it adds a DSpark
+  sidecar the pending store lacks. `remember` keeps one entry per key.
+- Tests: `a_durable_store_over_an_in_flight_share_point_makes_it_durable` (in flight and issued; the file is
+  written and `forget_share_point` keeps the entry), `two_landed_stores_of_one_key_keep_one_ram_entry`.
+
+### 6.6 Verification
+
+- `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` through `tools/ww_build.sh`
+  (2026-12-13, CPU): 879 + 6 + 17 + 9 passed, 0 failed, 131 ignored (GPU and pack tests).
+- With the five fixes reverted in place: the 9 new tests of N1–N5 above fail (the tier-level idle-tick test and the
+  overflow test pass there, since `land` already retried and `save` spills directly; the scheduler and fault-exit
+  tests cover N2).
+- Python suite (`python3 -m unittest discover -s tests -p 'test_*.py'`): 429 tests, OK (5 skipped). Docs checks pass.
+- Not run: a GPU session. The fixes change no prompt arithmetic; the key change makes the first boot of the new
+  image miss the existing tier once.

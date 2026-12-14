@@ -86,6 +86,9 @@ groups, `src/residual.rs`, `src/model.rs` chunk handling):
   by a flag that is off by default (the flag's default path may still move).
 - **New flag** that selects a prompt-path kernel, precision, row split or expert placement: add it to
   `PROMPT_NUMERICS_FLAGS` (sorted). A flag that only moves I/O, staging, memory, threads or decode stays out.
+- **Gate** (a flag ANDed into a listed flag's read, so it can switch that flag's arithmetic off): list it in
+  `PROMPT_NUMERICS_FLAGS` and as a (gate, gated) pair in `PROMPT_NUMERICS_GATES`, whatever it does itself
+  ([pass-2 review N1](docs/notes/code-review-prefix-pass2-2026-12-13.md#n1-the-key-misses-two-gating-flags)).
 - **New default** of a listed flag: bump the epoch (the key hashes the raw value, so an unset flag whose default
   changed would otherwise keep its key).
 - **Runtime-switchable** prompt-numerics flag: list it in `RUNTIME_PROMPT_NUMERICS` (the test

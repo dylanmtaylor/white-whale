@@ -18,6 +18,30 @@ pub(super) const DRAIN: Duration = Duration::from_secs(10);
 /// After the listener stopped on a fault: how long the inference thread may take to leave its loop
 /// and drop the engine (the prefix tier writes its pending persists in that drop).
 pub(super) const FLUSH_WAIT: Duration = Duration::from_secs(30);
+/// Review N2 (docs/notes/code-review-prefix-pass2-2026-12-13.md): the inference thread is still busy
+/// after `FLUSH_WAIT` (stuck in a faulted device): how long the exit waits for the prefix tier's
+/// parked and pending disk writes, which `crate::prefix::persist::flush_process` runs host-only.
+pub(super) const PERSIST_FLUSH_WAIT: Duration = Duration::from_secs(20);
+
+/// The fault exit's log line when the inference thread did not finish: what the host-only flush
+/// of the prefix tier wrote (`flushed`: `None` = no serving tier).
+pub(super) fn stuck_flush_line(flushed: Option<crate::prefix::persist::Drained>) -> String {
+    let busy = format!("inference thread still busy after {} s", FLUSH_WAIT.as_secs());
+    match flushed {
+        None => format!("{busy}: exiting without waiting (no prefix tier)"),
+        Some(d) if d.left == 0 => format!(
+            "{busy}: exiting without waiting; the prefix tier's disk writes finished ({} deferred written)",
+            d.parked
+        ),
+        Some(d) => format!(
+            "{busy}: exiting; {} prefix disk writes still pending after {} s are lost ({} deferred queued; their \
+             temporary files are removed at the next boot)",
+            d.left,
+            PERSIST_FLUSH_WAIT.as_secs(),
+            d.parked
+        ),
+    }
+}
 
 /// Up until the first `mark_down`; the first reason wins.
 pub(super) struct Liveness {

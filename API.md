@@ -253,13 +253,18 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `persist_threads`, `persist_queue`, `persist_budget_bytes` | u64 | G | The persist pool bounds in effect: worker threads, writes pending at most, their image bytes at most |
 | `disk_touch_s` | u64 | G | `WW_PREFIX_DISK_TOUCH_S` in effect (0 = off) |
 | `persist_accepted`, `persist_finished` | u64 | C | Disk writes accepted; writes ended (written, failed or panicked) |
-| `persist_refused` | u64 | C | Durable stores not written at once because the pool was full: kept in RAM only and retried from RAM when the pool has room (and at exit) |
-| `persist_deferred_written`, `persist_deferred_dropped` | u64 | C | Refused stores written later from their RAM bytes; refused stores whose entry left RAM before the retry (no copy left) |
+| `persist_refused` | u64 | C | Durable stores not written at once because the pool was full: kept in RAM only and retried from RAM when the pool has room, on the idle tick, at exit and at a fault exit ([review N2](docs/notes/code-review-prefix-pass2-2026-12-13.md)) |
+| `persist_deferred_written`, `persist_deferred_dropped` | u64 | C | Refused stores written later from their parked bytes; refused stores lost because their entry left RAM (or never entered it) with the overflow budget full |
+| `persist_overflow` | u64 | C | Refused stores whose entry had to leave RAM (or found no room in it), written beyond the pool bounds within a second `WW_PREFIX_PERSIST_MIB` ([review N3](docs/notes/code-review-prefix-pass2-2026-12-13.md)) |
+| `persist_failed`, `persist_given_up` | u64 | C | Failed disk writes (ENOSPC, EIO, a read-only file system): the key is RAM-only again and retried after 1, 2 and 4 s; keys left RAM-only after 4 failed writes ([review N4](docs/notes/code-review-prefix-pass2-2026-12-13.md)) |
+| `persist_abandoned` | u64 | C | Writes still pending when a fault exit stopped waiting for them (20 s) |
+| `trim_skipped` | u64 | C | Snapshot files the disk trim could not remove: skipped by every later trim, still counted against `WW_PREFIX_DISK_MIB` |
 | `persist_panicked` | u64 | C | Writes that panicked (their accounting is released) |
 | `persist_pending`, `persist_pending_bytes` | u64 | G | Writes waiting or running now, and their image bytes |
 | `peak_persist_pending`, `peak_persist_pending_bytes` | u64 | G | The most at once since boot |
 | `disk_touches` | u64 | C | RAM hits that refreshed their disk file's modification time (the disk trim is by oldest time) |
 | `durable_upgrades` | u64 | C | Durable stores that found their snapshot in RAM as a RAM-only entry (share point, replay image) and wrote it to disk |
+| `inflight_durable_upgrades` | u64 | C | Durable stores that found a RAM-only store of the same snapshot still in flight (a share point) and made it durable: it is written when it lands ([review N5](docs/notes/code-review-prefix-pass2-2026-12-13.md)) |
 
 **`decode_fuse_*`** (top level; present while `WW_DECODE_FUSE` is set, at boot or at runtime, or once a decode step ran with it; [CONFIGURATION.md](CONFIGURATION.md)):
 

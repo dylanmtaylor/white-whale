@@ -191,6 +191,10 @@ impl QueuePins {
     pub(crate) fn keys(&self) -> Vec<Key> {
         self.keys.lock().unwrap().keys().copied().collect()
     }
+    /// Each pinned key once with the size recorded when it was pinned.
+    pub(crate) fn entries(&self) -> Vec<(Key, usize)> {
+        self.keys.lock().unwrap().iter().map(|(k, &(_, bytes))| (*k, bytes)).collect()
+    }
     /// The bytes the queue pins hold: each key once, its size in RAM now
     /// (`in_ram`), else the size recorded when it was pinned.
     pub(crate) fn held_bytes(&self, in_ram: impl Fn(&Key) -> Option<usize>) -> usize {
