@@ -2,8 +2,13 @@
 
 The engine reference for **White Whale**, the native Rust + CUDA TP2 engine for DeepSeek V4.1 Flash: how the target and the [drafter](glossary.md#drafter) run, and what each documented flag does and measured. Read it before you change a flag or a kernel path; [CONFIGURATION.md](../CONFIGURATION.md) lists every flag with its default.
 
-- **Naming:** the crate, binary (`/usr/local/bin/white-whale`), native library (`libwhitewhale.a`), image (`white-whale:*`) and compose service/container are `white-whale`; the served model name stays `DeepSeek V4.1 Flash`. Deprecated for one release cycle: the `ds4-flash-rs` binary symlink in the image, the `ds4-flash-rs:ww-env-latest` image alias and the old prefix-tier default `~/.cache/ds4-flash-rs/prefix`. Intentionally unchanged: the native `ds_*`/`ds4_*` C symbols and the `DS4KV004` snapshot magic (binary compatibility of stored [prefix tiers](glossary.md#prefix-tier)) ([rename note](notes/rename-white-whale-2026-12-09.md)).
-- **Flags:** every flag below is a `WW_*` environment variable. The pre-2026-12-09 spelling with the legacy `DS4` prefix is still read as a deprecated alias (one `env: ... is deprecated` boot line per variable, the `WW_` value wins when both are set; "Stage 1b" in the rename plan, `tools/env_rename.py` converts env files).
+- **Naming:** the crate, binary (`/usr/local/bin/white-whale`), native library (`libwhitewhale.a`), image (`white-whale:*`) and compose service/container are `white-whale`. The served model name stays `DeepSeek V4.1 Flash` ([rename note](notes/rename-white-whale-2026-12-09.md)).
+  - Deprecated for one release cycle: the `ds4-flash-rs` binary symlink in the image, the `ds4-flash-rs:ww-env-latest` image alias and the old prefix-tier default `~/.cache/ds4-flash-rs/prefix`.
+  - Intentionally unchanged: the native `ds_*`/`ds4_*` C symbols and the `DS4KV004` snapshot magic, for binary compatibility of stored [prefix tiers](glossary.md#prefix-tier).
+- **Flags:** every flag below is a `WW_*` environment variable. The pre-2026-12-09 spelling with the legacy `DS4` prefix is still read as a deprecated alias ("Stage 1b" in the rename plan):
+  - each such variable logs one `env: ... is deprecated` boot line;
+  - the `WW_` value wins when both are set;
+  - `tools/env_rename.py` converts env files.
 - **Identification:** `/metrics` reports `"engine": "White Whale"` and the boot line ends with `(engine: White Whale)`.
 
 The 40-layer target runs in two consecutive stages.
@@ -26,10 +31,16 @@ The target architecture shards work within each transformer layer across both RT
 | Serving property | Minimum or reference setting |
 |---|---|
 | Prefill scheduling | 8,192 input tokens per iteration across ready requests, including a single long prompt. Internal kernel tiles can be smaller. |
-| Context and concurrency | 524,288 tokens per request, six concurrent sessions. The installed vLLM engine reported 2,769,546 GPU KV tokens, enough for six 404k sessions. The native workload target also includes six full resident windows (3,145,728 logical tokens) before live rotation. The vLLM pool alone covers 5.28 full windows. |
+| Context and concurrency | 524,288 tokens per request, six concurrent sessions. KV pool sizes are listed under this table. |
 | KV and offload | FP8 KV reference, 64-token vLLM blocks, 11 GiB per rank. Compare usable token capacity and latency. Preserve live request rotation and RAM/disk prefix tiers when GPU residency is exhausted. Reference prefix budgets are 48 GiB RAM and 128 GiB disk. |
 | Drafter and inputs | Released [DSpark](glossary.md#dspark) with five proposals for comparisons. Match the pack, rendered token IDs, sampling and hardware settings. Report coding-specific draft policies separately. |
 | Performance | Meet or improve single-client cold first output at 16k, 60k, 196k and 505k on the same machine, and aggregate 1/4/6-client agentic coding decode. Preserve verified model output and the six-session long-context capability. |
+
+KV pool sizes for the context and concurrency target:
+
+- The installed vLLM engine reported 2,769,546 GPU KV tokens, enough for six 404k sessions.
+- The vLLM pool alone covers 5.28 full windows.
+- The native workload target also includes six full resident windows (3,145,728 logical tokens) before live rotation.
 
 The two-rank layout and 8,192-token scheduler are development targets. The installed vLLM image supplies the baseline. [Measured settings and cold first-output times](../benchmarks/reports/local-vllm-prefill.md)
 
@@ -62,7 +73,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_ADAPTIVE_DRAFT_BUDGET` | 0 | Experimental shared draft-token budget from confidence and observed draft/target costs. Mixed C4/C6 results; leave off by default. Uses the normal confidence threshold until enough samples exist. [Results](../benchmarks/reports/adaptive-draft-budget-2026-11-27.md) |
 | `WW_ADAPTIVE_DRAFT_BUDGET_TRACE` | 0 | Log selected budgets and sampled cost points periodically |
 | `WW_DRAFT_BATCH_SELECT` | 0 | Experimental, lossless: enqueue every drafted request's Markov chain and confidence head, then read all ids and confidence logits back in one copy (offsets instead of sliced copies). [Details](#ww_draft_batch_select) |
-| `WW_PIN_DRAFTS` | unset | `1` pins the drafter's 384 experts (~4.8 GiB per device) on both GPUs at startup with `WW_HOT_PIN`; `owner` pins each only where the draft layers compute it (layer 39's device; split by `on_primary` across both with `WW_EXPERT_PARALLEL_DRAFT=1`; both in full under `WW_HOMES=2`). [Details](#ww_pin_drafts) |
+| `WW_PIN_DRAFTS` | unset | `1` pins the drafter's 384 experts (~4.8 GiB per device) on both GPUs at startup with `WW_HOT_PIN`; `owner` pins each only where the draft layers compute it. [Details](#ww_pin_drafts) |
 | `WW_CONFIDENCE_TRACE` | unset | `1` prints one line per verified decode round (learned, lookup or target-only); diagnostic only: adds log output (distorts timing, ledger 1201) but no device sync, since the curve is the confidence gate's own read-back and the other fields are host values. [Details](#ww_confidence_trace) |
 | `WW_MOE_CUDA_GRAPH` | 0 | Experimental replay of routed MoE FFN groups only. Did not show a reliable C4/C6 gain; it does not capture a full decode step. [Results](../benchmarks/reports/vllm-hyperflare-followup-2026-11-27.md#cuda-graph-replay-experiment-2026-11-27) |
 | `WW_MOE_CUDA_GRAPH_TRACE` | 0 | Log MoE graph capture and replay events |
@@ -113,7 +124,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_EXPERT_GRID_FIT` | `1` in Compose (0 if unset) | The waiting resident decode path launches its expert `project` passes with grid.y = the exact job count instead of the descriptor bound (today 4.3–4.8× the real jobs). Bit-exact. [Details](#ww_expert_grid_fit) |
 | `WW_EXPERT_EPILOGUE_FUSE` | unset (off) | Experimental, bit-exact: the target's expert passes launch two fused projections instead of `project` + `prepare_down` + `project` + `rotate_output`. [Details](#ww_expert_epilogue_fuse) |
 | `WW_DRAFT_EXPERT_GROUP` | unset (off) | Experimental, bit-exact: the drafter's MTP-layer expert groups fold the descriptor write into the input rotation and fuse the split-K epilogues (per MTP stage 6 → 3 launches). [Details](#ww_draft_expert_group) |
-| `WW_CP_INDEX` | 0 | `1`: context-parallel decode index (F8 stage 1a). The unfiltered decode index scans of layers 2/8/14/20 are split by `WW_CP_INDEX_BLOCK`-token blocks (default 8,192) across both GPUs, one exchange per layer for all sessions, and the two local top-512 lists are merged exactly (score mode 2 only). [Details](#ww_cp_index) |
+| `WW_CP_INDEX` | 0 | `1`: context-parallel decode index (F8 stage 1a): the decode index scans are split across both GPUs and merged exactly. [Details](#ww_cp_index) |
 | `WW_INDEX_SELECT_BATCH` (`WW_INDEX_SELECT_BATCH_MIB`, 64) | `1` in Compose (0 if unset) | `1`: batched decode index top-k (roofline item #2, stage 1): grouped decode runs the index selection of all sessions as one batched sequence. Same picks and blocks bit for bit. [Details](#ww_index_select_batch-ww_index_select_batch_mib-64) |
 | `WW_INDEX_SELECT_RADIX` | `1` in Compose (0 if unset) | With `WW_INDEX_SELECT_BATCH=1` (stage 2): each group's selection is a radix select over the same rank keys, 3 (6 at layer 20) selection launches per group instead of 8–11. Exact. [Details](#ww_index_select_radix) |
 | `WW_SYNC_FREE` | 0 | With `WW_CPU_EXPERTS=1`: decode MoE layers never read routes back; slot-less routes are published to the CPU pool from the GPU (miss-log ring for async promotion), the peer collect runs at the upper bound with a device count. Flat at 400k, −1.6 % at 25k. |
@@ -123,7 +134,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_DECODE_FULL_DENSE`, `WW_DECODE_PEER_MOVE`, `WW_SLOT_FREE_ALL` | 0 | Rejected experiments (−15 %, −2 %, did not fix the Xid); see the ledger. [Details](#ww_decode_full_dense-ww_decode_peer_move-ww_slot_free_all) |
 | `WW_ALLOC_TRACE`, `WW_LOOKAHEAD_PROBE` | 0 | Diagnostics: call-site histogram of transient-pool misses; router-on-attention-input miss prediction report. With `WW_DECODE_ARENA=1` the histogram also tags arena growth (`[arena-grow]`) and over-cap pooled misses (`[arena-fallback]`). |
 | `WW_DECODE_ARENA` | 0 | Decode-step transients (drafting and the target verification pass, never prompt chunks) come from a per-device arena that the [expert cache](glossary.md#expert-cache)'s `capacity()` reclaim, the post-prompt trim and the pool trims cannot free. [Details](#ww_decode_arena) |
-| `WW_DECODE_ARENA=2` | 2 in Compose (0 if unset) | The v2 bump arena: decode-step transients that only the owner device's legacy stream touches are bump-allocated as 256-byte-aligned slices from a few per-device chunks and reused as soon as they are dropped, with **no fence** (stream order alone orders the old uses before the new ones). [Details](#ww_decode_arena2) |
+| `WW_DECODE_ARENA=2` | 2 in Compose (0 if unset) | The v2 bump arena: owner-stream decode-step transients are bump-allocated from a few per-device chunks and reused with **no fence**. [Details](#ww_decode_arena2) |
 | `WW_DECODE_ARENA_MIB` | 128 in Compose; 512 (v1), 256 (v2) if unset | Per-device arena cap. [Details](#ww_decode_arena_mib) |
 | `WW_DECODE_ARENA_MAX_SLICE_MIB` | 64 | v2 only: requests above this size take the pooled path (`arena_v2_oversize`). They are few per step (the 25k step logits, ~150 MiB; the warm-up's wide verifications) but would otherwise pin the arena at its cap. The 404k indexer workspace (46–48 MiB) stays below it. |
 | `WW_DECODE_ARENA_IDLE_STEPS` | 256 | Free arena buffers left idle for more than this many decode steps (checked every 16 steps; 0 = never). |
@@ -133,7 +144,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_FREE_BATCH` | 1 in Compose (0 if unset) | The idle-pool reclaim in `capacity()` (and the pool trim) retires its plain buffers behind one all-stream fence per batch instead of one fence per buffer. [Details](#ww_free_batch) |
 | `WW_SLOT_TABLE_BATCH` | 0 | A resident decode layer's device slot-table updates (capacity and miss evictions, uploads) are queued and launched as one kernel per device before the descriptor build instead of one `slot_table_set` launch each. Identical table contents. [Details](#ww_slot_table_batch) |
 | `WW_RES_ACQUIRE_LITE` | 1 in Compose (0 if unset) | C6 host path. Deployed r73, together with `WW_MEMINFO_CACHE=2`. [Details](#ww_res_acquire_lite) |
-| `WW_COLD_PROMPT` | 1 in Compose (0 if unset) | Wide prompt groups run cold experts from the pinned copies: DMA'd into a per-device VRAM staging ring (`WW_COLD_RING` slots, default 256 × 13.3 MB) on a copy stream and run with the S8B kernels from VRAM on a side stream (`WW_COLD_CTAS` caps their CTAs, 0 = none), batch-pipelined. [Details](#ww_cold_prompt) |
+| `WW_COLD_PROMPT` | 1 in Compose (0 if unset) | Wide prompt groups run cold experts from the pinned copies through a per-device VRAM staging ring, batch-pipelined. [Details](#ww_cold_prompt) |
 | `WW_GPU_ROUTER_FULL` | `0` | GPU router (top-k on the device) on the full-slot prompt path as well; the host still reads the packed routes back. Round 20: −5 % on fresh 60k–196k prompts. |
 | `WW_GPU_PROMPT_DESC` | `0` | Static-layout prompt layers build their expert descriptors on the GPUs (`ds_prompt_desc_build`); the host reads back counts and cold rows only. Bit-identical; performance neutral so far (ledger). |
 | `WW_OWNER_DIV` | `2` | The layer owner runs experts with `expert % div == 0`, the peer the rest; the pinned hot set follows the rule. 2 = even/odd. Larger values measured slower (ledger). |
@@ -168,14 +179,14 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_CUBLAS_WORKSPACE_MIB` | `32` in Compose (unset = cuBLAS default pool) | `<n>` or `<legacy>,<side>` (each 1..=1024): every dense context gets an engine-owned, tracked cuBLAS workspace of that many MiB. 32 since r79 (restores bit-exactness). [Details](#ww_cublas_workspace_mib) |
 | `WW_HOP_FUSION` | `staging,tp,collect` in Compose (off if unset) | R4-9 hop fusion, comma list of `staging`, `tp`, `collect` (stage 2: the MoE peer collect, needs `staging`; without it `collect` boots inert with a line). [Details](#ww_hop_fusion) |
 | `WW_HOP_FUSION_MODE` | `flag` (set explicitly in Compose) | `event`: the same P2P stores, but the consumer waits one cross-device event recorded after the producer instead of polling (stage 0's "R4-9-lite" fallback; no timeout machinery). |
-| `WW_HOP_FUSION_TIMEOUT_MS` | `10000` | The pollers' spin bound (a deadlock detector, not a latency knob). A timeout fails the step through the error path at its end, turns fusion off for the process and counts `hop_fusion_timeouts`. The later waits of that step on the same GPU stop on the abort word after 100 µs instead of spinning their own bound (`hop_fusion_aborts`, not a failure of its own; [review](notes/native-timeouts-2026-12-13-review.md)). |
+| `WW_HOP_FUSION_TIMEOUT_MS` | `10000` | The pollers' spin bound: a deadlock detector, not a latency knob. What a timeout does is listed under [`WW_HOP_FUSION`](#ww_hop_fusion). |
 | `WW_HOP_FUSION_ROWS` | derived | Landing row bound (1..=128); default max over n = 1..`WW_MAX_SEQS` of n x (width(n) + 1), width(1) = `WW_SPEC_K_SOLO`, else `WW_SPEC_K` (production 48). [Details](#ww_hop_fusion_rows) |
 | `WW_SPLIT_ARGMAX` | `1` in Compose (0 if unset) | Target token selection from per-half candidates: each GPU reduces its half of the vocabulary head and only the peer's winners cross the link. `1`: greedy and sampled rows split; `greedy`: sampled sessions gather the full rows first. [Details](#ww_split_argmax) |
 | `WW_HOP_FUSION_TP_RETURN` | `direct` in Compose (`push` if unset) | `direct`: the fused TP return of modes 3/4/7 is stored into the owner's landing by the projection's last kernel and published by a separate one-thread signal kernel, instead of projected into the peer's own buffer and pushed (mode 2 always pushes). [Details](#ww_hop_fusion_tp_return) |
-| `WW_HOP_FUSION_COLLECT` | `push` | `direct`: the fused collect's rows are stored into the owner's collect landing by the peer's expert passes (`rotate_output`, plain stores) and published by a separate one-thread signal kernel, instead of written to the peer's own output and pushed by a kernel that publishes itself. Do not use. [Details](#ww_hop_fusion_collect) |
+| `WW_HOP_FUSION_COLLECT` | `push` | `direct`: the peer's expert passes store the fused collect's rows straight into the owner's landing. Do not use. [Details](#ww_hop_fusion_collect) |
 | `WW_HOP_FUSION_STAGING` | `push` | `direct` (needs `staging`): in a fused decode staging layer the producers store the payload into the peer's staging landing themselves. Bit-identical; not deployed. [Details](#ww_hop_fusion_staging) |
 | `WW_HOP_FUSION_STAGING_X_ROWS` | unset (no cap) | With `WW_HOP_FUSION_STAGING=direct`: the FFN-input kernel stores `x` into the landing only in steps of at most this many rows (1..=128); wider steps keep direct routes and push `x` on the hop side stream (overlapped with the shared expert). [Details](#ww_hop_fusion_staging_x_rows) |
-| `WW_HOP_FUSION_TP_INPUT` | `push` | `direct` (needs `tp`; §10.13): the fused `wq_b` input is stored into the peer's TP-input landing by the q norm (`ds4_attn_normalize_to`) and a one-thread signal replaces the input push. `wo_b`'s input (`wo_a`, mode-dependent last writers incl. cuBLAS) keeps the push. [Details](#ww_hop_fusion_tp_input) |
+| `WW_HOP_FUSION_TP_INPUT` | `push` | `direct` (needs `tp`; §10.13): the q norm stores the fused `wq_b` input straight into the peer's TP-input landing. [Details](#ww_hop_fusion_tp_input) |
 | `WW_UPLOAD_STREAM` | `attn,route` in Compose (off if unset) | `attn`: grouped decode attention's three small per-layer H2D uploads run on a non-blocking copy stream; `attn,route` also moves the router read-back there. `attn,route` deployed r73. [Details](#ww_upload_stream) |
 | `WW_WARMUP` | `0` | Before serving, one synthetic 24.8k-token prompt (two chunks + tail, two generated tokens) that bypasses the prefix store, so the first request after a boot does not pay ~1 s of first-use cost. Boot +3.5 s. Deployed: 1 (round 30). |
 | `WW_PEER_PAGES` | `0` | Head-parallel prompts keep the peer's compressed flash pages per source for the whole prompt and send only pages with new rows (the full set, re-sent every chunk, reached ~150 MB per layer per chunk at 505k). [Details](#ww_peer_pages) |
@@ -194,7 +205,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_STABLE_DOT_WS_R` | `8` in Compose (unset = automatic) | Rows per CTA of the weight-stationary `stable_dot` (`WW_STABLE_DOT_WS=1`, plain and grouped launches): `4`, `8` or `16`; unset keeps today's choice (16 above 16 rows when the rows divide, else 8). [Details](#ww_stable_dot_ws_r) |
 | `WW_STABLE_DOT_WS_TB` | `4` in Compose (unset = `8`) | **Deployed 2026-12-07 (r77, with `WW_STABLE_DOT_WS_R=8`; see that row).** Tokens per CTA of the weight-stationary `stable_dot`: `4`, `8` or `16`. Bit-exact for every value. Same test and design as `WW_STABLE_DOT_WS_R`. |
 | `WW_DENSE_GROUPED` | `0` | Decode/verification only: independent dense projections that read one input run as one grouped launch sequence. Bit-exact; not adopted (r77). [Details](#ww_dense_grouped) |
-| `WW_PDL` | `0` | Decode target forward only: the dense, residual/norm, attention entry/tail, hop and MoE-entry kernels launch with programmatic stream serialization; each waits for its predecessor before its first global access. Each kernel is compiled twice and the launch picks one: off, the plain instantiation (SASS byte-identical to the pre-PDL kernel). Bit-exact by construction; `check` = race amplifier for the identity test, only in `pdl-check` builds. Measured in session R (−0.36 to −0.51 ms per planning step); not merged. [Note](notes/pdl-decode-2026-12-12.md) |
+| `WW_PDL` | `0` | Decode target forward only: launch the main decode kernels with programmatic dependent launch (PDL). Measured in session R (−0.36 to −0.51 ms per planning step); not merged. [Details](#ww_pdl) |
 | `WW_ROUTE_TOPK_V2` | `1` in Compose (0 if unset) | `route_topk_kernel` overload that keeps the per-lane top-6 state in registers. Identical selection, ties, order and weights. [Details](#ww_route_topk_v2) |
 | `WW_DECODE_INDEX_MMA` | `0` (3 in Compose) | Decode uses the tensor-core indexer scorer (mode 2) like prompts, instead of the scalar FP32 scorer whose cost grows with context. New output class (GSM8K 98.5 %, HumanEval 159/164, needles 10/10). +2–3 % decode at 25k and 400k. [Details](#ww_decode_index_mma) |
 | `WW_INDEX_SCORE_EPILOGUE` | `2` in Compose (`1` if unset) | `2` (internal mode 6): a quad-relay epilogue in `score_mma_rows(QuadRelay<true>, …)`; `3` (internal mode 7): the same relay without the column permutation. Both bit-identical to mode 5. [Details](#ww_index_score_epilogue) |
@@ -204,7 +215,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_TP2_MIN_ROWS` | 128 | Minimum rows for a backbone prompt chunk to take the TP2 rank-shard path (smaller chunks use full slots) |
 | `WW_TP2_HITS_FIRST` | 0 | Order each TP2 prompt layer's expert groups so resident shards run before the misses are staged. Bit-exact; fresh-process 196k flat and 16k +0.3 s over 5 pairs, so off. [Results](../benchmarks/experiment-ledger.md) |
 | `WW_NVTX` | 0 | Emit NVTX ranges for the prompt phases so Nsight can attribute GPU busy time per host phase (`-t cuda,osrt,nvtx`) |
-| `WW_RANK_RECLAIM` | 0 | Whether the prompt rank-shard capacity check may reclaim pooled transient buffers. Off by default: with the expert cache at its headroom the reclaim fired every layer and synchronized the GPU (~234 ms per 8k chunk); shortfalls evict a shard instead. 196k cold prompts −2.8 s. [Details](#ww_rank_reclaim) |
+| `WW_RANK_RECLAIM` | 0 | Whether the prompt rank-shard capacity check may reclaim pooled transient buffers. Off by default. [Details](#ww_rank_reclaim) |
 | `WW_DECODE_PIPELINE` | 0 | Run decode batches of 2+ sessions as two interleaved lanes. Bit-exact but slower (C6 480 vs 556 tok/s): per-layer fixed costs double. Kept for reference; see docs/notes/decode-pipelining.md |
 | `WW_SHARD_VERIFY` | 0 | Compare the first N GPU-built shards byte for byte with host-built ones and log mismatches; diagnostic only, slow |
 | `WW_RESIDENCY_CENSUS` | 0 | At layer 0 of each prompt chunk, log how much of the routed-expert checkpoint is in the page cache, split by GPU residency; diagnostic only |
@@ -228,13 +239,13 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_PARALLEL_PREFILL_ROUTER` | 1 | Select routed experts across prompt rows using the CPU worker pool |
 | `WW_OVERLAP_PREFILL_ENGRAM` | 0 | Optionally overlap Engram reads with target GPU work during prefill |
 | `WW_ADAPTIVE_LOOKUP` | 1 | Select learned vs. source proposals from contiguous matches. Use 0 for fixed-width source lookup |
-| `WW_PREFIX_OVERLAP` | 0 | Adds aggregate `prefix_overlap` counters to authenticated `/metrics`. At each new foreground admission, compare exact token prefixes at checkpoints still pending on earlier ready resident prefills. `target_rows` counts the deepest match per entrant beyond its actual restore. [Details](#ww_prefix_overlap) |
+| `WW_PREFIX_OVERLAP` | 0 | Adds aggregate `prefix_overlap` counters to authenticated `/metrics`. [Details](#ww_prefix_overlap) |
 | `WW_PREFIX_WAIT_MS` | 0 | Experimental native admission delay for a compatible cold prefix. Range 0–10,000 ms, checked between scheduler turns. The benchmark harness passes this setting through. [Round 49 procedure](../benchmarks/pi-edit/README.md#native-scheduler-prefix-wait-bracket-round-49) |
 | `WW_PREFIX_RAM_MIB`, `WW_PREFIX_DISK_MIB` | 6144, 65536 | Compose prefix budgets in MiB. A standalone process defaults to 2048 MiB RAM. |
 | `WW_PREFIX_PENDING_PIN` | unset (= on with `WW_PROMPT_ORDER=arrival…:short=…`, off otherwise) | `1`: when a prompt finishes, pin two of its prefix checkpoints in the RAM prefix tier so other prompts' checkpoints cannot evict them. Speed and placement only. [Details](#ww_prefix_pending_pin) |
 | `WW_AGENT_TEXT_CACHE` | 1 | Reuse token IDs for unchanged text in later requests. [Long-history replay](../benchmarks/reports/agent-followups.md) |
 | `WW_IDLE_TOOL_PREFILL_MAX_TOKENS` | 32768 | Maximum tool-call history length eligible for prefill while the engine is idle. [Tool-return benchmark](../benchmarks/reports/tool-return.md) |
-| `WW_IDLE_OWN_OUTPUT` | 0 | `1` / `solo` (needs turn steps): cold prefill also ends a step at assistant ends and stores there; each finished response is prefilled at idle, as the next prompt will re-send it, up to its end block. The next turn restores there (exact; session N). Round 3: only for conversations whose re-sends were proven to match (checked at admission by key; `WW_IDLE_OWN_OUTPUT_FIRST`), long-step replays only while the conversation is alone (`WW_IDLE_OWN_OUTPUT_STEP_ROWS`), a RAM-tier budget (`WW_IDLE_OWN_OUTPUT_RAM_WATERMARK`); round 3 untested on a GPU. [Design and build](notes/turn-ttft-floor-and-own-output-2026-12-11.md#25-built-branch-featureown-output-prefix-2026-12-11-cpu-only-not-yet-on-a-gpu), [round 3](notes/turn-ttft-floor-and-own-output-2026-12-11.md#10-round-3-built-branch-featureown-output-r3-2026-12-11-cpu-only) |
+| `WW_IDLE_OWN_OUTPUT` | 0 | `1` / `solo` (needs turn steps): each finished response is prefilled at idle, so the next turn restores there (exact; session N). [Details](#ww_idle_own_output) |
 | `WW_PREFIX_OWN_OUTPUT_KV` | 0 | `1`: store the decode-written state of each finished response; the next turn restores it (a new output class, quality-gated). Untested on a GPU. [Design and build](notes/turn-ttft-floor-and-own-output-2026-12-11.md#25-built-branch-featureown-output-prefix-2026-12-11-cpu-only-not-yet-on-a-gpu) |
 | `WW_HOST_PREFIX_DIR` | `~/.cache/ds4-flash-rs/prefix` | Private host bind mount for restart-persistent KV and drafter windows |
 
@@ -298,7 +309,10 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_SPEC_K_SOLO`
 
 - When set: a boot line, `/metrics` `spec_k_solo_steps` (steps with one verifying session) / `spec_k_multi_steps`, and `solo_*` fields on the per-request `speculative source=learned` line.
-- Deployed 9 on 2026-12-06 (R3-4a, image `tp2-r68d-20261206`): [C1](glossary.md#c1-c6) 404k +3.2 % (227.5 against 220.2 / 220.5 tok/s, 6.35 tokens per step against 5.86), C6 404k and 25k C6 at the controls (`draft_width` unchanged), outputs identical; C1 expert fills per committed token ×1.07. [Report](../benchmarks/reports/r3-spec-k-solo-20261206.md) [Design](notes/spec-k-by-sessions-2026-12-06.md)
+- Deployed 9 on 2026-12-06 (R3-4a, image `tp2-r68d-20261206`). [Report](../benchmarks/reports/r3-spec-k-solo-20261206.md) [Design](notes/spec-k-by-sessions-2026-12-06.md)
+  - [C1](glossary.md#c1-c6) 404k +3.2 %: 227.5 against 220.2 / 220.5 tok/s, 6.35 tokens per step against 5.86.
+  - C6 404k and 25k C6 at the controls (`draft_width` unchanged); outputs identical.
+  - C1 expert fills per committed token ×1.07.
 
 ### `WW_CONFIDENCE_POLICY`
 
@@ -318,6 +332,10 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_PIN_DRAFTS`
 
+- Where `owner` pins each expert:
+  - layer 39's device;
+  - split by `on_primary` across both with `WW_EXPERT_PARALLEL_DRAFT=1`;
+  - both in full under `WW_HOMES=2`.
 - `WW_MOE_STATS=1` reports resident `draft_slots`. Residency only; costs expert-cache room. Measured 2026-12-05 (`owner` with batch select): drafter uploads 1.2 → 0 per pass, but target verify uploads 22.4 → 34.1 per pass, host forward +4.7 ms and coding −3 %; rejected. [Flags report](../benchmarks/reports/candidate-r68-flags-20261205.md)
 - [Notes](notes/drafter-host-time-2026-12-05.md)
 
@@ -352,9 +370,21 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 - **Measured r80, not promoted:** six-client 404k prime mean first token 203.5 → 121.5 s, first client 34.7 s, wall +2.0 %, hashes identical; a short request behind a cold 196k prompt waits 12.6 s instead of 2.5 s ([r80](../benchmarks/reports/r80-prefill-round-20261208.md) §5.2).
 - `rr`: every prefilling session runs one prompt chunk per scheduler step (today's round robin; six 404k prompts all finish at ~203 s). `arrival`: each step runs one chunk of the earliest-admitted session that still has prompt tokens; the others get an empty step, finished prompts decode in every step while later ones prefill.
 - Simulated on the six-client 404k prime: wall unchanged, mean first token 201.8 → ~120 s, first stream ~34 s. `arrival:N`: after N consecutive chunks of one session the next arrival runs one chunk. Outputs per session are unchanged (no cross-session state feeds a session's numbers). The boot warm-up keeps round robin. Implies `WW_HEAD_PARALLEL_MIXED=1` unless that is set.
-- **`arrival[:N]:short=T[:burst=K]`** (v2; bare `short` = 16384, `burst` default 2, components in any order): a prompt with at most `T` tokens left (re-read every step) runs first, fewest remaining first, then earlier arrival; after `K` short chunks in a row that passed over an earlier arrival, one chunk follows the arrival rule, so the oldest waiting prompt runs at least one chunk in every `K + 1` picks (`K + 2` with a `:N` guard); refused with `WW_PROMPT_LANES=2`.
-  - v2 **measured r81, not promoted** ([r81](../benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md) §5): `arrival:short=16384` prime +0.7 %, mean first token −41 %, starvation probe short [TTFT](glossary.md#ttft) 0.66–1.37 s vs rr 2.43–3.24, agents probe median short TTFT −55 to −65 %, cold 404k −22 %; but the first C6 wave after an arrival burst −19 % (disk restores 6 vs 1) and an agent turn with > 16,384 tokens left after its restore waits behind a cold prompt, 29–37 s vs rr ≤ 10 s.
-  - **v3 = `short=32768`, measured r82, not promoted** ([r82 report](../benchmarks/reports/r82-prefill-kernels-20261208.md) §7): pins off (`WW_PREFIX_PENDING_PIN=0`): prime +1.2 %, mean first token −41 %, starvation probe 0.69 / 0.83 s vs rr 2.42–3.31, agents probe seed 730011 worst short turn 9.9 s (rr 9.9–10.2: the tail is fixed), essays first client 37 s; but the first C6 wave after the prime 483.8 tok/s vs rr 507.3–511.4 (3 disk restores vs 1) and the essays' last client 221.4 vs 205.5–212.7 s; pins on: wave 425.6 (6 disk restores).
+- **`arrival[:N]:short=T[:burst=K]`** (v2; bare `short` = 16384, `burst` default 2, components in any order). Refused with `WW_PROMPT_LANES=2`.
+  - A prompt with at most `T` tokens left (re-read every step) runs first: fewest remaining first, then earlier arrival.
+  - After `K` short chunks in a row that passed over an earlier arrival, one chunk follows the arrival rule.
+  - So the oldest waiting prompt runs at least one chunk in every `K + 1` picks (`K + 2` with a `:N` guard).
+  - v2 **measured r81, not promoted** ([r81](../benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md) §5), `arrival:short=16384`:
+    - gains: prime +0.7 %, mean first token −41 %, starvation probe short [TTFT](glossary.md#ttft) 0.66–1.37 s vs rr 2.43–3.24, agents probe median short TTFT −55 to −65 %, cold 404k −22 %;
+    - but the first C6 wave after an arrival burst −19 % (disk restores 6 vs 1);
+    - and an agent turn with > 16,384 tokens left after its restore waits behind a cold prompt, 29–37 s vs rr ≤ 10 s.
+  - **v3 = `short=32768`, measured r82, not promoted** ([r82 report](../benchmarks/reports/r82-prefill-kernels-20261208.md) §7). Pins off (`WW_PREFIX_PENDING_PIN=0`):
+    - prime +1.2 %, mean first token −41 %;
+    - starvation probe 0.69 / 0.83 s vs rr 2.42–3.31;
+    - agents probe seed 730011 worst short turn 9.9 s (rr 9.9–10.2: the tail is fixed); essays first client 37 s;
+    - but the first C6 wave after the prime 483.8 tok/s vs rr 507.3–511.4 (3 disk restores vs 1);
+    - and the essays' last client 221.4 vs 205.5–212.7 s.
+    - Pins on: wave 425.6 (6 disk restores).
 - Simulated: r80 probe short TTFT 2.9 (rr) / 11.9 (arrival) → 1.1 s, prime identical to `arrival`; turns on `WW_PREFIX_PENDING_PIN` unless set ([v2 design](notes/prompt-order-v2-2026-12-08.md)).
 - Set (any value): `/metrics` `prompt_order` (mode, chunks, mixed chunks, deferred, guard yields, `short_first`, `burst_yields`, server first-token count / sum / max ms, prefix-tier restores from RAM / disk and pin counters). [Design and A/B plan](notes/prompt-arrival-order-2026-12-08.md)
 
@@ -365,7 +395,10 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_PROMPT_LANES`
 
 - **Stage-1 prototype; r80: outputs identical, go-on failed** (pair / serial 0.89–0.98 wall, gate 0.85; [r80](../benchmarks/reports/r80-prefill-round-20261208.md) §4).
-- `2`: each scheduler step pairs its prompt chunks (all prefilling sessions under `WW_PROMPT_ORDER=rr`, the two earliest under `arrival`) and runs each pair through layers 0–19 as two lanes: lane B issued half a layer behind lane A on one engine thread, each lane on its own blocking CUDA stream per GPU (`native/lanes.cu`, registered for every all-stream fence) with its own dense contexts (same cuBLAS workspace size), TP link set, MoE kernel scratch / router read-back / peer link / cold stream, attention workspace and peer picks (`runtime_lanes.rs`, `moe::LaneMoe`); layer 20 onwards and the logits run per chunk afterwards.
+- `2`: each scheduler step pairs its prompt chunks (all prefilling sessions under `WW_PROMPT_ORDER=rr`, the two earliest under `arrival`) and runs each pair through layers 0–19 as two lanes. Layer 20 onwards and the logits run per chunk afterwards.
+  - Lane B is issued half a layer behind lane A on one engine thread.
+  - Each lane runs on its own blocking CUDA stream per GPU (`native/lanes.cu`, registered for every all-stream fence).
+  - Each lane has its own dense contexts (same cuBLAS workspace size), TP link set, MoE kernel scratch / router read-back / peer link / cold stream, attention workspace and peer picks (`runtime_lanes.rs`, `moe::LaneMoe`).
 - Expert slots and the transient pool stay shared: slot fills and lazily uploaded vectors fence the other lane's stream (`ds_prompt_lanes_publish`), slot frees inside a lane retire behind every registered stream, in-place slot refills are off inside a lane.
 - Not pairable (runs alone, `prompt_lanes_fallback_one`): chunks of ≤ 128 rows, DSpark observe rows, session homes, the TP2 rank path, the warm-up. Per-session outputs are bit-identical (same kernels, shapes and arguments per lane; r80 GPU [identity test](glossary.md#identity-test) and per-lane activation traces).
 - Lane B is created at boot (log line with its bytes per GPU); without stream tracking (`WW_FREE_ALL_DEVICES=1`) or on a creation error the engine serves one lane. Refuses to boot with `WW_HOMES=2`, `WW_HOMES_THREADS=1`, `WW_PIPELINE_PREFILL=1`, `WW_MOE_CUDA_GRAPH=1`, `WW_POOL_TRIM=1`, `WW_CPU_EXPERTS=1`, `WW_GPU_PROMPT_DESC=1`, `WW_DEFER_FINISH=1`, `WW_PREFETCH=1`.
@@ -385,7 +418,12 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 - **Deployed 2026-12-08 (r82, image `tp2-r82-20261208`), mode 8.** GPU identity (GPUs 1/2): `cuda_prompt_index_v2_matches` with `WW_PREFILL_SAMPLED_TOPK` 0 and 1, modes 8 and 9: 156,270,592 picks and 270,385,828 scores identical to mode 3; the pack test `cuda_peer_index_matches_local_tiles…` passes with `=1` and `=2`.
 - Cold [bracket](glossary.md#bracket) (controls 205.6 / 205.0 / 204.7 s): mode 9 alone 187.5 s (−17.5 to −18.1), mode 8 alone 185.9 s; per-chunk `attention` host ms 131 → 118, 244 → 140, 351 → 175 at 0–64k / 192–256k / 320–384k; single prompt 505k 45.3–48.1 → 40.9–43.0 s; all hashes (prime, C6, C1, 25k, 100k needle) = references, decode flat.
 - [r82 report](../benchmarks/reports/r82-prefill-kernels-20261208.md). Boot-only.
-- `1`: dense prompt index tiles (owner layers 2/8/14 and the dense rows of 24–36; never layer 20 or candidate-filtered tiles) that would run score mode 3 (`WW_PREFILL_INDEX_FP8=1`) run internal mode 8 (`native/attention_prompt_index.cuh`): `prepare_index_fp8`, an FP8 multi-row scorer (one 16-key A tile per warp in registers across ≤ 8 rows, mode 6's quad-relay epilogue; non-round-trip rows through a copy of mode 3's BF16 branch), then the radix top-512 of `WW_INDEX_SELECT_RADIX` with the causal ids computed in place: 7 launches per tile instead of 11, none one-CTA-per-row, no ids or full-width rank buffers, so a tile of the same 48 MiB holds 3.7× (218k) to 4.6× (381k) more rows.
+- `1`: dense prompt index tiles that would run score mode 3 (`WW_PREFILL_INDEX_FP8=1`) run internal mode 8 (`native/attention_prompt_index.cuh`).
+  - Which tiles: owner layers 2/8/14 and the dense rows of 24–36; never layer 20 or candidate-filtered tiles.
+  - Mode 8 runs `prepare_index_fp8`, then an FP8 multi-row scorer: one 16-key A tile per warp in registers across ≤ 8 rows, mode 6's quad-relay epilogue. Non-round-trip rows go through a copy of mode 3's BF16 branch.
+  - Then the radix top-512 of `WW_INDEX_SELECT_RADIX` runs, with the causal ids computed in place.
+  - Result: 7 launches per tile instead of 11, none one-CTA-per-row, no ids or full-width rank buffers.
+  - So a tile of the same 48 MiB holds 3.7× (218k) to 4.6× (381k) more rows.
 - `2`: mode 9 (the relay without the B column permutation), the fallback if mode 8's column assumption fails for E4M3 m16n8k32. Same scores (bit for bit, masked −inf) and same picks by construction; prefix namespace unchanged.
 - Today's prompt indexer at 218k (r79, nsys): scorer 85 / 88 ms and selection + ids 59 / 58 ms per chunk on owner / peer (already split by `WW_TP2_INDEX`), 194 TFLOP/s (~26 % of FP8 practical peak). Expected −8 to −14 s on the cold six-client prime. [Design, breakdown, exactness, A/B plan](notes/prompt-indexer-v2-2026-12-08.md)
 
@@ -471,7 +509,9 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_EXPERT_GRID_FIT`
 
 - **Deployed 2026-12-07 (r75).** Identity 20 passes bit-identical (`WW_FAST_BUILD` 1 and unset); launched = needed (control 5.8× padding); C6 `forward_ms` −1.1 to −1.3, C1 flat; nsys expert `project` 18.38 → 16.84 ms on the C6 path ([r75 report](../benchmarks/reports/r75-kernel-levers-20261207.md)). Kernel-roofline item "expert grid padding".
-- The waiting resident decode path's expert passes launch `project` (gate+up and down) with grid.y = the pass's exact job count instead of the descriptor bound (`batch × K` rows, or the late pass's `late_rows`): the host already read the routes back for the acquires, so it counts per distinct expert ⌈routes / 16⌉ over the device's routes (`pass_jobs`: parity share, CPU-served routes removed, fetch-split first/late halves), the same list the device builder emits.
+- The waiting resident decode path's expert passes launch `project` (gate+up and down) with grid.y = the pass's exact job count. Before, it was the descriptor bound (`batch × K` rows, or the late pass's `late_rows`).
+  - The host already read the routes back for the acquires. So it counts ⌈routes / 16⌉ per distinct expert over the device's routes.
+  - That list (`pass_jobs`: parity share, CPU-served routes removed, fetch-split first/late halves) is the same one the device builder emits.
 - Covers the single pass, both fetch-split passes and the peer's passes; the no-wait (`WW_RESIDENT_NOWAIT` / `WW_SYNC_FREE`) and two-home passes keep the bound (no host routes before the launch). The row kernels keep the row bound.
 - **Bit-exact**: `project` reads `jobs[blockIdx.y]`, nothing depends on gridDim, and the dropped blocks are exactly the count-0 padding that returns at once. Today the bound is 4.3–4.8× the real jobs. `/metrics` `decode_moe.expert_grid_*` (with `WW_STEP_TIMING=1`): passes, `project` CTAs launched and needed.
 - CPU tests `expert_grid_fit_*`, mock case `expert-grid-fit`, ignored GPU test `cuda_expert_grid_fit_matches`. [Design](notes/expert-grid-fit-2026-12-07.md)
@@ -479,7 +519,10 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_EXPERT_EPILOGUE_FUSE`
 
 - **Measured 2026-12-07 (r77), rejected:** identity tests pass on both GPUs, but the warm bracket is worse than both controls: C6 `forward_ms` +1.4 ms (39.28 against 37.87 / 37.88), C1 +0.33 ms, 25k −3 %. [Report](../benchmarks/reports/r77-warm-kernels-20261207.md). Experimental, bit-exact.
-- The target's expert passes (`launch_fused`: resident waiting/no-wait passes, fetch-split first and late passes, host-dispatched groups) launch two fused projections instead of `project` + `prepare_down` + `project` + `rotate_output`: every `project` CTA stores its split-K partials as before, fences and counts itself in a per-(job, 128-feature block) arrival counter; the last of the group's 2 column CTAs × splits (× gate/up) runs the standalone row kernel's body (`prepare_down_row`, `rotate_output_row`: same ops, order and rounding points) for the job's rows, then resets the counter.
+- The target's expert passes launch two fused projections instead of `project` + `prepare_down` + `project` + `rotate_output`.
+  - Which passes (`launch_fused`): resident waiting/no-wait passes, fetch-split first and late passes, host-dispatched groups.
+  - Every `project` CTA stores its split-K partials as before, fences and counts itself in a per-(job, 128-feature block) arrival counter.
+  - The last of the group's 2 column CTAs × splits (× gate/up) runs the standalone row kernel's body (`prepare_down_row`, `rotate_output_row`: same ops, order and rounding points) for the job's rows, then resets the counter.
 - Pass 5 → 3 launches. The fused down input sits after the gate/up input in the same scratch (no new scratch); counters are a persistent 232 KiB block per (device, stream), allocated outside captures (a capture, or a grid above 1,024 jobs, keeps the standalone kernels).
 - The waiting decode layer's peer collect copies only, and `finish_gather` sums each rank slot from `weighted` or from the copied compact row in rank order (`scatter_peer` + `finish` → one kernel; not with CPU experts or the fused hop collect, so not on production's `WW_HOP_FUSION=…,collect` layers). ~160 fewer launches per decode step in production (40 layers × 4; ~200 with the copy collect).
 - Captured MoE graphs (`WW_MOE_CUDA_GRAPH`) keep the standalone epilogues. Allowed with arena v2 (no arena buffers). Identity tests `cuda_expert_epilogue_fuse_matches`, `cuda_draft_expert_group_dev_matches` (ignored, GPU); CPU `expert_pass_plan_sequences`, `expert_epilogue_launch_accounting`, `gather_map_reproduces_the_scatter`; mock case `expert-epilogue`.
@@ -494,6 +537,8 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_CP_INDEX`
 
+- The unfiltered decode index scans of layers 2/8/14/20 are split by `WW_CP_INDEX_BLOCK`-token blocks (default 8,192) across both GPUs.
+- One exchange per layer serves all sessions. The two local top-512 lists are merged exactly (score mode 2 only).
 - Active from `WW_CP_INDEX_MIN_ROWS` visible rows (default 65,536); `WW_CP_INDEX_BACKOFF` (default 64) selections of owner-only scans after a failed shard allocation. Peer shards are session-owned (~0.3 GB per GPU at six × 404k) and are rebuilt on the first step after a restore. `/metrics` `cp_index`; boot line `context-parallel decode index active`. Allowed with arena v2.
 - **Not promoted 2026-12-06:** exact, but C6 and C1 404k flat, fills ×1.02, −0.3 GiB on the GPU 1 coding floor ([report](../benchmarks/reports/f8-f2b-20261206.md), [design](context-parallel-attention-2026-12-05.md)).
 
@@ -501,10 +546,15 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 - **Deployed 2026-12-07 (r75, with `WW_INDEX_SELECT_RADIX=1`).** Batch alone: C6 `forward_ms` −1.4, C1 flat.
 - `1`: batched decode index top-k (roofline item #2, stage 1).
-- Grouped decode (`forward_group`, `WW_GROUP_ATTN` + `WW_FAST_ATTN` + `WW_GPU_INDEX`) queues every session's scan tiles at an index layer (the tiles, queries, widths, positions and outputs `device_select` uses) and runs them after the span loop, before the grouped attention launch: one batched `index_ids`, the unchanged per-tile scorer (modes 2 and 5), then one sampled-selection sequence over the rows of all sessions with a per-job kernel-parameter table (≤ 64 jobs, ragged rows and widths): sample, merge, collect, finish, the hierarchical tile rescue, chronological ids.
+- Grouped decode (`forward_group`, `WW_GROUP_ATTN` + `WW_FAST_ATTN` + `WW_GPU_INDEX`) queues every session's scan tiles at an index layer: the tiles, queries, widths, positions and outputs `device_select` uses.
+  - It runs them after the span loop, before the grouped attention launch.
+  - First one batched `index_ids`, then the unchanged per-tile scorer (modes 2 and 5).
+  - Then one sampled-selection sequence over the rows of all sessions, with a per-job kernel-parameter table (≤ 64 jobs, ragged rows and widths): sample, merge, collect, finish, the hierarchical tile rescue, chronological ids.
 - Layer 20's candidate blocks stay per job. Same picks and blocks bit for bit (unique 64-bit rank keys, chronological output). Groups are cut at `WW_INDEX_SELECT_BATCH_MIB` of workspace (ids + scores dominate: ~4 sessions × 202k × 8 rows per 64 MiB group).
 - FP8 score modes and spans that consume picks inline (prompt chunks, scalar or head-parallel attention, `pos` < 64) keep `device_select`. Audited for arena v2. `/metrics` `index_select_batch`.
-- `WW_INDEX_SELECT_BATCH_MIB=256` (one group per layer) was measured in r76 and **not adopted**: the >64 MiB groups take the pooled path (`arena_v2_oversize` 1,190, C6 `forward_ms` 41.39 against 40.97 / 41.12); with the arena raised to match (`WW_DECODE_ARENA_MIB=256 WW_DECODE_ARENA_MAX_SLICE_MIB=256`, oversize 0) it is flat (41.05; select family on the C6 path 0.54 → 0.50 ms) and costs +128 MiB of arena per GPU.
+- `WW_INDEX_SELECT_BATCH_MIB=256` (one group per layer) was measured in r76 and **not adopted**:
+  - the >64 MiB groups take the pooled path (`arena_v2_oversize` 1,190, C6 `forward_ms` 41.39 against 40.97 / 41.12);
+  - with the arena raised to match (`WW_DECODE_ARENA_MIB=256 WW_DECODE_ARENA_MAX_SLICE_MIB=256`, oversize 0) it is flat (41.05; select family on the C6 path 0.54 → 0.50 ms) and costs +128 MiB of arena per GPU.
 - [Report](../benchmarks/reports/r76-gate-policy-contexts-20261207.md) ([design + A/B plan](notes/index-select-batch-2026-12-07.md))
 
 ### `WW_INDEX_SELECT_RADIX`
@@ -529,16 +579,24 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_DECODE_ARENA=2`
 
+- Scope: decode-step transients that only the owner device's legacy stream touches.
+- They are bump-allocated as 256-byte-aligned slices from a few per-device chunks and reused as soon as they are dropped.
+- There is **no fence**: stream order alone orders the old uses before the new ones.
 - Deployed 2026-12-05 (E3, image `tp2-r68c-20261205`, with `WW_DECODE_ARENA_MIB=128`): six-stream 404k coding +11.2 to +11.8 %, host forward −8.6 ms per step, 25k C6 +6 %, 400k essays +12 to +13 %, needles 5/5, expert fills ×0.99–1.01, outputs identical, poison-mode lifetime run clean. [Report](../benchmarks/reports/e3-e4-20261205.md).
 - Each decode step starts by resetting chunks with no live slice to empty. Drafter rings and frequencies, device-pair compressor pending rows and their rollback copies (they outlive the step), plus every v1 bypass (peer-collect destinations, two-home exchange buffers, other-device buffers, cached vectors) take the pooled path.
 - Steps with sessions on two homes, and allocations from a thread other than the one that opened the step, run pooled (counted).
-- Enabled only when every allow-listed decode flag has its audited value (`WW_ASYNC_TRANSIENTS`, `WW_DECODE_TP`, `WW_DECODE_PEER_MOVE`, `WW_DECODE_PIPELINE`, `WW_MOE_CUDA_GRAPH`, `WW_CPU_EXPERTS`, `WW_DEFER_FINISH`, `WW_PREFETCH`, `WW_LOOKAHEAD_PROBE`, `WW_EXPERT_PARALLEL_DRAFT`, `WW_HOMES_THREADS`, `WW_SYNC_FREE` unset or `0`; `WW_EXPERT_STAGED` unset or `1`; `WW_RESIDENT_NOWAIT` unset, `0` or `1`, [audit](notes/nowait-arena-audit-2026-12-05.md)); otherwise refused at boot (logged).
+- Enabled only when every allow-listed decode flag has its audited value; otherwise refused at boot (logged). The audited values ([audit](notes/nowait-arena-audit-2026-12-05.md)):
+  - unset or `0`: `WW_ASYNC_TRANSIENTS`, `WW_DECODE_TP`, `WW_DECODE_PEER_MOVE`, `WW_DECODE_PIPELINE`, `WW_MOE_CUDA_GRAPH`, `WW_CPU_EXPERTS`, `WW_DEFER_FINISH`, `WW_PREFETCH`, `WW_LOOKAHEAD_PROBE`, `WW_EXPERT_PARALLEL_DRAFT`, `WW_HOMES_THREADS`, `WW_SYNC_FREE`;
+  - unset or `1`: `WW_EXPERT_STAGED`;
+  - unset, `0` or `1`: `WW_RESIDENT_NOWAIT`.
 - `WW_DECODE_ARENA_POISON=1` (diagnostic): NaN-fill returned slices on the main stream, canary the 256-byte pads, check at every step start and abort on an overrun. `/metrics` gains `decode_arena_v2` (bytes, per-step high water, hits, grows, fallbacks, oversize requests, foreign-thread allocations, disabled steps, survivors, consolidations, per-class counts and bytes).
 - `WW_ALLOC_TRACE` tags chunk growth `[arena2-grow]` and over-cap misses `[arena2-fallback]`. [Design](notes/decode-arena-v2-2026-12-05.md)
 
 ### `WW_DECODE_ARENA_MIB`
 
-- The 128 MiB deployed cap holds the 404k coding step with no fallback (25k: ~0.03 % fallbacks); 256 MiB was as fast but raised coding expert fills ×1.08. v2: chunks of at least 64 MiB (and at least the bytes already owned), clamped to the cap; a request that fits nowhere and cannot grow takes the pooled path (`arena_v2_fallbacks`). v1: at the cap the oldest idle buffers that cannot serve the request are freed to admit a new size class; if that is not enough the request falls back to the pooled path (`arena_fallbacks`), so the step never fails because of the cap.
+- The 128 MiB deployed cap holds the 404k coding step with no fallback (25k: ~0.03 % fallbacks). 256 MiB was as fast but raised coding expert fills ×1.08.
+- v2: chunks of at least 64 MiB (and at least the bytes already owned), clamped to the cap. A request that fits nowhere and cannot grow takes the pooled path (`arena_v2_fallbacks`).
+- v1: at the cap the oldest idle buffers that cannot serve the request are freed to admit a new size class. If that is not enough the request falls back to the pooled path (`arena_fallbacks`), so the step never fails because of the cap.
 - The high-water mark is logged in 32 MiB steps.
 
 ### `WW_PEER_OUTPUT_RING`
@@ -553,7 +611,11 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_MEMINFO_CACHE`
 
 - **Mode 2 deployed 2026-12-07 (r73, image `tp2-r73-20261207`, with `WW_RES_ACQUIRE_LITE=1`; strict + pre-query defaults).**
-- Verify boot (`WW_MEMINFO_CACHE_VERIFY=1`, prime + C6 + C1 + 25k): in-step `max_overestimate_bytes` 0 / 62.0 MiB (device 1, set once during the boot warm-up, no later peak; gate 64 MiB) — identified in r74 as the default cuBLAS 13.1 workspace (64 MiB per handle) that `cublasCreate` allocates when the `WW_HC_SIDE_STREAM` side dense context is created lazily in the first decode step (`CUBLAS_WORKSPACE_CONFIG=:4096:2` → 6 MiB; fix planned: create the side contexts at init / tracked `cublasSetWorkspace`), would-be-served share 0.93–0.97 in every phase, 0 `alloc_failure`, 0 resync races, outputs identical; the r71-era ~450 MiB wave-tail overestimate did not recur.
+- Verify boot (`WW_MEMINFO_CACHE_VERIFY=1`, prime + C6 + C1 + 25k):
+  - in-step `max_overestimate_bytes` 0 / 62.0 MiB (device 1, set once during the boot warm-up, no later peak; gate 64 MiB);
+  - r74 identified the 62 MiB as the default cuBLAS 13.1 workspace (64 MiB per handle) that `cublasCreate` allocates when the `WW_HC_SIDE_STREAM` side dense context is created lazily in the first decode step (`CUBLAS_WORKSPACE_CONFIG=:4096:2` → 6 MiB; fix planned: create the side contexts at init / tracked `cublasSetWorkspace`);
+  - would-be-served share 0.93–0.97 in every phase, 0 `alloc_failure`, 0 resync races, outputs identical;
+  - the r71-era ~450 MiB wave-tail overestimate did not recur.
 - Bracket (with LITE): C1 404k step 23.02 / 23.09 → 22.93 ms, C6 404k `forward_ms` 53.86 / 53.83 → 52.65, fills ×1.00; nsys C6: `cudaMemGetInfo` in `res_acquire` 16.9 → 0.27 per step, on the critical path 0.58 → 0.03 ms, `res_acquire` on the path 1.24 → 0.08 ms, host on the path −1.57 ms, traced step 66.21 → 64.48 ms.
 - [r73 report](../benchmarks/reports/r73-host-upload-argmax-20261207.md).
 - Mode 1 history: Lever F3, **rejected as built 2026-12-06** (same report): the verify mode measured a 442 MiB in-step overestimate on device 0 (at coding-wave tails; gate 64 MiB).
@@ -566,7 +628,10 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 - `WW_MEMINFO_CACHE_STRICT` (default 1) serves it only while nothing tracked (plain alloc/free counts, pool reserve) moved since the anchor, so every capacity decision equals the driver query's; `0` serves the conservative formula after allocations too. Any failed device allocation (plain or stream-ordered) since the anchor forces a real query and drops the anchor.
 - `WW_MEMINFO_CACHE_PREQUERY` (default 1) takes each device's anchor in the route wait (`res_wait`) when it could not serve the coming check and the router event is still pending, so the query sits where the host blocks anyway. `/metrics` `meminfo_cache` adds `mode`, reasons `moved`/`alloc_failure`/`prequery`, `prequery_skipped_router_ready`, `prequery_not_needed`.
 - Target: the 16.5 `cudaMemGetInfo` per C6 404k step in `res_acquire` (0.58 ms on the critical path, r71 trace). [Design and A/B plan](notes/c6-host-path-2026-12-06.md)
-- **Untracked-creation hook (2026-12-07):** every dense context creation (`cublasCreate`) bumps a per-device counter after it returns; an anchor taken before the bump is dropped at its next check (both modes; not servable for the pre-query), `real_by_reason` gains a 12th entry `untracked`. r76 verify boot (V0, side contexts created at boot): no in-step overestimate at all on either device (`max_overestimate_bytes` empty; production r75: 0 / 62.0 MiB), `untracked` 0 after boot and in every phase, no lazy creation line.
+- **Untracked-creation hook (2026-12-07):** every dense context creation (`cublasCreate`) bumps a per-device counter after it returns.
+  - An anchor taken before the bump is dropped at its next check (both modes; not servable for the pre-query).
+  - `real_by_reason` gains a 12th entry `untracked`.
+  - r76 verify boot (V0, side contexts created at boot): no in-step overestimate at all on either device (`max_overestimate_bytes` empty; production r75: 0 / 62.0 MiB), `untracked` 0 after boot and in every phase, no lazy creation line.
 - [note](notes/eager-side-contexts-2026-12-07.md) [report](../benchmarks/reports/r76-gate-policy-contexts-20261207.md)
 
 ### `WW_FREE_BATCH`
@@ -592,6 +657,8 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_COLD_PROMPT`
 
+- The pinned copies are DMA'd into a per-device VRAM staging ring (`WW_COLD_RING` slots, default 256 × 13.3 MB) on a copy stream.
+- They run with the S8B kernels from VRAM on a side stream. `WW_COLD_CTAS` caps their CTAs (0 = none).
 - Reading the weights straight over PCIe was latency-bound (~5 GB/s) and rejected
 
 ### `WW_FUSE_RESIDUAL`
@@ -633,7 +700,11 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 - GPU identity: `cuda_fast_attn_v3_matches_v2` / `_v1` bit-identical at 64 / 32 / 16 / 48 heads (both GPUs), the production entry points (`cuda_grouped_sparse_fast_matches_per_session`, `cuda_tp_head_split_attention_matches_single_gpu` with a peer) too.
 - Warm bracket, 2 samples: C6 `forward_ms` −0.44 / −0.53, 25k +1.4 / +1.3 %, but C1 step +0.08 / +0.10 ms (fewer CTAs at ~7 rows); on top of the promoted r77 set (XB): C6 −0.49, 25k +1.7 %, C1 +0.08. Fails the design's C1 gate (≤ +0.05). Next: dispatch v3 only above a row threshold. [Report](../benchmarks/reports/r77-warm-kernels-20261207.md).
 - Design: `1`: head-group sharing in the grouped decode attention core (stage B-lite; `WW_GROUP_ATTN` and the TP head-split launch).
-- `fast_qk_g3` / `fast_pv_g3` (`native/attention_fast_v3.cuh`) run one CTA per (64-key tile, row) and per (64 features, row) covering all `nheads / 16` head groups, where v2 ran one CTA per 16-head group that re-read the same K / V rows from L2: K and V cross L2 → shared memory once instead of 4× (2× on the TP half). q is streamed in 64-dim chunks (64 heads × 64 dims BF16 per stage) next to the K chunk. v2's `fast_keys_g2` and v1's `fast_softmax_g` are reused; same scratch layout.
+- `fast_qk_g3` / `fast_pv_g3` (`native/attention_fast_v3.cuh`) run one CTA per (64-key tile, row) and per (64 features, row) covering all `nheads / 16` head groups.
+  - v2 ran one CTA per 16-head group that re-read the same K / V rows from L2.
+  - So K and V cross L2 → shared memory once instead of 4× (2× on the TP half).
+  - q is streamed in 64-dim chunks (64 heads × 64 dims BF16 per stage) next to the K chunk.
+  - v2's `fast_keys_g2` and v1's `fast_softmax_g` are reused; same scratch layout.
 - Each output element keeps v2's (= v1's) operation sequence: same BF16 RN q conversion, same `mma.sync` per (head lane, key/feature) in the same k order into a per-group accumulator, same per-tile scale `fmaf` and divisor; CPU fragment + ring-hazard model in `tools/check_attention_v2_fragments.py`; to be proven by the ignored GPU tests `cuda_fast_attn_v3_matches_v2` / `_v1`.
 - Model L2 reads at 37 rows: qk + pv 267 → 121 MB. Shared memory qk 32,768 B, pv 18,432 B; 80 registers, 0 spills, 3 CTAs/SM. Wins over `WW_FAST_ATTN_V2`; only `1` enables it (`2`, a fused stage B, is not implemented: see the doc). [Design, exactness, SASS and A/B plan](notes/attention-core-v3-2026-12-07.md)
 
@@ -653,7 +724,9 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 - **Measured r80, rejected:** identical outputs, prime −0.8 s (gate −10), `SLICES=16` +3 s; the moved x push collides with the cold-expert H2D uploads ([r80](../benchmarks/reports/r80-prefill-round-20261208.md) §5.1).
 - (1) MoE x staging: the r78 capture shows the prompt router read-back D2H (0.59 MB, owner legacy stream) starting 1 µs after the 125.8 MB x push ends, 1.94 ms after its top-k, in all 431 matched layers of the three captures (1.84–2.11 ms), and the host's route wait and the shared expert (queued behind the D2H) wait with it: ~38.9 ms per chunk.
 - The staging is now issued right after the read-back is queued (`moe::stage_hidden`, `ds_moe_peer_stage_sliced`) and cut into `WW_PREFILL_COPY_HIDE_SLICES` (1–16, default 8) row slices on the link's stage stream (same events: `x_free`, `x_src_ready`, `x_staged`; the peer's expert groups gather arbitrary rows, so it still waits for the last slice). Needs `WW_EARLY_STAGE=1`.
-- (2) Head-parallel attention mirror (window/compressed pages + index picks, 7.3 + 25.2 MB per layer, was on the owner's legacy stream between its page build and its heads): on a registered owner copy stream (`ds4_attn_flash_peer_rot_hidden`), the owner's heads overlap it and the owner joins after them; the picks are copied only when they changed (one persistent peer buffer per runtime, `copy_hide::PeerPicks`, keyed on selection epoch, state, picks buffer, devices and span): 3 of 18 per chunk.
+- (2) Head-parallel attention mirror (window/compressed pages + index picks, 7.3 + 25.2 MB per layer). It was on the owner's legacy stream between its page build and its heads.
+  - It now runs on a registered owner copy stream (`ds4_attn_flash_peer_rot_hidden`); the owner's heads overlap it and the owner joins after them.
+  - The picks are copied only when they changed: 3 of 18 per chunk. One persistent peer buffer per runtime (`copy_hide::PeerPicks`) is keyed on selection epoch, state, picks buffer, devices and span.
 - (3) Layer-20 hand-off (503 MB `cudaMemcpyPeer` + host sync): sliced on a registered destination copy stream, event-ordered, no host wait (`ds_copy_peer_f32_hidden`; declined to the sync copy without stream tracking, i.e. needs `WW_FREE_ALL_DEVICES=1` or async transients). Prefix-checkpoint stores stay synchronous (design only).
 - `/metrics`: `prefill_copy_hide_{x_stages,slices,mirrors,picks_copies,picks_skipped,handoffs,handoff_bytes,handoff_sync}`. Tests: CPU `copy_hide::tests::*`; mock case `prefill-copy-hide` (with and without stream tracking, negative controls); GPU (ignored) `cuda_prefill_copy_hide_copies_match`, `cuda_prefill_copy_hide_matches`.
 - [Design, inventory and A/B plan](notes/prefill-copy-hiding-2026-12-08.md)
@@ -661,7 +734,10 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_PROMPT_PEER_WORK`
 
 - **Deployed 2026-12-08 (r82).** Identity `cuda_prompt_rebalance_matches` (tokens, KV + DSpark snapshots per checkpoint, RAM tier) identical; cold alone 203.7 s vs controls 205.6 / 205.0 / 204.7, `prompt_hc_side_tails` 10,026 per prime, hashes identical, decode flat. [r82 report](../benchmarks/reports/r82-prefill-kernels-20261208.md).
-- Prompt chunks (prefill lever 3, owner-only work): the hyper-connection projection (`hc_proj_parts` + `hc_proj_sum`, BF16 streams) and `mix_update` of every fused residual boundary run on the owner's side stream (the `WW_HC_SIDE_STREAM` mechanism, `prompt_rebalance::hc_tail`), so the FFN input, router, x push and attention q-path no longer queue behind them (~0.4 ms × ≥ 37 boundaries per chunk; expected −1.2 to −2 s on the prime, bound −3 s).
+- Prompt chunks (prefill lever 3, owner-only work): the hyper-connection projection (`hc_proj_parts` + `hc_proj_sum`, BF16 streams) and `mix_update` of every fused residual boundary run on the owner's side stream.
+  - This is the `WW_HC_SIDE_STREAM` mechanism (`prompt_rebalance::hc_tail`).
+  - So the FFN input, router, x push and attention q-path no longer queue behind them (~0.4 ms × ≥ 37 boundaries per chunk).
+  - Expected −1.2 to −2 s on the prime, bound −3 s.
 - The BF16 projection's split-sum scratch is kept with the tail until the join; prompt lanes and graph captures keep the legacy order. Same kernels and inputs: bit-identical.
 - The shared expert, the residual and the HC projection stay on the owner device: on the peer they need the exact x (the peer has only the FP16 push), 708 MB of shared-expert weights on GPU 1, a 252 MB f32 return per layer, or the 503 MB `h` (rejected with numbers in the note). `/metrics`: `prompt_hc_side_tails`. [Note and A/B plan](notes/prompt-owner-rebalance-2026-12-08.md)
 
@@ -669,7 +745,11 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 - **Deployed 2026-12-08 (r82).** Identity as for [`WW_PROMPT_PEER_WORK`](#ww_prompt_peer_work) (RAM tier keys, LRU order and bytes identical); cold alone 203.4 s vs controls 205.6 / 205.0 / 204.7, prime gap sum 14.3 → 12.6 s, 42 stores per prime all landed (`failed` / `sync_fallback` 0), first C6 wave after the prime 498 / 542 tok/s vs 467–471 / 507–511, hashes identical.
 - [r82 report](../benchmarks/reports/r82-prefill-kernels-20261208.md).
-- Prefix-checkpoint stores (2.5 s per six-client prime, between chunks) become D2H copies on a per-device (unregistered) store stream into a pinned image in the `encode_snapshot` layout: ring copies first, the ring device's legacy stream waits for them (the next chunk overwrites the rings), compressed rows in 16 MiB pieces behind; the engine thread waits for the copies after the next chunk's forward, a worker assembles the entry, and `PrefixCache::land` publishes it (target, then the DSpark sidecar) in store order.
+- Prefix-checkpoint stores (2.5 s per six-client prime, between chunks) become D2H copies on a per-device (unregistered) store stream into a pinned image in the `encode_snapshot` layout:
+  - ring copies first; the ring device's legacy stream waits for them (the next chunk overwrites the rings);
+  - compressed rows in 16 MiB pieces behind;
+  - the engine thread waits for the copies after the next chunk's forward, and a worker assembles the entry;
+  - `PrefixCache::land` publishes it (target, then the DSpark sidecar) in store order.
 - Every tier lookup and synchronous store lands in-flight stores first; the prefix-wait probe counts them as present. Synchronous store for prompt lanes, device-held pending rows, or any copy error. Bytes identical. Two grow-only pinned slots (~1.1 GB each at 404k). `/metrics`: `prefix_store_{async,async_bytes,sync_fallback,landed,land_waits,failed}`.
 - [Note](notes/prompt-owner-rebalance-2026-12-08.md) §3
 
@@ -689,12 +769,20 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_HC_SIDE_STREAM`
 
-- Decode steps (FP32 streams, no decode-graph mode): at each fused residual boundary (`WW_FUSE_RESIDUAL=1`) the hyper-connection projection of the new streams (`stable_dot` + split sum) and the deferred `mix_update` run on a per-device non-blocking side stream with its own dense context, overlapped with the next branch (router or attention), instead of between `expand_prepare` and that branch on the legacy stream.
+- Decode steps (FP32 streams, no decode-graph mode), at each fused residual boundary (`WW_FUSE_RESIDUAL=1`):
+  - the hyper-connection projection of the new streams (`stable_dot` + split sum) and the deferred `mix_update` run on a per-device non-blocking side stream with its own dense context;
+  - they overlap the next branch (router or attention), instead of running between `expand_prepare` and that branch on the legacy stream.
 - Only the next residual op reads `mix` or writes `h`; it (and the Engram apply, the layer-20 move and every exit of the layer loop) makes the legacy stream wait for the side stream first, and the side's buffers live until then. Same kernels and inputs: bit-identical.
 - Removes ~8 µs per fused boundary (77 per step) from the owner's chain: traced upper bound −0.63 ms (C1) / −1.37 ms (C6) per step. Audited for arena v2 (allow-listed, `0`/`1`; poison boot clean).
-- Deployed 2026-12-06 (r70, image `tp2-r70-20261206`, with `WW_PROMPT_BUFFER_RELEASE=1` and `WW_HOP_FUSION=staging,tp`): alone, C1 404k step 26.45 / 26.27 → 25.38 ms (+4.2 %), C6 404k `forward_ms` 61.1 → 59.6, 25k flat, outputs identical; nsys: matched legacy tail sequences 77 → 0.8 per step, the owner-expand tail on the C6 critical path 1.40 → 0.09 ms, but the router GEMM (+0.9–1.7 µs) and attention `mx_project` launches beside the tail (+2.4–3.8 µs) are slower at C6.
+- Deployed 2026-12-06 (r70, image `tp2-r70-20261206`, with `WW_PROMPT_BUFFER_RELEASE=1` and `WW_HOP_FUSION=staging,tp`). Alone:
+  - C1 404k step 26.45 / 26.27 → 25.38 ms (+4.2 %), C6 404k `forward_ms` 61.1 → 59.6, 25k flat, outputs identical;
+  - nsys: matched legacy tail sequences 77 → 0.8 per step, the owner-expand tail on the C6 critical path 1.40 → 0.09 ms;
+  - but the router GEMM (+0.9–1.7 µs) and attention `mx_project` launches beside the tail (+2.4–3.8 µs) are slower at C6.
 - [Report](../benchmarks/reports/r70-c1-levers-20261206.md) [note](notes/c1-levers-2026-12-06.md), lever 2
-- **Side contexts at boot (deployed 2026-12-07, r76, image `tp2-r76-20261207`; against production-image controls: hashes identical, fills ×1.00, C1 step 19.55 / 19.52 against 19.65 / 19.60 ms, C6 `forward_ms` 40.97 / 41.12 against 41.36 / 41.18, boot time flat; [report](../benchmarks/reports/r76-gate-policy-contexts-20261207.md)):** with the flag on (with `WW_FUSE_RESIDUAL=1` and no decode graph mode) `Runtime::open` creates both side dense contexts and the side stream/events next to the legacy contexts, before the warm-up and before any meminfo anchor, instead of in the first decode step (that `cublasCreate` was the 62 MiB in-step overestimate of the r73 verify boot).
+- **Side contexts at boot (deployed 2026-12-07, r76, image `tp2-r76-20261207`):** with the flag on (with `WW_FUSE_RESIDUAL=1` and no decode graph mode), `Runtime::open` creates both side dense contexts and the side stream/events next to the legacy contexts.
+  - This happens before the warm-up and before any meminfo anchor, instead of in the first decode step. That `cublasCreate` was the 62 MiB in-step overestimate of the r73 verify boot.
+  - Against production-image controls ([report](../benchmarks/reports/r76-gate-policy-contexts-20261207.md)): hashes identical, fills ×1.00, boot time flat.
+  - C1 step 19.55 / 19.52 against 19.65 / 19.60 ms; C6 `forward_ms` 40.97 / 41.12 against 41.36 / 41.18.
 - Only the time of the allocation moves: byte-identical. The lazy creation stays as a fallback and drops the device's meminfo anchors. Each creation logs `dense context: device=… role=… cublasCreate took … of untracked VRAM`. An invalid value is now a boot error. [note](notes/eager-side-contexts-2026-12-07.md)
 
 ### `WW_CUBLAS_WORKSPACE_MIB`
@@ -719,27 +807,46 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 - `staging`: the MoE route/x staging (push on the owner's hop side stream right after the top-k, no `ready` pair, no copies; subsumes `WW_EARLY_STAGING` in fused layers).
 - `tp`: the TP-dense `wq_b`/`wo_b` input push and the peer half projected locally and pushed into the owner's return landing (`WW_HOP_FUSION_TP_RETURN=direct`: stored straight into it for modes 3/4/7), `interleave` with split inputs. Rows above the landing bound, captures and a disabled process take the event path per call (counted).
 - Same fp32 bytes (decode wires are never BF16): bit-identical. Refused for the process with `WW_DECODE_TP`, `WW_DECODE_PIPELINE`, `WW_HOMES_THREADS`, two homes, `WW_CPU_EXPERTS`, `WW_SYNC_FREE`, `WW_MOE_CUDA_GRAPH`, `WW_DECODE_GRAPH`, `WW_PEER_OUTPUT_RING`, `WW_ASYNC_TRANSIENTS`. Audited for arena v2 (`staging`, `tp`, `collect`). `/metrics`: `hop_fusion_*`.
+- Timeouts (`WW_HOP_FUSION_TIMEOUT_MS`, [review](notes/native-timeouts-2026-12-13-review.md)):
+  - a timeout fails the step through the error path at its end, turns fusion off for the process and counts `hop_fusion_timeouts`;
+  - the later waits of that step on the same GPU stop on the abort word after 100 µs instead of spinning their own bound (`hop_fusion_aborts`, not a failure of its own).
 - Stage 0 (2026-12-06, GPUs 1/2): no race in any positive mode, both negative controls saw stale data, `store-flag-poller` 13.4 / 12.9 / 7.0 µs faster than copy + event at 40 / 160 / 512 KiB, `CAN_FLUSH_REMOTE_WRITES` 0.
 - Deployed 2026-12-06 (r70, image `tp2-r70-20261206`, mode `flag`, `WW_HOP_FUSION_TP_RETURN=direct`): alone, C1 404k step 26.45 / 26.27 → 24.77 ms (+6.7 %), C6 404k `forward_ms` 61.1 → 60.2, 25k flat, outputs identical, 0 timeouts / order violations; nsys: cross-device hop latency on the critical path 2.39 → 0.44 ms (C1) and 3.13 → 0.54 ms (C6), TP wire copies off the path.
 - Wide verifications above the 48-row landing bound fall back per call (0 at C1, ~1.5 % of calls at C6 coding, ~20–26 % at 25k).
-- `collect` (stage 2) deployed 2026-12-06 (r71, image `tp2-r71-20261206`, push mode): the peer pushes its expert-output rows into the owner's persistent collect landing (5.6 MiB per GPU at 48 rows; total landing 11.1 MiB) and the owner polls one flag instead of `done` + copy into a pooled destination; C1 404k step 23.75 / 23.74 → 23.03 ms (275.2 tok/s), C6 404k `forward_ms` 54.97 / 54.89 → 53.76, 25k C6 +2.8–3.4 %, outputs identical, poison boots clean, 0 timeouts / violations / `collect_fallback_other`; nsys: hop latency on the C1 critical path 0.45 → 0.08 ms, collect wire copies off the path, `cudaMalloc` / `cudaFree` 5.9 / 7.5 → 1.3 / 1.8 per C6 step.
+- `collect` (stage 2) deployed 2026-12-06 (r71, image `tp2-r71-20261206`, push mode).
+  - The peer pushes its expert-output rows into the owner's persistent collect landing (5.6 MiB per GPU at 48 rows; total landing 11.1 MiB).
+  - The owner polls one flag instead of `done` + copy into a pooled destination.
+  - C1 404k step 23.75 / 23.74 → 23.03 ms (275.2 tok/s); C6 404k `forward_ms` 54.97 / 54.89 → 53.76; 25k C6 +2.8–3.4 %.
+  - Outputs identical, poison boots clean, 0 timeouts / violations / `collect_fallback_other`.
+  - nsys: hop latency on the C1 critical path 0.45 → 0.08 ms, collect wire copies off the path, `cudaMalloc` / `cudaFree` 5.9 / 7.5 → 1.3 / 1.8 per C6 step.
 - [r71 report](../benchmarks/reports/r71-collect-rows-20261206.md) [Report](../benchmarks/reports/r70-c1-levers-20261206.md) [design + implementation notes](notes/r4-9-hop-fusion-2026-12-06.md)
 
 ### `WW_HOP_FUSION_ROWS`
 
-- Landing row bound (1..=128); default max over n = 1..`WW_MAX_SEQS` of n x (width(n) + 1), width(1) = `WW_SPEC_K_SOLO`, else `WW_SPEC_K` (production 48). r71 (2026-12-06) measured `128`: row fallbacks at C6 coding 1.5 → 0 %, at 25k 26 → 8 % (staging) and 19 → 6 % (TP), but C1, C6 `forward_ms` and 25k flat (23.72 vs 23.75 / 23.74 ms; 54.76 vs 54.97 / 54.89; 569.8 vs 565.9 / 563.0), also with `collect` (landing 29.5 MiB per GPU): not deployed.
+- Landing row bound (1..=128); default max over n = 1..`WW_MAX_SEQS` of n x (width(n) + 1), width(1) = `WW_SPEC_K_SOLO`, else `WW_SPEC_K` (production 48).
+- r71 (2026-12-06) measured `128`, not deployed:
+  - row fallbacks at C6 coding 1.5 → 0 %, at 25k 26 → 8 % (staging) and 19 → 6 % (TP);
+  - but C1, C6 `forward_ms` and 25k flat (23.72 vs 23.75 / 23.74 ms; 54.76 vs 54.97 / 54.89; 569.8 vs 565.9 / 563.0);
+  - also with `collect` (landing 29.5 MiB per GPU).
 
 ### `WW_SPLIT_ARGMAX`
 
 - **Deployed 2026-12-07 (r75, batched selection).** Identity incl.
 - `wrong_tie` negative control; poison clean; C6 `finish_ms` 1.89–1.92 → 1.46, C6 forward and C1 flat; nsys: head wire and its `interleave` gone, 1 `score_rows` per GPU and 1 `finish_split` per step, but step-tail host on the C6 path +0.10 ms (2/2 captures), kept under the keep-gains rule ([r75 report](../benchmarks/reports/r75-kernel-levers-20261207.md)).
 - Target token selection from per-half candidates (C1 next levers L3).
-- The tensor-parallel vocabulary head's halves stay on the GPUs that computed them (`ds_tp_project_split`, same input copy and `ds_project` calls as `ds_tp_project`: identical logits) instead of the 2.3 MB (C1) / ~11 MB (C6) logits return copy + `interleave`; each GPU reduces its half with `score_parts` on global ids (same Gumbel key for sampled rows), only the peer's 253 winners per row (2 KB) cross the link on an owner copy stream (events `start` / `peer_done` / `landed`, persistent 1 MiB buffers per GPU, no host sync), `finish_split` merges on the owner.
+- The tensor-parallel vocabulary head's halves stay on the GPUs that computed them (`ds_tp_project_split`, same input copy and `ds_project` calls as `ds_tp_project`: identical logits).
+  - This replaces the 2.3 MB (C1) / ~11 MB (C6) logits return copy + `interleave`.
+  - Each GPU reduces its half with `score_parts` on global ids (same Gumbel key for sampled rows).
+  - Only the peer's 253 winners per row (2 KB) cross the link, on an owner copy stream (events `start` / `peer_done` / `landed`, persistent 1 MiB buffers per GPU, no host sync).
+  - `finish_split` merges on the owner.
 - `best` is a total order (value, then smaller id; any non-finite logit → −1), so ids are identical for greedy and sampled rows.
 - `1`: greedy and sampled rows split; `greedy`: sampled sessions gather the full rows first (counted). Resident decode only: prompt chunks, the first (upload) call, full-weight decode and captures take today's path. The drafter head keeps its copy (its Markov chain is sequential per position). Audited for arena v2 (`0`/`1`/`greedy`).
 - Decode steps select every split session of a head pass in one batched call (`ds4_split_select_batch`: one peer `score_rows` over all rows with per-session temperature/seed/row range, one candidate copy, one merge, one id read-back; branch `experiment/r73-followups`, not yet measured).
 - `/metrics`: `split_argmax_steps`, `split_argmax_full_heads`, `split_argmax_selects`, `split_argmax_batches`, `split_argmax_fallback_sampled`. Measured 2026-12-07 (r73), not promoted then (per-session form). Exact (identity test incl. the `wrong_tie` negative control, poison boot 544,333 checks / 0 failures, hashes identical, `fallback_sampled` 0).
-- Bracket: C1 404k step 23.03 (controls 23.02 / 23.09: flat), C6 `forward_ms` 53.42, `finish_ms` 1.91 → 1.77. nsys: the head's ≥ 2 MB PtoP and its `interleave` are gone, head-tail window 288 → 262 µs (C1) and 737 → 552 µs (C6), both-idle in the tail 50 → 17 µs (C1); but at C6 the per-session selection round trips put +0.30 ms of step-tail host and +0.11 ms of `cudaEventSynchronize` on the traced path (step 66.21 → 66.60 ms, design doubt 2; the 0.11 ms `cudaEventSynchronize` is a capture artefact: GXC-c6's first step has NVTX ranges for 26 of 40 layers, so its route read-back waits were charged as unranged pre-step syncs, see [split argmax §10](notes/split-argmax-2026-12-07.md)).
+- Bracket: C1 404k step 23.03 (controls 23.02 / 23.09: flat), C6 `forward_ms` 53.42, `finish_ms` 1.91 → 1.77.
+  - nsys: the head's ≥ 2 MB PtoP and its `interleave` are gone; head-tail window 288 → 262 µs (C1) and 737 → 552 µs (C6); both-idle in the tail 50 → 17 µs (C1).
+  - But at C6 the per-session selection round trips put +0.30 ms of step-tail host and +0.11 ms of `cudaEventSynchronize` on the traced path (step 66.21 → 66.60 ms, design doubt 2).
+  - The 0.11 ms `cudaEventSynchronize` is a capture artefact: GXC-c6's first step has NVTX ranges for 26 of 40 layers, so its route read-back waits were charged as unranged pre-step syncs, see [split argmax §10](notes/split-argmax-2026-12-07.md).
 - Re-opened with the batched selection and deployed in r75 (above). [r73 report](../benchmarks/reports/r73-host-upload-argmax-20261207.md) [Design + A/B plan](notes/split-argmax-2026-12-07.md)
 
 ### `WW_HOP_FUSION_TP_RETURN`
@@ -748,7 +855,12 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_HOP_FUSION_COLLECT`
 
-- Opt-in for the same reason as `WW_HOP_FUSION_TP_RETURN=direct` (review M1: kernel-boundary visibility of remote stores is not stated by the PTX model; switch only after stage 0's `store-signal-kernel` passes). r71 (2026-12-06): exact (identity test, poison boot, hashes) but **much slower**: the expert passes' remote `rotate_output` stores over PCIe stretch them, collect wait per layer 17 → 256 µs at C1 and 49 → 903 µs at C6; C1 step 32.5 ms (+37 %), C6 `forward_ms` 91.5 (+67 %).
+- `direct`: the fused collect's rows are stored into the owner's collect landing by the peer's expert passes (`rotate_output`, plain stores). A separate one-thread signal kernel publishes them.
+- `push` (default): the rows are written to the peer's own output and pushed by a kernel that publishes itself.
+- Opt-in for the same reason as `WW_HOP_FUSION_TP_RETURN=direct` (review M1: kernel-boundary visibility of remote stores is not stated by the PTX model). Switch only after stage 0's `store-signal-kernel` passes.
+- r71 (2026-12-06): exact (identity test, poison boot, hashes) but **much slower**. The expert passes' remote `rotate_output` stores over PCIe stretch them:
+  - collect wait per layer 17 → 256 µs at C1 and 49 → 903 µs at C6;
+  - C1 step 32.5 ms (+37 %), C6 `forward_ms` 91.5 (+67 %).
 
 ### `WW_HOP_FUSION_STAGING`
 
@@ -762,15 +874,30 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_HOP_FUSION_TP_INPUT`
 
+- `direct`: the fused `wq_b` input is stored into the peer's TP-input landing by the q norm (`ds4_attn_normalize_to`). A one-thread signal replaces the input push.
+- `wo_b`'s input (`wo_a`, mode-dependent last writers incl. cuBLAS) keeps the push.
 - Counted as `hop_fusion_tp_input_direct`. Bit-identical. r72: with direct staging, C1 23.02 ms (controls 23.19 / 23.02), C6 `forward_ms` +0.35 ms, 25k +1.6 / +2.2 %; push launches 167 → 88 per C1 step, but the traced C1 step is flat (the removed pushes were off the critical path). Not deployed.
 
 ### `WW_UPLOAD_STREAM`
 
-- `attn`: in grouped decode attention (`WW_GROUP_ATTN`/`_ROT`/`_WIN`, non-TP, not prompt chunks) the three small per-layer H2D uploads (rotary angles, `FastTok` descriptors, window-ring pairs) are copied from a per-device ring of pinned host slots into persistent device slots (96 x 32 KiB per GPU, boot `cudaMalloc`, never pooled or in an arena) on a non-blocking copy stream; the legacy stream waits the copy's event before the consumer kernel instead of running the copy itself (each legacy copy cost a kernel → copy-engine → kernel switch, 3–6 µs; 0.418 ms per C1 step traced).
+- `attn`: in grouped decode attention (`WW_GROUP_ATTN`/`_ROT`/`_WIN`, non-TP, not prompt chunks), the three small per-layer H2D uploads move to a non-blocking copy stream.
+  - The uploads: rotary angles, `FastTok` descriptors, window-ring pairs.
+  - They are copied from a per-device ring of pinned host slots into persistent device slots (96 x 32 KiB per GPU, boot `cudaMalloc`, never pooled or in an arena).
+  - The legacy stream waits the copy's event before the consumer kernel instead of running the copy itself.
+  - Why: each legacy copy cost a kernel → copy-engine → kernel switch, 3–6 µs; 0.418 ms per C1 step traced.
 - A slot is rewritten only after its previous consumer (event recorded on the legacy stream after it) and its previous copy (host waits, counted as a ring stall). `attn,route`: also the router read-back D2H, on the copy stream after a `topk_done` event (the shared expert follows `route_topk` directly). Same bytes before the same kernels: bit-identical.
 - Uploads above 32 KiB (more than 128 rows) and captures fall back per upload. Refused (boot line, flag inert) with `WW_DECODE_GRAPH`, `WW_HOMES=2`, `WW_HOMES_THREADS`, `WW_CPU_EXPERTS`, `WW_SYNC_FREE`, `WW_ASYNC_TRANSIENTS`. Audited for arena v2 (allow-listed, `attn`/`attn,route`). `/metrics` `upload_stream_{uploads,waits,ring_stalls,fallbacks,route_reads}`.
 - **`attn,route` deployed 2026-12-07 (r73, image `tp2-r73-20261207`).** Identity test ok (negative control reads the poisoned ring), poison boot 496,074 checks / 0 failures.
-- Bracket against C / D (C1 23.02 / 23.09 ms, C6 `forward_ms` 53.86 / 53.83): `attn` 22.85 / 53.30; **`attn,route` 22.63 / 53.21, 25k 586.6 (+2.3 / +1.1 %)**; ring stalls 0, waits = uploads, fallbacks 0 in coding and C1 (oversize uploads only in prompt / 25k phases), outputs identical. nsys (`--pairs`): the small-H2D kernel pairs in owner attention 0.43 → ~0 ms per C1 step, the route read-back (`copy2`) pairs 0.29 → 0, owner-attention back-to-back idle 0.83 → 0.51 ms per C1 step (~21 → 13 µs per layer), host +0.1 ms (C1) / +0.3 ms (C6) per step; traced step C1 25.25 → 24.60 ms.
+- Bracket against C / D (C1 23.02 / 23.09 ms, C6 `forward_ms` 53.86 / 53.83):
+
+  | Arm | C1 step ms | C6 `forward_ms` | 25k |
+  |---|---|---|---|
+  | `attn` | 22.85 | 53.30 | |
+  | **`attn,route`** | **22.63** | **53.21** | **586.6 (+2.3 / +1.1 %)** |
+
+  - Ring stalls 0, waits = uploads, fallbacks 0 in coding and C1 (oversize uploads only in prompt / 25k phases); outputs identical.
+  - nsys (`--pairs`): the small-H2D kernel pairs in owner attention 0.43 → ~0 ms per C1 step; the route read-back (`copy2`) pairs 0.29 → 0.
+  - Owner-attention back-to-back idle 0.83 → 0.51 ms per C1 step (~21 → 13 µs per layer); host +0.1 ms (C1) / +0.3 ms (C6) per step; traced step C1 25.25 → 24.60 ms.
 - The critical-path walker leaves most of an `attn,route` step unresolved (it does not follow the read-back on the copy stream). [note](notes/upload-stream-2026-12-07.md) [plan](notes/c1-next-levers-2026-12-06.md) §5
 
 ### `WW_PEER_PAGES`
@@ -779,7 +906,10 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_WARMUP_DECODE`
 
-- With `WW_WARMUP`, the boot prompt keeps the drafter on and decodes ~16 tokens, then three forced lookup verifications of 16, 64 and `WW_LOOKUP_K` tokens, each capped at `WW_LOOKUP_K` (default 32, so 16/32 tokens; 16/64/128 at the deployed 128); then one wave of 6 concurrent 2,304-token sessions (clamped to `WW_MAX_SEQS`) in which two short sessions finish after ~8 tokens and the other 4 decode ~8 more.
+- With `WW_WARMUP`, the boot warm-up runs three parts:
+  1. the boot prompt keeps the drafter on and decodes ~16 tokens;
+  2. three forced lookup verifications of 16, 64 and `WW_LOOKUP_K` tokens, each capped at `WW_LOOKUP_K` (default 32, so 16/32 tokens; 16/64/128 at the deployed 128);
+  3. one wave of 6 concurrent 2,304-token sessions (clamped to `WW_MAX_SEQS`), in which two short sessions finish after ~8 tokens and the other 4 decode ~8 more.
 - No prefix-store reads or writes, all sessions dropped; decode failures are logged and non-fatal (a single-client failure skips the wave). If the CUDA context is unusable afterwards boot fails; `WW_WARMUP_DECODE=0` is the escape hatch.
 - `0` = the prompt-only warm-up, which still resets the target-batch metrics and the step-timing window (arithmetic unaffected). Deployed 1 in Compose 2026-12-05: boot +4.9 s, outputs identical including the first wave; first-wave TTFT and decode unchanged within noise. [Flags report](../benchmarks/reports/candidate-r68-flags-20261205.md)
 - [Decode warm-up](notes/decode-warmup-2026-12-05.md)
@@ -791,9 +921,18 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_PROMPT_BUFFER_RELEASE` (`WW_PROMPT_BUFFER_RELEASE_FLOOR_MIB`, 128; `WW_PROMPT_BUFFER_RELEASE_IDLE_STEPS`, 1)
 
 - R4-1c.
-- **Deployed 2026-12-06** (r70, image `tp2-r70-20261206`): alone, coding expert fills ×0.59, C6 404k `forward_ms` 61.1 → 58.3, C1 404k step −0.25 / −0.43 ms, 25k flat, prime +0.3 %, outputs identical, `failures` 0; ~7.7 GiB released per pass after a 404k prompt, both GPUs together (TP staging 3.0, dense 1.6, kernel scratch 1.6, peer link 1.3, cold scratch 0.4 GiB; rank I/O 0 at `WW_FULL_TAIL_ROWS=524288`); nsys: host time on the C6 critical path 9.7 → 4.6 ms (fewer expert fetches).
+- **Deployed 2026-12-06** (r70, image `tp2-r70-20261206`). Alone:
+  - coding expert fills ×0.59, C6 404k `forward_ms` 61.1 → 58.3, C1 404k step −0.25 / −0.43 ms, 25k flat, prime +0.3 %;
+  - outputs identical, `failures` 0;
+  - ~7.7 GiB released per pass after a 404k prompt, both GPUs together: TP staging 3.0, dense 1.6, kernel scratch 1.6, peer link 1.3, cold scratch 0.4 GiB (rank I/O 0 at `WW_FULL_TAIL_ROWS=524288`);
+  - nsys: host time on the C6 critical path 9.7 → 4.6 ms (fewer expert fetches).
 - [Report](../benchmarks/reports/r70-c1-levers-20261206.md).
-- At a scheduler step with no prompt in progress (after `IDLE_STEPS` such steps in a row, and after the boot warm-up), free the grow-only buffers a prompt chunk sized that hold more than the floor: the TP2 prompt rank I/O (`tp2::Workspace::io`, 1.64 GiB per GPU at chunk 12288), the TP-dense staging (`parallel_dense` links, 1.5–3.7 GiB per GPU), the dense contexts' cuBLASLt prompt scratch / BF16 input / split-K partials (~0.8 GiB), the MoE kernel scratch (~0.8 GiB), the cold-group scratch and the expert-parallel peer link's buffers.
+- At a scheduler step with no prompt in progress (after `IDLE_STEPS` such steps in a row, and after the boot warm-up), free the grow-only buffers a prompt chunk sized that hold more than the floor:
+  - the TP2 prompt rank I/O (`tp2::Workspace::io`, 1.64 GiB per GPU at chunk 12288);
+  - the TP-dense staging (`parallel_dense` links, 1.5–3.7 GiB per GPU);
+  - the dense contexts' cuBLASLt prompt scratch / BF16 input / split-K partials (~0.8 GiB);
+  - the MoE kernel scratch (~0.8 GiB);
+  - the cold-group scratch and the expert-parallel peer link's buffers.
 - None of them is reclaimable by the expert cache (only the transient pools are), so at chunk 12288 they shrink the cache for the whole decode phase (R4-1 arm P: chunk 512 cut coding fills ×0.71). Every free takes its buffer's growth rule or a stricter one (`ds_free` all-stream fence; the peer link drains both GPUs, the cold scratch its stream); the next prompt regrows them.
 - Memory placement only: outputs identical by construction. Refused (logged) unless `WW_FREE_ALL_DEVICES=1`, or with `WW_DECODE_GRAPH`/`WW_MOE_CUDA_GRAPH` set. Logs `prompt buffers released: …` per pass above 64 MiB; `/metrics` gains `prompt_buffer_release` (passes, failures, bytes per class) whenever the variable is set.
 - [Design and A/B plan](notes/prompt-buffer-release-2026-12-06.md)
@@ -801,24 +940,48 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_STABLE_DOT_WS`
 
 - **Deployed 2026-12-07 (r75, with `WW_ROUTE_TOPK_V2`).**
-- Identity 570,224 outputs bit-identical (launch counter checked); the pair: C1 step −0.43 ms, C6 `forward_ms` −1.4, 25k forward −2.0; nsys router `stable_dot` 1.45 → 0.44 ms on the C6 path (37 → 15 µs per launch), all on-path `stable_dot` 2.27 → 1.07 (design gate ≤ 0.6 not met; the C1 HC launch moved onto the path, +0.14 ms: R/TB sweep next) ([r75 report](../benchmarks/reports/r75-kernel-levers-20261207.md)).
+- Identity 570,224 outputs bit-identical (launch counter checked) ([r75 report](../benchmarks/reports/r75-kernel-levers-20261207.md)).
+  - The pair: C1 step −0.43 ms, C6 `forward_ms` −1.4, 25k forward −2.0.
+  - nsys router `stable_dot` 1.45 → 0.44 ms on the C6 path (37 → 15 µs per launch).
+  - All on-path `stable_dot` 2.27 → 1.07: design gate ≤ 0.6 not met. The C1 HC launch moved onto the path, +0.14 ms: R/TB sweep next.
 - Kernel-roofline item #6.
-- Mode 5/6 projections (router `ffn.gate` BF16 384 × 5,120, hyper-connection `hc_*_fn` FP32 24 × 20,480, compressor, indexer, drafter router) run a weight-stationary `stable_dot` overload (`native/mxfp8.cuh`, tag `WeightStationary`; same nsys short name): a CTA keeps 8 (≤ 16 rows) or 16 (> 16 rows) weight rows of one 1,024-column split in registers and streams 8 tokens' activations once, instead of every weight row's CTA re-reading them.
+- Mode 5/6 projections run a weight-stationary `stable_dot` overload (`native/mxfp8.cuh`, tag `WeightStationary`; same nsys short name).
+  - Which projections: router `ffn.gate` BF16 384 × 5,120, hyper-connection `hc_*_fn` FP32 24 × 20,480, compressor, indexer, drafter router.
+  - A CTA keeps 8 (≤ 16 rows) or 16 (> 16 rows) weight rows of one 1,024-column split in registers and streams 8 tokens' activations once.
+  - Before, every weight row's CTA re-read them.
 - Same `parts`, same `mx_sum`.
 - **Bit-exact by construction**: every (row, token, split) partial is the same `fmaf` chain over j = start + tid + 128·i, the same shfl-down tree and `(p0+p1)+(p2+p3)`. Modelled L2 traffic at C6 router 330 → 38 MB, HC 92 → 19 MB. Ignored GPU test `cuda_stable_dot_ws_matches`. [Design](notes/stable-dot-ws-2026-12-07.md)
 
 ### `WW_STABLE_DOT_WS_R`
 
 - **Deployed 2026-12-07 (r77, with `WW_STABLE_DOT_WS_TB=4`).**
-- Warm 9-pair sweep (R × TB ∈ {4, 8, 16}²): R8/TB4 best, C1 step −0.10 / −0.11 ms in 2 samples, C6 and 25k flat; R4/TB4 C1 −0.7 % but C6 +0.3 %; R16 pairs and R8/TB16 not better. nsys (cold): C1 HC/residual dot family 0.47 → 0.38 ms (4.8–5.5 µs per launch, was 5.4–6.6), C6 router + HC on the path 0.94 / 0.93 → 0.87 ms; the C6 router launch is wider and slower per launch (15.8 → 17.4 µs, fewer launches), path flat.
+- Warm 9-pair sweep (R × TB ∈ {4, 8, 16}²):
+  - R8/TB4 best: C1 step −0.10 / −0.11 ms in 2 samples, C6 and 25k flat;
+  - R4/TB4 C1 −0.7 % but C6 +0.3 %; R16 pairs and R8/TB16 not better.
+- nsys (cold):
+  - C1 HC/residual dot family 0.47 → 0.38 ms (4.8–5.5 µs per launch, was 5.4–6.6);
+  - C6 router + HC on the path 0.94 / 0.93 → 0.87 ms;
+  - the C6 router launch is wider and slower per launch (15.8 → 17.4 µs, fewer launches), path flat.
 - [Report](../benchmarks/reports/r77-warm-kernels-20261207.md). A value that does not divide the matrix's rows falls back to the automatic choice. Bit-exact for every value (a thread's columns, `fmaf` chain, shuffle tree and combine do not depend on R). Ignored GPU test `cuda_stable_dot_ws_tiles_match`; experimental, not measured.
 - [Design](notes/dense-grouped-launches-2026-12-07.md)
 
 ### `WW_DENSE_GROUPED`
 
 - **Measured 2026-12-07 (r77), not adopted:** warm bracket flat (C6 `forward_ms` 37.92 against 37.87 / 37.88, C1 18.85 against 18.87 / 18.86); identity `cuda_dense_grouped_matches` bit-identical (260 grouped launches). [Report](../benchmarks/reports/r77-warm-kernels-20261207.md). Decode/verification only.
-- Independent dense projections that read one input run as one grouped launch sequence (`ds_project_grouped`, kernels in `native/dense_grouped.cu`, same nsys short names): `wq_a` + `wkv` on `x` every layer (one `prepare` + one `mx_project` + one `mx_sum` instead of three each), every span's `indexer.wq_b` (on `qr`) and every span's `indexer.weights_proj` (on `x`) across the step's sessions on the 8 indexed layers (also drops the per-span input-row copies), and each span's compressor `wkv` + `wgate` on the 3 ratio-2 compressor layers (the last two need `WW_STABLE_DOT_WS=1`).
+- Independent dense projections that read one input run as one grouped launch sequence (`ds_project_grouped`, kernels in `native/dense_grouped.cu`, same nsys short names). The groups:
+  - `wq_a` + `wkv` on `x` every layer (one `prepare` + one `mx_project` + one `mx_sum` instead of three each);
+  - every span's `indexer.wq_b` (on `qr`) and every span's `indexer.weights_proj` (on `x`) across the step's sessions on the 8 indexed layers (also drops the per-span input-row copies);
+  - each span's compressor `wkv` + `wgate` on the 3 ratio-2 compressor layers.
+  - The last two need `WW_STABLE_DOT_WS=1`.
 - Each job keeps its standalone split count, token tiling, partial layout and rounding: **bit-exact**. C6 ≈ 356 fewer kernel launches and 72 fewer D2D copies per step, C1 ≈ 126 fewer. Ignored GPU test `cuda_dense_grouped_matches`; experimental, not measured. [Design](notes/dense-grouped-launches-2026-12-07.md)
+
+### `WW_PDL`
+
+- Decode target forward only: the dense, residual/norm, attention entry/tail, hop and MoE-entry kernels launch with programmatic stream serialization.
+- Each kernel waits for its predecessor before its first global access.
+- Each kernel is compiled twice and the launch picks one. Off, the plain instantiation runs (SASS byte-identical to the pre-PDL kernel).
+- Bit-exact by construction. `check` = race amplifier for the identity test, only in `pdl-check` builds.
+- [Note](notes/pdl-decode-2026-12-12.md)
 
 ### `WW_ROUTE_TOPK_V2`
 
@@ -831,7 +994,10 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 - Deployed: **3 since 2026-12-07 (r74, image `tp2-r73-20261207`)**; 1 from round 33 to r73.
 - `3` (R3-4) adds the multi-row scorer (internal mode 5): dense decode scans of ≥ 2 rows and ≥ 16,384 keys score each key tile once for all of a session's rows, with mode 2's MMA sequence and epilogue order, so the scores are bit-identical to mode 2; single rows, gathered candidate rows and context-parallel scans keep mode 2.
 - See [multirow-index-scorer-2026-12-06.md](notes/multirow-index-scorer-2026-12-06.md). Measured 2026-12-06: scorer −35 to −45 % per launch, C6 404k `forward_ms` −0.95 ms, C1 step −0.21 ms, hashes identical; held back by one unattributed stall at an nsys capture stop ([report](../benchmarks/reports/r3-kernels-20261206.md)).
-- Cleared 2026-12-07 (r74): 5 light-nsys gate boots (mode 3 ×3, mode 1 ×2, capture stops 5–7 s) and 2 `abx` boots with GPU core dumps and the symbolising hang watchdog, all clean (no hang, core, fatal line or Xid change); bracket on production C / X / C: C1 404k step 22.51 / 22.51 → **22.23 ms (285.1 tok/s)**, C6 `forward_ms` 53.40 / 53.04 → **51.68**, 25k 578.0 inside the controls (586.1 / 578.8), hashes identical, fills ×0.99–1.03 ([report](../benchmarks/reports/r74-trace-scorer-alloc-20261207.md)).
+- Cleared 2026-12-07 (r74) ([report](../benchmarks/reports/r74-trace-scorer-alloc-20261207.md)):
+  - 5 light-nsys gate boots (mode 3 ×3, mode 1 ×2, capture stops 5–7 s) and 2 `abx` boots with GPU core dumps and the symbolising hang watchdog, all clean (no hang, core, fatal line or Xid change);
+  - bracket on production C / X / C: C1 404k step 22.51 / 22.51 → **22.23 ms (285.1 tok/s)**, C6 `forward_ms` 53.40 / 53.04 → **51.68**;
+  - 25k 578.0 inside the controls (586.1 / 578.8), hashes identical, fills ×0.99–1.03.
 
 ### `WW_INDEX_SCORE_EPILOGUE`
 
@@ -845,6 +1011,8 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_RANK_RECLAIM`
 
+- Why off: with the expert cache at its headroom the reclaim fired every layer and synchronized the GPU (~234 ms per 8k chunk).
+- Off, shortfalls evict a shard instead. 196k cold prompts −2.8 s.
 - [Results](../benchmarks/experiment-ledger.md)
 
 ### `WW_STEP_TIMING`
@@ -866,15 +1034,37 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_VERIFY_MX_TILES_UPTO`
 
 - **Deployed 2026-12-07 (r75, `48`).** Re-screen after r73 removed the host hold: C6 `forward_ms` −0.85 to −1.0 (`40`: −0.77 to −0.92), C1 flat; nsys owner attn `mx_project` 4.90 → 3.58 ms, shared expert 2.65 → 2.05 on the C6 path ([r75 report](../benchmarks/reports/r75-kernel-levers-20261207.md)). Identical sums.
-- In the C6 404k capture the four-tile launches at 33–40 rows took 1.5–2× the one-tile launches at 25–31 rows; measured 2026-12-06 with one tile at 33–40 rows: `wq_b` / `wo_b` 41 / 38 → 21.5 µs, `wo_a` 37 → 32 µs, but C6 404k `forward_ms` flat (66.9 / 66.1 against 66.6 / 66.2), C1 and 25k flat; not deployed then, because the host held the step ([owner-phase kernels](notes/owner-phase-kernels-2026-12-06.md), [R3-2/R3-4 report](../benchmarks/reports/r3-kernels-20261206.md)).
+- In the C6 404k capture the four-tile launches at 33–40 rows took 1.5–2× the one-tile launches at 25–31 rows.
+- Measured 2026-12-06 with one tile at 33–40 rows ([owner-phase kernels](notes/owner-phase-kernels-2026-12-06.md), [R3-2/R3-4 report](../benchmarks/reports/r3-kernels-20261206.md)):
+  - `wq_b` / `wo_b` 41 / 38 → 21.5 µs, `wo_a` 37 → 32 µs;
+  - but C6 404k `forward_ms` flat (66.9 / 66.1 against 66.6 / 66.2), C1 and 25k flat;
+  - not deployed then, because the host held the step.
 - Decode graphs add a switch at `n + 1`
 
 ### `WW_PREFIX_OVERLAP`
 
+- At each new foreground admission, the probe compares exact token prefixes at checkpoints still pending on earlier ready resident prefills.
+- `target_rows` counts the deepest match per entrant beyond its actual restore.
 - `draft_mode_rows` also requires a draft-enabled donor if the entrant uses a drafter. A future sidecar still requires a complete drafter window. These are potential rows at admission. Cancellation, publication, cache eviction and wait time determine any realized saving. No prompt text or prefix identifiers are logged by the probe.
 
 ### `WW_PREFIX_PENDING_PIN`
 
 - **Measured r81 ([report](../benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md) §5.1):** after an arrival-ordered cold wave, identical re-sends lose: the pins hold RAM the final checkpoints need (C6 wave 1: 6 disk restores, 417 tok/s; pins off 4, 463; rr 1, 512; 12 final pins capped, 0 consumed).
-- `1`: when a prompt finishes, pin two of its prefix checkpoints (target + DSpark sidecar each) in the RAM prefix tier so other prompts' checkpoints cannot evict them: `last_compute` (the last full-chunk checkpoint, which an agent's next, longer turn restores) and the final one (which an identical re-send restores); a pin ends when a later admission restores the entry, when a step ends with no prompt prefilling (pinned entries then move to the newest end of the LRU), or when pins would exceed 3/4 of `WW_PREFIX_RAM_MIB` (final-checkpoint pins dropped first, then the oldest `last_compute` pins).
+- `1`: when a prompt finishes, pin two of its prefix checkpoints (target + DSpark sidecar each) in the RAM prefix tier so other prompts' checkpoints cannot evict them:
+  - `last_compute`: the last full-chunk checkpoint, which an agent's next, longer turn restores;
+  - the final one, which an identical re-send restores.
+- A pin ends at the first of:
+  - a later admission restores the entry;
+  - a step ends with no prompt prefilling (pinned entries then move to the newest end of the LRU);
+  - pins would exceed 3/4 of `WW_PREFIX_RAM_MIB` (final-checkpoint pins dropped first, then the oldest `last_compute` pins).
 - With pins held, a store that only fits by evicting a pinned entry stays out of RAM (disk only). Fixes r80's arrival-order wave-1 disk restores (early finishers' 404k checkpoints aged out). Counters in `/metrics` `prompt_order` (`prefix_restored_from_ram/disk`, `prefix_pins*`). Speed and placement only. [Design](notes/prompt-order-v2-2026-12-08.md)
+
+### `WW_IDLE_OWN_OUTPUT`
+
+- Cold prefill also ends a step at assistant ends and stores there.
+- Each finished response is prefilled at idle, as the next prompt will re-send it, up to its end block. The next turn restores there (exact; session N).
+- Round 3 limits (untested on a GPU):
+  - only for conversations whose re-sends were proven to match (checked at admission by key; `WW_IDLE_OWN_OUTPUT_FIRST`);
+  - long-step replays only while the conversation is alone (`WW_IDLE_OWN_OUTPUT_STEP_ROWS`);
+  - a RAM-tier budget (`WW_IDLE_OWN_OUTPUT_RAM_WATERMARK`).
+- [Design and build](notes/turn-ttft-floor-and-own-output-2026-12-11.md#25-built-branch-featureown-output-prefix-2026-12-11-cpu-only-not-yet-on-a-gpu), [round 3](notes/turn-ttft-floor-and-own-output-2026-12-11.md#10-round-3-built-branch-featureown-output-r3-2026-12-11-cpu-only)
