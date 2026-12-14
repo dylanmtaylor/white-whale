@@ -1,0 +1,75 @@
+2026-12-13T13:19:48-08:00 holding; /home free  185G
+2026-12-13T13:19:48-08:00 flip g0: {'WW_DRAFT_BATCH_SELECT': '', 'WW_DECODE_FUSE': 'hop', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PREFIX_QUEUE_PIN': ''}
+2026-12-13T13:19:48-08:00 start g0-g1
+2026-12-13T13:24:16-08:00 end g0-g1 rc=0
+2026-12-13T13:24:16-08:00 g0-g1 tok/s 184.26 app_steps 15433 metric_steps 15433 hashes {'plan-configurator-state': 'd270793ab7a6', 'plan-fastapi-review': '0599cd31d267'} misses 107377 misses/step 6.958 fetch_split/step 5.663 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 2514
+2026-12-13T13:24:16-08:00 start g0-g2
+2026-12-13T13:28:38-08:00 end g0-g2 rc=0
+2026-12-13T13:28:38-08:00 g0-g2 tok/s 192.85 app_steps 13894 metric_steps 13894 hashes {'plan-rust-async': '458c6f3c5ae2', 'plan-dashboard-spec': 'ff26ebf2dfeb'} misses 131008 misses/step 9.429 fetch_split/step 7.138 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 2784
+2026-12-13T13:28:39-08:00 flip s1000-0-W: {'WW_DRAFT_BATCH_SELECT': '', 'WW_DECODE_FUSE': 'hop', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PREFIX_QUEUE_PIN': ''}
+2026-12-13T13:28:39-08:00 start t1-A-s1000-0-W
+2026-12-13T13:31:14-08:00 end t1-A-s1000-0-W rc=0
+2026-12-13T13:31:14-08:00 t1-A-s1000-0-W tok/s 176.83 app_steps 8292 metric_steps 8292 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 52722 misses/step 6.358 fetch_split/step 5.01 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2482
+2026-12-13T13:31:14-08:00 start t1-B-s1000-0-W
+2026-12-13T13:35:17-08:00 end t1-B-s1000-0-W rc=0
+2026-12-13T13:35:17-08:00 t1-B-s1000-0-W tok/s 158.68 app_steps 13506 metric_steps 13506 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 78313 misses/step 5.798 fetch_split/step 4.724 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2252
+2026-12-13T13:35:18-08:00 flip s1000-1-C: {'WW_DRAFT_BATCH_SELECT': '', 'WW_DECODE_FUSE': 'hop', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PREFIX_QUEUE_PIN': ''}
+2026-12-13T13:35:18-08:00 start t1-A-s1000-1-C
+2026-12-13T13:37:45-08:00 end t1-A-s1000-1-C rc=0
+2026-12-13T13:37:45-08:00 t1-A-s1000-1-C tok/s 182.15 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 54605 misses/step 6.599 fetch_split/step 5.178 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2074
+2026-12-13T13:37:45-08:00 start t1-B-s1000-1-C
+2026-12-13T13:41:36-08:00 end t1-B-s1000-1-C rc=0
+2026-12-13T13:41:36-08:00 t1-B-s1000-1-C tok/s 162.96 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 86723 misses/step 6.428 fetch_split/step 5.216 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2090
+2026-12-13T13:41:37-08:00 flip s1000-2-S: {'WW_DRAFT_BATCH_SELECT': '1', 'WW_DECODE_FUSE': 'hop', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PREFIX_QUEUE_PIN': ''}
+2026-12-13T13:41:37-08:00 start t1-A-s1000-2-S
+2026-12-13T13:44:03-08:00 end t1-A-s1000-2-S rc=0
+2026-12-13T13:44:03-08:00 t1-A-s1000-2-S tok/s 182.33 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 53281 misses/step 6.439 fetch_split/step 5.086 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2080
+2026-12-13T13:44:03-08:00 start t1-B-s1000-2-S
+2026-12-13T13:47:53-08:00 end t1-B-s1000-2-S rc=0
+2026-12-13T13:47:53-08:00 t1-B-s1000-2-S tok/s 163.69 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 82209 misses/step 6.094 fetch_split/step 4.992 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2094
+2026-12-13T13:47:54-08:00 flip s1000-3-C: {'WW_DRAFT_BATCH_SELECT': '', 'WW_DECODE_FUSE': 'hop', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PREFIX_QUEUE_PIN': ''}
+2026-12-13T13:47:54-08:00 start t1-A-s1000-3-C
+2026-12-13T13:50:20-08:00 end t1-A-s1000-3-C rc=0
+2026-12-13T13:50:20-08:00 t1-A-s1000-3-C tok/s 182.54 app_steps 8275 metric_steps 8275 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} misses 52593 misses/step 6.356 fetch_split/step 5.043 spec {'steps': 7992, 'proposed': 22967, 'accepted': 13864} cap_free_mib 2080
+2026-12-13T13:50:20-08:00 start t1-B-s1000-3-C
+2026-12-13T13:54:10-08:00 end t1-B-s1000-3-C rc=0
+2026-12-13T13:54:10-08:00 t1-B-s1000-3-C tok/s 164.1 app_steps 13491 metric_steps 13491 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} misses 79189 misses/step 5.87 fetch_split/step 4.855 spec {'steps': 13009, 'proposed': 36515, 'accepted': 21927} cap_free_mib 2086
+2026-12-13T13:54:10-08:00 identity ok: plan-configurator-state=a00d51ba1188 plan-rust-async=23101452df48
+2026-12-13T13:54:10-08:00 identity ok: plan-dashboard-spec=ad56ecebb841 plan-fastapi-review=583255b1e98f
+2026-12-13T13:54:11-08:00 flip s20261210-0-W: {'WW_DRAFT_BATCH_SELECT': '', 'WW_DECODE_FUSE': 'hop', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PREFIX_QUEUE_PIN': ''}
+2026-12-13T13:54:11-08:00 start t1-A-s20261210-0-W
+2026-12-13T13:57:59-08:00 end t1-A-s20261210-0-W rc=0
+2026-12-13T13:57:59-08:00 t1-A-s20261210-0-W tok/s 164.58 app_steps 12826 metric_steps 12826 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 86628 misses/step 6.754 fetch_split/step 5.339 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2308
+2026-12-13T13:57:59-08:00 start t1-B-s20261210-0-W
+2026-12-13T14:03:37-08:00 end t1-B-s20261210-0-W rc=0
+2026-12-13T14:03:37-08:00 t1-B-s20261210-0-W tok/s 165.78 app_steps 19627 metric_steps 19627 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 101128 misses/step 5.152 fetch_split/step 4.264 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 3978
+2026-12-13T14:03:38-08:00 flip s20261210-1-C: {'WW_DRAFT_BATCH_SELECT': '', 'WW_DECODE_FUSE': 'hop', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PREFIX_QUEUE_PIN': ''}
+2026-12-13T14:03:38-08:00 start t1-A-s20261210-1-C
+2026-12-13T14:07:15-08:00 end t1-A-s20261210-1-C rc=0
+2026-12-13T14:07:15-08:00 t1-A-s20261210-1-C tok/s 168.45 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 90716 misses/step 7.079 fetch_split/step 5.593 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2288
+2026-12-13T14:07:15-08:00 start t1-B-s20261210-1-C
+2026-12-13T14:12:39-08:00 end t1-B-s20261210-1-C rc=0
+2026-12-13T14:12:40-08:00 t1-B-s20261210-1-C tok/s 168.19 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 118577 misses/step 6.046 fetch_split/step 5.031 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2304
+2026-12-13T14:12:40-08:00 flip s20261210-2-S: {'WW_DRAFT_BATCH_SELECT': '1', 'WW_DECODE_FUSE': 'hop', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PREFIX_QUEUE_PIN': ''}
+2026-12-13T14:12:40-08:00 start t1-A-s20261210-2-S
+2026-12-13T14:16:17-08:00 end t1-A-s20261210-2-S rc=0
+2026-12-13T14:16:17-08:00 t1-A-s20261210-2-S tok/s 168.44 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 92251 misses/step 7.199 fetch_split/step 5.673 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2104
+2026-12-13T14:16:17-08:00 start t1-B-s20261210-2-S
+2026-12-13T14:21:40-08:00 end t1-B-s20261210-2-S rc=0
+2026-12-13T14:21:40-08:00 t1-B-s20261210-2-S tok/s 168.45 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 117159 misses/step 5.974 fetch_split/step 4.974 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2084
+2026-12-13T14:21:41-08:00 flip s20261210-3-C: {'WW_DRAFT_BATCH_SELECT': '', 'WW_DECODE_FUSE': 'hop', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PREFIX_QUEUE_PIN': ''}
+2026-12-13T14:21:41-08:00 start t1-A-s20261210-3-C
+2026-12-13T14:25:18-08:00 end t1-A-s20261210-3-C rc=0
+2026-12-13T14:25:18-08:00 t1-A-s20261210-3-C tok/s 168.32 app_steps 12814 metric_steps 12814 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} misses 91869 misses/step 7.169 fetch_split/step 5.652 spec {'steps': 12431, 'proposed': 36968, 'accepted': 22590} cap_free_mib 2096
+2026-12-13T14:25:18-08:00 start t1-B-s20261210-3-C
+2026-12-13T14:30:41-08:00 end t1-B-s20261210-3-C rc=0
+2026-12-13T14:30:41-08:00 t1-B-s20261210-3-C tok/s 168.48 app_steps 19613 metric_steps 19613 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} misses 116346 misses/step 5.932 fetch_split/step 4.942 spec {'steps': 18931, 'proposed': 54255, 'accepted': 32941} cap_free_mib 2084
+2026-12-13T14:30:41-08:00 identity ok: plan-configurator-state=d7830b52e464 plan-rust-async=d8386ce87f1e
+2026-12-13T14:30:41-08:00 identity ok: plan-dashboard-spec=b5664005cd11 plan-fastapi-review=c4a358ce880c
+2026-12-13T14:30:42-08:00 flip cg: {'WW_DRAFT_BATCH_SELECT': '', 'WW_DECODE_FUSE': 'hop', 'WW_SPEC_VERIFY_PREFETCH': '8', 'WW_PREFIX_TURN_STEPS': '1', 'WW_PREFIX_QUEUE_PIN': ''}
+2026-12-13T14:30:42-08:00 start cg-C
+2026-12-13T14:31:41-08:00 end cg-C rc=0
+2026-12-13T14:31:41-08:00 cg-C tok/s 489.0387329394792 app_steps None metric_steps 965 hashes {} misses 94945 misses/step 98.389 fetch_split/step 31.078 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 5550 {"clients": 6, "workload": "code", "output": 768, "external": false, "seed": 26611502719397, "prompts": [{"agent": 0, "original_ids_sha256": "da29165eae759d56d03aedef9ba5c6f92a53398264f1a1df4f01b343bf
+2026-12-13T14:33:42-08:00 flip z FAILED after 6 tries: flip: 'Z': expected C, NAME:FLAG=VAL[,FLAG=VAL...] or GATE:NAME:FLAG=VAL[,...] 
+2026-12-13T14:33:42-08:00 fatal-grep lines: 0; xid=519
+2026-12-13T14:33:42-08:00 release: all runs done

@@ -101,7 +101,11 @@ class Rename(unittest.TestCase):
     ADDED_AFTER_RENAME = ("WW_THINK_STYLE", "WW_PREFIX_SHARE", "WW_COLD_RESIDENT_FIRST", "WW_PREFIX_TURN_STEPS",
                           "WW_SPEC_VERIFY_SPLIT", "WW_IDLE_OWN_OUTPUT", "WW_PDL",
                           "WW_PREFIX_SHARE_EXTENT", "WW_PREFIX_EVICT", "WW_PREFIX_RESTORE_ASYNC", "WW_TOKENIZER",
-                          "WW_SPEC_VERIFY_PREFETCH", "WW_DECODE_FUSE")
+                          "WW_SPEC_VERIFY_PREFETCH", "WW_DECODE_FUSE",
+                          "WW_PREFIX_QUEUE_PIN")
+
+    # production values changed after the rename: (name, fixture value, production.env value)
+    CHANGED_AFTER_RENAME = (("WW_COLD_PLAN", "/plans/cold-local.json", "/plans/cold-planning.json"),)
 
     def test_production_env_round_trip(self):
         old, full = OLD_PROD.read_text(), NEW_PROD.read_text()
@@ -109,6 +113,9 @@ class Rename(unittest.TestCase):
                       if line.split("=", 1)[0] not in self.ADDED_AFTER_RENAME)
         for name in self.ADDED_AFTER_RENAME:
             self.assertIn(f"\n{name}=", full)
+        for name, before, now in self.CHANGED_AFTER_RENAME:
+            self.assertIn(f"\n{name}={now}\n", full)
+            new = new.replace(f"\n{name}={now}\n", f"\n{name}={before}\n")
         self.assertEqual(env_rename.convert(old), new)
         self.assertEqual(env_rename.convert(new, reverse=True), old)
 
