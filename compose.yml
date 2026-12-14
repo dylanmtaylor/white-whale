@@ -166,6 +166,7 @@ services:
         target: /prefix
         bind:
           create_host_path: false
+      # Expert placement plans: the image bundles a copy at /plans; this mount of the checkout's plans/ overrides it.
       - type: bind
         source: ${WW_PLANS_DIR:-./plans}
         target: /plans

@@ -7,8 +7,8 @@
 #   WW_MODEL_DIR  the model pack (~328 GiB, NVMe); default /mnt/models/dsv41-flash-exl3
 # Before the first start, create the prefix tier (~192 GiB on NVMe) for the container user (WW_RUN_UID, default 1000):
 #   mkdir -p "$HOME/.cache/ds4-flash-rs/prefix" && chmod 700 "$HOME/.cache/ds4-flash-rs/prefix"
-# Relative paths resolve from this file's directory: copied on its own, keep the repo layout
-# (deploy/compose.published.yml beside plans/cold-planning.json).
+# The image bundles the expert placement plans at /plans (image 0.1.1 and later; 0.1.0 needs the plans mount below).
+# Relative paths resolve from this file's directory (./no-host-cuda: the empty CUDA stand-in beside it).
 # Walk-through: docs/setup.md; every variable: CONFIGURATION.md. Development (local builds, pins): tools/ww.
 # Same project and container as tools/ww (models / white-whale): one engine per host.
 name: models
@@ -206,7 +206,7 @@ services:
       WW_HEAD_TOKEN_TILES: "${WW_HEAD_TOKEN_TILES:-8}"  # token tiles per vocabulary-head CTA
       WW_STABLE_DOT_WS_R: "${WW_STABLE_DOT_WS_R:-8}"  # rows per stable_dot CTA
       WW_STABLE_DOT_WS_TB: "${WW_STABLE_DOT_WS_TB:-4}"  # tokens per stable_dot CTA
-      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning.json}"  # cold-expert plan in the plans mount (WW_HOT_PIN needs it)
+      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning.json}"  # cold-expert plan, bundled at /plans (WW_HOT_PIN needs it)
       WW_COLD_PROMPT: "${WW_COLD_PROMPT:-1}"  # wide prompts run cold experts from host copies
       WW_HOT_PIN: "${WW_HOT_PIN:-1}"  # load and pin the hot set at startup
       WW_FULL_TAIL_ROWS: "${WW_FULL_TAIL_ROWS:-524288}"  # prompts below this run on full slots
@@ -300,11 +300,12 @@ services:
         target: /prefix
         bind:
           create_host_path: false
-      # Static expert placement plans (WW_COLD_PLAN reads /plans/cold-planning.json), the repo's plans/ directory.
-      - type: bind
-        source: ${WW_PLANS_DIR:-../plans}
-        target: /plans
-        read_only: true
+      # Static expert placement plans: the image bundles the repo's plans/*.json at /plans (WW_COLD_PLAN reads
+      # /plans/cold-planning.json). To use your own plans (or run image 0.1.0, which has none), mount them over it:
+      # - type: bind
+      #   source: ${WW_PLANS_DIR:-../plans}
+      #   target: /plans
+      #   read_only: true
       # deploy/bundled-cuda.env, inlined: the image bundles its CUDA libraries in /usr/local/cuda/lib64, so the one
       # CUDA bind production carries is an empty stand-in (deploy/no-host-cuda) mounted out of the way.
       - ${WW_CUDA_DIR:-./no-host-cuda}:${WW_HOST_CUDA_TARGET:-/opt/no-host-cuda}:ro

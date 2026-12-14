@@ -51,8 +51,8 @@ example = "Model pack directory (~328 GiB, NVMe)."
 
 [setup.WW_PLANS_DIR]
 default = "./plans"
-effect = "Static expert placement plans, mounted read-only at /plans (WW_COLD_PLAN points into it)."
-notes = "Relative paths are relative to the compose file's directory: the repo root for compose.yml, deploy/ for deploy/compose.published.yml (whose default is ../plans); the workstation's rotation template uses an absolute default. plans/cold-local.json depends on the model and the 2 x 96 GiB split, not on the host (tools/make_plan.py rebuilds it for another workload mix)."
+effect = "Host directory of static expert placement plans, mounted read-only at /plans over the copy the image bundles (WW_COLD_PLAN points into it)."
+notes = "Workstation and development compose only (compose.yml, the workstation's rotation template): the checkout's plans may be newer than the image's. The published image (0.1.1 and later) bundles the repo's plans/*.json at /plans, so deploy/compose.published.yml mounts nothing there; its commented-out plans volume (default ../plans) is the override, and the way to run image 0.1.0, which bundles none. Relative paths are relative to the compose file's directory; the workstation's rotation template uses an absolute default. plans/cold-local.json depends on the model and the 2 x 96 GiB split, not on the host (tools/make_plan.py rebuilds it for another workload mix)."
 example = "Static expert placement plans (relative to the repo root)."
 
 [setup.WW_HOST_PREFIX_DIR]
@@ -330,7 +330,7 @@ purpose = "Production profile: the image under WW_TP2_IMAGE plus the promoted de
 combine = "compose.yml -f deploy/profiles/tp2-prefill.yml (the live configuration; tools/ww up and the harness use it)."
 
 [compose."deploy/compose.published.yml"]
-purpose = "The published image in one self-contained file: compose.yml + deploy/profiles/tp2-prefill.yml + deploy/bundled-cuda.env merged (tests/test_compose_published.py keeps it identical), image ghcr.io/theogravity/white-whale:${WW_VERSION:-0.1.0}."
+purpose = "The published image in one self-contained file: compose.yml + deploy/profiles/tp2-prefill.yml + deploy/bundled-cuda.env merged (tests/test_compose_published.py keeps it identical), image ghcr.io/theogravity/white-whale:${WW_VERSION:-latest}, which bundles the expert placement plans at /plans (no plans mount)."
 combine = "Alone, without tools/ww: docker compose -f deploy/compose.published.yml up -d (reads deploy/.env, the .env beside it). docs/setup.md, Run the published image."
 
 [compose."deploy/profiles/agentic.yml"]
@@ -730,8 +730,8 @@ kind = "path"
 default = "unset (no cold plan)"
 status = "active"
 source = "src/runtime.rs"
-doc = "JSON cold-expert plan; listed experts are copied once into pinned host memory at startup, then the hot set and CPU experts are initialised."
-note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-planning.json since 2026-12-13 (session AC: the planning-weighted plan, coding stats x 1 + planning seeds 1000 / 20261210 x 0.5 each, 4,900 cold; planning C1 T = 1 expert misses per step -44.5 / -42.0 %, step -0.53 / -0.52 ms, identical texts and prompt hashes; C6 coding misses per step 98.4 -> 70.5 after planning; benchmarks/reports/session-ac-20261213.md); /plans/cold-local.json before (the Nov 29 coding stats). Boot-only: the listed experts are copied into pinned host memory and every other expert is loaded and pinned in VRAM (WW_HOT_PIN=1) at startup, so a different plan is a different boot; select it with WW_COLD_PLAN=/plans/<file> (WW_PLANS_DIR is mounted at /plans). Build plans with tools/make_plan.py from one or more WW_EXPERT_STATS files with weights; plans/cold-planning.json weights the coding stats and the planning stats equally (lever g1, docs/notes/planning-gap-round2-2026-12-13.md; tools/expert_cache_sim.py predicts the misses per step of a plan)."
+doc = "JSON cold-expert plan; listed experts are copied once into pinned host memory at startup, then the hot set and CPU experts are initialised. The image (0.1.1 and later) bundles every plans/*.json at /plans, so WW_COLD_PLAN=/plans/<file> switches between them; a bind mount at /plans (WW_PLANS_DIR) replaces the bundled set."
+note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-planning.json since 2026-12-13 (session AC: the planning-weighted plan, coding stats x 1 + planning seeds 1000 / 20261210 x 0.5 each, 4,900 cold; planning C1 T = 1 expert misses per step -44.5 / -42.0 %, step -0.53 / -0.52 ms, identical texts and prompt hashes; C6 coding misses per step 98.4 -> 70.5 after planning; benchmarks/reports/session-ac-20261213.md); /plans/cold-local.json before (the Nov 29 coding stats). Boot-only: the listed experts are copied into pinned host memory and every other expert is loaded and pinned in VRAM (WW_HOT_PIN=1) at startup, so a different plan is a different boot; select it with WW_COLD_PLAN=/plans/<file> (the bundled plans, or the WW_PLANS_DIR mount over them; docs/setup.md, Bundled plans). Build plans with tools/make_plan.py from one or more WW_EXPERT_STATS files with weights; plans/cold-planning.json weights the coding stats and the planning stats equally (lever g1, docs/notes/planning-gap-round2-2026-12-13.md; tools/expert_cache_sim.py predicts the misses per step of a plan)."
 
 [flags.WW_COLD_PROMPT]
 group = "prefill"

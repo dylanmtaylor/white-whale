@@ -142,8 +142,11 @@ compile in parallel and come from a shared object cache ([Native build](docs/set
   version edit there.
 - A promoted value that differs from the engine default also goes into the README's no-clone `compose.yml`
   ([Run without cloning](README.md#run-without-cloning)), copied from `deploy/compose.published.yml`;
-  `tests/test_readme_compose.py` fails until it does. The block's image default is `latest` and its plan URL points
-  at `main`, so a release needs no version edit there either.
+  `tests/test_readme_compose.py` fails until it does. The block's image default is `latest`, so a release needs no
+  version edit there either.
+- The image bundles `plans/*.json` at `/plans` (both Dockerfiles), so a new or changed plan reaches published users
+  with the next release; `tests/test_bundled_plans.py` checks the copy and the plan table in
+  [docs/setup.md](docs/setup.md#bundled-plans).
 - A promoted image is the one the session tested, never a rebuild of HEAD at roll time
   ([Image selection](docs/operate.md#image-selection)). Two commands do it, and nothing else moves `latest` or the pin:
   - `LATEST=1 deploy/build-image.sh promote white-whale:<sha>`: a retag; production follows `white-whale:latest`.
