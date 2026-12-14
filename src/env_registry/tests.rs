@@ -669,6 +669,59 @@ fn deploy_values_pass_the_boot_check() {
     assert!(checked > 200 && prod.len() > 150, "deploy scan broke: {checked} compose values, {} production", prod.len());
 }
 
+/// `NAME=value` assignments in shell or env-file text: `WW_*` names whose value is literal (no `$`
+/// expansion, no quotes), the value ending at whitespace, `)` or a line continuation.
+fn literal_assignments(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for word in text.split(|c: char| c.is_whitespace() || c == '(' || c == ')') {
+        let word = word.trim_start_matches('#');
+        let Some((k, v)) = word.split_once('=') else { continue };
+        let name_like = k.starts_with(PREFIX) && k.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        if name_like && !v.contains(['$', '"', '\'', '\\']) {
+            out.push((k.to_string(), v.to_string()));
+        }
+    }
+    out
+}
+
+/// Review of fix/env-parsing (docs/notes/env-parsing-2026-12-13-review.md): the remaining places
+/// that hand the engine literal values pass the boot check too: the documented example values of
+/// deploy/.env.example (as if uncommented), deploy/bundled-cuda.env, the harness identity pins
+/// (lib.sh HARNESS_PINS, including the empty WW_DEFAULT_MAX_TOKENS=) and the production flags the
+/// GPU tests export (tools/test_gpu.sh).
+#[test]
+fn documented_and_harness_values_pass_the_boot_check() {
+    let mut sources: Vec<(&str, Vec<(String, String)>)> = Vec::new();
+    // `#WW_X=value` lines; values with spaces (WW_MODEL_ID, prose defaults) are not engine-checked kinds.
+    let example = std::fs::read_to_string(root().join("deploy/.env.example")).unwrap();
+    let lines: Vec<&str> = example.lines().filter(|l| l.trim_start_matches('#').starts_with(PREFIX)).collect();
+    sources.push(("deploy/.env.example", literal_assignments(&lines.join("\n"))));
+    let bundled = parse_env_file("deploy/bundled-cuda.env");
+    sources.push(("deploy/bundled-cuda.env", bundled.into_iter().map(|(k, v)| (k, v.into_string().unwrap())).collect()));
+    let lib = std::fs::read_to_string(root().join("benchmarks/harness/lib.sh")).unwrap();
+    let pins = lib.lines().find(|l| l.starts_with("HARNESS_PINS=(")).expect("lib.sh HARNESS_PINS");
+    sources.push(("lib.sh HARNESS_PINS", literal_assignments(pins)));
+    let gpu = std::fs::read_to_string(root().join("tools/test_gpu.sh")).unwrap();
+    let exports: String = gpu
+        .lines()
+        .skip_while(|l| !l.starts_with("export WW_DRAFTER="))
+        .take_while(|l| l.starts_with("export WW_DRAFTER=") || l.starts_with("    WW_"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    sources.push(("tools/test_gpu.sh exports", literal_assignments(&exports)));
+    for (name, vars) in &sources {
+        assert!(!vars.is_empty(), "{name}: no WW_* assignments found (scan broke)");
+        let native: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(verdict(vars, &native_refusals_in(&native), false), Ok(vec![]), "{name}: {vars:?}");
+    }
+    let pin_names: Vec<&str> = sources[2].1.iter().map(|(k, _)| k.as_str()).collect();
+    assert!(pin_names.contains(&"WW_DEFAULT_MAX_TOKENS"), "the empty pin is scanned: {pin_names:?}");
+    // Empty means unset for every kind, so an empty harness pin can never fail the boot.
+    for name in crate::runtime_flags::FLAGS.iter().map(|f| f.name).chain(BOOL01.iter().copied()).chain(crate::env::INTS.iter().map(|s| s.name)) {
+        assert_eq!(refusal(name, ""), None, "{name}");
+    }
+}
+
 /// M5: a typo is reported; registered, unread, setup, retired and harness names are not.
 #[test]
 fn unknown_names_are_reported() {

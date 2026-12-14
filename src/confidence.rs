@@ -477,23 +477,12 @@ fn env_part() -> &'static EnvPart {
                 Err(e) => Err(e.into()),
             })
         };
-        let budget = || -> Result<Option<usize>> {
-            Ok(match crate::env::var("WW_BATCH_DRAFT_BUDGET_PER_REQUEST") {
-                Ok(v) if v.is_empty() => None,
-                Ok(v) => {
-                    let value = v.parse::<usize>().context("invalid WW_BATCH_DRAFT_BUDGET_PER_REQUEST")?;
-                    ensure!(value > 0, "WW_BATCH_DRAFT_BUDGET_PER_REQUEST must be positive");
-                    Some(value)
-                }
-                Err(std::env::VarError::NotPresent) => None,
-                Err(e) => return Err(e.into()),
-            })
-        };
         EnvPart {
             threshold: unit("WW_CONFIDENCE_THRESHOLD", 0.),
             batch_delta: unit("WW_CONFIDENCE_BATCH_DELTA", 0.1),
             trace: crate::env::var_os("WW_CONFIDENCE_TRACE").is_some_and(|v| v == "1"),
-            budget_per_request: text(budget()),
+            // A positive integer (env::INTS: validated at boot, 0 and garbage fail it).
+            budget_per_request: Ok(crate::env::int_opt("WW_BATCH_DRAFT_BUDGET_PER_REQUEST").map(|n| n as usize)),
             adaptive_budget: text(switch("WW_ADAPTIVE_DRAFT_BUDGET", false)),
         }
     })

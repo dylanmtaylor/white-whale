@@ -218,6 +218,7 @@ const fn int(name: &'static str, min: u64, max: u64, unit: &'static str) -> Int 
 /// before the model opens; `env_registry` tests keep this list, the call sites and
 /// tools/configuration.toml (`kind = "int"`) in step.
 pub static INTS: &[Int] = &[
+    int("WW_BATCH_DRAFT_BUDGET_PER_REQUEST", 1, U32, "draft tokens per request"),
     int("WW_COLD_CTAS", 0, I32, "CTAs, 0 = no cap"),
     int("WW_COLD_RING", 1, I32, "slots"),
     int("WW_COLLECT_SLICES", 1, 8, "slices"),

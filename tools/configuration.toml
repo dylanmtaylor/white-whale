@@ -500,7 +500,7 @@ default = "unset (on with an API key; OFF on an open server)"
 status = "active"
 source = "src/api.rs"
 doc = "Enables the runtime flag admin endpoints (GET/POST /admin/flags, POST /admin/flags/reset); 0 disables them. Without an API key (open server) they need an explicit 1."
-note = "The open-server rule is src/runtime_flags.rs@@(None, true) => Ok(false),@@; the boot log says admin flags: enabled (key required), enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1) or disabled. Only \"0\" or \"1\" accepted; serve refuses other values (src/api.rs@@let admin = crate::runtime_flags::admin_decision(raw_admin.as_deref(), open).map_err(|e| anyhow!(e))?;@@). admin_enabled() reads an invalid value as off."
+note = "The open-server rule is src/runtime_flags.rs@@(None, true) => Ok(false),@@; the boot log says admin flags: enabled (key required), enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1) or disabled. Only \"0\" or \"1\" accepted; serve refuses other values (src/api.rs@@let admin = crate::runtime_flags::admin_decision(raw_admin.as_deref(), open).map_err(|e| anyhow!(e))?;@@). admin_enabled() reads an invalid value as off; the boot check (src/env_registry.rs check_boot) refuses other values since 2026-12-13."
 
 [flags.WW_AGENT_TEXT_CACHE]
 group = "server"
@@ -572,7 +572,7 @@ default = "unset (off)"
 status = "active"
 source = "src/confidence.rs"
 doc = "Fixed draft-token budget per request, allocated across the grouped draft batch by ranking positions on confidence curves."
-note = "Positive integer; empty = off; only active with a draft batch > 1. Exclusive with WW_ADAPTIVE_DRAFT_BUDGET and WW_CONFIDENCE_POLICY(_SOLO). Ledger: rejected."
+note = "Accepted 1..=4294967295; empty = off. Other values (0 included) fail the boot (src/env.rs INTS, checked by src/env_registry.rs check_boot; before 2026-12-13 they booted and failed every draft step); only active with a draft batch > 1. Exclusive with WW_ADAPTIVE_DRAFT_BUDGET and WW_CONFIDENCE_POLICY(_SOLO). Ledger: rejected."
 
 [flags.WW_BATCH_TOPK]
 group = "attention"
@@ -586,7 +586,7 @@ note = "Applies only when rows > 1 and the width fits the tile rule; see native/
 [flags.WW_BENCH_ATTN]
 group = "test"
 kind = "bool"
-default = "unset (off); any value enables"
+default = "unset (off); in the test any value enables (a server boot accepts only 0 or 1)"
 status = "test"
 source = "src/attention.rs"
 doc = "In the attention fixture test, additionally times 60 runs of the plain and fast attention kernels."
@@ -668,7 +668,7 @@ note = "Accepted 1..=2147483647. Other values fail the boot (src/env.rs INTS, ch
 [flags.WW_COLD_UPLOAD_PINNED]
 group = "decode"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/moe.rs"
 doc = "Cold-expert slot uploads copy from the pinned plan copies; 0 copies from the checkpoint mapping instead (diagnostic)."
@@ -920,7 +920,7 @@ default = "0 (off)"
 status = "experimental"
 source = "src/decode_graph.rs"
 doc = "Captures decode CUDA graphs: 1 = FFN-entry prototype, 2 = attention + dense segments."
-note = "Any other value is off. The boot value sets the graph arena and turns hop fusion, the upload stream and prompt buffer release off (their refusal lists). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_DECODE_GRAPH\", accepts: \"0, 1 or 2 (only 0 or this boot's value)\",@@), but only between 0 and the boot's own value (src/decode_graph.rs@@pub(crate) fn runtime_refusal(view: Option<&str>, boot: Option<&str>) -> Option<String> {@@): 0 runs a graph boot's steps eagerly. Every runtime flag change drops all captured graphs at the next step (src/decode_graph.rs@@pub(crate) fn observe_flags(rt: &mut Runtime, generation: u64) {@@); they are recaptured after one warm-up sighting per shape. /metrics decode_graph adds active_mode, steps, last_step (graph replays, captures, misses, host syncs), flag_invalidations, graph_evictions, host_syncs by decision point and capture_host_syncs (must stay 0). Ledger: merged default-off, not promoted; docs/notes/decode-graph-50k-2026-12-12.md."
+note = "Other values fail the boot (the runtime flag validator, run by src/env_registry.rs check_boot since 2026-12-13; before, they read as off). The boot value sets the graph arena and turns hop fusion, the upload stream and prompt buffer release off (their refusal lists). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_DECODE_GRAPH\", accepts: \"0, 1 or 2 (only 0 or this boot's value)\",@@), but only between 0 and the boot's own value (src/decode_graph.rs@@pub(crate) fn runtime_refusal(view: Option<&str>, boot: Option<&str>) -> Option<String> {@@): 0 runs a graph boot's steps eagerly. Every runtime flag change drops all captured graphs at the next step (src/decode_graph.rs@@pub(crate) fn observe_flags(rt: &mut Runtime, generation: u64) {@@); they are recaptured after one warm-up sighting per shape. /metrics decode_graph adds active_mode, steps, last_step (graph replays, captures, misses, host syncs), flag_invalidations, graph_evictions, host_syncs by decision point and capture_host_syncs (must stay 0). Ledger: merged default-off, not promoted; docs/notes/decode-graph-50k-2026-12-12.md."
 
 [flags.WW_DECODE_GRAPH_BUCKETS]
 group = "decode"
@@ -983,8 +983,8 @@ values = "0, 1, 3"
 default = "0 (off)"
 status = "active"
 source = "src/attention.rs"
-doc = "Decode indexer scorer: 1 uses the tensor-core scorer (mode 2), 3 adds the multi-row scorer on dense multi-row scans; anything else is off."
-note = "Boot parse treats any value other than 1 or 3 as 0 (src/attention.rs@@pub(crate) fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {@@). The runtime registry accepts only 0, 1 or 3 (src/runtime_flags.rs@@Flag { name: \"WW_DECODE_INDEX_MMA\", accepts: \"0, 1 or 3\", valid: index_mma,@@)."
+doc = "Decode indexer scorer: 1 uses the tensor-core scorer (mode 2), 3 adds the multi-row scorer on dense multi-row scans; other values fail the boot."
+note = "Other values fail the boot (the runtime flag validator, run by src/env_registry.rs check_boot since 2026-12-13); the reader itself still treats any value other than 1 or 3 as 0 (src/attention.rs@@pub(crate) fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {@@). The runtime registry accepts only 0, 1 or 3 (src/runtime_flags.rs@@Flag { name: \"WW_DECODE_INDEX_MMA\", accepts: \"0, 1 or 3\", valid: index_mma,@@)."
 
 [flags.WW_DECODE_PEER_MOVE]
 group = "transfer"
@@ -1142,7 +1142,7 @@ default = "0 (off)"
 status = "active"
 source = "src/moe.rs"
 doc = "Resident decode MoE entry stages the routes and x to the peer before the shared expert, on the link's stage stream."
-note = "Accepts unset/0/1; any other value makes the decode MoE entry fail with \"WW_EARLY_STAGING must be 0 or 1\" (src/moe.rs@@fn parse_early_staging(value: Option<&str>) -> Option<EarlyStaging> {@@-6077). Boot-only (not runtime-switchable)."
+note = "Accepts unset/0/1; other values fail the boot (a 0/1 switch, src/env_registry.rs BOOL01; the reader would fail the decode MoE entry with \"WW_EARLY_STAGING must be 0 or 1\") (src/moe.rs@@fn parse_early_staging(value: Option<&str>) -> Option<EarlyStaging> {@@-6077). Boot-only (not runtime-switchable)."
 
 [flags.WW_ENGRAM_MLOCK]
 group = "decode"
@@ -1350,7 +1350,7 @@ default = "0 (no threshold)"
 status = "active"
 source = "native/attention.cu"
 doc = "With v3 selected, grouped attention launches of fewer than this many rows run v2 instead."
-note = "Native parse accepts decimal 0..=4096; anything else counts as 0 (native/attention.cu@@extern \"C\" int ds4_attn_fast_v3_min_rows_parse(const char *v) {@@). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_FAST_ATTN_V3_MIN_ROWS\", accepts: \"0..=4096\", valid: min_rows, encode: v3_min_rows,@@). Production profile sets 16."
+note = "Other values fail the boot (the runtime flag validator, run by src/env_registry.rs check_boot since 2026-12-13); the native parse alone would count them as 0 (native/attention.cu@@extern \"C\" int ds4_attn_fast_v3_min_rows_parse(const char *v) {@@). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_FAST_ATTN_V3_MIN_ROWS\", accepts: \"0..=4096\", valid: min_rows, encode: v3_min_rows,@@). Production profile sets 16."
 
 [flags.WW_FAST_BUILD]
 group = "decode"
@@ -1463,7 +1463,7 @@ note = "Compiled only with the recipe-prefill feature (src/moe.rs@@#[cfg(feature
 [flags.WW_FULL_RECLAIM]
 group = "memory"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/moe.rs"
 doc = "Setting 0 stops full (decode) slot allocations from reclaiming pooled transients; a shortfall then evicts a slot instead."
@@ -1727,7 +1727,7 @@ note = "Any value but 2 means 1. Values other than unset/\"\"/1 refuse hop fusio
 [flags.WW_HOMES_MERGE]
 group = "decode"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "experimental"
 source = "src/moe.rs"
 doc = "With two homes, decode runs one merged expert pass over both lanes' rows instead of one pass per lane; \"0\" disables."
@@ -2124,7 +2124,7 @@ default = "unset (off: every capacity check queries cudaMemGetInfo)"
 status = "active"
 source = "src/moe/meminfo.rs"
 doc = "Answers the expert cache's free-VRAM checks from engine allocation accounting between real driver queries: 1 = net accounting, 2 = anchored estimator that never credits frees."
-note = "Any other value logs an error and disables the cache. Disabled (logged) when WW_ASYNC_TRANSIENTS or WW_POOL_SLACK_FREE starts with '1' (src/moe/meminfo.rs@@pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {@@)."
+note = "Any other value logs an error and disables the cache. Disabled (logged) when WW_ASYNC_TRANSIENTS or WW_POOL_SLACK_FREE is 1 (the check tests the first character; the boot check admits only 0 or 1 for both since 2026-12-13) (src/moe/meminfo.rs@@pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {@@)."
 
 [flags.WW_MEMINFO_CACHE_DRIFT_MIB]
 group = "memory"
@@ -2151,7 +2151,7 @@ default = "on; only \"0\" disables"
 status = "active"
 source = "src/moe/meminfo.rs"
 doc = "Mode 2 only: take the meminfo anchor query in the route-wait window of a layer whose router has not finished, off the res_acquire critical path."
-note = "Unset, empty or \"1\" = on; \"0\" = off; anything else is an error that disables the meminfo cache. Ignored unless WW_MEMINFO_CACHE=2."
+note = "Unset, empty or \"1\" = on; \"0\" = off; other values fail the boot (a 0/1 switch since 2026-12-13; the reader would log an error and disable the meminfo cache). Ignored unless WW_MEMINFO_CACHE=2."
 
 [flags.WW_MEMINFO_CACHE_STRICT]
 group = "memory"
@@ -2160,7 +2160,7 @@ default = "on; only \"0\" disables"
 status = "active"
 source = "src/moe/meminfo.rs"
 doc = "Mode 2 only: serve an estimate only when nothing tracked moved since the anchor; with 0 the conservative formula is also served after allocations."
-note = "Unset, empty or \"1\" = on; \"0\" = off; anything else is an error that disables the meminfo cache. Ignored unless WW_MEMINFO_CACHE=2."
+note = "Unset, empty or \"1\" = on; \"0\" = off; other values fail the boot (a 0/1 switch since 2026-12-13; the reader would log an error and disable the meminfo cache). Ignored unless WW_MEMINFO_CACHE=2."
 
 [flags.WW_MEMINFO_CACHE_VERIFY]
 group = "observability"
@@ -2201,7 +2201,7 @@ note = "Only 0 or 1 accepted (src/api.rs@@let metrics_requests = switch(\"WW_MET
 [flags.WW_MMA_HEAD]
 group = "decode"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/runtime.rs"
 doc = "Uses the packed tensor-core layout (mode 7) for the BF16 vocabulary head instead of mode 3; set 0 to fall back."
@@ -2272,7 +2272,7 @@ default = "unset (no bound but free VRAM)"
 status = "experimental"
 source = "src/moe/adaptive_cap.rs"
 doc = "With WW_MOE_CACHE_ADAPTIVE=1: upper limit in whole GiB (1..=1024) per GPU for routed expert slots above the WW_MOE_CACHE_GIB budget. A value at or below the budget adds nothing."
-note = "Invalid values count as unset at boot; /admin/flags refuses them (400) (src/moe/adaptive_cap.rs@@pub(crate) fn valid_max_gib(v: &str) -> bool {@@). Every routed expert of one GPU's parity half (7,680 x 12.7 MiB) is ~95 GiB, so a bound above the card adds nothing. Runtime-switchable via /admin/flags."
+note = "Invalid values fail the boot (the runtime flag validator, run by src/env_registry.rs check_boot since 2026-12-13; before, the boot read them as unset) and /admin/flags refuses them (400) (src/moe/adaptive_cap.rs@@pub(crate) fn valid_max_gib(v: &str) -> bool {@@). Every routed expert of one GPU's parity half (7,680 x 12.7 MiB) is ~95 GiB, so a bound above the card adds nothing. Runtime-switchable via /admin/flags."
 
 [flags.WW_MOE_CUDA_GRAPH]
 group = "decode"
@@ -2448,7 +2448,7 @@ note = "Part of the prefix-cache namespace hash (src/prefix.rs@@u8::from(crate::
 [flags.WW_PACKED_INDEX]
 group = "attention"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/attention.rs"
 doc = "Uses the packed indexer score kernel (mode 1) instead of mode 0 when no prefill FP8/MMA/batched or decode MMA scorer is selected."
@@ -2522,7 +2522,7 @@ note = "An integer count of MiB, no unit suffix. Other values fail the boot (src
 [flags.WW_PEER_REDUCE]
 group = "transfer"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/moe.rs"
 doc = "On the full-slot prompt path the peer sums its expert outputs per token before the collect, so batch x H floats cross instead of rows x H."
@@ -2992,7 +2992,7 @@ default = "off; \"1\" enables, unset/empty/\"0\" off"
 status = "active"
 source = "src/prompt_release.rs"
 doc = "Once no prompt is in progress, frees grow-only prompt-sized buffers above the floor so the expert cache can use the memory during decode."
-note = "Other values log an error and run without it. Refused (off) unless WW_FREE_ALL_DEVICES=1, WW_DECODE_GRAPH=0/unset and WW_MOE_CUDA_GRAPH=0/unset (src/prompt_release.rs@@/// this change has not audited (captured graphs) or weakens the free fence.@@). Its presence (any value) adds a /metrics block."
+note = "Other values fail the boot (a 0/1 switch since 2026-12-13; the reader would log an error and run without it). Refused (off) unless WW_FREE_ALL_DEVICES=1, WW_DECODE_GRAPH=0/unset and WW_MOE_CUDA_GRAPH=0/unset (src/prompt_release.rs@@/// this change has not audited (captured graphs) or weakens the free fence.@@). Its presence (any value) adds a /metrics block."
 
 [flags.WW_PROMPT_BUFFER_RELEASE_FLOOR_MIB]
 group = "memory"
@@ -3081,7 +3081,7 @@ note = "Read via prompt_rebalance::enabled (src/prompt_rebalance.rs@@match FORCE
 [flags.WW_PROMPT_THREADS]
 group = "prefill"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/moe.rs"
 doc = "Runs the two devices' full-slot prompt expert placements (acquires and launches) on separate host threads."
@@ -3767,7 +3767,7 @@ note = "Parsed by switch(): only 0 or 1, else boot error. Requires the recipe-pr
 [flags.WW_TP2_PARALLEL_STAGE]
 group = "prefill"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/moe/tp2.rs"
 doc = "Fill TP2 rank-shard staging slabs from the rayon pool and upload with one DMA instead of the serial single-thread stager."
@@ -3960,7 +3960,7 @@ note = "Only 0 or 1 accepted, else error. See src/model.rs@@/// `WW_WARMUP=1`: b
 [flags.WW_WARMUP_TRIM]
 group = "memory"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/model.rs"
 doc = "After the boot warm-up, return the pools' idle transient buffers to the device (trim_pools)."
@@ -3969,7 +3969,7 @@ note = "Only read when WW_WARMUP=1."
 [flags.WW_WHOLE_GROUPS]
 group = "prefill"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/moe.rs"
 doc = "Cold-prompt recipe prefill runs one S8B group per device per layer on the static layout; 0 restores 256-row groups (diagnostic)."
@@ -3978,7 +3978,7 @@ note = "Only when recipe prefill and the cold prompt plan are active; see src/mo
 [flags.WW_WIDE_STAGE]
 group = "prefill"
 kind = "bool"
-default = "on; any value but \"0\""
+default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/moe.rs"
 doc = "Stage wide prompt batches (>128 rows) of backbone layers through the peer's compact buffers instead of direct peer reads and writes."
