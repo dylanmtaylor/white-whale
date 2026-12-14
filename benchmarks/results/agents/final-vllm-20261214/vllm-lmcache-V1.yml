@@ -1,0 +1,4 @@
+services:
+  dsv41-flash-exl3:
+    environment:
+      DSV41_LMCACHE_DIR: /root/.cache/lmcache-final-V1
