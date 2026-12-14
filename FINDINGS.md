@@ -85,6 +85,9 @@ The scorecard is the 2026-12-08 comparison and stays as measured. Two things cha
   ([session G](benchmarks/reports/session-g-20261211.md), [vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md));
 - a coding-agent fixture at ~40–55k context, which the scorecard does not cover, is a vLLM lead (§6).
 
+Phase I (2026-12-12/13) moved several rows again; §6 has the provisional numbers until the three-run re-comparison
+(session V) replaces them.
+
 ## 2. How we measured
 
 The method is half the story. Most wrong turns in the ledger were measurement errors, not engineering errors.
@@ -171,6 +174,14 @@ Warm mode boots and primes once, then flips dispatch-only flags through `POST /a
 | Tracer inflation | Backtraces inflated the 404k step from ~117 to 132 ms; traced `cudaFree` costs ~720 µs; traced C1 host time overstated the launch lever about threefold | [profile](benchmarks/reports/profile-coding-404k-20261205.md), [idle attribution](docs/notes/idle-attribution-2026-12-06.md), [C1 launch removal](docs/notes/c1-launch-removal-2026-12-08.md) |
 | One seed base is one sample | Seeded T = 1 at C1 is near-deterministic (a repeat reproduced the terse arm's hash exactly), so session E's three plain controls were one draw and its terse arm one more. The terse gain (§5) came from that draw; paired runs over two seed bases showed no effect ([numbers](BENCHMARKS.md#throughput-by-content-class)) | [session E](benchmarks/reports/session-e-20261210.md), [ledger](benchmarks/experiment-ledger.md), "Think-style verification" |
 | Replay vs fresh at C3 | Session D's C3 greedy reference replayed two clients from prompts its own C1/C2 passes had stored; a fresh C3 wrote different text, which looked like a prefix-grid or image regression. Neither: the round-7 head-parallel gate made prompt numerics depend on whether another session was decoding | [identity](benchmarks/reports/identity-concurrency-20261211.md) |
+| First pass after a boot or a hold | On a held engine the first pass of a new text ran 0.4–0.5 ms per step slower (16.05 against 15.66 ms), so every Phase I group opens with a discarded pass. Two GPU identity tests compared each arm with the cold first request after `Model::open`, which differs by itself; the PDL probe read "not honoured" until a warm-up pass, because lazy module loading serialized the first launches | [session Q](benchmarks/reports/session-q-20261212.md), [session R](benchmarks/reports/session-r-20261213.md) |
+| One closing control decided a gate | The PDL lean build gained +2.24 % over the opening control and +1.27 % over the closing one, so the +1.5 % gate failed. Session U's C P C P C brackets at two seed bases gave +1.83 to +1.91 % against the control average. Phase I judged every decode lever at both seed bases, because a seeded T = 1 run is one draw (row above) | [session T](benchmarks/reports/session-t-20261213.md), [session U](benchmarks/reports/session-u-20261213.md) |
+| A simulator nearly killed a winner | The expert-cache simulator predicted 35 % fewer planning misses for the planning-weighted cold plan, at the 40 % kill line, and coding misses doubling. Measured: −44.5 / −42.0 %, and coding misses fell 98.4 → 70.5 per step. The model assumed independent rows and missed token locality | [session AC](benchmarks/reports/session-ac-20261213.md), [round-2 note §14](docs/notes/planning-gap-round2-2026-12-13.md) |
+| A CPU test started production | A stub-free test of a refused harness step ran from a worktree, reached the production checkout's `tools/ww up` and the real docker at 19:35 on 2026-12-13, and broke session AD's boot on the same GPUs. Tests now run in a sandbox with deny stubs (§3, Phase I, I6) | [ops pass 4, incident](docs/notes/code-review-ops-pass4-2026-12-13.md), [testing](docs/testing.md#test-sandbox) |
+| `/proc/locks` names the wrong process | The GPU lock first trusted an owner line in the lock file, which any `exec 9>` truncates. `/proc/locks` names the exited `flock` child, not the holder, so the lock now decides from a scan of open descriptors | [ops pass 7](docs/notes/code-review-ops-pass7-2026-12-13.md), [ops pass 8](docs/notes/code-review-ops-pass8-2026-12-13.md) |
+| One cargo target for several checkouts | Cargo decides freshness by file times, so a checkout could get another checkout's binary; the build wrapper runs `cargo clean -p` when the building checkout changes. In session AD another checkout's build cleaned the shared test binary within a minute, so the session built in its own `target/` | [`tools/ww_build.sh`](tools/ww_build.sh) header, [session AD](benchmarks/reports/session-ad-20261213.md) |
+| `SHELLOPTS` with `onecmd` | A login shell that exports `SHELLOPTS` with `onecmd` makes a child `bash script.sh` run only its first line and exit 0, with no error. Scripts run as `env -u SHELLOPTS bash <script>` | [harness README](benchmarks/harness/README.md#requirements) |
+| Dashboard maxima from mixed samples | `ww-top`'s maxima counted samples in which a short request started or finished: a "1 request max" read 998 tok/s. The prompt session maximum was the peak of a 5-second average and read 2,406 tok/s under a last big prompt of 3,418 | [dashboard guide](docs/dashboard.md), commits `a6c60726`, `375ee4eb` |
 
 ## 3. The journey in phases
 
@@ -918,6 +929,14 @@ Remaining levers ([open items](benchmarks/experiment-ledger.md#open-items-2026-1
 | Prompt indexer mode 8 vs 9 | One sample each (185.9 vs 187.5 s) | Needs a second sample |
 
 All estimates in this table are the ledger's, the notes' or the reports' estimates, not measurements.
+
+Closed since Phase H ([ledger, open items](benchmarks/experiment-ledger.md#open-items-2026-12-09)):
+
+- shared-prefix dedup (session G) and share extents (session W);
+- the fixed 5-draft solo chain `cap:5` (rejected, [session H](benchmarks/reports/session-h-20261211.md));
+- restores below the grid: turn steps ([session L](benchmarks/reports/session-l-20261211.md)) and own-output reuse (session S);
+- cross-home batched drafting: moot, production has one home ([C3 note](docs/notes/multi-session-c3-2026-12-11.md));
+- arrival order v3a (session W, not promoted) and PDL (session U, promoted).
 
 **Speculation gain depends on the text** ([BENCHMARKS.md, throughput by content class](BENCHMARKS.md#throughput-by-content-class)):
 
