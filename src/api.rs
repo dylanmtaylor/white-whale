@@ -1683,7 +1683,8 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
     // Review H1: the engine is down and WW_FAULT_EXIT_SECONDS is on: exit non-zero. The inference
     // thread may be dead or stuck in the faulted device, so it gets a bounded wait only (review F3):
     // once the runtime's tasks (and with them the job queue's senders) are gone it leaves its loop
-    // and drops the engine, whose prefix tier writes its pending persists (host-only disk I/O).
+    // and drops the engine, whose prefix tier writes its pending persists (host-only disk I/O). A
+    // thread still stuck after the wait leaves that to `persist::flush_process` (review N2).
     if let Err(down) = liveness::exit_result(down_at_stop.as_deref(), fault_exit) {
         runtime.shutdown_timeout(Duration::from_secs(5));
         let deadline = Instant::now() + liveness::FLUSH_WAIT;
@@ -1696,11 +1697,10 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
                 Err(_) => eprintln!("inference thread ended with a panic (prefix tier flush not confirmed)"),
             }
         } else {
-            eprintln!(
-                "inference thread still busy after {} s: exiting without waiting (pending prefix persists are lost; \
-                 their temporary files are removed at the next boot)",
-                liveness::FLUSH_WAIT.as_secs()
-            );
+            // Review N2: the engine drop that flushes the prefix tier never runs on a stuck thread;
+            // its parked and pending writes need no GPU, so they are written here.
+            let flushed = crate::prefix::persist::flush_process(liveness::PERSIST_FLUSH_WAIT);
+            eprintln!("{}", liveness::stuck_flush_line(flushed));
         }
         return served.and(Err(down));
     }
@@ -2301,6 +2301,10 @@ mod tests {
         pub(super) sticky: Option<String>,
         /// Every `start` fails with this error (a sticky error that surfaces at admission).
         pub(super) fail_start: Option<String>,
+        /// Review N2: prefix-tier idle ticks still wanted (`prefix_idle_work` while nonzero), and the
+        /// time of each tick.
+        pub(super) prefix_ticks_left: usize,
+        pub(super) prefix_ticks: Vec<Instant>,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
@@ -2368,6 +2372,13 @@ mod tests {
         }
         fn idle_pending(&self) -> bool {
             self.idle_work > 0 || self.idle_arrival.is_some()
+        }
+        fn prefix_idle_work(&self) -> bool {
+            self.prefix_ticks_left > 0
+        }
+        fn prefix_idle_tick(&mut self) {
+            self.prefix_ticks_left = self.prefix_ticks_left.saturating_sub(1);
+            self.prefix_ticks.push(Instant::now());
         }
         fn idle_step_own(&self) -> bool {
             self.idle_work > 0 || !self.idle_step_times.is_empty()

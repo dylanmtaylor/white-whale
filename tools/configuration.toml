@@ -1322,7 +1322,7 @@ default = "0 (off)"
 status = "active"
 source = "src/moe.rs"
 doc = "Split each MoE layer's routed experts between the layer owner and the peer GPU (expert parallelism) instead of computing them all on the owner."
-note = "Strict switch, only 0/1 (src/moe.rs@@parallel: switch(\"WW_EXPERT_PARALLEL\", false)?,@@). Not used on TP2 rank-shard prompt layers (src/moe.rs@@!tp2 && cache.parallel && (matches!(layer, Layer::Backbone(_)) || cache.parallel_draft);@@). Hop-fusion staging needs it with WW_EXPERT_STAGED not 0 (src/hop.rs@@let expert_parallel = env(\"WW_EXPERT_PARALLEL\").as_deref() == Some(\"1\")@@)."
+note = "Strict switch, only 0/1 (src/moe.rs@@parallel: switch(\"WW_EXPERT_PARALLEL\", false)?,@@). Not used on TP2 rank-shard prompt layers (src/moe.rs@@!tp2 && cache.parallel && (matches!(layer, Layer::Backbone(_)) || cache.parallel_draft);@@). Hop-fusion staging needs it with WW_EXPERT_STAGED not 0 (src/hop.rs@@let expert_parallel = env(\"WW_EXPERT_PARALLEL\").as_deref() == Some(\"1\")@@). Keyed in the prefix tier (PROMPT_NUMERICS_FLAGS, docs/notes/code-review-prefix-pass2-2026-12-13.md N1): it gates a prompt-numerics flag, so a boot with another value misses the snapshots stored under this one."
 
 [flags.WW_EXPERT_PARALLEL_DRAFT]
 group = "draft"
@@ -1349,7 +1349,7 @@ default = "1 (on)"
 status = "active"
 source = "src/moe.rs"
 doc = "With expert parallelism, move the peer's MoE input and output through compact staging copies; 0 lets the peer read and write owner buffers directly."
-note = "Strict switch, only 0/1 (src/moe.rs@@staged: switch(\"WW_EXPERT_STAGED\", true)?,@@). Wide prompt batches (>128 rows) skip staging unless WW_WIDE_STAGE (src/moe.rs@@let wide_prefill =@@). 0 refuses decode arena v2 (src/decode_arena_v2.rs@@(\"WW_EXPERT_STAGED\", Audited::On, \"unstaged expert parallelism has the peer read owner buffers directly\"),@@), the resident path (src/moe.rs@@if cache.slot_table.is_null() || !cache.fused || cache.cuda_graph || (parallel && !cache.staged) {@@) and hop-fusion staging (src/hop.rs@@let expert_parallel = env(\"WW_EXPERT_PARALLEL\").as_deref() == Some(\"1\")@@)."
+note = "Strict switch, only 0/1 (src/moe.rs@@staged: switch(\"WW_EXPERT_STAGED\", true)?,@@). Wide prompt batches (>128 rows) skip staging unless WW_WIDE_STAGE (src/moe.rs@@let wide_prefill =@@). 0 refuses decode arena v2 (src/decode_arena_v2.rs@@(\"WW_EXPERT_STAGED\", Audited::On, \"unstaged expert parallelism has the peer read owner buffers directly\"),@@), the resident path (src/moe.rs@@if cache.slot_table.is_null() || !cache.fused || cache.cuda_graph || (parallel && !cache.staged) {@@) and hop-fusion staging (src/hop.rs@@let expert_parallel = env(\"WW_EXPERT_PARALLEL\").as_deref() == Some(\"1\")@@). Keyed in the prefix tier (PROMPT_NUMERICS_FLAGS, docs/notes/code-review-prefix-pass2-2026-12-13.md N1): it gates a prompt-numerics flag, so a boot with another value misses the snapshots stored under this one."
 
 [flags.WW_EXPERT_STATS]
 group = "observability"
@@ -1700,7 +1700,7 @@ default = "unset (off)"
 status = "active"
 source = "native/moe.cu"
 doc = "The peer's per-token reduced expert sums cross the link as FP16 (saturated) and widen back on the primary."
-note = "Native 0/1 switch (before 2026-12-13 any value starting with \"1\" enabled it). Separate output class. With WW_COLLECT_SLICES>1 and >=1024 tokens the reduce is sliced (native/moe.cu@@if (half_collect() && n > 1 && tokens >= 1024) {@@)."
+note = "Native 0/1 switch (before 2026-12-13 any value starting with \"1\" enabled it). Separate output class. With WW_COLLECT_SLICES>1 and >=1024 tokens the reduce is sliced (native/moe.cu@@if (half_collect() && n > 1 && tokens >= 1024) {@@). Keyed in the prefix tier (PROMPT_NUMERICS_FLAGS, docs/notes/code-review-prefix-pass2-2026-12-13.md N1): a boot with another value misses the snapshots stored under this one."
 
 [flags.WW_HALF_STAGE]
 group = "transfer"
@@ -1774,7 +1774,7 @@ default = "unset (layer-staged: layers 0–19 on the first device, 20–39 on th
 status = "experimental"
 source = "src/runtime.rs"
 doc = "Every layer runs on the given device (0 or 1), a single fixed session home."
-note = "Empty = unset; other values fail boot (src/runtime.rs@@home: match crate::env::var(\"WW_HOME\").as_deref() {@@). Any non-empty value refuses hop fusion (src/hop.rs@@(\"WW_HOME\", &[\"\"], \"a fixed home is not audited\"),@@)."
+note = "Empty = unset; other values fail boot (src/runtime.rs@@home: match crate::env::var(\"WW_HOME\").as_deref() {@@). Any non-empty value refuses hop fusion (src/hop.rs@@(\"WW_HOME\", &[\"\"], \"a fixed home is not audited\"),@@). Keyed in the prefix tier (PROMPT_NUMERICS_FLAGS, docs/notes/code-review-prefix-pass2-2026-12-13.md N1): it gates a prompt-numerics flag, so a boot with another value misses the snapshots stored under this one."
 
 [flags.WW_HOMES]
 group = "decode"
@@ -2424,7 +2424,7 @@ default = "1 (on)"
 status = "active"
 source = "src/moe.rs"
 doc = "Starts the router read-back asynchronously so peer staging and the shared expert run while the host waits; also enables router prelaunch for pipelined prompts."
-note = "moe::switch (0/1 only). Also a precondition for the GPU router path (src/moe.rs@@&& cache.overlap_router;@@) and prelaunch_router (src/moe.rs@@if !cache.overlap_router || !rt.target_prefill || batch < 128 {@@)."
+note = "moe::switch (0/1 only). Also a precondition for the GPU router path (src/moe.rs@@&& cache.overlap_router;@@) and prelaunch_router (src/moe.rs@@if !cache.overlap_router || !rt.target_prefill || batch < 128 {@@). Keyed in the prefix tier (PROMPT_NUMERICS_FLAGS, docs/notes/code-review-prefix-pass2-2026-12-13.md N1): it gates a prompt-numerics flag, so a boot with another value misses the snapshots stored under this one."
 
 [flags.WW_MOE_PACKED_DECODE]
 group = "decode"
@@ -2972,7 +2972,7 @@ default = "unset: on with WW_PROMPT_ORDER=arrival:short=..., off otherwise"
 status = "experimental"
 source = "src/prompt_order.rs"
 doc = "Keeps a finished prompt's last checkpoint pinned in the RAM prefix tier while other prompts are still prefilling."
-note = "Accepts 0, 1 or empty; other values fail boot (parse_pending_pin, src/prompt_order.rs@@pub(crate) fn parse_pending_pin(value: Option<&str>, order: Order) -> Result<bool> {@@). Default depends on WW_PROMPT_ORDER."
+note = "Accepts 0, 1 or empty; other values fail boot (parse_pending_pin, src/prompt_order.rs@@pub(crate) fn parse_pending_pin(value: Option<&str>, order: Order) -> Result<bool> {@@). Default depends on WW_PROMPT_ORDER. All pins together (pending, share and queue pins, each key once) hold at most 3/4 of WW_PREFIX_RAM_MIB, so a refused disk persist always finds unpinned RAM; a pin over that cap is refused and counted in /metrics prompt_order.prefix_pins_total_capped (docs/notes/code-review-prefix-pass2-2026-12-13.md N3)."
 
 [flags.WW_PREFIX_PERSIST_MIB]
 group = "prefix"
@@ -2981,7 +2981,7 @@ default = "2048"
 status = "active"
 source = "src/prefix_persist.rs"
 doc = "Byte budget in MiB of the snapshot images waiting for or in their disk write. A disk store that would exceed it is not written at once: the snapshot stays in the RAM tier only (counted in /metrics prefix_disk_io.persist_refused) and its write is retried from the RAM bytes when the pool has room, and at exit (persist_deferred_written; persist_deferred_dropped when the entry left RAM first). One image larger than the budget is accepted when no other write is pending. Before the bound every disk store held its image in its own thread, outside the RAM tier's budget, for as long as the writes queued on the directory lock (code review P6, docs/notes/code-review-prefix-2026-12-13.md). At ~401k tokens an image is ~0.72 GB, so the default holds two."
-note = "An integer in 1..=1048576, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_mib(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time; writes already accepted finish. Its bytes come on top of WW_PREFIX_RAM_MIB only for images the RAM tier no longer holds."
+note = "An integer in 1..=1048576, else boot fails (src/prefix_persist.rs@@pub(crate) fn parse_mib(value: Option<&str>) -> Result<usize> {@@). Read at each disk store, so runtime-switchable at any time; writes already accepted finish. Its bytes come on top of WW_PREFIX_RAM_MIB only for images the RAM tier no longer holds. A refused store whose entry has to leave RAM (or finds no room in it) is written beyond these bounds, within a second budget of this size (prefix_disk_io.persist_overflow; docs/notes/code-review-prefix-pass2-2026-12-13.md N3)."
 
 [flags.WW_PREFIX_PERSIST_QUEUE]
 group = "prefix"
@@ -3071,7 +3071,7 @@ default = "off; only \"1\" enables"
 status = "active"
 source = "src/prefix_restore.rs"
 doc = "When a request is queued and the deepest snapshot its admission would restore is in the RAM prefix tier (or an asynchronous store in flight to it), that entry and its DSpark sidecar are pinned until the request is admitted or dropped: no store and no other admission's disk restore evicts them meanwhile (under every WW_PREFIX_EVICT order; a pinned entry is simply not a victim). Without it, session Y's A1 arm lost two such RAM hits to the images of earlier admissions' disk restores and read them back synchronously. At most one pin per queued request; the queue pins hold at most 3/4 of the RAM tier (a pin beyond that is refused and counted; a snapshot whose store is still in flight counts at its bound, 6 MiB + 2 KiB per token). The cap is the queue pins' own: WW_PREFIX_PENDING_PIN's pins (3/4) and the WW_PREFIX_SHARE pins (1/2) have separate caps, so pins of different kinds together can cover the whole tier; while pins cover every entry a new durable entry stays out of RAM (its disk copy exists)."
-note = "0, 1 or unset; other values fail boot (src/prefix_restore.rs@@pub(crate) fn parse_queue_pin(value: Option<&str>) -> Result<bool> {@@). Read when a request is queued, so runtime-switchable at any time; pins already taken stay until their request is admitted or dropped. Works with or without WW_PREFIX_RESTORE_ASYNC. Setting it (any value) adds prefix_queue_pin to /metrics (enabled, taken, released, capped, evictions_refused, held, peak_held). Design and the unit test of the A1 case: docs/notes/context-restore-400k-2026-12-13.md section 10; GPU arms: benchmarks/harness/plans/context-restore-bracket.md, round 3. Production: 1 since 2026-12-13 (session AC, deploy/profiles/tp2-prefill.yml): on the essays two-pass fixture (two pairs, held cold boots) synchronous fallbacks 1 / 0 (control) -> 0 / 0, pass-2 last TTFT 0.77 / 0.83 s against 0.81 / 0.81, hashes and prompt tokens equal to pass 1, C6 flat (benchmarks/reports/session-ac-20261213.md)."
+note = "0, 1 or unset; other values fail boot (src/prefix_restore.rs@@pub(crate) fn parse_queue_pin(value: Option<&str>) -> Result<bool> {@@). Read when a request is queued, so runtime-switchable at any time; pins already taken stay until their request is admitted or dropped. Works with or without WW_PREFIX_RESTORE_ASYNC. Setting it (any value) adds prefix_queue_pin to /metrics (enabled, taken, released, capped, evictions_refused, held, peak_held). Design and the unit test of the A1 case: docs/notes/context-restore-400k-2026-12-13.md section 10; GPU arms: benchmarks/harness/plans/context-restore-bracket.md, round 3. Production: 1 since 2026-12-13 (session AC, deploy/profiles/tp2-prefill.yml): on the essays two-pass fixture (two pairs, held cold boots) synchronous fallbacks 1 / 0 (control) -> 0 / 0, pass-2 last TTFT 0.77 / 0.83 s against 0.81 / 0.81, hashes and prompt tokens equal to pass 1, C6 flat (benchmarks/reports/session-ac-20261213.md). All pins together (pending, share and queue pins, each key once) hold at most 3/4 of WW_PREFIX_RAM_MIB, so a refused disk persist always finds unpinned RAM; a pin over that cap is refused and counted in /metrics prompt_order.prefix_pins_total_capped (docs/notes/code-review-prefix-pass2-2026-12-13.md N3)."
 
 [flags.WW_PREFIX_SHARE]
 group = "prefix"
@@ -3080,7 +3080,7 @@ default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/prefix_share.rs"
 doc = "Concurrent prompts with a common prefix of at least WW_PREFIX_SHARE_MIN_TOKENS compute it once. Per step, a prefilling follower whose prompt matches a further-ahead prefilling leader on the prefix tier's chunk keys waits while the leader computes the shared chunks. The leader stores each follower's shared extent (a chunk multiple; with WW_PREFIX_SHARE_EXTENT=step also a common step end above the last full chunk) right after the step that reaches it: RAM-only, pinned while followers wait, at most 4 pending per leader, dropped from RAM once superseded. The follower restores it and prefills only its tail."
-note = "0, 1 or unset; other values fail boot (parse, src/prefix_share.rs@@pub(crate) fn parse(on: Option<&str>, window_ms: Option<&str>, min_tokens: Option<&str>, chunk: usize) -> Result<Option<Config>> {@@). A runtime change needs an idle engine (409 otherwise: share keys are computed at admission, follows and pins live across steps); 1 is refused on a boot where sharing would be inert. Inert, with a boot line naming the reason (inert_reason), unless WW_PREFIX_GRID is active (restores only at chunk multiples, where cold prefill ends a step), the RAM tier is on and the chunk is a multiple of 64. Setting it (any value) adds prefix_share to /metrics (active, leaders, followers, restores, chunks_shared, rows_saved, waits_ms, fallbacks, pinned, dropped) and a 'prefix share restore tokens=' line per restore. Share-restored rows count as restored, not prefilled (prompt_tokens, prefix_reused_tokens, the final usage's cached tokens). Design, identity argument and GPU plan: docs/notes/shared-prefix-dedup-2026-12-10.md. This installation: 1 since 2026-12-11 (deploy/profiles/tp2-prefill.yml, production.env, the workstation's rotation template; session G: six concurrent cold 25.6k edits, slowest first token 12.4 -> 3.4 s, outputs identical; benchmarks/reports/session-g-20261211.md)."
+note = "0, 1 or unset; other values fail boot (parse, src/prefix_share.rs@@pub(crate) fn parse(on: Option<&str>, window_ms: Option<&str>, min_tokens: Option<&str>, chunk: usize) -> Result<Option<Config>> {@@). A runtime change needs an idle engine (409 otherwise: share keys are computed at admission, follows and pins live across steps); 1 is refused on a boot where sharing would be inert. Inert, with a boot line naming the reason (inert_reason), unless WW_PREFIX_GRID is active (restores only at chunk multiples, where cold prefill ends a step), the RAM tier is on and the chunk is a multiple of 64. Setting it (any value) adds prefix_share to /metrics (active, leaders, followers, restores, chunks_shared, rows_saved, waits_ms, fallbacks, pinned, dropped) and a 'prefix share restore tokens=' line per restore. Share-restored rows count as restored, not prefilled (prompt_tokens, prefix_reused_tokens, the final usage's cached tokens). Design, identity argument and GPU plan: docs/notes/shared-prefix-dedup-2026-12-10.md. This installation: 1 since 2026-12-11 (deploy/profiles/tp2-prefill.yml, production.env, the workstation's rotation template; session G: six concurrent cold 25.6k edits, slowest first token 12.4 -> 3.4 s, outputs identical; benchmarks/reports/session-g-20261211.md). All pins together (pending, share and queue pins, each key once) hold at most 3/4 of WW_PREFIX_RAM_MIB, so a refused disk persist always finds unpinned RAM; a pin over that cap is refused and counted in /metrics prompt_order.prefix_pins_total_capped (docs/notes/code-review-prefix-pass2-2026-12-13.md N3)."
 
 [flags.WW_PREFIX_SHARE_EXTENT]
 group = "prefix"
@@ -3941,7 +3941,7 @@ default = "unset (off)"
 status = "active"
 source = "src/runtime.rs"
 doc = "During prefill, move activations between GPUs (e.g. the layer-20 boundary) with a direct peer copy instead of a host round trip."
-note = "Only 0 or 1 accepted, else boot error. Also gates WW_MOVE_BF16. compose.yml defaults 0, production profile defaults 1."
+note = "Only 0 or 1 accepted, else boot error. Also gates WW_MOVE_BF16. compose.yml defaults 0, production profile defaults 1. Keyed in the prefix tier (PROMPT_NUMERICS_FLAGS, docs/notes/code-review-prefix-pass2-2026-12-13.md N1): it gates a prompt-numerics flag, so a boot with another value misses the snapshots stored under this one."
 
 [flags.WW_TP2_PEER_DMA]
 group = "transfer"
@@ -4143,7 +4143,7 @@ default = "on; \"0\" disables (other values fail the boot)"
 status = "active"
 source = "src/moe.rs"
 doc = "Stage wide prompt batches (>128 rows) of backbone layers through the peer's compact buffers instead of direct peer reads and writes."
-note = "compose.yml and production profile set 1."
+note = "compose.yml and production profile set 1. Keyed in the prefix tier (PROMPT_NUMERICS_FLAGS, docs/notes/code-review-prefix-pass2-2026-12-13.md N1): it gates a prompt-numerics flag, so a boot with another value misses the snapshots stored under this one."
 
 [flags.WW_WOB_SLICES]
 group = "transfer"

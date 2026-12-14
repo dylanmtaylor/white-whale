@@ -149,6 +149,46 @@ fn a_gpu_fault_refuses_queued_requests_with_engine_down() {
     assert_eq!(reason, "GPU fault: snapshot write failed");
 }
 
+// ---- Prefix pass 2, N2: idle ticks and the fault-exit flush --------------------------------
+
+/// Review N2 (docs/notes/code-review-prefix-pass2-2026-12-13.md): with no request and the prefix
+/// tier reporting work (parked writes, stores to publish), the idle scheduler wakes every
+/// `PREFIX_IDLE_TICK` for it instead of sleeping until the next request; once the work is done it
+/// sleeps again.
+#[test]
+fn the_idle_scheduler_ticks_the_prefix_tier_while_it_has_work() {
+    let (tok, _) = tokenizer();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (tx, rx) = mpsc::channel::<Job>(4);
+    let handle = runtime.handle().clone();
+    let started = Instant::now();
+    let worker = std::thread::spawn(move || {
+        let mut engine = TestEngine { prefix_ticks_left: 2, ..Default::default() };
+        let metrics = Mutex::new(Metrics::default());
+        let limits = scheduler::Limits { resident: 1, live: 1, quantum: 32 };
+        scheduler::schedule(&mut engine, &tok, rx, limits, &metrics, &handle);
+        engine.prefix_ticks
+    });
+    std::thread::sleep(scheduler::PREFIX_IDLE_TICK * 3 + Duration::from_millis(500));
+    drop(tx);
+    let ticks = worker.join().unwrap();
+    assert_eq!(ticks.len(), 2, "two ticks while the tier had work, none after");
+    let first = ticks[0].duration_since(started);
+    assert!(first < scheduler::PREFIX_IDLE_TICK * 2, "the first tick came after {first:?}");
+}
+
+/// Review N2: the fault exit's log line when the inference thread stayed busy says what the
+/// host-only flush of the prefix tier did.
+#[test]
+fn the_stuck_fault_exit_reports_the_prefix_flush() {
+    use crate::prefix::persist::Drained;
+    assert!(liveness::stuck_flush_line(None).contains("no prefix tier"));
+    let done = liveness::stuck_flush_line(Some(Drained { parked: 3, left: 0 }));
+    assert!(done.contains("finished (3 deferred written)"), "{done}");
+    let lost = liveness::stuck_flush_line(Some(Drained { parked: 1, left: 2 }));
+    assert!(lost.contains("2 prefix disk writes still pending after 20 s are lost"), "{lost}");
+}
+
 // ---- M1: metrics-lock poisoning ------------------------------------------------------------
 
 /// A panic while the metrics lock is held poisons it; the next requests (generation and

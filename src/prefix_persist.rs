@@ -27,11 +27,21 @@
 //! - **Accounting.** A persist's bytes count until its write ends (success,
 //!   error or panic); `/metrics` `prefix_disk_io` shows the pending count and
 //!   bytes and their peaks.
+//! - **Parked writes** (review N2, docs/notes/code-review-prefix-pass2-2026-12-13.md):
+//!   a refused persist is parked here with its bytes until the tier retries
+//!   it (`park` / `unpark`), so that a fault exit can still write it while
+//!   the inference thread is stuck (`flush_process`).
+//! - **Overflow** (review N3): a parked write whose entry has to leave RAM
+//!   (or never entered it) is written beyond the bounds, within a second
+//!   budget of `WW_PREFIX_PERSIST_MIB` (`persist_overflow`).
+//! - **Failures** (review N4): a failed write is counted (`persist_failed`)
+//!   and handed back with its bytes (`take_failed`); the tier keeps the key
+//!   RAM-only and retries it with a backoff.
 //!
 //! All three values are read at each store, so they are runtime-switchable;
 //! a lower bound takes effect as pending persists finish.
 use anyhow::{bail, Result};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
@@ -155,20 +165,61 @@ pub(crate) struct Limits {
     pub bytes: usize,
 }
 
-type Job = Box<dyn FnOnce() + Send>;
+/// A tier key (`crate::prefix::Key`): failures and parked writes are named by it.
+pub(crate) type Tag = [u8; 32];
 
-#[derive(Default)]
-struct State {
-    jobs: VecDeque<(usize, Job)>,
-    /// Persists accepted and not finished (waiting or writing), and their bytes.
-    pending: usize,
-    pending_bytes: usize,
-    /// Worker threads running.
-    workers: usize,
+/// A failed write: the error text and the image bytes, handed back to the
+/// tier (`take_failed`) so it can keep them in RAM and retry (review N4).
+pub(crate) struct Failure {
+    pub error: String,
+    pub data: Option<bytes::Bytes>,
+}
+
+/// One persist: `Ok` when written (or not needed), `Err` when the write failed.
+pub(crate) type Write = Box<dyn FnOnce() -> std::result::Result<(), Failure> + Send>;
+
+/// How a persist is admitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Admit {
+    /// Within `Limits` (`queue`, `bytes`); a refusal is counted.
+    Bounded,
+    /// Beyond the bounds, within a second budget of `Limits::bytes` for such
+    /// persists together (review N3: a deferred checkpoint that has to leave
+    /// RAM). A refusal is not counted here (the caller counts the loss).
+    Overflow,
+}
+
+struct Queued {
+    key: Option<Tag>,
+    bytes: usize,
+    overflow: bool,
+    job: Write,
+    /// Disconnects once the persist's accounting (and failure) is recorded.
+    done: Option<std::sync::mpsc::Sender<()>>,
 }
 
 #[derive(Default)]
-struct Shared {
+struct State {
+    jobs: VecDeque<Queued>,
+    /// Persists accepted and not finished (waiting or writing), and their bytes.
+    pending: usize,
+    pending_bytes: usize,
+    /// The part of `pending_bytes` admitted as `Admit::Overflow`.
+    overflow_bytes: usize,
+    /// Worker threads running.
+    workers: usize,
+    /// Refused persists parked until their retry (review N2): the tier's
+    /// deferred writes with their bytes (`Bytes` clones of the RAM entries,
+    /// so no extra memory while the entry stays in RAM). Kept here, not in
+    /// the tier, so that a fault exit can write them while the inference
+    /// thread is stuck (`flush_process`).
+    parked: HashMap<Tag, (usize, Write)>,
+    /// Failed writes the tier has not collected yet (review N4).
+    failed: Vec<(Tag, Failure)>,
+}
+
+#[derive(Default)]
+pub(crate) struct Shared {
     state: Mutex<State>,
     /// Signalled whenever a persist finishes.
     done: Condvar,
@@ -185,53 +236,102 @@ fn lock(shared: &Shared) -> std::sync::MutexGuard<'_, State> {
     shared.state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The serving tier's pool (`register_process`), for `flush_process`.
+static PROCESS: Mutex<Option<std::sync::Weak<Shared>>> = Mutex::new(None);
+
+/// Start a worker if fewer than `threads` run. `Err(())`: no thread could
+/// be started and none runs (the caller writes inline).
+fn spawn_worker(shared: &Arc<Shared>, threads: usize) -> std::result::Result<Option<JoinHandle<()>>, ()> {
+    let mut st = lock(shared);
+    if st.workers >= threads.max(1) || st.jobs.is_empty() {
+        return Ok(None);
+    }
+    st.workers += 1;
+    drop(st);
+    let worker = shared.clone();
+    match std::thread::Builder::new().name("ww-prefix-persist".into()).spawn(move || work(&worker)) {
+        Ok(h) => Ok(Some(h)),
+        Err(error) => {
+            eprintln!("prefix persist thread: {error}");
+            let mut st = lock(shared);
+            st.workers -= 1;
+            if st.workers == 0 {
+                Err(())
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+
 impl Persister {
     /// Queue `job` (a persist of `bytes` image bytes) under `limits`.
     /// `Some(done)`: accepted; `done` disconnects when the job has ended.
     /// `None`: refused (the queue or the byte budget is full); counted.
+    /// Tests; the tier submits named writes (`submit_write`).
+    #[cfg(test)]
     pub(crate) fn submit(
         &mut self,
         bytes: usize,
         limits: Limits,
         job: impl FnOnce() + Send + 'static,
     ) -> Option<std::sync::mpsc::Receiver<()>> {
+        let job: Write = Box::new(move || {
+            job();
+            Ok(())
+        });
+        self.submit_write(None, bytes, limits, Admit::Bounded, job).ok()
+    }
+
+    /// `submit` of a write named `key` (its failure comes back through
+    /// `take_failed`) under `admit`. `Err(job)`: refused, the job comes back
+    /// unrun (a `Bounded` refusal is counted).
+    pub(crate) fn submit_write(
+        &mut self,
+        key: Option<Tag>,
+        bytes: usize,
+        limits: Limits,
+        admit: Admit,
+        job: Write,
+    ) -> std::result::Result<std::sync::mpsc::Receiver<()>, Write> {
         self.handles.retain(|h| !h.is_finished());
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let mut st = lock(&self.shared);
-        let over_bytes = st.pending > 0 && st.pending_bytes.saturating_add(bytes) > limits.bytes;
-        if st.pending >= limits.queue || over_bytes {
-            stats::REFUSED.fetch_add(1, Relaxed);
-            return None;
+        let accept = match admit {
+            Admit::Bounded => {
+                let over_bytes = st.pending > 0 && st.pending_bytes.saturating_add(bytes) > limits.bytes;
+                st.pending < limits.queue && !over_bytes
+            }
+            Admit::Overflow => st.overflow_bytes.saturating_add(bytes) <= limits.bytes,
+        };
+        if !accept {
+            if admit == Admit::Bounded {
+                stats::REFUSED.fetch_add(1, Relaxed);
+            }
+            return Err(job);
         }
-        st.jobs.push_back((bytes, Box::new(move || {
-            job();
-            drop(tx);
-        })));
+        let overflow = admit == Admit::Overflow;
+        st.jobs.push_back(Queued { key, bytes, overflow, job, done: Some(tx) });
         st.pending += 1;
         st.pending_bytes += bytes;
+        if overflow {
+            st.overflow_bytes += bytes;
+            stats::OVERFLOW.fetch_add(1, Relaxed);
+        }
         stats::ACCEPTED.fetch_add(1, Relaxed);
         stats::publish(&st);
-        if st.workers < limits.threads.max(1) {
-            st.workers += 1;
-            drop(st);
-            let shared = self.shared.clone();
-            match std::thread::Builder::new().name("ww-prefix-persist".into()).spawn(move || work(&shared)) {
-                Ok(h) => self.handles.push(h),
-                Err(error) => {
-                    eprintln!("prefix persist thread: {error}");
-                    let idle = {
-                        let mut st = lock(&self.shared);
-                        st.workers -= 1;
-                        st.workers == 0
-                    };
-                    // No worker at all: write on this thread rather than never.
-                    if idle {
-                        work_inline(&self.shared);
-                    }
-                }
-            }
+        drop(st);
+        self.start_workers(limits.threads);
+        Ok(rx)
+    }
+
+    fn start_workers(&mut self, threads: usize) {
+        match spawn_worker(&self.shared, threads) {
+            Ok(Some(h)) => self.handles.push(h),
+            Ok(None) => (),
+            // No worker at all: write on this thread rather than never.
+            Err(()) => work_inline(&self.shared),
         }
-        Some(rx)
     }
 
     /// Whether `submit(bytes, limits, ..)` would accept now (no refusal counted).
@@ -239,6 +339,52 @@ impl Persister {
         let st = lock(&self.shared);
         let over_bytes = st.pending > 0 && st.pending_bytes.saturating_add(bytes) > limits.bytes;
         st.pending < limits.queue && !over_bytes
+    }
+
+    /// Park a refused write of `bytes` under `key` until `unpark` (a retry or
+    /// a drop), `flush_parked` (exit) or `flush_process` (fault exit).
+    /// Replaces an earlier parked write of the key.
+    pub(crate) fn park(&self, key: Tag, bytes: usize, job: Write) {
+        lock(&self.shared).parked.insert(key, (bytes, job));
+    }
+    /// Take `key`'s parked write back (to submit it, or to drop it).
+    pub(crate) fn unpark(&self, key: &Tag) -> Option<(usize, Write)> {
+        lock(&self.shared).parked.remove(key)
+    }
+    /// The size of `key`'s parked write.
+    pub(crate) fn parked_bytes(&self, key: &Tag) -> Option<usize> {
+        lock(&self.shared).parked.get(key).map(|(n, _)| *n)
+    }
+    /// Queue every parked write beyond the bounds (exit). Returns how many.
+    pub(crate) fn flush_parked(&mut self, threads: usize) -> usize {
+        let n = flush_parked_in(&self.shared);
+        if n > 0 {
+            self.start_workers(threads);
+        }
+        n
+    }
+
+    /// Failed writes since the last call: (key, error and image bytes).
+    pub(crate) fn take_failed(&self) -> Vec<(Tag, Failure)> {
+        std::mem::take(&mut lock(&self.shared).failed)
+    }
+    /// Persists accepted and not finished, or failures not collected: the
+    /// tier has work for its idle tick (`PrefixCache::idle_work`).
+    pub(crate) fn busy(&self) -> bool {
+        let st = lock(&self.shared);
+        st.pending > 0 || !st.failed.is_empty()
+    }
+
+    /// This pool is the serving tier's: `flush_process` writes its parked
+    /// and pending persists at a fault exit.
+    pub(crate) fn register_process(&self) {
+        *PROCESS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(&self.shared));
+    }
+
+    /// `flush_process` on this pool (tests: the process registration is global).
+    #[cfg(test)]
+    pub(crate) fn drain(&self, threads: usize, timeout: std::time::Duration) -> Drained {
+        drain_shared(&self.shared, threads, timeout)
     }
 
     /// Wait until every accepted persist has ended, then join the workers.
@@ -267,40 +413,116 @@ impl Drop for Persister {
     }
 }
 
+fn flush_parked_in(shared: &Shared) -> usize {
+    let mut st = lock(shared);
+    let parked: Vec<_> = st.parked.drain().collect();
+    let n = parked.len();
+    for (key, (bytes, job)) in parked {
+        st.jobs.push_back(Queued { key: Some(key), bytes, overflow: false, job, done: None });
+        st.pending += 1;
+        st.pending_bytes += bytes;
+        stats::ACCEPTED.fetch_add(1, Relaxed);
+    }
+    stats::publish(&st);
+    n
+}
+
+/// What a fault-exit flush did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Drained {
+    /// Parked (deferred) writes it queued.
+    pub parked: usize,
+    /// Persists still pending at its bound (abandoned by the exit).
+    pub left: usize,
+}
+
+fn drain_shared(shared: &Arc<Shared>, threads: usize, timeout: std::time::Duration) -> Drained {
+    let parked = flush_parked_in(shared);
+    // Detached workers: the process exits after this.
+    for _ in 0..threads.max(1) {
+        if spawn_worker(shared, threads).is_err() {
+            work_inline(shared);
+            break;
+        }
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    let mut st = lock(shared);
+    while st.pending > 0 {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        st = shared.done.wait_timeout(st, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+    }
+    let left = st.pending;
+    stats::ABANDONED.fetch_add(left as u64, Relaxed);
+    if let Some((_, first)) = st.failed.first() {
+        eprintln!("prefix tier: {} disk writes failed during the exit flush (first: {})", st.failed.len(), first.error);
+    }
+    Drained { parked, left }
+}
+
+/// Review N2: the fault exit (`src/api.rs`, the inference thread still busy
+/// after `liveness::FLUSH_WAIT`) writes the serving tier's parked (deferred)
+/// persists and waits up to `timeout` for every pending one. The writes are
+/// host-only, so a thread stuck in a faulted GPU does not block them.
+/// `None`: no serving tier.
+pub(crate) fn flush_process(timeout: std::time::Duration) -> Option<Drained> {
+    let shared = PROCESS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|w| w.upgrade())?;
+    Some(drain_shared(&shared, limits_now().threads, timeout))
+}
+
 /// A worker: run queued persists until none is left, then end.
 fn work(shared: &Shared) {
     loop {
         let mut st = lock(shared);
-        let Some((bytes, job)) = st.jobs.pop_front() else {
+        let Some(job) = st.jobs.pop_front() else {
             st.workers -= 1;
             return;
         };
         drop(st);
-        run(shared, bytes, job);
+        run(shared, job);
     }
 }
 
-/// `submit` could start no worker: run what is queued on the caller.
+/// No worker could be started: run what is queued on the caller.
 fn work_inline(shared: &Shared) {
     loop {
         let next = lock(shared).jobs.pop_front();
-        let Some((bytes, job)) = next else { return };
-        run(shared, bytes, job);
+        let Some(job) = next else { return };
+        run(shared, job);
     }
 }
 
-/// One persist; its accounting is released however it ends.
-fn run(shared: &Shared, bytes: usize, job: Job) {
-    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
-        stats::PANICKED.fetch_add(1, Relaxed);
-        eprintln!("prefix persist panicked");
-    }
+/// One persist; its accounting is released however it ends, and a failure
+/// is recorded for the tier before `done` disconnects.
+fn run(shared: &Shared, queued: Queued) {
+    let Queued { key, bytes, overflow, job, done } = queued;
+    let failure = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)) {
+        Ok(Ok(())) => None,
+        Ok(Err(failure)) => {
+            stats::FAILED.fetch_add(1, Relaxed);
+            Some(failure)
+        }
+        Err(_) => {
+            stats::PANICKED.fetch_add(1, Relaxed);
+            eprintln!("prefix persist panicked");
+            None
+        }
+    };
     let mut st = lock(shared);
+    if let (Some(key), Some(failure)) = (key, failure) {
+        st.failed.push((key, failure));
+    }
     st.pending -= 1;
     st.pending_bytes -= bytes;
+    if overflow {
+        st.overflow_bytes -= bytes;
+    }
     stats::FINISHED.fetch_add(1, Relaxed);
     stats::publish(&st);
     drop(st);
+    drop(done);
     shared.done.notify_all();
 }
 
@@ -312,6 +534,12 @@ pub(crate) mod stats {
     pub(super) static FINISHED: AtomicU64 = AtomicU64::new(0);
     pub(super) static REFUSED: AtomicU64 = AtomicU64::new(0);
     pub(super) static PANICKED: AtomicU64 = AtomicU64::new(0);
+    pub(super) static FAILED: AtomicU64 = AtomicU64::new(0);
+    pub(super) static OVERFLOW: AtomicU64 = AtomicU64::new(0);
+    pub(super) static ABANDONED: AtomicU64 = AtomicU64::new(0);
+    static GIVEN_UP: AtomicU64 = AtomicU64::new(0);
+    static TRIM_SKIPPED: AtomicU64 = AtomicU64::new(0);
+    static INFLIGHT_UPGRADES: AtomicU64 = AtomicU64::new(0);
     static PENDING: AtomicU64 = AtomicU64::new(0);
     static PENDING_BYTES: AtomicU64 = AtomicU64::new(0);
     static PEAK_PENDING: AtomicU64 = AtomicU64::new(0);
@@ -342,9 +570,32 @@ pub(crate) mod stats {
     pub(crate) fn deferred_written() {
         DEFERRED_WRITTEN.fetch_add(1, Relaxed);
     }
-    /// A refused persist's entry left RAM before its retry: no copy is left.
+    /// A refused persist's entry left RAM before its retry and the overflow
+    /// budget was full: no copy is left.
     pub(crate) fn deferred_dropped() {
         DEFERRED_DROPPED.fetch_add(1, Relaxed);
+    }
+    /// A write failed `MAX_ATTEMPTS` times: no more retries (review N4).
+    pub(crate) fn given_up() {
+        GIVEN_UP.fetch_add(1, Relaxed);
+    }
+    /// A durable store found a RAM-only store of its key in flight and made
+    /// it durable (review N5).
+    pub(crate) fn inflight_upgrade() {
+        INFLIGHT_UPGRADES.fetch_add(1, Relaxed);
+    }
+    #[cfg(test)]
+    pub(crate) fn inflight_upgrades() -> u64 {
+        INFLIGHT_UPGRADES.load(Relaxed)
+    }
+    /// The disk trim could not remove a snapshot file and skipped it (review N4).
+    pub(crate) fn trim_skipped() {
+        TRIM_SKIPPED.fetch_add(1, Relaxed);
+    }
+    /// Tests: (failed, given up, overflow, trim skipped).
+    #[cfg(test)]
+    pub(crate) fn failure_counts() -> (u64, u64, u64, u64) {
+        (FAILED.load(Relaxed), GIVEN_UP.load(Relaxed), OVERFLOW.load(Relaxed), TRIM_SKIPPED.load(Relaxed))
     }
     #[cfg(test)]
     pub(crate) fn deferred_counts() -> (u64, u64) {
@@ -370,6 +621,17 @@ pub(crate) mod stats {
         pub persist_finished: u64,
         pub persist_refused: u64,
         pub persist_panicked: u64,
+        /// Writes that failed (ENOSPC, EIO, a read-only file system): the key stays RAM-only and is retried
+        /// with a backoff; `persist_given_up`: keys left RAM-only after `MAX_ATTEMPTS` failed writes.
+        pub persist_failed: u64,
+        pub persist_given_up: u64,
+        /// Deferred checkpoints that had to leave RAM (or never entered it) and were written beyond the
+        /// pool bounds, within a second budget of `WW_PREFIX_PERSIST_MIB`.
+        pub persist_overflow: u64,
+        /// Persists still pending when a fault exit stopped waiting for them.
+        pub persist_abandoned: u64,
+        /// Snapshot files the disk trim could not remove and skipped (counted against the limit).
+        pub trim_skipped: u64,
         /// Persists waiting or writing now, their image bytes, and the most at once.
         pub persist_pending: u64,
         pub persist_pending_bytes: u64,
@@ -379,7 +641,10 @@ pub(crate) mod stats {
         pub disk_touches: u64,
         /// Durable stores that wrote a RAM-only entry of the same key to disk.
         pub durable_upgrades: u64,
-        /// Refused persists later written from their RAM bytes, and those whose entry left RAM first (lost).
+        /// Durable stores that found a RAM-only store of the same key in flight and made it durable.
+        pub inflight_durable_upgrades: u64,
+        /// Refused persists later written from their parked bytes, and those lost: their entry left RAM and the
+        /// overflow budget was full.
         pub persist_deferred_written: u64,
         pub persist_deferred_dropped: u64,
     }
@@ -399,12 +664,18 @@ pub(crate) mod stats {
             persist_finished: FINISHED.load(Relaxed),
             persist_refused: REFUSED.load(Relaxed),
             persist_panicked: PANICKED.load(Relaxed),
+            persist_failed: FAILED.load(Relaxed),
+            persist_given_up: GIVEN_UP.load(Relaxed),
+            persist_overflow: OVERFLOW.load(Relaxed),
+            persist_abandoned: ABANDONED.load(Relaxed),
+            trim_skipped: TRIM_SKIPPED.load(Relaxed),
             persist_pending: PENDING.load(Relaxed),
             persist_pending_bytes: PENDING_BYTES.load(Relaxed),
             peak_persist_pending: PEAK_PENDING.load(Relaxed),
             peak_persist_pending_bytes: PEAK_PENDING_BYTES.load(Relaxed),
             disk_touches: TOUCHES.load(Relaxed),
             durable_upgrades: DURABLE_UPGRADES.load(Relaxed),
+            inflight_durable_upgrades: INFLIGHT_UPGRADES.load(Relaxed),
             persist_deferred_written: DEFERRED_WRITTEN.load(Relaxed),
             persist_deferred_dropped: DEFERRED_DROPPED.load(Relaxed),
         })

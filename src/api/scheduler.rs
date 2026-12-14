@@ -172,6 +172,15 @@ pub(super) trait BatchEngine {
     fn idle_tool_step(&mut self) -> Result<usize> {
         Ok(0)
     }
+    /// Review N2 (docs/notes/code-review-prefix-pass2-2026-12-13.md): the
+    /// prefix tier has work that needs no request (stores to publish, parked
+    /// or failed disk writes). The idle scheduler then wakes every
+    /// `PREFIX_IDLE_TICK` for `prefix_idle_tick` instead of waiting for the
+    /// next request.
+    fn prefix_idle_work(&self) -> bool {
+        false
+    }
+    fn prefix_idle_tick(&mut self) {}
     /// The last `idle_tool_step` ran an own-output replay step (`WW_IDLE_OWN_OUTPUT`):
     /// a request that arrived during it waited for it (`requests[].own_output_wait_ms`).
     fn idle_step_own(&self) -> bool {
@@ -248,6 +257,12 @@ impl BatchEngine for ServingModel {
     }
     fn idle_tool_step(&mut self) -> Result<usize> {
         self.model.idle_tool_step()
+    }
+    fn prefix_idle_work(&self) -> bool {
+        self.model.prefix_idle_work()
+    }
+    fn prefix_idle_tick(&mut self) {
+        self.model.prefix_idle_tick()
     }
     fn idle_step_own(&self) -> bool {
         self.model.last_idle_step_own()
@@ -806,6 +821,10 @@ pub(super) fn schedule<E: BatchEngine>(
     schedule_with_flags(engine, tokenizer, jobs, limits, metrics, runtime, crate::runtime_flags::global())
 }
 
+/// Review N2: how often the idle scheduler publishes the prefix tier's
+/// pending work (`BatchEngine::prefix_idle_tick`) while it has any.
+pub(super) const PREFIX_IDLE_TICK: Duration = Duration::from_secs(1);
+
 /// What the idle scheduler woke for.
 enum Idle {
     Job(Job),
@@ -991,15 +1010,24 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                         }
                         Err(e) => eprintln!("idle tool prefill skipped: {e:#}"),
                     }
+                    // Review N2: deferred disk writes and stores that became
+                    // ready after the last step are published on a timer,
+                    // not at the next request.
+                    let tier_work = engine.prefix_idle_work();
                     let woke = runtime.block_on(async {
                         tokio::select! {
                             job = jobs.recv() => job.map_or(Idle::Closed, Idle::Job),
                             () = flags.woken() => Idle::Flags,
+                            () = tokio::time::sleep(PREFIX_IDLE_TICK), if tier_work => Idle::TimedOut,
                         }
                     });
                     match woke {
                         Idle::Job(job) => job,
-                        Idle::Flags | Idle::TimedOut => continue,
+                        Idle::TimedOut => {
+                            engine.prefix_idle_tick();
+                            continue;
+                        }
+                        Idle::Flags => continue,
                         Idle::Closed => break,
                     }
                 }

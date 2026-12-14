@@ -3638,7 +3638,13 @@ impl Model {
         let prompt = &session.ids[..session.prompt_len];
         let span = prompt.len().min(128);
         let Some(key) = self.prefix.needs_encode(prompt, pos, span, ram_only, false)? else {
-            return Ok(false);
+            // Review N5: a store of the key is in flight or issued this step
+            // (made durable above if this one is): it publishes the
+            // snapshot, so the synchronous fallback would only wait for its
+            // landing. Fall back only to add a sidecar it lacks.
+            let key = self.prefix.key_at(prompt, pos, span)?;
+            let ready_draft = session.draft.as_ref().is_some_and(|d| d.ready(pos));
+            return Ok(self.prefix.store_pending(&key).is_some_and(|draft| draft || !ready_draft));
         };
         let Some(plan) = session.cache.snapshot_copy_plan(pos)? else {
             crate::prompt_rebalance::STORE_SYNC_FALLBACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3654,8 +3660,10 @@ impl Model {
             },
             None => None,
         };
+        let has_draft = draft.is_some();
         let pending = crate::prefix_store::issue(&mut self.store_stager, plan, key, ram_only, draft)?;
         self.store_pending.push(pending);
+        self.prefix.note_issued(key, ram_only, has_draft);
         Ok(true)
     }
 
@@ -3671,7 +3679,23 @@ impl Model {
             let image = crate::prefix_store::finish(&mut self.store_stager, pending);
             self.prefix.push_inflight(crate::prefix::Inflight { key, ram_only, image, draft });
         }
+        self.prefix.clear_issued();
         self.prefix.land(false);
+    }
+
+    /// Review N2 (docs/notes/code-review-prefix-pass2-2026-12-13.md): the
+    /// prefix tier has work without a request (stores to publish, parked or
+    /// failed disk writes); the idle scheduler then calls
+    /// `prefix_idle_tick` every `IDLE_TICK` instead of waiting for the next
+    /// request.
+    pub(crate) fn prefix_idle_work(&self) -> bool {
+        !self.store_pending.is_empty() || self.prefix.idle_work()
+    }
+    pub(crate) fn prefix_idle_tick(&mut self) {
+        if !self.store_pending.is_empty() {
+            self.finish_store_copies();
+        }
+        self.prefix.idle_tick();
     }
 
     /// `prefill_step` up to its forward: the prefix store due at this chunk's
