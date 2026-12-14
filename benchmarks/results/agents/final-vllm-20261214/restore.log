@@ -2,3 +2,4 @@
 2026-12-14T04:21:12-08:00 final.sh 676517: end of run (exit 0): nested under 675147, which applies the restore rule at its end
 2026-12-14T06:05:20-08:00 final.sh 1290434: end of run (exit 0): nested under 675147, which applies the restore rule at its end
 2026-12-14T07:24:12-08:00 final.sh 2006227: end of run (exit 0): nested under 675147, which applies the restore rule at its end
+2026-12-14T09:03:03-08:00 final.sh 2609715: end of run (exit 0): nested under 675147, which applies the restore rule at its end

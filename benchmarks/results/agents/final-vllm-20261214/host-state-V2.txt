@@ -1,0 +1,15 @@
+# host state during V2 (2026-12-14T07:54:40-08:00), phase phase_prompts-b: vLLM cold-prefill slowdown check
+ 07:54:40 up  5:55,  1 user,  load average: 23.72, 36.06, 36.64
+               total        used        free      shared  buff/cache   available
+Mem:             246         137           1           0         110         109
+Swap:             39           3          36
+--- /proc/pressure/io
+some avg10=0.00 avg60=2.51 avg300=26.47 total=1880471693
+full avg10=0.00 avg60=2.29 avg300=24.28 total=1744029706
+--- /proc/pressure/memory
+some avg10=0.00 avg60=0.03 avg300=0.46 total=45188322
+full avg10=0.00 avg60=0.03 avg300=0.46 total=45098818
+--- page-cache residency of the two Engram shards (fincore -b)
+       RES  PAGES        SIZE FILE
+1388969984 339104 55454410760 model-00047-of-00048.safetensors
+1387180032 338667 55455924776 model-00048-of-00048.safetensors
