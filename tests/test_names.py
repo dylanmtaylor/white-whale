@@ -126,7 +126,10 @@ class ImageTags(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         line = next(l for l in r.stdout.splitlines() if "docker build" in l)
         toks = line.split()
-        return [toks[i + 1] for i, t in enumerate(toks) if t == "-t"]
+        # the build's -t names, then the moving tags LATEST=1 moves once it succeeded (ops review pass 8, W1)
+        return [toks[i + 1] for i, t in enumerate(toks) if t == "-t"] + [
+            l.split()[-1] for l in r.stdout.splitlines()
+            if l.startswith("+ docker tag ") and l.split()[-1] != "white-whale:previous"]
 
     def test_default_build_tags_the_primary_name_and_latest_1_the_moving_tags(self):
         if (REPO / "deploy/.env").exists():
