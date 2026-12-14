@@ -129,6 +129,10 @@ def setting(name, environ=None):
 
 def base_url(environ=None):
     env = os.environ if environ is None else environ
+    # test sandbox (tests/_sandbox.py): without WW_BASE / WW_PORT in the environment, its stub server, never a real
+    # engine on the default or env-file port
+    if env.get("WW_TEST_SANDBOX_BASE") and not env.get("WW_BASE") and not env.get("WW_PORT"):
+        return env["WW_TEST_SANDBOX_BASE"]
     return env.get("WW_BASE") or f"http://127.0.0.1:{setting('WW_PORT', environ)}"
 
 
@@ -755,6 +759,13 @@ def main(argv=None):
     if argv[:1] == ["top"] and argv[1:2] not in (["-h"], ["--help"]):
         return cmd_top(argv[1:])  # pass every option through, including ones that look like ww's
     a = ap.parse_args(argv)
+    # Second belt of the test sandbox (tests/_sandbox.py; the fake docker is the first): commands that start, stop or
+    # re-pin production refuse under WW_TEST_SANDBOX=1 (ops review pass 5, I1)
+    if os.environ.get("WW_TEST_SANDBOX") == "1" and (
+            a.cmd in ("up", "down", "switch-image", "unpin") or (a.cmd == "rollback" and not a.dry_run)):
+        print(f"ww: refused: `ww {a.cmd}` under WW_TEST_SANDBOX=1 (the test sandbox, tests/_sandbox.py)",
+              file=sys.stderr)
+        return 3
     if a.cmd in ("up", "down") and not shutil.which("docker"):
         die("docker is not on PATH")
     return a.fn(a)

@@ -58,9 +58,10 @@ jobs:
           python3 tools/gen_configuration.py --check
           python3 tools/gen_notes_index.py --check
           python3 tools/env_rename.py --check .
-      - name: Python suite (pack-dependent tests report as skipped)
+      - name: Python suite (pack-dependent tests report as skipped; tests/_sandbox.py, docs/testing.md "Test sandbox")
         env:
           CUDA_VISIBLE_DEVICES: ""
+          WW_TEST_SANDBOX: "1"
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/unittest.log"
       - name: Skipped Python tests
         if: always()

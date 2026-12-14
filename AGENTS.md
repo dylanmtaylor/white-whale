@@ -94,8 +94,12 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
   Docker build). Release tags `v*` publish `ghcr.io/theogravity/white-whale:<version>` and create the GitHub Release
   from the CHANGELOG section.
 - Image rules ([Operate, Image selection](docs/operate.md#image-selection)): a build is `white-whale:<sha>` and moves
-  `white-whale:latest` only with `LATEST=1`; the production pin `WW_TP2_IMAGE` lives in one file (the bridged env
-  file, else `deploy/.env`) and only `tools/ww switch-image <image>` / `switch-image latest` change it.
+  `white-whale:latest` only with `LATEST=1`; `LATEST=1 deploy/build-image.sh promote <image>` moves it to an existing,
+  tested image; the production pin `WW_TP2_IMAGE` lives in one file (the bridged env file, else `deploy/.env`) and
+  only `tools/ww switch-image <image>` / `switch-image latest` change it.
+- **Tests never touch the host** ([Test sandbox](docs/testing.md#test-sandbox)): every test module imports
+  `tests/_sandbox.py` first (docker, nvidia-smi and systemd are deny stubs; markers, locks and `WW_PROD_REPO` are
+  private). Never run a test, or a script from a test, outside it.
 
 ## Engine conventions
 
@@ -127,7 +131,7 @@ ones that produced wrong conclusions when skipped (details in FINDINGS.md, "Trap
 | Net-benefit rule: promote a lever that gains somewhere and is flat elsewhere; reject on a clear regression | Levers that win on one fixture and lose on another are rejected |
 | Prefer runtime arms on a held engine (`HOLD=1`) to cold boots; slope-only arms use the shortest identity fixture | Minutes per arm instead of tens of minutes |
 | Leave production on the best qualified configuration after every session, and verify it is healthy | The engine is in daily use |
-| Roll production = a `LATEST=1` build (through `tools/ww_build.sh`) or `tools/ww switch-image white-whale:<sha>`, then `tools/ww down && tools/ww up`; never a manual `docker tag … white-whale:latest` or a hand edit of `WW_TP2_IMAGE` ([Image selection](docs/operate.md#image-selection)) | Sessions AB and AC rolled with a manual tag; the conditional tag rule and a second pin file split the launchers ([ops review pass 4, S1 / S2](docs/notes/code-review-ops-pass4-2026-12-13.md)) |
+| Roll = promote the session-tested image, never rebuild HEAD at roll time: `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` (a retag) or `tools/ww switch-image white-whale:<sha>` (a pin), then `tools/ww down && tools/ww up`; never a manual `docker tag … white-whale:latest` or a hand edit of `WW_TP2_IMAGE` ([Image selection](docs/operate.md#image-selection)) | Sessions AB and AC rolled with a manual tag; the conditional tag rule and a second pin file split the launchers ([ops review pass 4, S1 / S2](docs/notes/code-review-ops-pass4-2026-12-13.md)); a `LATEST=1` rebuild at roll time ships a binary no session ran ([pass 5, T2](docs/notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)) |
 | Every harness run restores production at its end (normal exit, error or signal) when it is down on the production host (`deploy/.env`, `STOP_PRODUCTION=1`, or a production stop earlier in the session), whatever its state at the start; `NO_RESTORE=1` is the only opt-out (`KEEP=1` keeps the harness engine, so production stays down); the last output line is `production: up` or `production: DOWN` (`lib.sh` `install_restore_trap` + `restore_at_exit`, decision in `<out>/restore.log`; `tests/test_harness_restore.py`) | Session T: the old rule (restore only when production was up at the run's start) left it down for 2 h 10 min |
 | Every command under ~10 minutes; long jobs in the background with periodic polls | Long foreground commands cannot be interrupted or redirected |
 | Mark every timed window: drivers call `measure_begin <label>` / `measure_end` (`lib.sh`) around each client run whose times are results, not around boots, primes, identity gates, image builds or analysis; session scripts wrap such runs in `python3 tools/ww_measure.py run <label> -- <cmd>` | `tools/ww_build.sh` freezes builds only inside marked windows; an unmarked measurement can share the host with a build |

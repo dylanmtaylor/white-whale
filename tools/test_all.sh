@@ -17,6 +17,8 @@
 # wrapper: a wrapped run would freeze every step. The feature build needs WW_FLASHINFER_DIR (FlashInfer
 # 946200de checkout) and the model pack's recipe/ (WW_RECIPE_DIR, default /mnt/models/dsv41-flash-exl3/recipe);
 # without them that step is reported SKIP, not FAIL. Prints a summary; exits 1 if any step failed.
+# The Python suite runs in the test sandbox (tests/_sandbox.py, docs/testing.md "Test sandbox"): no test reaches docker,
+# nvidia-smi, systemd, production or the real markers and locks.
 # GPU-gated tests: tools/test_gpu.sh (docs/testing.md).
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -76,8 +78,10 @@ step py-compile py_syntax
 step env-prefix python3 tools/env_rename.py --check .
 step names python3 tools/check_names.py .
 step configuration-md python3 tools/gen_configuration.py --check
+# the test sandbox (tests/_sandbox.py) is automatic through each module's first import; WW_TEST_SANDBOX=1 also makes
+# tools/ww up / down / switch-image / rollback and deploy/build-image.sh refuse (exit 3) from the first process on
 wait_windows || exit 2
-step python-unittest python3 -m unittest discover -s tests -p 'test_*.py'
+step python-unittest env WW_TEST_SANDBOX=1 python3 -m unittest discover -s tests -p 'test_*.py'
 step cargo-release "${BUILD[@]}" cargo test --release --locked
 recipe=${WW_RECIPE_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}/recipe}
 # the wrapper's default when unset (deploy/.env, else the workstation's checkout)

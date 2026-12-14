@@ -1,4 +1,5 @@
 """Exercise the actual six-client driver against isolated native and proxy endpoints."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import contextlib
 import io
 import itertools

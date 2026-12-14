@@ -5,6 +5,7 @@ trace's 25k rounds exactly).
 The corpus is not committed (it holds real Pi agent turns). The corpus test runs only when the file exists: set
 `WW_DRAFT_BLEND_CORPUS` to its path (the author's copy is `~/.cache/ds4-pi-captures/draft-blend/corpus.json.xz`);
 otherwise the test skips."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import os
 import sys
 import unittest

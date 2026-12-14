@@ -1,5 +1,6 @@
 """Warm bracket harness (benchmarks/harness/warm_bracket.py): plan parser, metrics deltas, bracket verdicts,
 and a full mock run against mock_engine.py (runtime-flags endpoint spec) on the CPU."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import contextlib
 import io
 import json
@@ -505,7 +506,8 @@ class ScriptTests(unittest.TestCase):
     def test_bash_syntax_and_dry_run(self):
         sh = HARNESS / "warm_bracket.sh"
         self.assertEqual(subprocess.run(["bash", "-n", str(sh)]).returncode, 0)
-        env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"} | {"WW_IMAGE": "img:test"}
+        # a dry run sends nothing; WW_PORT names the default URL it prints (else the sandbox's stub URL)
+        env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"} | {"WW_IMAGE": "img:test", "WW_PORT": "8001"}
         r = subprocess.run(["bash", str(sh), "--dry-run", "C", "X:WW_A=1", "C"], capture_output=True, text=True,
                            env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -564,7 +566,9 @@ class RealPathSafetyTests(unittest.TestCase):
             "WW_IMAGE": "img:stub", "WW_ENV_FILE": str(d / "models.env"), "WW_BENCH_OUT": str(d / "out"),
             "PREFIX_ROOT": str(d / "tiers"), "WW_GPU_LOCK": str(d / "gpu.lock"), "WW_RESTORE_CMD": str(d / "bin" / "restore"),
             "WW_BASE": "http://127.0.0.1:9", "WATCHDOG": "0", "WW_PROD_REPO": str(prod)}
-        for k in ("NO_RESTORE", "STOP_PRODUCTION", "RESTORE", "WW_SESSION_DIR"):
+        # sandbox: tools/ww down / status run against the fake docker above and a private WW_PROD_REPO, so the second
+        # belt (WW_TEST_SANDBOX=1 refuses ww down) is off; markers and locks stay private
+        for k in ("NO_RESTORE", "STOP_PRODUCTION", "RESTORE", "WW_SESSION_DIR", "WW_TEST_SANDBOX"):
             self.env.pop(k, None)
 
     def tearDown(self):

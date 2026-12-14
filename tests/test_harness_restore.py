@@ -6,6 +6,7 @@ Ops review H2 (docs/notes/code-review-ops-2026-12-13.md): seven drivers used to 
 Static part: every *.sh under benchmarks/harness that calls server_up or stop_production installs the trap before
 the first such call. Stub part: the drivers run against a fake docker whose harness boot fails; production must be
 restored and the last stdout line must be `production: up`."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import os
 import re
 import shutil
@@ -130,6 +131,9 @@ class StubFixture(unittest.TestCase):
             "PATH": f"{d / 'bin'}:{os.environ['PATH']}", "STUB_DIR": str(d / "state"),
             "WW_IMAGE": "img:stub", "WW_ENV_FILE": str(d / "models.env"), "WW_BENCH_OUT": str(d / "out"),
             "WW_RESTORE_CMD": str(d / "bin" / "restore"), "WW_BASE": "http://127.0.0.1:9", "WW_PROD_REPO": str(prod)}
+        # sandbox: these runs drive tools/ww down / status against the fake docker above (first on PATH) and a private
+        # WW_PROD_REPO, so the second belt (WW_TEST_SANDBOX=1 refuses ww down) is off; markers and locks stay private
+        self.env.pop("WW_TEST_SANDBOX", None)
         # production runs at the start; the harness boot fails
         (d / "state" / "run.white-whale").touch()
 

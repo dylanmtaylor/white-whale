@@ -1,3 +1,4 @@
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import argparse
 import contextlib
 import io

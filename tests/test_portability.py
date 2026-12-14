@@ -1,6 +1,7 @@
 """CPU tests for the machine-setup plumbing (docs/notes/portability-2026-12-09.md): the harness never leaks its
 settings into the production stack, and every key lookup (lib.sh, the watchdog, warm_bracket.py, the tools)
 resolves the same token in the same order."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import os
 import subprocess
 import sys
@@ -19,13 +20,11 @@ REVIEW_LIST = ["WW_HOST_PREFIX_DIR", "WW_PLANS_DIR", "WW_GPUS", "WW_PORT", "WW_M
 L = ww_env.LEGACY_PREFIX
 
 
-def clean_env(home, **extra):
-    env = {k: v for k, v in os.environ.items()
-           if k != "SHELLOPTS" and not k.startswith(("WW_", L)) and k not in
-           ("API_KEY", "LITELLM_MASTER_KEY", "DSV41_API_KEY", "RAYON_NUM_THREADS")}
-    env["HOME"] = str(home)
-    env.update(extra)
-    return env
+def clean_env(home, ww=False, **extra):
+    """The sandbox environment (tests/_sandbox.py env) without the keys and RAYON_NUM_THREADS, HOME = home. ww=True:
+    the test runs tools/ww up / down on purpose against its own fake docker (first on PATH): no WW_TEST_SANDBOX=1."""
+    return _sandbox.env(drop=("API_KEY", "LITELLM_MASTER_KEY", "DSV41_API_KEY", "RAYON_NUM_THREADS"), ww=ww,
+                        HOME=str(home), **extra)
 
 
 DOCKER_DUMP = """#!/bin/sh
@@ -63,8 +62,10 @@ class RestoreProduction(unittest.TestCase):
                 apply_env
                 restore_production
             """
-            env = clean_env(t, PATH=f"{stub}:{os.environ['PATH']}", STUB_DUMP=str(dump),
-                            WW_ENV_FILE=str(t / "bridge.env"), WW_PROD_REPO=str(REPO))
+            # sandbox: this checkout's tools/ww up against the dumping fake docker (first on PATH); its health probe
+            # goes to the sandbox's stub server (WW_TEST_SANDBOX_BASE); WW_RESTORE_CMD= selects the default, tools/ww up
+            env = clean_env(t, ww=True, PATH=f"{stub}:{os.environ['PATH']}", STUB_DUMP=str(dump),
+                            WW_ENV_FILE=str(t / "bridge.env"), WW_PROD_REPO=str(REPO), WW_RESTORE_CMD="")
             r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
             self.assertTrue(dump.exists(), r.stderr)
             args = (t / "compose.env.args").read_text().split()
@@ -82,7 +83,8 @@ class RestoreProduction(unittest.TestCase):
             for name in REVIEW_LIST:
                 self.assertIn(name, setup)
             seen = {line.split("=", 1)[0] for line in dump.read_text().splitlines() if "=" in line}
-            leaked = sorted(n for n in seen if (n.startswith(("WW_", L)) or n in setup) and n != "WW_ENV_FILE")
+            leaked = sorted(n for n in seen if (n.startswith(("WW_", L)) or n in setup) and n != "WW_ENV_FILE"
+                            and not n.startswith("WW_TEST_SANDBOX"))   # the sandbox's own names (tests/_sandbox.py)
             self.assertEqual(leaked, [], "harness settings reached the production compose")
             self.assertIn("WW_ENV_FILE", seen, "the env file pointer must reach production")
             self.assertIn("PATH", seen)
@@ -108,7 +110,9 @@ class RestoreProduction(unittest.TestCase):
             (main / "deploy").mkdir()
             (main / "deploy" / ".env").write_text("WW_DEFAULT_MAX_TOKENS=65536\n")  # gitignored in the real repo
             calls = t / "calls"
-            env = clean_env(t, CALLS=str(calls), WW_BENCH_OUT=str(t / "out"))
+            # sandbox: the main worktree's tools/ww is a stub that logs; WW_PROD_REPO= and WW_RESTORE_CMD= select the
+            # worktree fallback under test
+            env = clean_env(t, CALLS=str(calls), WW_BENCH_OUT=str(t / "out"), WW_PROD_REPO="", WW_RESTORE_CMD="")
             lib = t / "wt" / "benchmarks/harness/lib.sh"
 
             def run(rc):
@@ -127,7 +131,8 @@ class RestoreProduction(unittest.TestCase):
             (stub / "docker").write_text('#!/bin/sh\necho "docker $*" >> "$CALLS"\n'
                                          'case "$1 $2" in "ps -aq") case "$*" in *dsv41*) echo id ;; esac ;; esac\n')
             (stub / "docker").chmod(0o755)
-            env = clean_env(t, PATH=f"{stub}:{os.environ['PATH']}", CALLS=str(t / "calls"),
+            # sandbox: this checkout's tools/ww down against the logging fake docker (first on PATH)
+            env = clean_env(t, ww=True, PATH=f"{stub}:{os.environ['PATH']}", CALLS=str(t / "calls"),
                             WW_BENCH_OUT=str(t / "out"), WW_PROD_REPO=str(REPO))
             subprocess.run(["bash", "-c", f"source {LIB}; WW_PORT=1 stop_production"], env=env, check=True,
                            capture_output=True)

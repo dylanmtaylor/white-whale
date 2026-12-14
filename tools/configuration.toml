@@ -521,6 +521,18 @@ meaning = "tools/ww_build.sh: 1 = a cargo test (without --no-run) compiles first
 default = "unset"
 meaning = "tools/ww_build.sh: a shell command run after the test phase's wait for the end of any GPU session and right before the tests (two-phase cargo test only); a non-zero exit ends the wrapper with that status and the tests never start. tools/test_gpu.sh passes its GPU-free check (ops review pass 4, S4)."
 
+[harness.WW_BUILD_TEST_LOCK]
+default = "unset (tools/test_gpu.sh: WW_GPU_LOCK, default /tmp/ds4-gpu-job.lock)"
+meaning = "tools/ww_build.sh: a lock file taken (flock -n, exclusive) after the test phase's wait and before WW_BUILD_TEST_GATE, held until the tests end (two-phase cargo test only); held by another process: exit 75, the tests never start. A caller that holds it already on an inherited descriptor (flock FILE tools/test_gpu.sh) passes it down. tools/test_gpu.sh passes the GPU job lock, so GPU tests never start while a session holds it (ops review pass 5, T3)."
+
+[harness.WW_TEST_SANDBOX]
+default = "unset (1 in the Python test suite: tests/_sandbox.py, tools/test_all.sh, CI)"
+meaning = "1: the test sandbox. tools/ww up, down, switch-image, unpin and rollback (not --dry-run) and deploy/build-image.sh (except DRY_RUN=1) refuse with exit 3. lib.sh production_env keeps the WW_TEST_SANDBOX* names. The deny stubs on PATH are the first guard (docs/testing.md, Test sandbox; ops review pass 5, I1)."
+
+[harness.WW_TEST_SANDBOX_BASE]
+default = "unset (the test sandbox: its stub HTTP server)"
+meaning = "Engine URL used instead of http://127.0.0.1:8001 when neither WW_BASE nor WW_PORT is set (tools/ww, tools/ww_env.py base_url, lib.sh, warm_bracket.sh): tests never probe a real engine. Set by tests/_sandbox.py only."
+
 [flags.WW_ACT_TRACE]
 group = "observability"
 kind = "bool"

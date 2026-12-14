@@ -1,5 +1,6 @@
 """confidence_replay.py: synthetic traces with hand-computed answers, plus a golden sample in the server log formats
 (the legacy `draft-confidence kept accepted scores` line and the 2026-12-07 attributed line, docker -t timestamps)."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import gzip
 import io
 import json

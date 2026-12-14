@@ -1,6 +1,7 @@
 """CPU tests for the WW_* environment prefix and its legacy DS4_* alias in the tooling
 (tools/ww_env.py, tools/ww_env.sh, tools/env_rename.py; docs/notes/rename-white-whale-2026-12-09.md, "Stage 1b").
 The Rust and native helpers are tested by `cargo test env` (src/env.rs, src/env_registry/tests.rs)."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import io
 import os
 import re
@@ -79,7 +80,12 @@ class GateScript(unittest.TestCase):
             (wt / "tools" / "env_rename.py").symlink_to(REPO / "tools" / "env_rename.py")
         script = d / "gate.sh"
         script.write_text(wb.gate_script(out, [("GX", {"WW_A": "1"})], "img:x", str(wt), template=tpl))
-        env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"}
+        # the gate counts kernel Xids (journalctl -k -b): a private stub, not the host's journal or the sandbox's deny
+        # stub (ops review pass 5)
+        (d / "bin").mkdir()
+        (d / "bin" / "journalctl").write_text("#!/bin/sh\nexit 0\n")
+        (d / "bin" / "journalctl").chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"} | {"PATH": f"{d / 'bin'}:{os.environ['PATH']}"}
         r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
         return r, wt / "benchmarks" / "results" / "agents" / "sess-gate"
 
@@ -154,7 +160,8 @@ class Sources(unittest.TestCase):
 
     def test_python_reads_go_through_ww_env(self):
         direct = re.compile(r"""(os\.environ\.get\(|os\.environ\[|os\.getenv\()\s*["'](WW_|""" + L + ")")
-        bad = [f"{f}:{i}" for f in self.files(".py") if f != "tools/ww_env.py"
+        own = ("tools/ww_env.py", "tests/_sandbox.py", "tests/test_sandbox.py")   # the sandbox reads the raw env
+        bad = [f"{f}:{i}" for f in self.files(".py") if f not in own
                for i, line in enumerate((REPO / f).read_text().splitlines(), 1) if direct.search(line)]
         self.assertEqual(bad, [], "read WW_* names with ww_env.get (tools/ww_env.py)")
 

@@ -1,5 +1,6 @@
 """White Whale rename, stages 2 and 3 (docs/notes/rename-white-whale-2026-12-09.md): image tags, compose service and
 container names, the historical-copy service conversion."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import json
 import os
 import subprocess
@@ -15,9 +16,8 @@ import env_rename  # noqa: E402
 
 
 def clean_env(**extra):
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("SHELLOPTS", "CARGO_TARGET_DIR", "LATEST") and not k.startswith(("WW_", "DS4_"))}
-    return env | extra
+    """The sandbox environment (tests/_sandbox.py env) without CARGO_TARGET_DIR and LATEST."""
+    return _sandbox.env(drop=("CARGO_TARGET_DIR", "LATEST"), **extra)
 
 
 class ServiceConversion(unittest.TestCase):
@@ -112,6 +112,7 @@ class ImageTags(unittest.TestCase):
             k = Path(t) / "kernels/xmoe_do_i8"
             k.mkdir(parents=True)
             (k / "dof_gemm.cu").touch()
+            # sandbox: DRY_RUN=1 under WW_TEST_SANDBOX=1 (a real build refuses with exit 3)
             r = subprocess.run(["bash", str(REPO / "deploy/build-image.sh"), *args],
                                env=clean_env(DRY_RUN="1", WW_RECIPE_DIR=t, WW_FLASHINFER_DIR=t, **env),
                                capture_output=True, text=True, cwd=REPO)

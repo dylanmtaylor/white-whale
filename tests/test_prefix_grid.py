@@ -1,6 +1,7 @@
 """Prefix-grid bracket driver (benchmarks/harness/prefix_grid.py + prefix_grid.sh) and the grid prediction in
 tools/app_build.py: restore candidates, predicted restores, per-request comparison and identity, verdicts, the report,
 and an end-to-end pass against the in-process fake OpenAI server of tests/test_app_build.py. CPU only."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import contextlib
 import io
 import json
@@ -382,9 +383,10 @@ class EndToEndTests(unittest.TestCase):
 
 class ShellTests(unittest.TestCase):
     def sh(self, *args, **env):
-        e = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"}
-        e.update(env)
-        return subprocess.run(["bash", str(HARNESS / "prefix_grid.sh"), *args], capture_output=True, text=True, env=e)
+        # the sandbox environment (tests/_sandbox.py): the deny stubs first on PATH, private locks and markers, a
+        # scratch WW_PROD_REPO (ops review pass 5: the real-mode case below is one check away from docker and the lock)
+        return subprocess.run(["bash", str(HARNESS / "prefix_grid.sh"), *args], capture_output=True, text=True,
+                              env=_sandbox.env(**env))
 
     def test_syntax_and_dry_run(self):
         self.assertEqual(subprocess.run(["bash", "-n", str(HARNESS / "prefix_grid.sh")]).returncode, 0)
@@ -403,9 +405,11 @@ class ShellTests(unittest.TestCase):
         self.assertNotEqual(self.sh("--dry-run", GUARD="maybe").returncode, 0)
 
     def test_real_run_requires_an_image(self):
+        mark = _sandbox.log_size()
         r = self.sh(WW_IMAGE="")
         self.assertEqual(r.returncode, 2)
         self.assertIn("WW_IMAGE", r.stderr)
+        self.assertEqual(_sandbox.blocked_since(mark), [], "refused before any docker, lock or production call")
 
 
 if __name__ == "__main__":

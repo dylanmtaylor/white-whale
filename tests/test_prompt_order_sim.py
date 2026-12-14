@@ -1,4 +1,5 @@
 """CPU checks for the WW_PROMPT_ORDER policy model in prefill_pipeline_sim.py (`policies`, `fixture`)."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import json
 from pathlib import Path
 import sys

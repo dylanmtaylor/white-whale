@@ -205,8 +205,13 @@ def auth_headers(key):
 
 
 def base_url(environ=None):
-    """Engine URL: WW_BASE, else http://127.0.0.1:<WW_PORT, default 8001>."""
-    return get("WW_BASE", environ=environ) or f"http://127.0.0.1:{get('WW_PORT', '8001', environ=environ)}"
+    """Engine URL: WW_BASE, else http://127.0.0.1:<WW_PORT, default 8001>. In the test sandbox (tests/_sandbox.py,
+    WW_TEST_SANDBOX_BASE) the default points at its stub server instead, never at a real engine."""
+    base, port = get("WW_BASE", environ=environ), get("WW_PORT", environ=environ)
+    sandbox = (os.environ if environ is None else environ).get("WW_TEST_SANDBOX_BASE")
+    if sandbox and not base and not port:
+        return sandbox
+    return base or f"http://127.0.0.1:{port or '8001'}"
 
 
 def model_file(name, environ=None):

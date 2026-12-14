@@ -1,4 +1,5 @@
 """Verify that the steady decode estimate only counts the same resident cohort."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import sys
 import unittest
 from pathlib import Path

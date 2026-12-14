@@ -1,5 +1,6 @@
 """Reasoning-style plumbing outside app_build: tools/think_styles.py, the quality-probe system wrapper
 (benchmarks/harness/quality_system.py) and needles.py's messages (think-style bracket plan)."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import io
 import json
 import sys

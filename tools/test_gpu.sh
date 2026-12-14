@@ -192,7 +192,10 @@ export WW_DRAFTER=code WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PREFIX_DIR
 # in timed windows, bounded by WW_BUILD_MAX_WAIT_S); its JSON lists the test targets. Each target then runs through the
 # wrapper again (compiled already). The wrapper's unfrozen test phase first waits until no GPU session is in progress
 # (a session's driver ends only once production is up or known DOWN), then runs this script's GPU-free check as its
-# test gate, right before the target's tests (ops review pass 4, S4: the check used to come before that wait). The
+# test gate, right before the target's tests (ops review pass 4, S4: the check used to come before that wait). Before
+# the gate it takes the GPU job lock (WW_BUILD_TEST_LOCK = WW_GPU_LOCK, default /tmp/ds4-gpu-job.lock, the lock every
+# harness boot holds) and holds it until the target's tests end; held by another process: exit 75 (ops review pass 5,
+# T3). A caller that holds the lock already (`flock /tmp/ds4-gpu-job.lock tools/test_gpu.sh ...`) passes it down. The
 # exported WW_* engine flags above pass through to the test binaries.
 build=(env -u SHELLOPTS bash tools/ww_build.sh)
 cargo=(cargo test --release --locked "${features[@]}")
@@ -210,6 +213,6 @@ for line in sys.stdin:
 self=$(printf '%q' "$PWD/tools/test_gpu.sh")
 while read -r -a target; do
     gate="bash $self --gpus-free $(printf '%q' "before cargo test ${target[*]}")"
-    WW_BUILD_NO_FREEZE_TESTS=1 WW_BUILD_TEST_GATE=$gate \
+    WW_BUILD_NO_FREEZE_TESTS=1 WW_BUILD_TEST_LOCK=${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock} WW_BUILD_TEST_GATE=$gate \
         "${build[@]}" "${cargo[@]}" "${target[@]}" "${filter[@]}" -- --include-ignored --test-threads=1 "$@" < /dev/null
 done <<< "$targets"

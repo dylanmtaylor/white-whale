@@ -75,6 +75,11 @@
 #   WW_BUILD_NO_FREEZE_TESTS [1]: 0 = a `cargo test` runs as one freezable build
 #   WW_BUILD_TEST_GATE: a shell command run after the test phase's wait and right before the tests (two-phase `cargo
 #     test` only); a non-zero exit ends the wrapper with that status (tools/test_gpu.sh: its GPU-free check)
+#   WW_BUILD_TEST_LOCK: a lock file taken (flock -n, exclusive) after the test phase's wait and before the test gate, held
+#     until the tests end (two-phase `cargo test` only). Held by another process: exit 75, the tests never start. A lock
+#     the caller already holds on an inherited descriptor (`flock FILE tools/test_gpu.sh`) counts as taken.
+#     tools/test_gpu.sh passes WW_GPU_LOCK (default /tmp/ds4-gpu-job.lock), the lock every harness boot holds (ops review
+#     pass 5, T3: GPU tests never start between a session's boots while the session holds it)
 # Exit status: COMMAND's; 130 / 143 when interrupted (the build is stopped first); 2 for a usage error or a wait
 # longer than WW_BUILD_MAX_WAIT_S.
 # A login SHELLOPTS with onecmd / posix would run only the next line: re-exec without it (one command, on purpose).
@@ -130,10 +135,31 @@ test_gate() {
     say "the test gate refused the test phase (exit $rc): $WW_BUILD_TEST_GATE"
     exit $rc
 }
+# test_lock: WW_BUILD_TEST_LOCK, taken right before the test gate and held (fd TEST_LOCK_FD, inherited by the tests)
+# until the wrapper and its tests end; a lock another process holds ends the wrapper with exit 75 (ops review pass 5, T3)
+TEST_LOCK_FD=""
+test_lock() {
+    local f=${WW_BUILD_TEST_LOCK:-} want fd
+    [ -n "$f" ] || return 0
+    want=$(readlink -m -- "$f")
+    # a caller that holds the lock already (`flock FILE tools/test_gpu.sh`) passes its descriptor down: same open file
+    for fd in /proc/$$/fd/*; do
+        fd=${fd##*/}
+        [ "$fd" -gt 2 ] 2>/dev/null || continue
+        [ "$(readlink -- "/proc/$$/fd/$fd" 2>/dev/null)" = "$want" ] || continue
+        if flock -n -x "$fd" 2>/dev/null; then TEST_LOCK_FD=$fd; say "test lock $f: held by the caller (fd $fd)"; return 0; fi
+    done
+    exec {TEST_LOCK_FD}>>"$f" || { say "cannot open the test lock $f"; exit 75; }
+    if ! flock -n -x "$TEST_LOCK_FD"; then
+        say "the test lock $f is held by another process (a GPU session or GPU job): the tests do not start (exit 75)"
+        exit 75
+    fi
+    return 0
+}
 # Nested call (a test suite run through this wrapper calls it again per cargo step): the outer build's scope,
 # locks and freezing already cover it.
 if [ -n "${WW_BUILD_INSIDE:-}" ] && [ -d "/proc/$WW_BUILD_INSIDE" ]; then
-    [ $MODE = run ] && { test_gate; exec "$@"; }
+    [ $MODE = run ] && { test_lock; test_gate; exec "$@"; }
     [ $MODE = wait ] && exit 0
 fi
 
@@ -443,6 +469,7 @@ if [ $MODE = dry ]; then
     r=$(reason); echo "now: ${r:-may run}$(legacy_held && echo "; old lock $LEGACY_LOCK held")"
     if [ ${#TEST_COMPILE[@]} -gt 0 ]; then
         echo "test run: compile first (frozen in windows), then the tests unfrozen once no GPU session is in progress"
+        [ -z "${WW_BUILD_TEST_LOCK:-}" ] || echo "test lock (after the wait, held during the tests): $WW_BUILD_TEST_LOCK"
         [ -z "${WW_BUILD_TEST_GATE:-}" ] || echo "test gate (after the wait, before the tests): $WW_BUILD_TEST_GATE"
         mk_cmd "${TEST_COMPILE[@]}"; printf '+'; printf ' %q' "${CMD[@]}"; echo
         UNIT=$UNIT-tests; mk_cmd "$@"
@@ -566,7 +593,8 @@ if [ ${#TEST_COMPILE[@]} -gt 0 ]; then
     UNIT=$UNIT-tests
     set_state waiting
     wait_until_clear tests
-    test_gate   # WW_BUILD_TEST_GATE: after the wait, right before the tests
+    test_lock   # WW_BUILD_TEST_LOCK: taken after the wait, held until the tests end
+    test_gate   # WW_BUILD_TEST_GATE: after the wait and the lock, right before the tests
     run_phase 0 "$@"; exit $?
 fi
 run_phase 1 "$@"

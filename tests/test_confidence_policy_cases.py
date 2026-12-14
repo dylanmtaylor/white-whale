@@ -1,5 +1,6 @@
 """tests/confidence_policy_cases.json against confidence_replay.Policy: the fixture the engine's gate-policy evaluator
 (`src/confidence_policy.rs`) is tested on must still be what the replay tool computes."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import json
 import sys
 import unittest

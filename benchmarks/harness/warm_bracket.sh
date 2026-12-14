@@ -107,6 +107,8 @@ PREFIX_ROOT_DEFAULT=0; [ -n "${PREFIX_ROOT:-}" ] || PREFIX_ROOT_DEFAULT=1
 PREFIX_ROOT=${PREFIX_ROOT:-$HOME/.cache/white-whale-bracket}
 WT=${WT:-$ROOT}
 BASE=${WW_BASE:-http://127.0.0.1:${WW_PORT:-8001}}
+# test sandbox (tests/_sandbox.py): a default URL points at its stub server, never at a real engine
+if [ -n "${WW_TEST_SANDBOX_BASE:-}" ] && [ -z "${WW_BASE:-}${WW_PORT:-}" ]; then BASE=$WW_TEST_SANDBOX_BASE; fi
 ts=$(date +%Y%m%d-%H%M%S)
 ENV_TXT=; while IFS= read -r f; do [ -f "$f" ] && ENV_TXT="--env-file $f $ENV_TXT"; done < <(ww_env_files)  # as lib.sh
 COMPOSE_TXT="docker compose -p white-whale-bench $ENV_TXT-f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"

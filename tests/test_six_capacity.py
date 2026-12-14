@@ -1,4 +1,5 @@
 """Offline proof and single-pass checks for the 404k capacity qualification."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import io
 import json
 from pathlib import Path

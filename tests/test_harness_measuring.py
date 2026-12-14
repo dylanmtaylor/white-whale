@@ -3,6 +3,7 @@ beside a GPU session"): every measuring driver marks its timed windows (lib.sh m
 tools/ww_measure.py), the markers nest and clean up, and tools/ww_build.sh freezes a running build while a window is
 open, waits for pre-protocol sessions and the old lock, guards its shared target directory, and passes the build's
 exit status through. The "build" is a shell loop; docker is a stub; no GPU, no cargo build."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import contextlib
 import fcntl
 import os
@@ -62,10 +63,8 @@ def ww_vars(env):
 
 
 def clean_env(**extra):
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("SHELLOPTS", "CARGO_TARGET_DIR") and not k.startswith(("WW_", "DS4_"))}  # ww-env: legacy
-    env.update(extra)
-    return env
+    """The sandbox environment (tests/_sandbox.py env) without CARGO_TARGET_DIR."""
+    return _sandbox.env(drop=("CARGO_TARGET_DIR",), **extra)
 
 
 class StaticCoverage(unittest.TestCase):
@@ -204,10 +203,18 @@ class LibMarkers(unittest.TestCase):
         self.assertFalse((self.t / "meas").exists())
 
 
+# Real user systemd scopes (WrapperFreezeScope) only when a human opts in: WW_TEST_REAL_SCOPES=1, outside a GPU session
+# (ops review pass 5, I3). The probe runs in the class's setUp, never at import, and with the real PATH (the sandbox's
+# systemd-run is a deny stub).
+REAL_SCOPES = _sandbox.REAL_SCOPES
+
+
 def scope_available():
-    if not shutil.which("systemd-run"):
+    path = _sandbox.real_path()
+    if not shutil.which("systemd-run", path=path):
         return False
-    r = subprocess.run(["systemd-run", "--user", "--scope", "-q", "true"], capture_output=True)
+    r = subprocess.run(["systemd-run", "--user", "--scope", "-q", "true"],   # sandbox: opt-in real scope probe
+                       capture_output=True, env=dict(os.environ, PATH=path))
     return r.returncode == 0
 
 
@@ -535,6 +542,47 @@ class WrapperFreeze(unittest.TestCase):
         self.assertNotIn("--include-ignored", calls.read_text())   # no test ran
         self.assertFalse((self.t / "proto").exists())   # the line went once production was up
 
+    # Ops review pass 5, T3: each GPU test target holds the GPU job lock (WW_GPU_LOCK) for its tests, so a session that
+    # holds the lock between its boots (no protocol line, free cards) keeps the GPU tests out
+    def test_gpu_suite_takes_the_gpu_job_lock(self):
+        bin_ = self.t / "bin"; bin_.mkdir()
+        calls, lock = self.t / "cargo.calls", self.t / "gpu.lock"
+        art = ('{"reason":"compiler-artifact","executable":"/x/a","profile":{"test":true},'
+               '"target":{"kind":["lib"],"name":"white_whale"}}')
+        # the test run records whether the lock is held while it runs
+        (bin_ / "cargo").write_text(
+            f'#!/bin/bash\necho "cargo $*" >> {calls}\n'
+            f'case " $* " in *" --message-format=json "*) echo \'{art}\' ;;\n'
+            f'*" --include-ignored "*) flock -n {lock} true && echo "lock: free" >> {calls} '
+            f'|| echo "lock: held" >> {calls} ;; esac\nexit 0\n')
+        (bin_ / "nvidia-smi").write_text('#!/bin/bash\ncase " $* " in *query-gpu=uuid*) echo GPU-a; echo GPU-b ;; '
+                                         'esac\nexit 0\n')   # the cards are free
+        for f in ("cargo", "nvidia-smi"):
+            (bin_ / f).chmod(0o755)
+        env = dict(self.env, PATH=f"{bin_}:{os.environ['PATH']}", WW_GPU_LOCK=str(lock))
+        suite = ["bash", str(REPO / "tools" / "test_gpu.sh"), "--no-features", "flt"]
+        # a session between two boots: it holds the lock, no protocol line, free cards: no test starts
+        holder = open(lock, "w")   # this process holds it (not inherited: subprocess closes the descriptor)
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        try:
+            r = subprocess.run(suite, env=env, capture_output=True, text=True, timeout=120)
+        finally:
+            holder.close()
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertIn(f"the test lock {lock} is held by another process", r.stderr)
+        self.assertNotIn("--include-ignored", calls.read_text())
+        # free: the wrapper takes the lock and holds it while the tests run
+        calls.unlink()
+        r = subprocess.run(suite, env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(calls.read_text().splitlines()[-1], "lock: held")
+        # a caller that holds the lock already (`flock LOCK tools/test_gpu.sh`, session scripts) passes it down
+        calls.unlink()
+        r = subprocess.run(["flock", str(lock)] + suite, env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("held by the caller", r.stderr)
+        self.assertEqual(calls.read_text().splitlines()[-1], "lock: held")
+
     def test_pre_protocol_container_waits_and_protocol_line_releases(self):
         (self.t / "names").write_text("litellm_proxy\nwhite-whale-bench\n")
         self.start()
@@ -579,24 +627,32 @@ class WrapperFreeze(unittest.TestCase):
         self.assertEqual(self.count(), a, "the build survived the interrupt")
 
 
-@unittest.skipUnless(scope_available(), "no user systemd scope on this host")
+@unittest.skipUnless(REAL_SCOPES, "real user systemd scopes: a human sets WW_TEST_REAL_SCOPES=1 (off by default)")
 class WrapperFreezeScope(WrapperFreeze):
-    """The same with the cgroup v2 freezer of a user scope (the workstation's mode)."""
+    """The same with the cgroup v2 freezer of a user scope (the workstation's mode). Creates and freezes real transient
+    scopes in ww-build-test.slice: opt-in only (WW_TEST_REAL_SCOPES=1), with the real PATH."""
     SCOPE = "1"
+
+    def setUp(self):
+        if not scope_available():
+            self.skipTest("no user systemd scope on this host")
+        super().setUp()
+        self.env["PATH"] = _sandbox.real_path(self.env["PATH"])
 
     def test_build_runs_in_a_capped_scope(self):
         self.start()
         self.assert_running()
         unit = re.search(r"unit=(\S+)", self.state()).group(1)
         show = subprocess.run(["systemctl", "--user", "show", f"{unit}.scope", "-p", "MemoryHigh", "-p", "MemoryMax",
-                               "-p", "FreezerState"], capture_output=True, text=True).stdout
+                               "-p", "FreezerState"], capture_output=True, text=True,   # sandbox: opt-in real scope
+                              env=self.env).stdout
         self.assertIn("MemoryHigh=1073741824", show)
         self.assertIn("MemoryMax=2147483648", show)
         self.assertIn("FreezerState=running", show)
         (self.t / "meas").write_text(f"pid={self.holder()} session=s label=c6 since=x\n")
         self.assert_frozen()
         show = subprocess.run(["systemctl", "--user", "show", f"{unit}.scope", "-p", "FreezerState"],
-                              capture_output=True, text=True).stdout
+                              capture_output=True, text=True, env=self.env).stdout   # sandbox: opt-in real scope
         self.assertIn("FreezerState=frozen", show)
         (self.t / "meas").unlink()
         self.assert_running()
@@ -702,6 +758,7 @@ class BuildImageTargetDir(unittest.TestCase):
             k = Path(t) / "kernels/xmoe_do_i8"
             k.mkdir(parents=True)
             (k / "dof_gemm.cu").touch()
+            # sandbox: DRY_RUN=1 under WW_TEST_SANDBOX=1 (a real build refuses with exit 3)
             r = subprocess.run(["bash", str(REPO / "deploy/build-image.sh"), "host", "white-whale:cand"],
                                env=clean_env(DRY_RUN="1", WW_RECIPE_DIR=t, WW_FLASHINFER_DIR=t, **env),
                                capture_output=True, text=True, cwd=REPO)
@@ -724,6 +781,7 @@ class BuildImageTargetDir(unittest.TestCase):
                 k = Path(t) / "kernels/xmoe_do_i8"
                 k.mkdir(parents=True)
                 (k / "dof_gemm.cu").touch()
+                # sandbox: DRY_RUN=1 under WW_TEST_SANDBOX=1 (a real build refuses with exit 3)
                 r = subprocess.run(["bash", str(REPO / "deploy/build-image.sh"), "host", "white-whale:cand"],
                                    env=clean_env(DRY_RUN="1", WW_RECIPE_DIR=t, WW_FLASHINFER_DIR=t,
                                                  CARGO_TARGET_DIR=tgt), capture_output=True, text=True, cwd=REPO)
