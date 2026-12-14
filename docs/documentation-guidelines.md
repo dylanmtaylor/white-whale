@@ -39,6 +39,7 @@ One place per fact. Every other place links to it.
 |---|---|
 | Short paragraphs | No paragraph over ~4 rendered lines (~400 characters); no table cell over ~300 characters |
 | Lists and tables | A sentence with more than two numbers or links becomes a table or list |
+| Long cells | Move the detail to a list or a linked subsection under the table. CHANGELOG rows keep one row per image: a lead line, then labelled `<br>` lines (**Effect:**, **Identity:**, **Also brings:**, **Rollback:**), each part under ~300 characters |
 | Structure | Use headings, not nested parentheses |
 | Cross-references | No "see below" without an anchor link |
 | Terms | Define a term at first use or link the [glossary](glossary.md) |
