@@ -62,17 +62,18 @@
 # Production at the end of a step (since 2026-12-13, ops review pass 2 N2; last output line `production: up|DOWN`):
 #   - a held boot runs (boot, client steps, pair): production stays down; the hold restores it when it expires
 #     (HOLD_MAX_S, default 3600; RESTORE_IF_EXPIRED=1), or STEP=release / STEP=end;
-#   - CHAIN=1 on a successful step without a held boot (guard, cold, seed, release, select): production stays down for
-#     the next step, and a detached idle restorer applies the restore rule after WW_TURN_IDLE_RESTORE_S (default
-#     1800 s) unless another step of the session started meanwhile (<out>/last-step; log <out>/idle-restore.log);
+#   - CHAIN=1 on a successful step without a held boot (guard, cold, seed, release, select): an explicit opt-out like
+#     NO_RESTORE=1. Production stays down until the next step without CHAIN=1 or a manual tools/ww up; the last line
+#     is `production: DOWN (CHAIN=1)` (ops review pass 3, R3 / R4: no detached restorer);
 #   - every other step (end, a failing step, a step without CHAIN=1): the restore rule (lib.sh restore_at_exit) now.
+# A step refused by its checks (no WW_IMAGE, image missing, no key, a bad argument) exits before it stops anything.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=../../tools/ww_env.sh
 source "$ROOT/tools/ww_env.sh"; ww_env_import
 die() { echo "turn_ttft: $*" >&2; exit 2; }
 MODE=real
-case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,68p' "$0"; exit 0 ;; esac
+case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,69p' "$0"; exit 0 ;; esac
 EXTRA=()
 STEP="" ARM="" BOOT="" HALF="" PICK="" PHASE="" KEY="" SRC="" SRC_STEP="" LABEL="" SET="${SET:-}" TASKS="${TASKS:-}"
 KIND="${KIND:-turn}" TSET="${TSET:-t1}" MIN_GAP="${MIN_GAP:-}" RESEND="${RESEND:-}" USER_DELAY="${USER_DELAY:-}"
@@ -87,8 +88,6 @@ for a in "$@"; do
 done
 [ -n "$STEP" ] || die "STEP=<step> required (see --help)"
 case $CHAIN in ""|0|1) ;; *) die "CHAIN=0|1" ;; esac
-IDLE_S=${WW_TURN_IDLE_RESTORE_S:-1800}
-case $IDLE_S in ""|*[!0-9]*) die "WW_TURN_IDLE_RESTORE_S=$IDLE_S: whole seconds" ;; esac
 SEED=${SEED:-20261210}
 STEP_TIMEOUT=${STEP_TIMEOUT:-900}
 TIMERS="WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1"
@@ -215,7 +214,7 @@ if [ $MODE = dry ]; then
     report) ;;
     end) echo "  at exit: production restored (restore rule)" ;;
     *) if [ "$CHAIN" = 1 ]; then
-           echo "  at exit: a held boot keeps production down; else CHAIN=1: production stays down, idle restorer after $IDLE_S s"
+           echo "  at exit: a held boot keeps production down; else CHAIN=1: production stays down (next step or tools/ww up)"
        else
            echo "  at exit: a held boot keeps production down; else production restored (restore rule; CHAIN=1 holds it down)"
        fi ;;
@@ -227,8 +226,6 @@ fi
 [ -n "$OUT" ] || die "set WW_BENCH_OUT to the session directory (shared by every step)"
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot create $OUT"
 [ "$STEP" = report ] && exec python3 -I "$HERE/turn_ttft_report.py" "$OUT"
-# A step of this session starts: an idle restorer of an earlier CHAIN=1 step sees the new token and does nothing.
-echo "$$-$(date +%s%N) $STEP" > "$OUT/last-step"
 [ -e "$OUT/FAULT" ] && [ "$STEP" != end ] && die "$OUT/FAULT exists ($(head -1 "$OUT/FAULT")): stopped session"
 [ -n "${WW_IMAGE:-}" ] || die "set WW_IMAGE to the engine image under test"
 command -v docker >/dev/null || die "docker not found"
@@ -273,10 +270,10 @@ fault() {
     exit 1   # the EXIT trap (on_exit) applies the restore rule
 }
 # on_exit: the end-of-step rule (header, "Production at the end of a step"): with a held boot running, production
-# stays down (the hold's expiry restores it); CHAIN=1 after a successful step: down, with the idle restorer; else
-# the restore rule (lib.sh restore_at_exit) now. Every step prints `production: up|DOWN` as its last line.
+# stays down (the hold's expiry restores it); CHAIN=1 after a successful step: down; else the restore rule
+# (lib.sh restore_at_exit) now. Every step prints `production: up|DOWN` as its last line.
 on_exit() {
-    local rc=$?
+    local rc=$? why=""
     trap - EXIT; trap '' INT TERM HUP
     measure_clear   # lib.sh: no open timed window, no protocol line
     if [ -n "$(held 2>/dev/null)" ] && running "$SERVICE"; then
@@ -284,33 +281,14 @@ on_exit() {
             note "a held boot is still running: production not restored (STEP=release or STEP=end)"
         fi
     elif [ "$STEP" != end ] && [ "$rc" = 0 ] && [ "$CHAIN" = 1 ] && ! production_running; then
-        start_idle_restorer
-        note "CHAIN=1: production stays down for the next step; the restore rule applies after $IDLE_S s without" \
-             "another step ($OUT/idle-restore.log)"
+        why="CHAIN=1"
+        note "CHAIN=1: production stays down until the next step without CHAIN=1 or $PROD_REPO/tools/ww up"
     else
         restore_at_exit || note "RESTORE FAILED: production is not running (restore it by hand)"
     fi
     auth_cleanup
-    production_postcheck
+    production_postcheck "$why"
     exit "$rc"
-}
-# start_idle_restorer: a detached process (own session, survives this step) that sleeps IDLE_S, then applies the
-# restore rule unless <out>/last-step changed (a later step started) or a held boot runs. Its pid goes to
-# <out>/idle-restore.pid, its output to <out>/idle-restore.log.
-start_idle_restorer() {
-    TT_OUT="$OUT" TT_TOKEN="$(cat "$OUT/last-step" 2>/dev/null)" TT_IDLE_S="$IDLE_S" TT_LIB="$HERE/lib.sh" \
-        TT_SERVICE="$SERVICE" setsid nohup env -u SHELLOPTS bash -c '
-        echo $$ > "$TT_OUT/idle-restore.pid"
-        sleep "$TT_IDLE_S"
-        if [ "$(cat "$TT_OUT/last-step" 2>/dev/null)" != "$TT_TOKEN" ]; then
-            echo "$(date -Is) idle restore: a later step started; nothing to do"; exit 0
-        fi
-        if [ -f "$TT_OUT/HELD" ] && docker ps -q -f "name=^$TT_SERVICE\$" | grep -q .; then
-            echo "$(date -Is) idle restore: a held boot runs; its hold expiry restores production"; exit 0
-        fi
-        echo "$(date -Is) idle restore: no step for $TT_IDLE_S s; applying the restore rule"
-        WW_BENCH_OUT=$TT_OUT; export WW_BENCH_OUT
-        source "$TT_LIB" && restore_at_exit; production_postcheck' >> "$OUT/idle-restore.log" 2>&1 < /dev/null &
 }
 # wait_gpu_lock: a released (or just finished) warm_bracket.sh session writes DONE just before it exits; its GPU lock
 # (fd 9, also inherited by its children) can outlive DONE by a moment, and the next warm_bracket.sh's `flock -n` would
@@ -320,11 +298,15 @@ wait_gpu_lock() {
     for w in $(seq 1 60); do flock -n "$lock" true 2>/dev/null && return 0; sleep 2; done
     note "GPU lock $lock still held after 120 s"
 }
+# boot_check NAME: refuse a boot before production is stopped (the callers run stop_production after it)
+boot_check() {
+    [ -e "$OUT/$1/meta" ] && die "$OUT/$1 exists: pick another BOOT= name"
+    [ -n "$(held)" ] || ! running "$SERVICE" || die "a harness engine ($SERVICE) is already running outside this session"
+}
 # boot NAME ARM: start a held cold boot (warm_bracket.sh HOLD=1 PRIME=none) and wait until it serves
 boot() {
     local name=$1 arm=$2 d="$OUT/$1"
     release || fault "previous boot faulted"
-    [ -e "$d/meta" ] && die "$d exists: pick another BOOT= name"
     running "$SERVICE" && die "a harness engine ($SERVICE) is already running outside this session"
     mkdir -p "$d/hold"
     local env; env="$TIMERS $(arm_env "$arm") ${EXTRA[*]}"
@@ -403,6 +385,7 @@ auth_header_file || exit 1  # tools/ww_env.sh (via lib.sh): the key for ww_curl,
 trap 'exit 130' INT TERM HUP
 case $STEP in
 boot)
+    boot_check "${BOOT:-$ARM}"
     stop_production
     boot "${BOOT:-$ARM}" "$ARM" ;;
 release)
@@ -430,7 +413,6 @@ pair)
     note "$b: $pl $(tail -1 "$d/$pl.err")"
     check "$b" "$pl" "$t0" ;;
 cold|seed)
-    stop_production
     if [ "$STEP" = seed ]; then PICK=${PICK:-1}; name="$ARM-seed"; else name="${BOOT:-$ARM${PICK:-$LABEL}}"; fi
     if [ -n "$KEY" ]; then k=$KEY; src=${SRC:-B}; sstep=${SRC_STEP:?SRC_STEP= required with KEY=}
     else
@@ -439,6 +421,8 @@ cold|seed)
         src=${SRC:-$([ "$KIND" = own-exact ] && echo E || echo B)}; sstep=$(pick_field "$PICK" step)
     fi
     arm_env "$ARM" >/dev/null || die "unknown arm $ARM"
+    boot_check "$name"
+    stop_production
     boot "$name" "$ARM"
     if [ "$STEP" = seed ]; then
         args=(--temperature 1 --seed "$SEED"); [ "$ARM" = B ] && args+=(--prime-prev) || args+=(--expect-cold)

@@ -163,6 +163,8 @@ Rule (2026-12-13): builds run beside GPU sessions, so measurements must say when
 - A harness driver that can stop production (`server_up`, `stop_production`) calls `install_restore_trap` (`lib.sh`)
   before the first of them, or has its own `EXIT` handler that calls `restore_at_exit`
   (`tests/test_harness_restore.py` enforces it; [restore rule](benchmarks/harness/README.md#configuration)).
+- Never set an `EXIT` trap after `server_up` or `install_restore_trap`: add cleanup with `harness_at_exit <cmd>`
+  (`lib.sh`; [ops review pass 3, R2](docs/notes/code-review-ops-pass3-2026-12-13.md#r2-the-restore-trap-can-still-be-skipped-by-the-script)).
 
 ## Documentation
 

@@ -15,8 +15,8 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 | `ww env [--json]` | Prints the resolved setup variables (`WW_PORT`, `WW_GPUS`, `WW_MODEL_DIR`, `WW_HOST_PREFIX_DIR`, `WW_TP2_IMAGE`, ...) with their source, the env files and where the key comes from (never the key) |
 | `ww client claude\|codex\|pi\|omp\|opencode [--base URL] [--model ID] [--json]` | Prints a launch line against the direct API ([API.md, Client recipes](../API.md#client-recipes)): `eval "$(tools/ww client claude)"`. Model: `deepseek-flash` when accepted, else `WW_MODEL_ID`; key: `WW_API_KEY` (any placeholder for an open server). Pi and omp get a launch-scoped provider extension, opencode a config file, in `$XDG_CACHE_HOME/white-whale/` |
 | `ww top [ARGS...]` | `white-whale top` on the host when the binary is on `PATH`, else `docker exec -it white-whale white-whale top` (needs an image with the `top` subcommand); the standalone dashboard is [`ww-top`](dashboard.md) |
-| `ww switch-image TAG` | Sets `WW_TP2_IMAGE=TAG` in `deploy/.env` and records the previous value in a `# ww: previous WW_TP2_IMAGE=...` line |
-| `ww rollback [--dry-run]` | Selects the last recorded previous image, else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one |
+| `ww switch-image TAG` | Sets `WW_TP2_IMAGE=TAG` in `deploy/.env` and records the previous value in a `# ww: previous WW_TP2_IMAGE=...` line. When `deploy/.env` bridges an env file (`WW_ENV_FILE`), the same line goes there too (it wins over `deploy/.env`); without a bridge it says that only `tools/ww` follows the pin |
+| `ww rollback [--dry-run]` | Selects the last recorded previous image, else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one; writes the bridged file as `switch-image` does |
 
 Further operations:
 

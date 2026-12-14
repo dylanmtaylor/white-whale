@@ -72,8 +72,8 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
 - It is **measurement-aware**: it freezes the build while a benchmark is in a timed window (the harness marks them,
   [Benchmarking rules](#benchmarking-rules)) and thaws it afterwards. Builds may therefore run beside a GPU session,
   between its windows; results stay unaltered.
-  - `cargo test` compiles as a freezable build, then runs its tests unfrozen once no window is open (a freeze stops
-    the test threads but not their clocks). Run `tools/test_all.sh` directly, not through the wrapper.
+  - `cargo test` compiles as a freezable build, then runs its tests unfrozen once no GPU session is in progress (no
+    window, no live harness driver; a freeze stops the test threads but not their clocks). Run `tools/test_all.sh` directly, not through the wrapper.
   - A window of the build's own caller (a session script that builds inside its `ww_measure.py run` window) does not
     hold the build; any other wait ends after `WW_BUILD_MAX_WAIT_S` (default 7200 s) with exit 2.
   - A wrapper killed with SIGKILL (systemd-oomd) does not orphan its build: its watchdog stops the build and frees the
