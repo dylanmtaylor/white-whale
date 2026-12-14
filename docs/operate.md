@@ -4,11 +4,15 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 
 ## Commands
 
-`tools/ww` (Python 3, standard library only; run it from anywhere, it finds the checkout from its own path) wraps Docker Compose and the HTTP API. It reads the setup variables as Compose does: the shell, then the env files, then the compose default. Env files: `deploy/.env`, plus the file its `WW_ENV_FILE` line names (that file wins), or only `$WW_ENV_FILE` when the shell sets it. Container and project names come from `compose.yml` (`white-whale`, `models`).
+`tools/ww` wraps Docker Compose and the HTTP API. It needs only Python 3 and its standard library, and runs from anywhere: it finds the checkout from its own path.
+
+- **Setup variables:** read as Compose does: the shell, then the env files, then the compose default.
+- **Env files:** `deploy/.env`, plus the file its `WW_ENV_FILE` line names (that file wins), or only `$WW_ENV_FILE` when the shell sets it.
+- **Names:** container and project names come from `compose.yml` (`white-whale`, `models`).
 
 | Command | What it runs |
 |---|---|
-| `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S] [--force]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Refuses when the image is missing; creates the prefix directory for `WW_RUN_UID`/`WW_RUN_GID` (chown as root, else a warning when they cannot write it); adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override); stops and removes a container still running under the pre-rename name ([names](names.md)). `--profile base` runs `compose.yml` alone |
+| `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S] [--force]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Checks and extras: [`ww up`](#ww-up) |
 | `ww down [--timeout S]` | `docker compose ... down --timeout 240` (graceful; up to 4 min for in-flight requests) |
 | `ww status [--json]` | `docker inspect` (state, image, health), `GET /health`, `GET /v1/models` with the key; prints the `/health` state (`starting` with its phase, `down` with the reason) and where the image pin comes from (`pin`); exit 1 unless `/health` answers 200 |
 | `ww logs [-f] [--tail N]` | `docker logs [-f] [--tail N] white-whale` |
@@ -17,20 +21,47 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 | `ww top [ARGS...]` | `white-whale top` on the host when the binary is on `PATH`, else `docker exec -it white-whale white-whale top` (needs an image with the `top` subcommand); the standalone dashboard is [`ww-top`](dashboard.md) |
 | `ww switch-image TAG` | Pins `WW_TP2_IMAGE=TAG` in the pin file and records the previous pin in a `# ww: previous WW_TP2_IMAGE=...` line ([Image selection](#image-selection)); `TAG` = `latest` removes the pin |
 | `ww unpin` | Same as `ww switch-image latest`: production follows `white-whale:latest` |
-| `ww rollback [--dry-run]` | Pins the image production ran before, one source per state: pinned, the pin file's last `# ww: previous` line; following `white-whale:latest`, the image the docker tag `white-whale:previous` names (what production ran before the last move of `latest`; [Upgrade and rollback](#upgrade-and-rollback)); else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one. It names the source it used; a `white-whale:previous` equal to `latest` (a rebuild that changed nothing) is ignored with a note |
+| `ww rollback [--dry-run]` | Pins the image production ran before; its source depends on the state: [`ww rollback`](#ww-rollback) |
+
+### `ww up`
+
+Besides the Compose call, `ww up`:
+
+- refuses when the image is missing;
+- creates the prefix directory for `WW_RUN_UID`/`WW_RUN_GID`: a chown when run as root, else a warning when they cannot write it;
+- adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override);
+- stops and removes a container still running under the pre-rename name ([names](names.md)).
+
+`--profile base` runs `compose.yml` alone.
 
 `ww up` never starts production beside another GPU job (since 2026-12-14, [ops review pass 8, W4](notes/code-review-ops-pass8-2026-12-13.md#w4-toolsww-up-starts-production-beside-a-running-harness-engine)):
 
 - it refuses with exit 75 while the harness engine `white-whale-bench` runs, naming it and `docker compose -p white-whale-bench down`;
-- it holds the [GPU job lock](../benchmarks/harness/README.md#gpu-job-lock) for the compose call, taken without waiting by the harness's reentrant rule (a harness restore proceeds); held by another job: exit 75 with the holders. A lock file that does not exist is not created;
+- it holds the [GPU job lock](../benchmarks/harness/README.md#gpu-job-lock) for the compose call. The lock is taken without waiting, by the harness's reentrant rule, so a harness restore proceeds. Held by another job: exit 75 with the holders. A lock file that does not exist is not created;
 - `--force` skips both checks.
 
-Further operations:
+### `ww rollback`
 
-- `GET /health`: 200 once the engine serves; 503 `starting` while it loads and 503 `down` with the reason after a fault (the process then exits after `WW_FAULT_EXIT_SECONDS` and the restart policy restarts it; [API.md, Health](../API.md#health)). No key needed (the Compose healthcheck uses it).
+`ww rollback` pins the image production ran before. It uses one source per state and names the source it used:
+
+| State | Source |
+|---|---|
+| Pinned | The pin file's last `# ww: previous` line |
+| Following `white-whale:latest` | The image the docker tag `white-whale:previous` names: what production ran before the last move of `latest` ([Upgrade and rollback](#upgrade-and-rollback)) |
+| Otherwise | The [CHANGELOG.md](../CHANGELOG.md) entry after the current one |
+
+A `white-whale:previous` equal to `latest` (a rebuild that changed nothing) is ignored with a note.
+
+### Further operations
+
+- `GET /health` answers 200 once the engine serves ([API.md, Health](../API.md#health)). No key is needed; the Compose healthcheck uses it.
+  - 503 `starting` while the engine loads.
+  - 503 `down` with the reason after a fault. The process then exits after `WW_FAULT_EXIT_SECONDS` and the restart policy restarts it.
 - `GET /metrics`: JSON engine counters (prefix tiers, runtime flags, the `engine` name); needs the bearer token. Live view: [`ww-top`](dashboard.md).
 - Reasoning style: `WW_THINK_STYLE`. The engine default is `none`, and this installation has used `none` since 2026-12-11. `terse` puts a short bullet-style reasoning instruction in front of the system prompt of thinking requests. Clients opt in per request with `think_style: "terse"` / `thinking.style: "terse"` ([API.md](../API.md#reasoning-style)).
-- `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](../CONFIGURATION.md#runtime-flags-endpoint)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
+- `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](../CONFIGURATION.md#runtime-flags-endpoint)).
+  - The routes are on by default; `WW_ADMIN_FLAGS=0` removes them (404).
+  - `compose.yml` does not pass `WW_ADMIN_FLAGS`, so set it under `environment:` in an extra `-f` override file.
 - Which image serves: `tools/ww status`.
 
 ## Image selection
@@ -44,11 +75,22 @@ Two rules, one condition each (since 2026-12-13, [ops review pass 4, S1 and S2](
 
 | Goal | Command |
 |---|---|
-| Roll production to the image a session tested | `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` from the production checkout (a retag of the existing image, nothing is built; prints its revision label, tags the image production runs `white-whale:previous` for `tools/ww rollback`, warns when a pin is active and when run from another checkout or a linked worktree), then `tools/ww down && tools/ww up` |
-| Production follows a new build | `LATEST=1 deploy/build-image.sh host`, then `tools/ww down && tools/ww up`. Once the build succeeded it tags the image production runs `white-whale:previous`, then moves `latest`, like `promote`. Not for a roll: it builds the checkout's HEAD, which no session tested ([ops review pass 5, T2](notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)) |
+| Roll production to the image a session tested | `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` from the production checkout, then `tools/ww down && tools/ww up` ([`promote`](#promote-and-latest1-builds)) |
+| Production follows a new build | `LATEST=1 deploy/build-image.sh host`, then `tools/ww down && tools/ww up`. Not for a roll ([why](#promote-and-latest1-builds)) |
 | Pin an image (a build, a release, a rollback target) | `tools/ww switch-image <image>`, then `tools/ww down && tools/ww up` |
 | Follow `white-whale:latest` again | `tools/ww switch-image latest` (or `tools/ww unpin`) |
 | See where the image comes from | `tools/ww status` (line `pin`), `tools/ww env` (`image pin`) |
+
+### Promote and `LATEST=1` builds
+
+- `promote` is a retag of the existing image; nothing is built.
+  - It prints the image's revision label.
+  - It tags the image production runs `white-whale:previous`, for `tools/ww rollback`.
+  - It warns when a pin is active, and when run from another checkout or a linked worktree.
+- A `LATEST=1` build, once it succeeded, also tags the image production runs `white-whale:previous`, then moves `latest`, like `promote`.
+- A `LATEST=1` build is not for a roll: it builds the checkout's HEAD, which no session tested ([ops review pass 5, T2](notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)).
+
+### Pin file rules
 
 - `switch-image`, `unpin` and `rollback` rewrite the pin file atomically: temp file and rename, mode and other lines kept, the key never printed.
 - They refuse before any change: a read-only or root-owned file, a directory without write access, a missing bridged file.
@@ -66,7 +108,14 @@ Upgrade:
 3. `tools/ww down`;
 4. `tools/ww up`.
 
-Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback. `tools/ww rollback` selects the previous image (`--dry-run` prints it; the sources, in order: the [Commands](#commands) table), `tools/ww switch-image TAG` any other; switching images needs the same `tools/ww down` as an upgrade. A rollback to an image older than the prompt-path epoch (2026-12-13) also needs the prefix-tier wipe ([below](#prefix-tier-and-live-swap)).
+Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback.
+
+- `tools/ww rollback` selects the previous image; `--dry-run` prints it. Its sources, in order: [`ww rollback`](#ww-rollback).
+- `tools/ww switch-image TAG` selects any other.
+- Switching images needs the same `tools/ww down` as an upgrade.
+- A rollback to an image older than the prompt-path epoch (2026-12-13) also needs the prefix-tier wipe ([Prefix tier and live swap](#prefix-tier-and-live-swap)).
+
+How `white-whale:previous` works:
 
 - `white-whale:previous` is one host-wide docker tag, moved by every path that moves `white-whale:latest` (since 2026-12-13, [ops review pass 7, V4](notes/code-review-ops-pass7-2026-12-13.md#v4-rollback-loses-its-target-after-a-latest1-build-or-a-worktree-promote)); no file in any checkout records the previous image.
 - It names the image production ran before the move: the pinned image when a pin is set, else `latest` (since 2026-12-14, [pass 8, W2](notes/code-review-ops-pass8-2026-12-13.md#w2-white-whaleprevious-follows-latest-not-production)).
@@ -88,7 +137,8 @@ Ownership (since 2026-12-13, [ops review M9](notes/code-review-ops-2026-12-13.md
 - A tier directory the engine cannot create, write or lock fails the boot with the reason and the fix. Before, it served without the disk tier and re-prefilled every stored context after each restart.
 - `WW_PREFIX_DISK_OPTIONAL=1` restores the lenient behaviour (one log line, disk tier off); `WW_PREFIX_DISK_MIB=0` turns the tier off on purpose.
 - `tools/ww up` creates a missing directory for the run ids when run as root, and warns when they cannot write it (`sudo chown <uid>:<gid> <dir>`, or set `WW_RUN_UID`/`WW_RUN_GID` in `deploy/.env`). Check after a move of the tier (rename stage 3) too.
-- Under `sudo`, `~` and `$HOME` (the `WW_ENV_FILE` line, the tier default) are the invoking user's home (`SUDO_USER`), not root's. `tools/ww up` refuses to start when the bridged env file is missing: it holds the key and the host's settings (since 2026-12-13, [ops review pass 2, N3](notes/code-review-ops-pass2-2026-12-13.md#n3-sudo-toolsww-up-loses-the-key-and-moves-the-tier)).
+- Under `sudo`, `~` and `$HOME` are the invoking user's home (`SUDO_USER`), not root's. This applies to the `WW_ENV_FILE` line and the tier default.
+- `tools/ww up` refuses to start when the bridged env file is missing, because it holds the key and the host's settings (since 2026-12-13, [ops review pass 2, N3](notes/code-review-ops-pass2-2026-12-13.md#n3-sudo-toolsww-up-loses-the-key-and-moves-the-tier)).
 
 The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespace_with`) covers:
 
@@ -105,7 +155,9 @@ When to wipe the tier:
 - for correctness: no longer after an upgrade or a flag change, only after a rollback to an image older than the epoch (2026-12-13), whose key does not cover the flags;
 - for space: whenever the old files should go at once instead of aging out.
 
-Runtime flips of the flags in `RUNTIME_PROMPT_NUMERICS` (`/admin/flags`) are not in the key: on a production tier, change them at boot instead. To wipe, stop the server first:
+Runtime flips of the flags in `RUNTIME_PROMPT_NUMERICS` (`/admin/flags`) are not in the key. On a production tier, change them at boot instead.
+
+To wipe, stop the server first:
 
 ```sh
 tools/ww down

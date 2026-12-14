@@ -103,8 +103,8 @@ Cache layout and key:
 Release tags are built by [`.github/workflows/release-image.yml`](../.github/workflows/release-image.yml) and pushed to the GitHub container registry with build provenance and an SBOM.
 
 - The workflow builds `deploy/Dockerfile.source`, the self-contained image; the build uses no GPU.
-- The repository and its package are private today. Log in first with a token that has `read:packages`: `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github user> --password-stdin`.
-- A public package needs no login.
+- The repository is public. Its package is public once its visibility is set so; a public package needs no login.
+- For a private package, log in first with a token that has `read:packages`: `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github user> --password-stdin`.
 - Artifact attestations are only created once the repository is public.
 
 ```sh
