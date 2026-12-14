@@ -44,8 +44,9 @@ PROFILES = {"tp2": [REPO / "deploy" / "profiles" / "tp2-prefill.yml"], "base": [
 DEPLOY_ENV = REPO / "deploy" / ".env"
 BUNDLED_CUDA = REPO / "deploy" / "bundled-cuda.env"
 CHANGELOG = REPO / "CHANGELOG.md"
-# The image white-whale:latest named before the last `LATEST=1 deploy/build-image.sh promote` (gitignored; rollback)
-PREVIOUS_LATEST = REPO / "deploy" / ".previous-latest"
+# The image white-whale:latest named before its last move (`LATEST=1 deploy/build-image.sh promote|host|source` tags it
+# first; a host-wide docker tag, no file record): what `ww rollback` reads first while production follows latest
+PREVIOUS = "white-whale:previous"
 # Container name of the pre-rename deployment (rename note, stage 2): stopped by `ww up`, one release cycle.
 LEGACY_CONTAINERS = ("dsv41-flash-rust",)
 # Compose defaults of the setup variables ww reports (compose.yml / deploy/profiles/tp2-prefill.yml).
@@ -677,49 +678,44 @@ def changelog_images():
     return out
 
 
-HISTORY_STAMP = re.compile(r"\((\d{4}-\d\d-\d\dT[\d:]+Z)\)\s*$")
-
-
-def previous_latest():
-    """deploy/.previous-latest (written by `deploy/build-image.sh promote`): (record, note). The record (a dict with
-    previous, previous_id, promoted, promoted_id, at) counts only while white-whale:latest still names the promoted
-    image; otherwise note says why it is ignored."""
-    if not PREVIOUS_LATEST.exists():
+def previous_image():
+    """The image white-whale:previous names (tagged by every move of white-whale:latest: deploy/build-image.sh
+    promote and LATEST=1 builds; ops review pass 7, V4): (tag, note). The tag is a stable name of that image
+    (white-whale:<sha> preferred, never a moving tag), or None with a note when there is nothing to go back to."""
+    prev = docker_out("image", "inspect", "-f", "{{.Id}} {{join .RepoTags \",\"}}", PREVIOUS)
+    if prev is None:
         return None, None
-    rec = read_env_file(PREVIOUS_LATEST)
-    if not rec.get("previous_id") or not rec.get("promoted_id"):
-        return None, f"{PREVIOUS_LATEST} is incomplete: ignored"
+    prev_id, _, tags = prev.partition(" ")
     now = docker_out("image", "inspect", "-f", "{{.Id}}", LATEST)
-    if now is None:
-        return None, f"{LATEST} is not present locally: {PREVIOUS_LATEST} ignored"
-    if now != rec["promoted_id"]:
-        return None, (f"{LATEST} moved since `promote {rec.get('promoted') or rec['promoted_id']}`: "
-                      f"{PREVIOUS_LATEST} ignored")
-    return rec, None
+    if now is not None and now == prev_id:
+        return None, f"{PREVIOUS} names the same image as {LATEST} (a rebuild that changed nothing): ignored"
+    skip = (PREVIOUS, LATEST, "ds4-flash-rs:ww-env-latest")
+    stable = [t for t in tags.split(",") if t and t not in skip]
+    stable.sort(key=lambda t: (not t.startswith("white-whale:"), t))
+    if not stable:
+        return None, (f"the image {PREVIOUS} names ({prev_id}) has no other tag: tag it (`docker tag {PREVIOUS} "
+                      "white-whale:<name>`), then `ww switch-image white-whale:<name>`")
+    return stable[0], None
 
 
 def rollback_target():
-    """(tag, how): the newest record of what production ran before: the last `# ww: previous` line of the pin file,
-    or, while production follows white-whale:latest, the image a promote replaced (deploy/.previous-latest; ops review
-    pass 6, U4), whichever is newer; else the CHANGELOG entry after the current one."""
+    """(tag, how): what production ran before. Pinned: the last `# ww: previous` line of the pin file. Following
+    white-whale:latest: the image white-whale:previous names (its last move; ops review pass 7, V4), else the pin
+    file's history. Else the CHANGELOG entry after the current one."""
     path = pin_file()
     lines = path.read_text().splitlines() if path.exists() else []
-    hist = [(m.group(1), HISTORY_STAMP.search(line)) for line in lines for m in [HISTORY.match(line)] if m]
+    hist = [m.group(1) for line in lines for m in [HISTORY.match(line)] if m]
     current = file_pin(path) or LATEST
     if current == LATEST:
-        rec, why = previous_latest()
+        tag, why = previous_image()
+        if tag:
+            return tag, f"{PREVIOUS}: the image {LATEST} named before its last move"
         if why:
+            if "no other tag" in why:
+                return None, why
             note(why)
-        # the pin file's last history line wins only when it was written after the promote (e.g. an unpin)
-        hist_stamp = hist[-1][1].group(1) if hist and hist[-1][0] and hist[-1][1] else ""
-        if rec and hist_stamp <= rec.get("at", ""):
-            how = f"{PREVIOUS_LATEST.relative_to(REPO)}: {LATEST} before `promote {rec.get('promoted', '?')}`"
-            if not rec.get("previous"):
-                return None, (f"the image {LATEST} named before the promote ({rec['previous_id']}) has no other tag: "
-                              "tag it (`docker tag ID white-whale:<name>`), then `ww switch-image white-whale:<name>`")
-            return rec["previous"], how
-    if hist and hist[-1][0]:
-        return hist[-1][0], f"{path} history"
+    if hist and hist[-1]:
+        return hist[-1], f"{path} history"
     images = changelog_images()
     for i, (tag, is_latest_row) in enumerate(images):
         if tag == current or (is_latest_row and current == LATEST):
@@ -789,7 +785,8 @@ def main(argv=None):
     p.set_defaults(fn=cmd_switch_image)
     p = sub.add_parser("unpin", help="same as `switch-image latest`: production follows white-whale:latest")
     p.set_defaults(fn=lambda a: cmd_switch_image(argparse.Namespace(tag="latest")))
-    p = sub.add_parser("rollback", help="select the previous image (the pin file's history, else CHANGELOG.md)")
+    p = sub.add_parser("rollback", help="select the previous image (pinned: the pin file's history; following "
+                       "latest: white-whale:previous, the image latest named before its last move; else CHANGELOG.md)")
     p.add_argument("--dry-run", action="store_true", help="print the target only")
     p.set_defaults(fn=cmd_rollback)
     argv = sys.argv[1:] if argv is None else argv

@@ -314,14 +314,23 @@ load_key || die "no API key (above)"
 metrics() { ww_curl -s -m 20 "$BASE/metrics"; }
 mem_available() { awk '/^MemAvailable/ {print $2 * 1024}' /proc/meminfo; }
 
-# release: end the held boot's hold, wait for warm_bracket.sh's exit trap (log saved, engine down), check faults
+# release: end the held boot's hold, wait for warm_bracket.sh's exit trap (log saved, engine down), check faults.
+# No DONE within 10 min: the hold is dead (killed without its trap) or stuck, so its engine goes down here (its log
+# saved first), never left for the restore to meet on the cards (ops review pass 7, V2).
 release() {
     local b; b=$(held) || return 0
     [ -n "$b" ] || return 0
     local d="$OUT/$b" i
     touch "$d/hold/RELEASE"
     for i in $(seq 1 120); do [ -e "$d/hold/DONE" ] && break; sleep 5; done
-    [ -e "$d/hold/DONE" ] || note "$b: hold did not finish within 10 min (check $d/hold)"
+    if [ ! -e "$d/hold/DONE" ]; then
+        note "$b: hold did not finish within 10 min (check $d/hold)"
+        if running "$SERVICE"; then
+            note "$b: taking the held engine ($SERVICE) down: its hold is dead or stuck"
+            [ -e "$d/hold/session.server.log.gz" ] || docker logs -t "$SERVICE" 2>&1 | gzip > "$d/hold/session.server.log.gz"
+            server_down
+        fi
+    fi
     local xa fatal xb; xa=$(xid_count)
     fatal=$("${PYG[@]}" scan "$d/hold/session.server.log.gz")
     { echo "xid_after=$xa"; echo "fatal=$fatal"; echo "released=$(date -Is)"; } >> "$d/meta"

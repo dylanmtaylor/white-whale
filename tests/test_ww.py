@@ -24,6 +24,12 @@ with open(os.environ["CALLS"], "a") as f:
     f.write(json.dumps(a) + "\\n")
 if a[:2] == ["image", "inspect"]:
     ids = json.loads(os.environ.get("IMAGE_IDS", "{}"))
+    if any("RepoTags" in x for x in a):   # `{{.Id}} {{join .RepoTags ","}}`: IMAGE_INFO maps a name to "id tag,tag"
+        info = json.loads(os.environ.get("IMAGE_INFO", "{}"))
+        if a[-1] in info:
+            print(info[a[-1]])
+            sys.exit(0)
+        sys.exit(1)
     if "{{.Id}}" in a and a[-1] in ids:
         print(ids[a[-1]])
         sys.exit(0)
@@ -600,61 +606,72 @@ class Images(WwTestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("oldest image", r.stderr)
 
-    # Ops review pass 6, U4: `deploy/build-image.sh promote` records the image white-whale:latest named before
-    # (deploy/.previous-latest); rollback prefers it to the CHANGELOG guess while latest still names the promoted image.
-    def promote_record(self, previous="white-whale:aaa", promoted_id="sha256:ccc", at="2026-12-13T10:00:00Z"):
-        (self.repo / "deploy" / ".previous-latest").write_text(
-            "# deploy/build-image.sh promote: the image white-whale:latest named before (tools/ww rollback)\n"
-            f"previous={previous}\nprevious_id=sha256:aaa\npromoted=white-whale:ccc\npromoted_id={promoted_id}\n"
-            f"at={at}\n")
+    # Ops review pass 6, U4 and pass 7, V4: every move of white-whale:latest (`deploy/build-image.sh promote`, a
+    # LATEST=1 build) first tags the image it names white-whale:previous; while production follows latest, rollback
+    # reads that tag before the pin file's history and the CHANGELOG guess.
+    PREVIOUS_HOW = "white-whale:previous: the image white-whale:latest named before its last move"
 
-    def scenario(self):
+    def scenario(self, previous="sha256:aaa white-whale:aaa,white-whale:previous", latest="sha256:ccc"):
         # probe_rb.py: CHANGELOG rows aaa (= latest) and bbb; production ran aaa; ccc was promoted before its row landed
         (self.repo / "CHANGELOG.md").write_text(
             "| Image | Since |\n|---|---|\n| `white-whale:aaa` (= `latest`) | x |\n| `white-whale:bbb` | x |\n")
-        return {"IMAGE_IDS": json.dumps({"white-whale:latest": "sha256:ccc"})}
+        env = {"IMAGE_IDS": json.dumps({"white-whale:latest": latest})}
+        if previous:
+            env["IMAGE_INFO"] = json.dumps({"white-whale:previous": previous})
+        return env
 
-    def test_rollback_after_a_promote_goes_back_to_the_image_it_replaced(self):
-        env = self.scenario()
-        # without the record: the CHANGELOG guess, one image too far back (the finding)
+    def test_rollback_after_a_move_of_latest_goes_back_to_the_image_it_replaced(self):
+        # without the tag: the CHANGELOG guess, one image too far back (the finding)
+        env = self.scenario(previous=None)
         self.assertEqual(self.ww("rollback", "--dry-run", env=env).stdout.strip(), "white-whale:bbb (from CHANGELOG.md)")
-        self.promote_record()
+        env = self.scenario()
         r = self.ww("rollback", "--dry-run", env=env)
-        self.assertEqual(r.stdout.strip(), "white-whale:aaa (from deploy/.previous-latest: white-whale:latest before "
-                                           "`promote white-whale:ccc`)")
+        self.assertEqual(r.stdout.strip(), f"white-whale:aaa (from {self.PREVIOUS_HOW})")
         r = self.ww("rollback", env=env)
         self.assertIn("WW_TP2_IMAGE=white-whale:aaa", r.stdout)
-        self.assertIn("from deploy/.previous-latest", r.stdout)
+        self.assertIn("from white-whale:previous", r.stdout)
         self.assertIn("WW_TP2_IMAGE=white-whale:aaa\n", (self.repo / "deploy/.env").read_text())
+        # a stable tag of the image, never a moving tag; white-whale:<sha> first
+        self.deploy_env("")   # following latest again
+        env = self.scenario(previous="sha256:aaa ds4-flash-rs:ww-env-latest,white-whale:previous,ds4-flash-rs:old,white-whale:aaa")
+        self.assertEqual(self.ww("rollback", "--dry-run", env=env).stdout.strip(), f"white-whale:aaa (from {self.PREVIOUS_HOW})")
+        env = self.scenario(previous="sha256:aaa white-whale:previous,ds4-flash-rs:old")
+        self.assertEqual(self.ww("rollback", "--dry-run", env=env).stdout.strip(), f"ds4-flash-rs:old (from {self.PREVIOUS_HOW})")
 
-    def test_a_stale_or_pinned_record_is_ignored(self):
-        env = self.scenario()
-        # white-whale:latest moved since the promote (a LATEST=1 build): the record no longer describes production
-        self.promote_record(promoted_id="sha256:ddd")
+    def test_a_stale_or_pinned_previous_tag_is_ignored(self):
+        # a rebuild that changed nothing: white-whale:previous names the image latest names
+        env = self.scenario(previous="sha256:ccc white-whale:ccc,white-whale:previous")
         r = self.ww("rollback", "--dry-run", env=env)
         self.assertEqual(r.stdout.strip(), "white-whale:bbb (from CHANGELOG.md)")
-        self.assertIn("moved since `promote white-whale:ccc`", r.stderr)
-        # a pin: production follows the pin, not latest; the record does not apply
-        self.promote_record()
+        self.assertIn("names the same image as white-whale:latest", r.stderr)
+        # a pin: production follows the pin, not latest; the tag does not apply
+        env = self.scenario()
         self.deploy_env("WW_TP2_IMAGE=white-whale:aaa\n")
         self.assertEqual(self.ww("rollback", "--dry-run", env=env).stdout.strip(),
                          "white-whale:bbb (from CHANGELOG.md)")
 
-    def test_the_newer_of_pin_history_and_promote_record_wins(self):
+    def test_following_latest_the_previous_tag_comes_before_pin_history(self):
+        # one source per state: pinned reads the pin file's history; following latest reads white-whale:previous
+        # (an unpin after the move still leaves its history line for a later, pinned rollback)
         env = self.scenario()
-        self.promote_record(at="2026-12-13T10:00:00Z")
-        # unpinned after the promote (history line newer): production ran the pin before
         self.deploy_env("# ww: previous WW_TP2_IMAGE=white-whale:p (2026-12-13T11:00:00Z)\n")
-        r = self.ww("rollback", "--dry-run", env=env)
-        self.assertEqual(r.stdout.strip(), f"white-whale:p (from {self.repo / 'deploy/.env'} history)")
-        # unpinned before the promote: the promote is the newer change
-        self.deploy_env("# ww: previous WW_TP2_IMAGE=white-whale:p (2026-12-13T09:00:00Z)\n")
-        self.assertTrue(self.ww("rollback", "--dry-run", env=env).stdout.startswith("white-whale:aaa (from deploy/"))
+        self.assertEqual(self.ww("rollback", "--dry-run", env=env).stdout.strip(), f"white-whale:aaa (from {self.PREVIOUS_HOW})")
+        # no previous tag: the history
+        env = self.scenario(previous=None)
+        self.assertEqual(self.ww("rollback", "--dry-run", env=env).stdout.strip(),
+                         f"white-whale:p (from {self.repo / 'deploy/.env'} history)")
+
+    def test_a_previous_image_without_a_stable_tag_asks_for_one(self):
+        env = self.scenario(previous="sha256:aaa white-whale:previous")
+        r = self.ww("rollback", "--dry-run", env=env, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("has no other tag", r.stderr)
+        self.assertIn("docker tag white-whale:previous white-whale:<name>", r.stderr)
 
     def test_the_real_changelog_parses(self):
-        # sandbox: rollback --dry-run prints the target and changes nothing
+        # sandbox: rollback --dry-run prints the target and changes nothing; the fake docker has no previous tag
         out = subprocess.run([sys.executable, "-I", str(REPO / "tools/ww"), "rollback", "--dry-run"],
-                             env={"PATH": os.environ["PATH"], "HOME": str(self.t / "home"),
+                             env={"PATH": str(self.t / "bin"), "HOME": str(self.t / "home"), "CALLS": str(self.t / "calls"),
                                   "WW_TP2_IMAGE": "white-whale:latest", "WW_ENV_FILE": str(self.t / "none")},
                              capture_output=True, text=True)
         if (REPO / "deploy/.env").exists():
@@ -684,8 +701,25 @@ class BuildImage(unittest.TestCase):
         kernel = t / "recipe" / "kernels" / "xmoe_do_i8" / "dof_gemm.cu"
         kernel.parent.mkdir(parents=True)
         kernel.write_text("")
+        # a private fake docker first on PATH (tests/_sandbox.py deny stubs behind it): `image inspect` only, honouring
+        # the format. white-whale:latest names sha256:aaa111 (tags: the two moving ones and white-whale:aaa) unless
+        # NO_LATEST; LATEST_ID overrides its id; MISSING fails every inspect; every other image is sha256:0123abcd with
+        # revision 89abcdef0123
+        bin_ = t / "bbin"
+        bin_.mkdir()
+        docker = bin_ / "docker"
+        docker.write_text(f'#!/bin/bash\necho "docker $*" >> {t}/pcalls\n'
+                          'case "$1 $2" in "image inspect") [ -n "$MISSING" ] && exit 1\n'
+                          '  fmt=$4; name=${@: -1}\n'
+                          '  case $name in white-whale:latest) [ -n "$NO_LATEST" ] && exit 1\n'
+                          '    id=${LATEST_ID:-sha256:aaa111}; tags="white-whale:latest,ds4-flash-rs:ww-env-latest,white-whale:aaa"; rev="" ;;\n'
+                          '  *) id=sha256:0123abcd; tags=$name; rev=89abcdef0123 ;; esac\n'
+                          '  case $fmt in *RepoTags*) echo "$id $tags" ;; *revision*) echo "$id $rev" ;; *) echo "$id" ;; esac\n'
+                          '  exit 0 ;; esac\nexit 0\n')
+        docker.chmod(0o755)
         self.env = _sandbox.env() | {
             "DRY_RUN": "1", "WW_RECIPE_DIR": str(t / "recipe")}
+        self.env["PATH"] = f"{bin_}:{self.env['PATH']}"
         self.env.pop("LATEST", None)
         self.env.pop("FORCE", None)
 
@@ -740,6 +774,38 @@ class BuildImage(unittest.TestCase):
         self.assertIn("LATEST=yes is not a value", r.stderr)
         self.assertNotIn("docker build", r.stdout)
 
+    def docker_lines(self, r):
+        return [l for l in r.stdout.splitlines() if l.startswith("+ docker")]
+
+    # Ops review pass 7, V4: a LATEST=1 build moves white-whale:latest too, so it keeps the image latest names as
+    # white-whale:previous first (the one record, host-wide; `tools/ww rollback` reads it)
+    def test_a_latest_1_build_keeps_the_previous_image_first(self):
+        for mode in ("source", "host"):
+            with self.subTest(mode=mode):
+                env = {"LATEST": "1"}
+                if mode == "host":
+                    env["WW_FLASHINFER_DIR"] = str(self.t)
+                (self.t / "pcalls").unlink(missing_ok=True)
+                r = subprocess.run(["bash", str(self.repo / "deploy" / "build-image.sh"), mode],   # sandbox: DRY_RUN=1, fake docker
+                                   env=self.env | env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                lines = self.docker_lines(r)
+                self.assertEqual(lines[0], "+ docker tag white-whale:latest white-whale:previous")
+                self.assertTrue(lines[-1].startswith("+ docker build"), lines)
+                self.assertIn("white-whale:previous now names the image white-whale:latest named before (id aaa111)", r.stderr)
+                self.assertIn("`tools/ww rollback` goes back to it", r.stderr)
+        # no white-whale:latest yet: nothing to keep, the build still runs
+        r = self.build(env={"LATEST": "1", "NO_LATEST": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.docker_lines(r)), 1, r.stdout)
+        self.assertIn("white-whale:latest did not exist: white-whale:previous unchanged", r.stderr)
+        # without LATEST=1 nothing moves, so nothing is kept (and docker is never asked)
+        (self.t / "pcalls").unlink(missing_ok=True)
+        r = self.build()
+        self.assertEqual(len(self.docker_lines(r)), 1, r.stdout)
+        self.assertNotIn("white-whale:previous", r.stdout + r.stderr)
+        self.assertFalse((self.t / "pcalls").exists())
+
     def test_a_dirty_checkout_only_warns_and_names_the_paths(self):
         # S1: session results are untracked in the production checkout during every session
         results = self.repo / "benchmarks" / "results" / "agents" / "session-zz"
@@ -783,21 +849,10 @@ class BuildImage(unittest.TestCase):
         self.assertIn("pinned to x:y", r.stderr)
 
     # Ops review pass 5, T2: the roll promotes the image a session tested (a retag, nothing is built)
-    def promote(self, image, env=None):
-        bin_ = self.t / "pbin"
-        bin_.mkdir(exist_ok=True)
-        docker = bin_ / "docker"   # sandbox: a private fake docker first on PATH (tests/_sandbox.py deny stubs behind)
-        # white-whale:latest names sha256:aaa111 (tags: the two moving ones and white-whale:aaa) unless NO_LATEST
-        docker.write_text(f'#!/bin/bash\necho "docker $*" >> {self.t}/pcalls\n'
-                          'case "$1 $2" in "image inspect") [ -n "$MISSING" ] && exit 1\n'
-                          '  case "${@: -1}" in white-whale:latest) [ -n "$NO_LATEST" ] && exit 1\n'
-                          '    echo "${LATEST_ID:-sha256:aaa111} white-whale:latest,ds4-flash-rs:ww-env-latest,'
-                          'white-whale:aaa" ;;\n'
-                          '  *) echo "sha256:0123abcd 89abcdef0123" ;; esac; exit 0 ;; esac\nexit 0\n')
-        docker.chmod(0o755)
-        e = self.env | {"PATH": f"{bin_}:{self.env['PATH']}", "LATEST": "1"} | (env or {})
-        # sandbox: a scratch checkout copy, a private fake docker, DRY_RUN=1 under WW_TEST_SANDBOX=1
-        return subprocess.run(["bash", str(self.repo / "deploy" / "build-image.sh"), "promote", image],
+    def promote(self, image, env=None, repo=None):
+        e = self.env | {"LATEST": "1"} | (env or {})
+        # sandbox: a scratch checkout copy, the private fake docker of setUp, DRY_RUN=1 under WW_TEST_SANDBOX=1
+        return subprocess.run(["bash", str((repo or self.repo) / "deploy" / "build-image.sh"), "promote", image],
                               env=e, capture_output=True, text=True, timeout=60)
 
     def pcalls(self):
@@ -808,13 +863,14 @@ class BuildImage(unittest.TestCase):
         r = self.promote("white-whale:abc1234")
         self.assertEqual(r.returncode, 0, r.stderr)
         tags = [l for l in r.stdout.splitlines() if l.startswith("+ docker")]
-        self.assertEqual(tags, ["+ docker tag white-whale:abc1234 white-whale:latest",
+        self.assertEqual(tags, ["+ docker tag white-whale:latest white-whale:previous",   # the image it replaces, first
+                                "+ docker tag white-whale:abc1234 white-whale:latest",
                                 "+ docker tag white-whale:abc1234 ds4-flash-rs:ww-env-latest"])
         self.assertIn("revision 89abcdef0123", r.stdout)
         self.assertNotIn("docker build", r.stdout + r.stderr)
         self.assertNotIn("cargo", r.stdout)
         self.assertIn("tools/ww down && tools/ww up", r.stderr)
-        # the tested image, then the image white-whale:latest names now (the record for tools/ww rollback)
+        # the tested image, then the image white-whale:latest names now (kept as white-whale:previous)
         self.assertEqual([c.split()[:3] for c in self.pcalls()], [["docker", "image", "inspect"]] * 2)
         self.assertEqual(self.pcalls()[1].split()[-1], "white-whale:latest")
         # a pin is named (production follows white-whale:latest only once unpinned)
@@ -822,23 +878,44 @@ class BuildImage(unittest.TestCase):
         self.assertIn("production is pinned to white-whale:old (WW_TP2_IMAGE): production follows the pin, not latest",
                       r.stderr)
 
-    # Ops review pass 6, U4: promote records the image it replaces (deploy/.previous-latest, read by tools/ww rollback)
-    def test_promote_records_the_image_it_replaces(self):
+    # Ops review pass 6, U4 and pass 7, V4: promote keeps the image it replaces as white-whale:previous (the one record,
+    # a host-wide docker tag read by tools/ww rollback); the file record deploy/.previous-latest is gone
+    def test_promote_keeps_the_image_it_replaces_as_white_whale_previous(self):
         r = self.promote("white-whale:ccc")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("+ record deploy/.previous-latest: previous=white-whale:aaa previous_id=sha256:aaa111 "
-                      "promoted=white-whale:ccc", r.stdout)
-        self.assertFalse((self.repo / "deploy" / ".previous-latest").exists(), "DRY_RUN=1 writes nothing")
-        # white-whale:latest names the promoted image already: nothing to record
+        self.assertEqual(self.docker_lines(r)[0], "+ docker tag white-whale:latest white-whale:previous")
+        self.assertIn("white-whale:previous now names the image white-whale:latest named before (id aaa111)", r.stderr)
+        # white-whale:latest names the promoted image already: nothing to keep
         r = self.promote("white-whale:ccc", env={"LATEST_ID": "sha256:0123abcd"})
-        self.assertNotIn("+ record", r.stdout)
-        self.assertIn("already names white-whale:ccc", r.stderr)
+        self.assertNotIn("white-whale:previous", r.stdout)
+        self.assertIn("already names that image: white-whale:previous unchanged", r.stderr)
         # no white-whale:latest yet
         r = self.promote("white-whale:ccc", env={"NO_LATEST": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("+ record", r.stdout)
-        self.assertIn("nothing recorded", r.stderr)
-        self.assertIn("/deploy/.previous-latest\n", (REPO / ".gitignore").read_text())
+        self.assertNotIn("white-whale:previous", r.stdout)
+        self.assertIn("did not exist: white-whale:previous unchanged", r.stderr)
+        # one mechanism: no file record anywhere
+        for rel in ("deploy/build-image.sh", "tools/ww", ".gitignore", "docs/operate.md", "AGENTS.md"):
+            self.assertNotIn(".previous-latest", (REPO / rel).read_text(), rel)
+
+    def test_promote_warns_outside_the_production_checkout(self):
+        # pass 7, V4: the pin check reads the invoking checkout's env files, so a worktree or a checkout without
+        # deploy/.env can miss the production pin; the tags themselves move host-wide
+        r = self.promote("white-whale:ccc")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("warning: this is not the production checkout (no deploy/.env)", r.stderr)
+        (self.repo / "deploy" / ".env").write_text("WW_PORT=8001\n")
+        r = self.promote("white-whale:ccc")
+        self.assertNotIn("warning", r.stderr)
+        # a linked worktree of the checkout, even with a deploy/.env of its own
+        wt = self.t / "wt"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", str(wt)], check=True,
+                       capture_output=True)
+        (wt / "deploy" / ".env").write_text("WW_PORT=8001\n")
+        r = self.promote("white-whale:ccc", repo=wt)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("warning: this is a linked worktree, not the production checkout", r.stderr)
+        self.assertIn("+ docker tag white-whale:ccc white-whale:latest", r.stdout)
 
     def test_promote_refusals(self):
         for image, env, rc, msg in (

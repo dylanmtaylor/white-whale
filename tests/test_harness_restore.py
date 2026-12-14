@@ -83,6 +83,45 @@ class StaticTrapTests(unittest.TestCase):
             r = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f"{p}: {r.stderr}")
 
+    # Ops review pass 7, V5: clear_mode3_hang.sh holds the GPU job lock for the whole run, and the session.sh copy it
+    # generates has no restore of its own (the script's exit trap restores, under the rule)
+    def test_clear_mode3_hang_holds_the_lock_and_its_copy_never_restores_itself(self):
+        text = (HARNESS / "clear_mode3_hang.sh").read_text()
+        lines = text.splitlines()
+        lock = next(i for i, l in enumerate(lines) if l.startswith("gpu_lock_take 120 || exit 75"))
+        run = next(i for i, l in enumerate(lines) if l.startswith('env -u SHELLOPTS bash "$O/session.sh"'))
+        self.assertLess(lock, run, "the lock comes before the copied session runs")
+        self.assertLess(next(i for i, l in enumerate(lines) if "source \"$MAIN/benchmarks/harness/lib.sh\"" in l), lock)
+        self.assertNotIn("(export WW_BENCH_OUT=$O; source", text, "the trap uses the sourced lib.sh")
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "bin").mkdir()
+            # the dry run's preflight: image present, a binary to copy out, three debug sections
+            (d / "bin" / "docker").write_text('#!/bin/bash\ncase $1 in create) echo cid;; cp) : > "${@: -1}";; esac\nexit 0\n')
+            (d / "bin" / "readelf").write_text('#!/bin/bash\nprintf ".symtab\\n.debug_info\\n.debug_line\\n"\n')
+            for f in ("docker", "readelf"):
+                (d / "bin" / f).chmod(0o755)
+            # MAIN: a scratch tree with the r3-kernels copies (their hard-coded production path pointed at it), this
+            # checkout's harness and compose file
+            main = d / "main"
+            src = main / "benchmarks" / "results" / "agents" / "r3-kernels-20261206"
+            src.mkdir(parents=True)
+            for f in ("arm.sh", "session.sh", "check.py", "summarize.py", "nsys-light.yml", "core-compose.yml"):
+                text = (REPO / "benchmarks" / "results" / "agents" / "r3-kernels-20261206" / f).read_text()
+                (src / f).write_text(text.replace("/home/theo/llm/white-whale", str(main)))
+            (main / "benchmarks" / "harness").symlink_to(HARNESS)
+            (main / "compose.yml").symlink_to(REPO / "compose.yml")
+            env = _sandbox.env(PATH=f"{d / 'bin'}:{os.environ['PATH']}", OUT=str(d / "out"), MAIN=str(main))
+            # sandbox: --dry-run, a private fake docker and readelf, OUT and MAIN under a temporary directory
+            r = subprocess.run(["bash", str(HARNESS / "clear_mode3_hang.sh"), "--dry-run"], env=env,
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("would run:", r.stdout)
+            copy = (d / "out" / "session.sh").read_text()
+            self.assertNotIn("restore_production", copy)
+            self.assertIn("arm.sh", copy)
+            self.assertFalse((d / "out" / "restore.log").exists(), "the dry run took no lock and sourced no lib.sh")
+
 
 # Fake docker: records every call, keeps container state as files (run.<name>); `compose up` fails with compose_fail,
 # `logs` prints the serving line with `serving`.
@@ -96,7 +135,7 @@ ps) n=$(name "$@"); if [ -n "$n" ]; then [ -e $S/run.$n ] && echo id$n; else ls 
 stop) rm -f $S/run.$4; exit 0;;
 rm) exit 0;;
 compose) case " $* " in *" -p models "*" down "*) rm -f $S/run.white-whale;;
-         *" down "*) rm -f $S/run.white-whale-bench;;
+         *" down "*) [ -e $S/keep_bench ] || rm -f $S/run.white-whale-bench;;
          *" up "*) [ -e $S/compose_fail ] && exit 1; touch $S/run.white-whale-bench;; esac; exit 0;;
 logs) [ -e $S/serving ] && echo serving; exit 0;;
 inspect) n=${@: -1}; [ -e $S/run.$n ] && echo "running|img:prod||sha256:0"; exit 0;;
@@ -116,7 +155,9 @@ class StubFixture(unittest.TestCase):
         (d / "state").mkdir()
         for name, body in (("docker", DOCKER_STUB), ("nvidia-smi", "#!/bin/bash\nexit 0\n"),
                            ("journalctl", "#!/bin/bash\nexit 0\n"),
-                           ("restore", "#!/bin/bash\necho x >> $STUB_DIR/restores; touch $STUB_DIR/run.white-whale\n")):
+                           ("restore", "#!/bin/bash\necho x >> $STUB_DIR/restores; touch $STUB_DIR/run.white-whale\n"
+                                       "[ -e $STUB_DIR/run.white-whale-bench ] && touch $STUB_DIR/restored-beside-bench\n"
+                                       "exit 0\n")):
             f = d / "bin" / name
             f.write_text(body)
             f.chmod(0o755)
@@ -342,7 +383,8 @@ LIB_BOOT_DRIVERS = (["agent_tail.sh", "x"], ["decode.sh", "x"], ["long_ctx.sh", 
 class GpuJobLock(StubFixture):
     """Ops review pass 6, U1 / U2: every lib.sh boot holds the GPU job lock (WW_GPU_LOCK), reentrant within a session:
     held by an unrelated process, a driver refuses (exit 75) before it stops production or boots, takes no engine down
-    and restores nothing; an inherited descriptor or a recorded ancestor owner lets it proceed."""
+    and restores nothing; an inherited descriptor or an ancestor that holds it (the kernel's lock table, pass 7 V1)
+    lets it proceed."""
 
     def setUp(self):
         super().setUp()
@@ -400,9 +442,16 @@ class GpuJobLock(StubFixture):
                                env=self.env | {"WW_GPU_LOCK_FD": str(fh.fileno())}, capture_output=True, text=True,
                                timeout=180)
             self.assert_restored(r)
-            # without the descriptor the same session's lock is another process's: refused
+            # without the descriptor, a child of the holder still proceeds (the kernel's lock table names this
+            # process, its ancestor: pass 7, V1), so the boot runs and restores again
             r = self.run_sh([HARNESS / "decode.sh", "x"])
-            self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertEqual(self.restores(), 2, self.restore_log())
+        # the lock held by a sibling (not an ancestor): refused
+        holder = self.hold()
+        r = self.run_sh([HARNESS / "decode.sh", "x"])
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertIn(f"held by pid {holder.pid} (sleep)", r.stderr)
 
     def test_a_session_that_holds_the_lock_runs_its_drivers_and_the_python_wrapped_ones(self):
         # the documented session pattern, and a driver started through Python (whose subprocess closes descriptors):
@@ -448,6 +497,55 @@ class GpuJobLock(StubFixture):
                 self.assertNotRegex(line, r"exec 9>|flock (-\S+ )*(9|\"?\$\{?WW_GPU_LOCK)|WW_GPU_LOCK=|wait_gpu_lock",
                                     f"{p.name}:{n}")
         self.assertIn("gpu_lock_take || exit 75", (HARNESS / "lib.sh").read_text())
+
+    # Ops review pass 7, V1: the ancestor rule reads the kernel's lock table (/proc/locks), never the owner line.
+    def test_a_stale_owner_line_never_admits_a_boot_beside_another_holder(self):
+        # probe_ancestor.py A: the session took the lock (its owner line stays) and released it; an unrelated flock(1)
+        # holder has it now; the session's driver is refused, the holder named, production untouched
+        (self.d / "state" / "compose_fail").touch()
+        session = self.d / "session.sh"
+        session.write_text(
+            f'source "{REPO}/tools/ww_env.sh"\nww_gpu_lock "$WW_GPU_LOCK" || exit 75\nflock -u "$WW_GPU_LOCK_FD"\n'
+            'flock "$WW_GPU_LOCK" sleep 60 & hp=$!\nsleep 0.5\necho "record=[$(head -c 4 "$WW_GPU_LOCK")]"\n'
+            f'bash "{HARNESS}/decode.sh" x; echo "direct=$?"\n'
+            'kill $(cat /proc/$hp/task/$hp/children) $hp 2>/dev/null\n')
+        r = self.run_sh([session], {"STOP_PRODUCTION": "1"})
+        self.assertIn("record=[pid=]", r.stdout, r.stderr)   # the stale line names the session, an ancestor
+        self.assertIn("direct=75", r.stdout, r.stderr)
+        self.assertRegex(r.stderr, r"held by pid \d+ \(flock\)")
+        self.assertNotIn(" up ", self.calls())
+        self.assertTrue((self.d / "state" / "run.white-whale").exists(), "production was stopped")
+        self.assertEqual(self.restores(), 0)
+
+    def test_a_siblings_truncating_open_does_not_break_the_sessions_drivers(self):
+        # probe_ancestor.py B: a second script's `exec 9>` empties the owner line and is refused; the session's
+        # Python-launched driver still proceeds (the lock table names the session)
+        (self.d / "state" / "compose_fail").touch()
+        session = self.d / "session.sh"
+        session.write_text(
+            f'source "{REPO}/tools/ww_env.sh"\nww_gpu_lock "$WW_GPU_LOCK" || exit 75\n'
+            'bash -c \'exec 9>"$WW_GPU_LOCK"; flock -n 9 || exit 2\'; echo "sibling=$?"\n'
+            'echo "record=[$(cat "$WW_GPU_LOCK")]"\n'
+            f'python3 -c \'import subprocess, sys; sys.exit(subprocess.run(["bash", "{HARNESS}/mixed.sh", "y"],'
+            f' env=dict(__import__("os").environ, WW_GPU_LOCK_FD="")).returncode)\'; echo "python=$?"\n')
+        r = self.run_sh([session])
+        self.assertIn("sibling=2", r.stdout, r.stderr)
+        self.assertIn("record=[]", r.stdout, r.stderr)
+        self.assertIn("python=1", r.stdout, r.stderr)
+        self.assertEqual(self.restores(), 1, self.restore_log())
+        self.assertNotIn("refused", r.stderr)
+
+    def test_the_refusal_names_a_live_holder_when_the_acquirer_is_gone(self):
+        # pass 7, V3: a process that inherited the descriptor from a dead taker (an orphaned watchdog) is named by pid
+        # and command name, instead of "another process"
+        subprocess.run(["bash", "-c", 'exec 9>>"$WW_GPU_LOCK"; flock 9; sleep 60 & echo $! > "$1"', "_",
+                        str(self.d / "sleep.pid")], env=self.env, check=True, timeout=30)
+        pid = int((self.d / "sleep.pid").read_text())
+        self.addCleanup(lambda: subprocess.run(["kill", str(pid)], capture_output=True))
+        r = self.run_sh([HARNESS / "decode.sh", "x"], {"STOP_PRODUCTION": "1"})
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertIn(f"held by pid {pid} (sleep)", r.stderr)
+        self.assertNotIn("another process", r.stderr)
 
 
 # Ops review pass 6, U3: WW_TEST_SANDBOX=1 leaked into a real shell (no live sandbox directory) refuses the run first;
@@ -597,6 +695,34 @@ class TurnTtftEndOfStep(StubFixture):
         self.assertEqual(self.restores(), 1, self.restore_log())
         self.assertEqual(r.stdout.strip().splitlines()[-1], "production: up")
         self.assertFalse((self.d / "out" / "CHAIN-DOWN").exists())
+
+    # Ops review pass 7, V2 (probe_orphan.py / probe_orphan2.py): a hold died without its trap (no HELD, white-whale-bench
+    # still running); the restore takes the orphan down first, never starting production beside it
+    def test_an_orphaned_harness_engine_goes_down_before_the_restore(self):
+        for step in ("STEP=release", "STEP=end"):
+            with self.subTest(step=step):
+                self.setUp()
+                (self.d / "state" / "run.white-whale-bench").touch()
+                (self.d / "state" / "serving").touch()   # STEP=end's wait for production's `serving` line
+                r = self.step(step)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.restores(), 1, self.restore_log())
+                self.assertIn("an orphaned harness engine (white-whale-bench) runs under no live GPU job", self.restore_log())
+                self.assertRegex(self.calls(), r"compose -p white-whale-bench .* down")
+                self.assertFalse((self.d / "state" / "restored-beside-bench").exists(), "production started beside the orphan")
+                self.assertFalse((self.d / "state" / "run.white-whale-bench").exists())
+                self.assertEqual(r.stdout.strip().splitlines()[-1], "production: up")
+                self.tearDown()
+
+    def test_an_orphan_that_stays_up_leaves_production_down_with_the_reason(self):
+        (self.d / "state" / "run.white-whale-bench").touch()
+        (self.d / "state" / "keep_bench").touch()   # the stub's compose down cannot remove it
+        r = self.step("STEP=release")
+        self.assertEqual(self.restores(), 0, self.restore_log())
+        self.assertIn("white-whale-bench still runs after compose down", self.restore_log())
+        self.assertIn("orphaned harness engine white-whale-bench is still running", r.stderr)
+        self.assertTrue((self.d / "out" / "RESTORE-FAILED").exists())
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "production: DOWN")
 
     def test_dry_run_states_the_rule(self):
         r = self.run_sh([HARNESS / "turn_ttft.sh", "--dry-run", "STEP=guard", "ARM=B", "PHASE=c1", "CHAIN=1"])

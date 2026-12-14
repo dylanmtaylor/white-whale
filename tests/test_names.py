@@ -112,9 +112,16 @@ class ImageTags(unittest.TestCase):
             k = Path(t) / "kernels/xmoe_do_i8"
             k.mkdir(parents=True)
             (k / "dof_gemm.cu").touch()
-            # sandbox: DRY_RUN=1 under WW_TEST_SANDBOX=1 (a real build refuses with exit 3)
+            # a LATEST=1 build asks docker for the image white-whale:latest names (it keeps it as white-whale:previous,
+            # ops review pass 7 V4): a private fake docker without one, first on PATH, ahead of the deny stubs
+            bin_ = Path(t) / "bin"
+            bin_.mkdir()
+            (bin_ / "docker").write_text("#!/bin/bash\n[ \"$1 $2\" = 'image inspect' ] && exit 1\nexit 0\n")
+            (bin_ / "docker").chmod(0o755)
+            # sandbox: DRY_RUN=1 under WW_TEST_SANDBOX=1 (a real build refuses with exit 3), a private fake docker
             r = subprocess.run(["bash", str(REPO / "deploy/build-image.sh"), *args],
-                               env=clean_env(DRY_RUN="1", WW_RECIPE_DIR=t, WW_FLASHINFER_DIR=t, **env),
+                               env=clean_env(DRY_RUN="1", WW_RECIPE_DIR=t, WW_FLASHINFER_DIR=t,
+                                             PATH=f"{bin_}:{os.environ['PATH']}", **env),
                                capture_output=True, text=True, cwd=REPO)
         self.assertEqual(r.returncode, 0, r.stderr)
         line = next(l for l in r.stdout.splitlines() if "docker build" in l)

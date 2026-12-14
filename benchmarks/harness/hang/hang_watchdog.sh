@@ -15,6 +15,10 @@
 #      and waits up to CORE_WAIT s (180) for the core to stop growing,
 #   4. runs cuda-gdb (target cudacore) on every core.* in <out-dir>/prefix-scratch against the container's binary,
 #   5. saves the server log and stops the container.
+# It ends on its own once the container SVC is gone (a driver's teardown, a hold that died), and it keeps none of the
+# driver's descriptors (tools/ww_env.sh ww_close_inherited_fds, first thing): an orphaned watchdog never holds the GPU
+# job lock the driver took (ops review pass 7, V3). Drivers also kill it on every exit path (lib.sh HARNESS_BG_PIDS,
+# warm_bracket.sh WD).
 # Env: SVC (white-whale-bench, the harness container), METRICS_URL (http://127.0.0.1:${WW_PORT:-8001}/metrics),
 #      HEALTH_URL (METRICS_URL with /health for /metrics; no key), API_KEY or WW_ENV_FILE
 #      (tools/ww_env.sh ww_api_key: the file deploy/.env names in its WW_ENV_FILE line, then deploy/.env; the key goes
@@ -25,6 +29,7 @@ O=$1; label=$2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../../tools/ww_env.sh
 source "$HERE/../../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
+ww_close_inherited_fds   # the driver's descriptors (the GPU job lock among them) stay with the driver (pass 7, V3)
 SVC=${SVC:-white-whale-bench}; URL=${METRICS_URL:-http://127.0.0.1:${WW_PORT:-8001}/metrics}
 HEALTH_URL=${HEALTH_URL:-${URL%/metrics}/health}
 POLL=${POLL:-30}; STILL=${STILL:-10}; CORE_WAIT=${CORE_WAIT:-180}
@@ -80,6 +85,8 @@ capture() {
 
 last=-1; still=0
 while sleep "$POLL"; do
+    # the container is gone (teardown, a dead hold): nothing left to watch; no HANG-<label> line, this is no hang
+    docker ps -q -f "name=^$SVC\$" 2>/dev/null | grep -q . || { echo "hang_watchdog: $SVC is gone; ending" >&2; exit 0; }
     reason=$(engine_down)
     if [ -n "$reason" ]; then capture "engine down: $reason (GET /health 503)"; break; fi
     m=$(ww_curl -s -m 10 "$URL") || continue

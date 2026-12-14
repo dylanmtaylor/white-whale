@@ -99,7 +99,9 @@ if server_up "${HANG_CAPTURE_ENV[@]}" WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TR
     grep -qx 'WW_FAULT_EXIT_SECONDS=0' "$O/$label.env" \
         || echo "warning: WW_FAULT_EXIT_SECONDS is not 0: a step hang's fault exit can cut the hang capture short" >> "$O/$label.meta"
     ww_curl -s -m 10 "$BASE/metrics" > "$O/$label.metrics-start.json"
-    env -u SHELLOPTS bash "$HARNESS/hang/hang_watchdog.sh" "$O" "$label" & wd=$!
+    # the restore trap (lib.sh harness_on_exit) kills it on every exit path, an interrupt included (pass 7, V3); it
+    # also ends on its own once the engine is gone
+    env -u SHELLOPTS bash "$HARNESS/hang/hang_watchdog.sh" "$O" "$label" & wd=$!; HARNESS_BG_PIDS=$wd
     if ok; then
         begin prime
         uvpy six_streams.py --base "$BASE" --seed 26611502719397 --input 404000 --output 128 --rounds 1 \
@@ -128,7 +130,6 @@ if server_up "${HANG_CAPTURE_ENV[@]}" WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TR
         snap essay
     fi
     ww_curl -s -m 10 "$BASE/metrics" > "$O/$label.metrics-final.json"
-    [ -n "$wd" ] && kill $wd 2>/dev/null
     faulted && touch "$O/FAULT-$label"
     sleep 3
     docker logs -t $SERVICE > "$O/$label.server.log" 2>&1; server_down

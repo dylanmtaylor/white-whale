@@ -6,7 +6,7 @@ ROOT=/home/theo/llm/white-whale; cd "$ROOT" || exit 2
 O=$ROOT/benchmarks/results/agents/session-q-20261212; NAME=$1
 export WW_FLASHINFER_DIR=$HOME/.cache/flashinfer-946200de-handoff
 xid() { journalctl -k -b 2>/dev/null | grep -ci xid || true; }
-exec 9>/tmp/ds4-gpu-job.lock
+exec 9>>/tmp/ds4-gpu-job.lock
 flock -w 900 9 || { echo "lock busy" > "$O/test-$NAME.log"; echo 90 > "$O/test-$NAME.rc"; exit 90; }
 docker ps -a --format '{{.Names}}' | grep -qx white-whale-bench && { echo "bench container exists" > "$O/test-$NAME.log"; echo 91 > "$O/test-$NAME.rc"; exit 91; }
 pgrep -x cargo >/dev/null && { echo "a cargo build is running" > "$O/test-$NAME.log"; echo 92 > "$O/test-$NAME.rc"; exit 92; }

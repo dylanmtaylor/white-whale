@@ -6,9 +6,6 @@ __pycache__/
 .env
 .env.*
 !.env.example
-# the image white-whale:latest named before the last promote (deploy/build-image.sh promote; tools/ww rollback reads it)
-/deploy/.previous-latest
-/deploy/.previous-latest.tmp
 
 benchmarks/results/**/prefix-scratch/
 benchmarks/results/**/gpu-sampler.pid

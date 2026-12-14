@@ -13,7 +13,7 @@ on_exit() { local rc=$?; trap - EXIT
   rm -rf "$D/prefix-scratch"; note "restoring production"; restore_production; production_running || note "RESTORE FAILED"
   note "end rc=$rc xid=$(xid) disk=$(df -h /home | awk 'NR==2{print $4}')"; echo $rc > $D/DONE; }
 trap on_exit EXIT
-exec 9>/tmp/ds4-gpu-job.lock; flock -w 60 9 || { note "GPU lock held"; exit 2; }
+exec 9>>/tmp/ds4-gpu-job.lock; flock -w 60 9 || { note "GPU lock held"; exit 2; }
 avail=$(df -BG /home | awk 'NR==2{gsub("G","",$4); print $4}'); [ "$avail" -ge 80 ] || { note "ABORT disk ${avail}G"; exit 5; }
 note "start xid=$(xid)"
 server_up || { note "boot failed"; exit 3; }

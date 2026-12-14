@@ -11,7 +11,7 @@ HERE=$ROOT/benchmarks/harness
 D=$1; [ -n "$D" ] || exit 2; mkdir -p "$D"; D=$(cd "$D" && pwd)
 export WW_BENCH_OUT=$D WW_IMAGE=${WW_IMAGE:-white-whale:a4421c3}
 CAP_AT=${CAP_AT:-120}; CAP_DUR=${CAP_DUR:-5}
-exec 9>"${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"
+exec 9>>"${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"
 flock -w 3600 9 || { echo "GPU lock busy" >&2; exit 2; }
 source "$HERE/lib.sh"
 note() { echo "$(date -Is) $*" | tee -a "$D/runner.log"; }
