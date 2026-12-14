@@ -183,6 +183,8 @@ pub(crate) static BOOL01: &[&str] = &[
 /// rest of that section is in FLAGS or UNREAD), and the benchmark harness and tool variables
 /// (benchmarks/harness/README.md, tools/ww_env.sh). Names ending in `_` are prefixes.
 pub(crate) static EXTERNAL: &[&str] = &[
+    // Harness: turn_ttft.sh's idle restorer (removed on fix/ops-pass3; entry kept until that lands).
+    "WW_TURN_IDLE_RESTORE_S",
     // [setup] names not in FLAGS / UNREAD.
     "WW_ENV_FILE", "WW_EXTRA_COMPOSE", "WW_TARGET_CPU",
     // Harness and tools.
