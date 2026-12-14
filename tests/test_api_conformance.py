@@ -1,6 +1,7 @@
 """Replay tests/fixtures/api/ through the official openai / anthropic SDK parsers (tools/api_conformance.py).
 Skipped when the SDKs are not importable; run them with
 `uv run --no-project --with openai --with anthropic python tools/api_conformance.py`."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import contextlib
 import importlib.util
 import io

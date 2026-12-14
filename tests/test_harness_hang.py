@@ -6,6 +6,7 @@ The engine's step watchdog (WW_STEP_HANG_S, 300 s) used to end a hung bench engi
 - hang/hang_watchdog.sh also fires on GET /health 503 "down" (the engine's own verdict), once;
 - the fault greps (lib.sh FATAL_RE, warm_bracket.py FATAL) match the engine's `engine down: step hang: ...` line.
 No GPU, no engine: stub docker and a stub HTTP server."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import http.server
 import json
 import os

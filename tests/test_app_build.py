@@ -1,5 +1,6 @@
 """App-building fixture (tools/app_build.py) against an in-process fake OpenAI server, and its `app` phase in
 benchmarks/harness/warm_bracket.py (phase summary, report columns, mock session). CPU only."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import argparse
 import contextlib
 import io

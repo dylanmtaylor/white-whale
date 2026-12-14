@@ -35,6 +35,22 @@ env -u SHELLOPTS bash tools/ww_build.sh cargo test --release --locked --features
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
+### Test sandbox
+
+No test reaches the host's docker, GPUs or systemd, production, or the real build markers and locks (since 2026-12-13, [ops review pass 5, I1–I3](notes/code-review-ops-pass5-2026-12-13.md#53-high-findings)). `tests/_sandbox.py` sets this up; every test module imports it first.
+
+| Part | What it does |
+|---|---|
+| Deny stubs | `docker`, `nvidia-smi`, `systemctl`, `systemd-run` and `journalctl` go first on `PATH`; each logs its arguments to the run's `blocked.log` and exits 97. A test that needs a working fake puts its own stub before them |
+| Private paths | `WW_MEASURING_FILE`, `WW_MEASURING_PROTOCOL`, `WW_GPU_LOCK`, `WW_BUILD_LOCK`, `WW_BUILD_STATE_DIR`, `WW_BUILD_TARGET` in a temporary directory; `WW_BUILD_SCOPE=0`; `WW_PROD_REPO` a scratch checkout whose `tools/ww` is a deny stub; `WW_RESTORE_CMD` a deny stub |
+| Stub engine | `WW_TEST_SANDBOX_BASE`: a loopback HTTP server (`/health`, `/v1/models`). `tools/ww`, `tools/ww_env.py`, `lib.sh` and `warm_bracket.sh` use it instead of `127.0.0.1:8001` when neither `WW_BASE` nor `WW_PORT` is set |
+| Second belt | `WW_TEST_SANDBOX=1`: `tools/ww up`, `down`, `switch-image`, `unpin`, `rollback` and `deploy/build-image.sh` (except `DRY_RUN=1`) refuse with exit 3. `tools/test_all.sh` and CI set it for the whole suite |
+| `_sandbox.env(**extra)` | The one environment helper: strips `SHELLOPTS` and every `WW_*` and legacy-prefix name, re-applies the sandbox settings, then `extra`. `ww=True` leaves `WW_TEST_SANDBOX` out for a test that drives `tools/ww up` / `down` against its own fake docker |
+| Verdict | A test that reached a deny stub fails, unless it is decorated with `_sandbox.expect_blocked(NAME)` (then it asserts the calls with `_sandbox.blocked_since`). A blocked call outside a test fails the run at exit (status 1, the log printed); a clean run ends with `test sandbox: blocked-command log empty` |
+
+- `tests/test_sandbox.py` enforces the import and fails on any subprocess call that names `docker`, `nvidia-smi`, `systemctl`, `systemd-run`, `journalctl`, `tools/ww` or `build-image.sh` without a `# sandbox: <why it is safe>` comment (`// sandbox:` for `Command::new` in Rust tests).
+- `WrapperFreezeScope` creates real systemd scopes: it runs only with `WW_TEST_REAL_SCOPES=1`, set by a person outside a GPU session.
+
 Counts on 2026-12-09 (`fix/tests`):
 
 | Suite | Passed | Ignored / skipped |
@@ -121,23 +137,20 @@ Pack-dependent CPU tests (since 2026-12-13, [ops review M13](notes/code-review-o
 - **Not in CI:** the engine crate's `cargo test`. Its build script compiles the CUDA kernels with nvcc, and the production features need the pack's `recipe/` kernels and a FlashInfer checkout. It runs on the GPU host with `tools/test_all.sh` before every promotion.
 - Every action is pinned by commit SHA, with the tag in a comment.
 
-`env -u SHELLOPTS bash tools/test_gpu.sh [--no-features] [TEST_FILTER]` runs the ignored tests (`--include-ignored --test-threads=1`) on `WW_GPUS` (default 1,2) with the engine flags of the command below and the production features. Its compile runs first through `tools/ww_build.sh` (memory cap, shared target directory, frozen in timed windows); then each test target runs through the wrapper. Its test phase first waits until no GPU session is in progress (a session's driver ends only once production is up or known DOWN), then checks that no process holds one of the inference GPUs (`WW_BUILD_TEST_GATE`), right before the target's tests. A busy card stops the run with exit 1 (since 2026-12-13, [ops review pass 3, R5](notes/code-review-ops-pass3-2026-12-13.md#r5-the-unfrozen-test-phase-overlaps-later-windows); check after the wait: [pass 4, S4](notes/code-review-ops-pass4-2026-12-13.md#s4-the-gpu-tests-can-start-on-cards-production-is-booting-on)). Stop the serving profile first and restart it afterwards (commands below).
+`env -u SHELLOPTS bash tools/test_gpu.sh [--no-features] [TEST_FILTER]` runs the ignored tests (`--include-ignored --test-threads=1`) on `WW_GPUS` (default 1,2) with the engine flags of the command below and the production features. Its compile runs first through `tools/ww_build.sh` (memory cap, shared target directory, frozen in timed windows); then each test target runs through the wrapper. Its test phase first waits until no GPU session is in progress (a session's driver ends only once production is up or known DOWN), then checks that no process holds one of the inference GPUs (`WW_BUILD_TEST_GATE`), right before the target's tests. Before the check it takes the GPU job lock (`WW_GPU_LOCK`, default `/tmp/ds4-gpu-job.lock`, which every harness boot holds) and holds it until the target's tests end; a lock held by another process stops the run with exit 75, and a caller that holds it already (`flock /tmp/ds4-gpu-job.lock tools/test_gpu.sh`) passes it down (since 2026-12-13, [ops review pass 5, T3](notes/code-review-ops-pass5-2026-12-13.md#t3-the-gpu-test-gate-takes-no-gpu-lock)). A busy card stops the run with exit 1 (since 2026-12-13, [ops review pass 3, R5](notes/code-review-ops-pass3-2026-12-13.md#r5-the-unfrozen-test-phase-overlaps-later-windows); check after the wait: [pass 4, S4](notes/code-review-ops-pass4-2026-12-13.md#s4-the-gpu-tests-can-start-on-cards-production-is-booting-on)). Stop the serving profile first and restart it afterwards (commands below).
 
 ## GPU and checkpoint tests
 
-The GPU suite needs exclusive use of both inference GPUs. Let active requests finish before stopping the coding profile.
+The GPU suite needs exclusive use of both inference GPUs. Let active requests finish before stopping production.
 
-- Run the commands below from the checkout root with the same exported `WW_API_KEY` (or `LITELLM_MASTER_KEY`) used at startup.
-- Or add `--env-file deploy/.env` immediately after `docker compose` in both commands.
-- When production runs the TP2 profile, stop it with `tools/ww down` instead and start it again with `tools/ww up` (same env files, [Operate](operate.md#commands)).
+- Run the commands below from the production checkout root (`tools/ww` reads its env files, [Operate](operate.md#commands)).
+- `tools/test_gpu.sh` exports the engine flags the fixtures were validated with, sets `CUDA_VISIBLE_DEVICES` from `WW_GPUS`, builds through the wrapper and holds the GPU job lock during each target's tests.
 - The suite includes checkpoint tokenizer, real EXL3, attention, peer-copy, speculative rollback and sampling fixtures.
 
 ```sh
-export WW_RUN_UID="$(id -u)" WW_RUN_GID="$(id -g)"
-docker compose -f compose.yml -f deploy/profiles/decode-round2.yml -f deploy/profiles/coding.yml -f deploy/profiles/concurrent-coding.yml stop
-export CUDA_VISIBLE_DEVICES="$(nvidia-smi --query-gpu=name,uuid --format=csv,noheader | awk -F', ' '/RTX PRO 6000/{print $2}' | paste -sd,)"
-WW_DRAFTER=code WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PREFIX_DIR= WW_PROMPT_LOOKUP=1 WW_OUTPUT_LOOKUP=repeated WW_ADAPTIVE_LOOKUP=1 WW_LOOKUP_K=128 WW_C1_OUTPUT_CONSENSUS=1 WW_AGENT_TEXT_CACHE=1 WW_IDLE_TOOL_PREFILL_MAX_TOKENS=32768 WW_BATCH_TOPK=1 WW_EXTEND_REPETITION=1 WW_HEAD_ROW_TILES=1 WW_EXPERT_EVICTION=lfu WW_TEST_DEVICE=0 WW_TEST_CUDA_DEVICE=0 WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 cargo test --release --locked -- --include-ignored --test-threads=1
-docker compose -f compose.yml -f deploy/profiles/decode-round2.yml -f deploy/profiles/coding.yml -f deploy/profiles/concurrent-coding.yml up --no-build -d --wait
+tools/ww down
+env -u SHELLOPTS bash tools/test_gpu.sh            # [--no-features] [TEST_FILTER] [-- libtest args]
+tools/ww up
 ```
 
 ### FlashInfer SM120 prompt attention
@@ -153,14 +166,13 @@ CUDA_VISIBLE_DEVICES="$(nvidia-smi -i 1 --query-gpu=uuid --format=csv,noheader)"
   cargo test --release --features flashinfer-prefill cuda_flash_mla -- --ignored --nocapture
 ```
 
-Build the two-rank expert and FlashInfer kernels into the serving image from the engine checkout. The build uses the model pack's `recipe/` folder and needs the pinned FlashInfer source tree.
+The serving image always carries the two-rank expert and FlashInfer kernels: `deploy/build-image.sh` builds with both features (the model pack's `recipe/` folder and the pinned FlashInfer source tree). Build a candidate image through the wrapper; it gets `white-whale:<sha>` and never moves `white-whale:latest`:
 
 ```sh
-cargo build --release --locked --features recipe-prefill,flashinfer-prefill
-docker build -t white-whale:latest .   # the tp2-prefill.yml default (WW_TP2_IMAGE)
-export WW_FLASHINFER_PREFILL=1
-docker compose -f compose.yml -f deploy/profiles/decode-round2.yml -f deploy/profiles/coding.yml -f deploy/profiles/concurrent-coding.yml -f deploy/profiles/tp2-prefill.yml up -d --force-recreate --no-build --wait
+env -u SHELLOPTS bash tools/ww_build.sh deploy/build-image.sh host   # white-whale:<sha>
 ```
+
+Never roll production by hand: no manual build or tag of `white-whale:latest` and no recreate of the production container. A tested candidate goes to production through [Image selection](operate.md#image-selection): `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` (the image a session tested) or `tools/ww switch-image white-whale:<sha>`, then `tools/ww down && tools/ww up` ([ops review pass 5, T1](notes/code-review-ops-pass5-2026-12-13.md#t1-a-documented-manual-roll)). `WW_FLASHINFER_PREFILL` is on in the TP2 profile; to try a different value, use a harness boot (`ENV=VAL` arguments), not production.
 
 ### SM120 E4M3 prompt index scores
 

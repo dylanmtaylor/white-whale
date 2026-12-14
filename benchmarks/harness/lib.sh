@@ -50,6 +50,8 @@ while IFS= read -r _f; do [ -f "$_f" ] && ENV_ARGS=(--env-file "$_f" "${ENV_ARGS
 unset _f
 PORT="${WW_PORT:-8001}"
 BASE="${WW_BASE:-http://127.0.0.1:$PORT}"
+# Test sandbox (tests/_sandbox.py): a default URL points at the sandbox's stub server, never at a real engine on 8001
+if [ -n "${WW_TEST_SANDBOX_BASE:-}" ] && [ -z "${WW_BASE:-}${WW_PORT:-}" ]; then BASE=$WW_TEST_SANDBOX_BASE; fi
 # The harness engine's container (override.yml container_name). Compose service key: white-whale, as in compose.yml;
 # the container name differs from production's (white-whale) so the two are never confused.
 SERVICE=white-whale-bench
@@ -266,11 +268,12 @@ apply_env() {
 
 # production_env CMD...: run CMD without any harness setting: every SETUP_VARS name and every exported
 # WW_* name (and legacy-prefix name) is removed (the production compose would otherwise pick them up over the env
-# files). WW_ENV_FILE stays: it names the env files (and the key) production starts with, not a server setting.
+# files). WW_ENV_FILE stays: it names the env files (and the key) production starts with, not a server setting. So do
+# the test sandbox's WW_TEST_SANDBOX* names (tests/_sandbox.py): tools/ww refuses up / down under WW_TEST_SANDBOX=1.
 production_env() {
     local unset=(-u SHELLOPTS) n
     for n in "${SETUP_VARS[@]}" $(compgen -e); do
-        case $n in WW_ENV_FILE) ;; WW_*|DS4_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac  # ww-env: legacy (exported legacy names are stripped too)
+        case $n in WW_ENV_FILE|WW_TEST_SANDBOX|WW_TEST_SANDBOX_*) ;; WW_*|DS4_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac  # ww-env: legacy (exported legacy names are stripped too)
     done
     env "${unset[@]}" "$@"
 }

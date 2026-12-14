@@ -1,6 +1,7 @@
 """CPU tests for tools/ww (docs/operate.md): every subcommand against a fake `docker` on PATH (calls recorded) and,
 for status / client, benchmarks/harness/mock_engine.py. Each test runs ww from a scratch copy of the checkout
 (compose files, CHANGELOG.md, tools/ww, tools/ww_env.py), so deploy/.env writes never touch this checkout."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import json
 import os
 import shutil
@@ -67,6 +68,7 @@ class WwTestCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def ww(self, *args, env=None, check=True):
+        # sandbox: a scratch copy of tools/ww, PATH = a private bin with a fake docker only, HOME private
         r = subprocess.run([sys.executable, "-I", str(self.repo / "tools" / "ww"), *args],
                            env=self.env | (env or {}), capture_output=True, text=True, timeout=60)
         if check:
@@ -160,6 +162,7 @@ class Up(WwTestCase):
                  "print(json.dumps(ww.compose_overrides(pathlib.Path('/p'))))\n")
         for extra, want in ((sudo, {"WW_HOST_PREFIX_DIR": "/p"}), ({"HOME": me.pw_dir}, {}),
                             (sudo | {"WW_HOST_PREFIX_DIR": "/q"}, {})):
+            # sandbox: a scratch copy of tools/ww, read-only probe in a private environment
             r = subprocess.run([sys.executable, "-I", "-c", probe, str(self.repo / "tools" / "ww")],
                                env=self.env | extra, capture_output=True, text=True)
             self.assertEqual(json.loads(r.stdout or "null"), want, (extra, r.stderr))
@@ -594,6 +597,7 @@ class Images(WwTestCase):
         self.assertIn("oldest image", r.stderr)
 
     def test_the_real_changelog_parses(self):
+        # sandbox: rollback --dry-run prints the target and changes nothing
         out = subprocess.run([sys.executable, "-I", str(REPO / "tools/ww"), "rollback", "--dry-run"],
                              env={"PATH": os.environ["PATH"], "HOME": str(self.t / "home"),
                                   "WW_TP2_IMAGE": "white-whale:latest", "WW_ENV_FILE": str(self.t / "none")},
@@ -625,7 +629,7 @@ class BuildImage(unittest.TestCase):
         kernel = t / "recipe" / "kernels" / "xmoe_do_i8" / "dof_gemm.cu"
         kernel.parent.mkdir(parents=True)
         kernel.write_text("")
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("WW_", "DS4_")) and k != "SHELLOPTS"} | {
+        self.env = _sandbox.env() | {
             "DRY_RUN": "1", "WW_RECIPE_DIR": str(t / "recipe")}
         self.env.pop("LATEST", None)
         self.env.pop("FORCE", None)
@@ -636,6 +640,7 @@ class BuildImage(unittest.TestCase):
     def build(self, *args, deploy_env=None, env=None):
         if deploy_env is not None:
             (self.repo / "deploy" / ".env").write_text(deploy_env)
+        # sandbox: a scratch checkout copy, DRY_RUN=1 under WW_TEST_SANDBOX=1
         return subprocess.run(["bash", str(self.repo / "deploy" / "build-image.sh"), "source", *args],
                               env=self.env | (env or {}), capture_output=True, text=True, timeout=60)
 
@@ -721,6 +726,63 @@ class BuildImage(unittest.TestCase):
         r = self.build(env={"WW_TP2_IMAGE": "x:y"})   # the shell environment too
         self.assertEqual(self.tags(r), [f"white-whale:{self.sha}"])
         self.assertIn("pinned to x:y", r.stderr)
+
+    # Ops review pass 5, T2: the roll promotes the image a session tested (a retag, nothing is built)
+    def promote(self, image, env=None):
+        bin_ = self.t / "pbin"
+        bin_.mkdir(exist_ok=True)
+        docker = bin_ / "docker"   # sandbox: a private fake docker first on PATH (tests/_sandbox.py deny stubs behind)
+        docker.write_text(f'#!/bin/sh\necho "docker $*" >> {self.t}/pcalls\n'
+                          'case "$1 $2" in "image inspect") [ -n "$MISSING" ] && exit 1; '
+                          'echo "sha256:0123abcd 89abcdef0123"; exit 0 ;; esac\nexit 0\n')
+        docker.chmod(0o755)
+        e = self.env | {"PATH": f"{bin_}:{self.env['PATH']}", "LATEST": "1"} | (env or {})
+        # sandbox: a scratch checkout copy, a private fake docker, DRY_RUN=1 under WW_TEST_SANDBOX=1
+        return subprocess.run(["bash", str(self.repo / "deploy" / "build-image.sh"), "promote", image],
+                              env=e, capture_output=True, text=True, timeout=60)
+
+    def pcalls(self):
+        p = self.t / "pcalls"
+        return p.read_text().splitlines() if p.exists() else []
+
+    def test_promote_retags_an_existing_image_only(self):
+        r = self.promote("white-whale:abc1234")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        tags = [l for l in r.stdout.splitlines() if l.startswith("+ ")]
+        self.assertEqual(tags, ["+ docker tag white-whale:abc1234 white-whale:latest",
+                                "+ docker tag white-whale:abc1234 ds4-flash-rs:ww-env-latest"])
+        self.assertIn("revision 89abcdef0123", r.stdout)
+        self.assertNotIn("docker build", r.stdout + r.stderr)
+        self.assertNotIn("cargo", r.stdout)
+        self.assertIn("tools/ww down && tools/ww up", r.stderr)
+        self.assertEqual([c.split()[:3] for c in self.pcalls()], [["docker", "image", "inspect"]])
+        # a pin is named (production follows white-whale:latest only once unpinned)
+        r = self.promote("white-whale:abc1234", env={"WW_TP2_IMAGE": "white-whale:old"})
+        self.assertIn("production is pinned to white-whale:old", r.stderr)
+
+    def test_promote_refusals(self):
+        for image, env, rc, msg in (
+                ("white-whale:abc1234", {"LATEST": ""}, 1, "run it with LATEST=1"),
+                ("white-whale:gone", {"MISSING": "1"}, 1, "image white-whale:gone is not present locally"),
+                ("white-whale:latest", {}, 1, "is a moving tag"),
+                ("", {}, 1, "name the tested image"),
+                ("white-whale:abc1234", {"DRY_RUN": "0"}, 3, "refused under WW_TEST_SANDBOX=1")):
+            with self.subTest(image=image, env=env):
+                (self.t / "pcalls").unlink(missing_ok=True)
+                r = self.promote(image, env=env)
+                self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+                self.assertIn(msg, r.stderr)
+                self.assertFalse([c for c in self.pcalls() if " tag " in f" {c} "], "nothing may be tagged")
+        self.assertEqual(self.pcalls(), [], "the sandbox refusal comes before any docker call")
+
+    def test_the_sandbox_refuses_every_real_build(self):
+        # second belt (ops review pass 5, I1): WW_TEST_SANDBOX=1 without DRY_RUN=1 never reaches docker or cargo
+        for mode in ("source", "host"):
+            # sandbox: asserts the WW_TEST_SANDBOX=1 refusal (exit 3, before any docker or cargo call)
+            r = subprocess.run(["bash", str(self.repo / "deploy" / "build-image.sh"), mode],
+                               env=self.env | {"DRY_RUN": "0"}, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertIn("refused under WW_TEST_SANDBOX=1", r.stderr)
 
 
 class Packaging(unittest.TestCase):

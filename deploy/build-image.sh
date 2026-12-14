@@ -2,6 +2,7 @@
 # Build the White Whale engine image (docs/notes/portability-2026-12-09.md).
 #
 # Usage: deploy/build-image.sh [source|host] [TAG]
+#        LATEST=1 deploy/build-image.sh promote IMAGE
 #   source  (default) self-contained image from this checkout: deploy/Dockerfile.source compiles the engine
 #           in a pinned nvidia/cuda:13.5.0-devel builder and bundles the CUDA runtime libraries. Needs only
 #           Docker with BuildKit and the model pack's recipe/ directory. Run the result with
@@ -19,6 +20,12 @@
 #           and nothing else, and prints the two ways to run it: `LATEST=1 deploy/build-image.sh host` (production
 #           follows white-whale:latest) or `tools/ww switch-image white-whale:<short sha>` (a pin). A checkout with
 #           uncommitted changes or untracked files only prints a warning that names them.
+#   promote the roll (since 2026-12-13, ops review pass 5, T2): moves white-whale:latest and the alias to IMAGE, an image
+#           that exists locally (the one a session tested, e.g. white-whale:<sha>); nothing is built. Needs LATEST=1
+#           (the tag rule). Prints the image's revision label; then tools/ww down && tools/ww up. DRY_RUN=1 prints the
+#           docker tag commands (the existence check still runs).
+#
+# Test sandbox: with WW_TEST_SANDBOX=1 (tests/_sandbox.py) every mode except DRY_RUN=1 refuses with exit 3.
 #
 # Environment: WW_MODEL_DIR (default /mnt/models/dsv41-flash-exl3), WW_RECIPE_DIR (default
 # $WW_MODEL_DIR/recipe), WW_FLASHINFER_DIR (host: required; source: optional offline copy, else fetched),
@@ -35,6 +42,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=../tools/ww_env.sh
 source tools/ww_env.sh; ww_env_import  # legacy-prefix exports -> WW_*
 die() { echo "build-image: $*" >&2; exit 1; }
+# second belt of the test sandbox (tests/_sandbox.py; the fake docker is the first): no real build or tag from a test
+if [[ ${WW_TEST_SANDBOX:-} == 1 && ${DRY_RUN:-0} != 1 ]]; then
+    echo "build-image: refused under WW_TEST_SANDBOX=1 (the test sandbox, tests/_sandbox.py); DRY_RUN=1 only" >&2
+    exit 3
+fi
 # The env files compose reads (the bridge first, then deploy/.env; first non-empty value wins, as for compose) fill
 # the build names that are not exported.
 while IFS= read -r envf; do
@@ -51,6 +63,33 @@ here=$(pwd -P)
 # Primary name white-whale (stage 2 of the rename); the moving tags follow LATEST=1 only (header, "Tag rule").
 MOVING_TAGS=(white-whale:latest ds4-flash-rs:ww-env-latest)
 case ${LATEST:-} in ""|0|1) ;; *) die "LATEST=1 moves the moving tags; LATEST=$LATEST is not a value" ;; esac
+
+# promote IMAGE: the roll moves the moving tags to the image a session tested; nothing is built (header, "promote")
+if [[ $mode == promote ]]; then
+    src=${2:-}
+    [[ -n $src ]] || die "promote: name the tested image (deploy/build-image.sh promote white-whale:<sha>)"
+    [[ ${LATEST:-0} == 1 ]] || die "promote moves white-whale:latest: run it with LATEST=1 (the tag rule)"
+    for t in "${MOVING_TAGS[@]}"; do
+        [[ $src != "$t" ]] || die "promote: $src is a moving tag; name the tested image (white-whale:<sha>)"
+    done
+    info=$(docker image inspect -f '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$src" \
+        2>/dev/null) || die "promote: image $src is not present locally (build or pull it; nothing was tagged)"
+    id=${info%% *}; label=${info#* }
+    echo "build-image: promoting $src (id ${id#sha256:}, revision ${label:-<no revision label>})"
+    for t in "${MOVING_TAGS[@]}"; do run docker tag "$src" "$t"; done
+    if [[ ${DRY_RUN:-0} != 1 ]]; then
+        [[ $(docker image inspect -f '{{.Id}}' "$src" "${MOVING_TAGS[@]}" | sort -u | wc -l) == 1 ]] \
+            || die "tags disagree: $src ${MOVING_TAGS[*]}"
+        echo "build-image: white-whale:latest and ds4-flash-rs:ww-env-latest now name $src"
+    fi
+    pin=${WW_TP2_IMAGE:-}
+    if [[ -n $pin && $pin != white-whale:latest && $pin != ds4-flash-rs:ww-env-latest ]]; then
+        echo "build-image: production is pinned to $pin (WW_TP2_IMAGE) and follows white-whale:latest only after" \
+             "\`tools/ww switch-image latest\`" >&2
+    fi
+    echo "build-image: then tools/ww down && tools/ww up (docs/operate.md, Image selection)" >&2
+    exit 0
+fi
 tag=${2:-white-whale:$(git rev-parse --short=7 HEAD 2>/dev/null || echo local)}
 names=("$tag")
 if [[ ${LATEST:-0} == 1 ]]; then for t in "${MOVING_TAGS[@]}"; do [[ $t == "$tag" ]] || names+=("$t"); done; fi
@@ -98,7 +137,7 @@ host)
     run docker build --label "org.opencontainers.image.revision=$rev" --build-arg "REVISION=$rev" \
         --build-arg "TARGET_CPU=${WW_TARGET_CPU:-}" "${tags[@]}" .
     ;;
-*) die "unknown mode $mode (source or host)" ;;
+*) die "unknown mode $mode (source, host or promote)" ;;
 esac
 # How to run this build (the tag rule in the header). A production pin (WW_TP2_IMAGE in the env files or the shell)
 # wins over white-whale:latest: name it. Information only; it changes no tag.

@@ -1,6 +1,7 @@
 """benchmarks/harness/analysis/prefix_tier_replay.py against session W's raw data (docs/notes/
 burst-ttft-and-share-extents-2026-12-13.md section 9): the replay of the measured rules reproduces every arm's RAM
 bytes, burst counters and wave-1 restore sources, and `WW_PREFIX_EVICT=chain` keeps every last_prefix. CPU only."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import sys
 import unittest
 from pathlib import Path

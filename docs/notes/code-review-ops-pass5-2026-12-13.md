@@ -207,7 +207,7 @@ At import it:
 2. sets `WW_MEASURING_FILE`, `WW_MEASURING_PROTOCOL`, `WW_GPU_LOCK`, `WW_BUILD_LOCK`, `WW_BUILD_STATE_DIR`,
    `WW_PROD_REPO` and `WW_RESTORE_CMD` (the deny stub) to temporary paths in `os.environ`;
 3. provides `_sandbox.env(**extra)`, the one replacement for the helpers in 5.1: it strips the caller's
-   `WW_*` / `DS4_*` names and re-applies step 2;
+   `WW_*` / `DS4_*` names and re-applies step 2; <!-- ww-env: legacy -->
 4. fails the run at exit when the deny log is not empty.
 
 - Tests that need a working fake `docker` already put theirs first on `PATH` (`test_ww.py` replaces `PATH`
@@ -225,3 +225,46 @@ At import it:
   not run (loopback GETs to the session's port).
 - The production checkout and session AD's files were not opened; T3's session evidence comes from session AC's
   committed `session.sh`.
+
+## 7. Fixed (2026-12-13, branch `fix/ops-pass5`)
+
+The test isolation fix follows 5.4: one mechanism, `tests/_sandbox.py`, plus a second belt in the scripts. Its one
+place: [Testing, Test sandbox](../testing.md#test-sandbox).
+
+| Finding | Change |
+|---|---|
+| I1–I3, 5.1 | `tests/_sandbox.py`, imported first by every test module: deny stubs (`docker`, `nvidia-smi`, `systemctl`, `systemd-run`, `journalctl`: log argv, exit 97) first on `PATH`; private markers, locks, build state and target; `WW_PROD_REPO` a scratch checkout with a deny-stub `tools/ww`; `WW_RESTORE_CMD` a deny stub; `WW_BUILD_SCOPE=0`; a stub engine (`WW_TEST_SANDBOX_BASE`) |
+| I1–I3 verdict | A test that reaches a deny stub fails unless it declares `_sandbox.expect_blocked(NAME)`; a blocked call outside a test fails the run at exit |
+| 5.1 helpers | `_sandbox.env(**extra)` strips `WW_*` and legacy names, then re-applies the sandbox settings. The four stripping helpers and `test_ww.py` `BuildImage` use it |
+| Second belt | `WW_TEST_SANDBOX=1` (set by the sandbox, `tools/test_all.sh` and CI): `tools/ww up`, `down`, `switch-image`, `unpin`, `rollback` and `deploy/build-image.sh` (not `DRY_RUN=1`) refuse with exit 3. `lib.sh` `production_env` keeps the `WW_TEST_SANDBOX*` names |
+| Loopback probes | `tools/ww`, `tools/ww_env.py` `base_url`, `lib.sh` and `warm_bracket.sh` use `WW_TEST_SANDBOX_BASE` when neither `WW_BASE` nor `WW_PORT` is set: no test probes `127.0.0.1:8001` |
+| Enforcement | `tests/test_sandbox.py`: the first import of every test module; every subprocess call (and Rust `Command::new`) that names `docker`, `nvidia-smi`, `systemctl`, `systemd-run`, `journalctl`, `tools/ww` or `build-image.sh` carries a `sandbox:` comment; runtime checks of the stubs, `env()`, the stub engine and the refusals |
+| T1 | `docs/testing.md`: the FlashInfer block builds `white-whale:<sha>` through the wrapper and links [Image selection](../operate.md#image-selection); the GPU-suite block is `tools/ww down`, `tools/test_gpu.sh`, `tools/ww up`. `tests/test_docs.py` `NoManualRoll` rejects a manual roll in any command block outside the dated records |
+| T2 | `LATEST=1 deploy/build-image.sh promote <image>`: checks the image exists, moves `white-whale:latest` and the alias to it, prints its revision label, builds nothing; refused without `LATEST=1`, for a moving tag or a missing image, and under `WW_TEST_SANDBOX=1` (no `tools/ww promote`). AGENTS.md: "Roll = promote the session-tested image, never rebuild HEAD at roll time"; also `docs/operate.md`, `CONTRIBUTING.md`, `docs/workstation.md` |
+| T3 | `WW_BUILD_TEST_LOCK`: the wrapper takes the lock (`flock -n`) after its test-phase wait, before the GPU gate, and holds it until the tests end (exit 75 when another process holds it; a caller's inherited descriptor counts as taken). `tools/test_gpu.sh` passes `WW_GPU_LOCK` (default `/tmp/ds4-gpu-job.lock`) |
+
+Tests converted:
+
+- `test_turn_ttft.py` `test_real_run_requires_the_session_dir` (the incident test): `expect_blocked("docker")`; asserts the only call is `docker ps -q -f name=^white-whale$` and the last line is `production: DOWN`.
+- `test_harness_restore.py` `StubRunTests` / `TurnTtftEndOfStep`, `test_warm_bracket.py` `RealPathSafetyTests`: markers, locks and state are the sandbox's (inherited); `WW_TEST_SANDBOX` is dropped because they drive `tools/ww down` against their own fake docker.
+- `test_harness_measuring.py`: `scope_available()` no longer runs at import; `WrapperFreezeScope` runs only with `WW_TEST_REAL_SCOPES=1` (a person, outside a GPU session), with the real `PATH`.
+- `test_prefix_grid.py` `test_real_run_requires_an_image`: sandbox environment; asserts no blocked call.
+- `test_portability.py` `RestoreProduction`: `tools/ww up` / `down` against the fake docker, health probe on the stub engine.
+- `test_ww_env.py` `run_gate`: a private `journalctl` stub.
+
+New tests: `tests/test_sandbox.py` (10), `test_ww.py` `BuildImage` promote and sandbox refusals (3),
+`test_harness_measuring.py` `test_gpu_suite_takes_the_gpu_job_lock`, `test_docs.py` `NoManualRoll`.
+
+| Check | Result |
+|---|---|
+| `WW_TEST_SANDBOX=1 python3 -m unittest discover -s tests -p 'test_*.py'` | `Ran 507 tests`, `OK (skipped=21)`; `test sandbox: blocked-command log empty (8 expected calls)` |
+| First full run, before the conversions | 27 failures, 1 error; the sandbox caught 2 restores that reached its `WW_RESTORE_CMD` deny stub and every `tools/ww down` the second belt refused |
+| `bash -n` on the changed scripts; docs checks | Pass |
+
+- Not run: no GPU, Docker, build or `tools/test_all.sh` cargo step; `WrapperFreezeScope` (opt-in).
+- Also fixed: `tools/env_rename.py --check .` failed on line 210 of this note (a legacy-prefix name in the text); the
+  line now carries the `ww-env: legacy` marker, its text unchanged.
+- Open (Low, section 4): `gpus_free` on a failing `nvidia-smi`, `STEP=end` without `WW_BENCH_OUT`, the refused step's
+  container check, `LATEST` as an inherited name, a SIGKILLed driver, the stale text in `deploy/tag-alias.sh` and the
+  harness README. T3 holds only while the session holds the GPU lock: session scripts that only probe it between boots
+  (`flock -n … true`) still leave a gap; they should hold it for the whole session.

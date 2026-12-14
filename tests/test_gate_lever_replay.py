@@ -1,6 +1,7 @@
 """gate_lever_replay.py: synthetic traces with hand-computed answers (lever A exact / probe / unknown rounds, lever B
 skip, probe, recovery and lost tokens), the skip state machine against the engine's test script
 (src/gate_levers_tests.rs), and the lever fields in confidence_replay's parser and policy check."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import io
 import sys
 import tempfile

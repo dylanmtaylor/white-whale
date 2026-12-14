@@ -3,6 +3,7 @@ benchmarks/harness/plans/turn-ttft-bracket.md). CPU only: the classifier on the 
 (tests/fixtures/turn_ttft: P1 P2 T1 T2 of benchmarks/results/agents/think-style-verify-20261210, rows and the
 restore / prefill log lines only) must reproduce docs/notes/turn-ttft-sub-grid-2026-12-11.md sections 2.1 / 2.2; the
 chain re-send runs against the mock engine (benchmarks/harness/mock_engine.py)."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import json
 import os
 import subprocess
@@ -27,11 +28,6 @@ FULL = {"plan-configurator-state": "bd69ad3e189934fdbc065c61b7a2f33ef358963c0d10
         "plan-rust-async": "2c10e19dcca42da9520663e54e1c48281a5476a9aa4e539790798d80cd041864",
         "plan-dashboard-spec": "276dd8351570634e2b56d48080d0f882ddfce80b6d6fb2be0be32675b66a75b0"}
 PROJECT = {t["id"]: t["project"] for t in ab.ALL_TASKS}
-
-
-def env():
-    e = {k: v for k, v in os.environ.items() if k != "SHELLOPTS" and not k.startswith(("WW_", "DS4_"))}
-    return e
 
 
 class Classifier(unittest.TestCase):
@@ -86,7 +82,7 @@ class Classifier(unittest.TestCase):
     def test_classes_cli(self):
         r = subprocess.run([sys.executable, "-I", str(HARNESS / "turn_ttft.py"), "classes",
                             *(str(FIX / f"{n}.jsonl") for n in ("P1", "P2", "T1", "T2"))],
-                           capture_output=True, text=True, env=env())
+                           capture_output=True, text=True, env=_sandbox.env())
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("| all | 125 | 1.033 /", r.stdout)
 
@@ -195,7 +191,7 @@ class Select(unittest.TestCase):
                 turn_row("a", 0, 0, 40000, 39936, "last_prefix"), turn_row("a", 0, 1, 40400, 39936, "turn", 400, "x")])
             (b / "g1.jsonl").write_text(json.dumps(rec) + "\n")
             r = subprocess.run([sys.executable, "-I", str(HARNESS / "prefix_grid.py"), "select", "--kind", "turn",
-                                "--out", d], capture_output=True, text=True, env=env())
+                                "--out", d], capture_output=True, text=True, env=_sandbox.env())
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             doc = json.loads((Path(d) / "select-turn.json").read_text())
             self.assertEqual([p["key"] for p in doc["requests"]], ["plan-rust-async/0.1"])
@@ -233,7 +229,7 @@ class SelectOwnExact(unittest.TestCase):
             (e / "g1.jsonl").write_text(json.dumps(rec) + "\n")
             out = Path(d) / "select-own-exact.json"
             r = subprocess.run([sys.executable, "-I", str(HARNESS / "turn_ttft.py"), "select", "--kind", "own-exact",
-                                "--src", str(e), "--out", str(out)], capture_output=True, text=True, env=env())
+                                "--src", str(e), "--out", str(out)], capture_output=True, text=True, env=_sandbox.env())
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             doc = json.loads(out.read_text())
             self.assertEqual((doc["kind"], [p["key"] for p in doc["requests"]]), ("own-exact", ["plan-rust-async/0.1"]))
@@ -343,7 +339,7 @@ class ClosedLoop(unittest.TestCase):
         a.temperature, a.seed_base = 0.0, None
         self.assertNotIn("--temperature", tt.closed_loop_argv(a))
         r = subprocess.run([sys.executable, "-I", str(HARNESS / "turn_ttft.py"), "closed-loop", "--resend",
-                            "space-reasoning", "--dry-run"], capture_output=True, text=True, env=env())
+                            "space-reasoning", "--dry-run"], capture_output=True, text=True, env=_sandbox.env())
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("--resend space-reasoning", r.stdout)
         self.assertIn("--user-delay 2.0", r.stdout)
@@ -374,10 +370,10 @@ class ClosedLoop(unittest.TestCase):
                 Path(d, f"{name}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in recs))
             cmd = [sys.executable, "-I", str(HARNESS / "turn_ttft.py"), "closed-pair", str(Path(d, "a.jsonl")),
                    str(Path(d, "b.jsonl")), "--max-session-delta"]
-            r = subprocess.run(cmd + [str(tt.MISMATCH_LIMIT_S)], capture_output=True, text=True, env=env())
+            r = subprocess.run(cmd + [str(tt.MISMATCH_LIMIT_S)], capture_output=True, text=True, env=_sandbox.env())
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue(json.loads(r.stdout)["gate"]["passed"])
-            r = subprocess.run(cmd + ["0.01"], capture_output=True, text=True, env=env())
+            r = subprocess.run(cmd + ["0.01"], capture_output=True, text=True, env=_sandbox.env())
             self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
 
 
@@ -421,7 +417,7 @@ class MatchedCriterion(unittest.TestCase):
                 Path(d, f"{name}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in recs))
             r = subprocess.run([sys.executable, "-I", str(HARNESS / "turn_ttft.py"), "closed-pair",
                                 str(Path(d, "a.jsonl")), str(Path(d, "b.jsonl")), "--matched"],
-                               capture_output=True, text=True, env=env())
+                               capture_output=True, text=True, env=_sandbox.env())
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             m = json.loads(r.stdout)["matched"]
             self.assertEqual((m["n"], m["unmatched"], m["gate"]["passed"]), (2, 0, True))
@@ -441,7 +437,7 @@ class MockChain(unittest.TestCase):
         port_file = Path(d) / f"port-{time.time_ns()}"
         p = subprocess.Popen([sys.executable, "-I", str(HARNESS / "mock_engine.py"), "--key", "mock-key",
                               "--log", str(Path(d) / "mock.log"), "--prefix-dir", str(Path(d) / "pfx"),
-                              "--port-file", str(port_file)], env=env())
+                              "--port-file", str(port_file)], env=_sandbox.env())
         self.addCleanup(lambda: (p.kill(), p.wait()))
         for _ in range(100):
             if port_file.exists() and port_file.read_text():
@@ -455,7 +451,7 @@ class MockChain(unittest.TestCase):
     def test_chain_and_resend_against_the_mock(self):
         with tempfile.TemporaryDirectory() as d:
             base = self.start_mock(d)
-            e = dict(env(), WW_API_KEY="mock-key")
+            e = dict(_sandbox.env(), WW_API_KEY="mock-key")
             src = Path(d) / "B"
             src.mkdir()
             r = subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "app_build.py"), "--base", base,
@@ -645,7 +641,7 @@ class Report(unittest.TestCase):
                                                                                    dict(tool=1.0, user=1.3),
                                                                                    "last_compute", 9000))]})
             r = subprocess.run([sys.executable, "-I", str(HARNESS / "turn_ttft_report.py"), d],
-                               capture_output=True, text=True, env=env())
+                               capture_output=True, text=True, env=_sandbox.env())
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("verdict: incomplete", r.stdout)
             self.assertTrue((Path(d) / "report.md").exists())
@@ -654,7 +650,7 @@ class Report(unittest.TestCase):
 
 class Driver(unittest.TestCase):
     def sh(self, *args, **kw):
-        e = dict(env(), **kw)
+        e = dict(_sandbox.env(), **kw)
         return subprocess.run(["bash", str(HARNESS / "turn_ttft.sh"), *args], capture_output=True, text=True, env=e)
 
     def test_syntax_and_dry_run(self):
@@ -726,24 +722,30 @@ class Driver(unittest.TestCase):
                      ("STEP=cold", "ARM=K"), ("nope",), ()):
             self.assertNotEqual(self.sh("--dry-run", *args).returncode, 0, args)
 
+    @_sandbox.expect_blocked("docker")
     def test_real_run_requires_the_session_dir(self):
-        # refused without touching production (read-only docker ps for the last line; ops review pass 4, S3)
+        # refused without touching production: its only command is the read-only docker ps of the last line (ops
+        # review pass 4, S3). That docker is the sandbox's deny stub, never the host's (ops review pass 5, I1: this
+        # test used to reach the real docker, one branch away from the production checkout's tools/ww up)
+        mark = _sandbox.log_size()
         r = self.sh("STEP=g1", WW_IMAGE="white-whale:test")
         self.assertEqual(r.returncode, 2)
         self.assertIn("WW_BENCH_OUT", r.stderr)
-        self.assertRegex(r.stdout.strip().splitlines()[-1], r"^production: (up|DOWN)$")
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "production: DOWN")   # the stub answers nothing
+        calls = _sandbox.blocked_since(mark)
+        self.assertEqual(calls, ["docker ps -q -f name=^white-whale$"], "only the read-only docker ps")
 
     def test_warm_bracket_prime_none(self):
         wb = str(HARNESS / "warm_bracket.sh")
         r = subprocess.run(["bash", wb, "--dry-run"], capture_output=True, text=True,
-                           env=dict(env(), PRIME="none", HOLD="1", WW_BENCH_OUT="/tmp/tt-hold"))
+                           env=dict(_sandbox.env(), PRIME="none", HOLD="1", WW_BENCH_OUT="/tmp/tt-hold"))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("held cold boot", r.stdout)
         self.assertIn("/tmp/tt-hold/prefix-scratch", r.stdout)
-        r = subprocess.run(["bash", wb, "--dry-run"], capture_output=True, text=True, env=dict(env(), PRIME="none"))
+        r = subprocess.run(["bash", wb, "--dry-run"], capture_output=True, text=True, env=dict(_sandbox.env(), PRIME="none"))
         self.assertNotEqual(r.returncode, 0)
         r = subprocess.run(["bash", wb, "--dry-run", "C"], capture_output=True, text=True,
-                           env=dict(env(), PRIME="none", HOLD="1"))
+                           env=dict(_sandbox.env(), PRIME="none", HOLD="1"))
         self.assertNotEqual(r.returncode, 0)
 
 

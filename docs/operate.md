@@ -38,7 +38,8 @@ Two rules, one condition each (since 2026-12-13, [ops review pass 4, S1 and S2](
 
 | Goal | Command |
 |---|---|
-| Production follows a new build | `LATEST=1 deploy/build-image.sh host`, then `tools/ww down && tools/ww up` |
+| Roll production to the image a session tested | `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` (a retag of the existing image, nothing is built; prints its revision label), then `tools/ww down && tools/ww up` |
+| Production follows a new build | `LATEST=1 deploy/build-image.sh host`, then `tools/ww down && tools/ww up`. Not for a roll: it builds the checkout's HEAD, which no session tested ([ops review pass 5, T2](notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)) |
 | Pin an image (a build, a release, a rollback target) | `tools/ww switch-image <image>`, then `tools/ww down && tools/ww up` |
 | Follow `white-whale:latest` again | `tools/ww switch-image latest` (or `tools/ww unpin`) |
 | See where the image comes from | `tools/ww status` (line `pin`), `tools/ww env` (`image pin`) |

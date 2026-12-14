@@ -1,6 +1,7 @@
 """CPU tests for key handling (CONTRIBUTING.md, "Secrets"; benchmarks/harness/README.md, "Key handling"): no script or
 current doc puts the engine key on a command line, and the shell helpers (tools/ww_env.sh auth_header_file, ww_curl,
 auth_cleanup; lib.sh scrub_key) keep it in a private file that curl reads."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import os
 import re
 import subprocess

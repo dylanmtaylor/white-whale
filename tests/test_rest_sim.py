@@ -1,5 +1,6 @@
 """Retrieval-drafter replay (tools/rest_sim.py) on synthetic token streams: index lookup against brute force,
 both proposal policies, the in-context lookup, corpus variants and the combination walk. CPU only, no tokenizer."""
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import random
 import sys
 import unittest

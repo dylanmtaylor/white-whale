@@ -3,7 +3,9 @@
 tools/gen_notes_index.py renders docs/notes/README.md from the status tag at the top of each note;
 tools/check_links.py checks relative links and anchors across the repository (target/ excluded).
 """
+import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import io
+import re
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -65,6 +67,31 @@ class Links(unittest.TestCase):
         self.assertEqual(len(errors), 2, errors)
         self.assertIn("missing target missing.md", errors[0])
         self.assertIn("no anchor #nope", errors[1])
+
+
+class NoManualRoll(unittest.TestCase):
+    """Ops review pass 5, T1: no command block outside the dated records rolls production by hand (a build or tag of
+    the moving tags, a recreate of the production container); the roll is docs/operate.md "Image selection"."""
+    ROLL = re.compile(r"docker build\b.*-t\s+(white-whale:latest|ds4-flash-rs:ww-env-latest)"
+                      r"|docker tag\s+\S+\s+(white-whale:latest|ds4-flash-rs:ww-env-latest)"
+                      r"|docker\s+compose\b.*\bup\b.*--force-recreate")
+
+    def test_no_manual_roll_in_command_blocks(self):
+        import subprocess
+        files = subprocess.run(["git", "-C", str(REPO), "ls-files", "*.md"], capture_output=True, text=True,
+                               check=True).stdout.split()
+        bad = []
+        for rel in files:
+            if rel.startswith(("docs/notes/", "benchmarks/")):
+                continue
+            fenced = False
+            for n, line in enumerate((REPO / rel).read_text().splitlines(), 1):
+                if line.lstrip().startswith("```"):
+                    fenced = not fenced
+                elif fenced and self.ROLL.search(line):
+                    bad.append(f"{rel}:{n}: {line.strip()[:100]}")
+        self.assertEqual(bad, [], "manual roll in a command block (use docs/operate.md, Image selection):\n"
+                         + "\n".join(bad))
 
 
 if __name__ == "__main__":
