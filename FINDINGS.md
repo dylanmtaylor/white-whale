@@ -747,14 +747,17 @@ batch select and resident dispatch (§5).
 
 Ranked by the size of the measured effect on the metric each change targeted. The large multiples came from
 structural changes in November; most December wins were 3–12 % each. Gains are against same-session controls unless
-the row says otherwise. Rows marked (H) are Phase H changes for the coding-agent workload.
+the row says otherwise. Rows marked (H) and (I) are Phase H and Phase I changes for the coding-agent workload.
 
 | Change | Metric | Effect | Why it worked | Source |
 |---|---|---|---|---|
 | 8,192-token TP2 prompt chunks, then the static two-GPU prompt path (rounds 7–31) | Six-client 404k prime | 3,714.6 → 203 s over many rounds, not one bracket | Large chunks amortise weight reads; both GPUs work in every layer | [ledger](benchmarks/experiment-ledger.md#rounds-31-to-32-production-profiles-and-vllm-comparisons) |
+| Own-output reuse (I) | Matched user-turn TTFT, median, planning fixture | 1.04 / 1.20 → 0.24 / 0.25 s (~4–5×) | The next turn is prefilled at idle as the client will re-send it, so the user turn restores past the previous answer | [session S](benchmarks/reports/session-s-20261213.md) |
 | Shared-prefix dedup (H) | Six cold 25.6k edits sharing a prefix, slowest first token | 12.33 / 12.40 → 3.47 / 3.42 s (~3.6×) | The shared prefix is computed once; followers restore it and prefill only their tails | [session G](benchmarks/reports/session-g-20261211.md) |
+| Async restores and the fast tokenizer (I) | Six cached ~401k contexts, last first token | 2.46 / 2.95 → 0.82 s (3.0–3.6×) | Disk reads start at queue time on reader threads with XXH3 checksums; tokenising 1.4 MB takes 10–17 ms instead of ~0.5 s | [session Y](benchmarks/reports/session-y-20261213.md) |
 | 64-token prefix checkpoints | C4 / C6 on repeated prompts | +57.5 / +90.6 % | Restores the whole prefix instead of re-prefilling up to a chunk | [prefix fix](benchmarks/reports/prefix-fix-benchmark-20261127.md) |
 | Prefix grid (H) | Crossing-turn TTFT on the app fixture | 2.86 → 1.88 / 1.90 s (−34 %) | A turn that crosses a chunk boundary restores from a chunk multiple instead of recomputing 12,288 rows | [session D](benchmarks/reports/session-d-20261210.md) |
+| Share extents (I) | Six cold 25.6k edits sharing a prefix, slowest first token | 3.46 / 3.54 → 2.63 / 2.63 s (−24 to −26 %) | Followers restore at a common cold step end and prefill 25 rows instead of 1,049 | [session W](benchmarks/reports/session-w-20261213.md) |
 | Output repetition as a draft source | C4 / C6, 25k edits | +27 / +15 % | Edits repeat their input; copied tokens verify at high acceptance | [concurrent repetition](benchmarks/reports/concurrent-repetition.md) |
 | LFU eviction | Expert uploads per 404k wave | −55.5 % | Lifetime counts keep decode-hot experts resident | [expert cache](benchmarks/reports/expert-cache.md) |
 | r75 bit-exact kernel set | C1 step / C6 forward | 22.27 → 19.52 ms / 51.1 → 41.29 ms | Latency-bound kernels on a path that had become kernel-bound | [r75](benchmarks/reports/r75-kernel-levers-20261207.md) |
@@ -768,8 +771,14 @@ the row says otherwise. Rows marked (H) are Phase H changes for the coding-agent
 | GPU-resident decode dispatch | C4 / C6 | +13 / +4 % | The host reads back compact routes only | [ledger](benchmarks/experiment-ledger.md#decode-gpu-resident-routing-and-expert-dispatch-2026-11-29--design-and-outcome) |
 | Lazy capacity, then batched free | C6 404k coding | +5.5 to +8.5 %, then +4.1 to +5.0 % | Fewer allocator calls inside both-idle windows | [allocator flags](benchmarks/reports/alloc-flags-coding-20261205.md), [r68 flags](benchmarks/reports/candidate-r68-flags-20261205.md) |
 | Speculative sampling for T > 0 (H) | Planning / default set at T = 1, C1 | +3.4 to +6.7 % / +7.1 to +10.8 % | At T = 1, drafts drawn from the drafter's distribution are accepted 0.62 / 0.69 per proposed position against 0.55 / 0.60 for greedy drafts | [session C](benchmarks/reports/session-c-20261210.md) |
+| Chain eviction in the RAM prefix tier (I) | First warm C6 wave after the six-client prime | +6.2 % (511.4 → 542.9 tok/s) | Superseded checkpoints leave RAM first, so all six `last_prefix` entries restore from RAM | [session X](benchmarks/reports/session-x-20261213.md) |
 | Early staging and fetch hiding | C1 / C6 forward | +6.1 % / −6.1 ms | The peer starts earlier; misses no longer block resident experts | [r69](benchmarks/reports/r69-early-staging-fetch-split-20261206.md) |
+| Planning-weighted cold plan (I) | Planning C1 T = 1; C6 404k after planning | +3.5 / +3.4 % (step −0.53 / −0.52 ms, misses −44.5 / −42.0 %); 490.3 → 539.2 tok/s | The hot / cold expert split is planned on planning contexts as well as coding, so fewer planning routes miss | [session AC](benchmarks/reports/session-ac-20261213.md) |
 | Solo drafter width 9 | C1 404k | +3.2 % | Extra rows are cheap only while one session decodes | [R3-4a](benchmarks/reports/r3-spec-k-solo-20261206.md) |
+| Split sampled verification (I) | Planning C1 T = 1 | +2.0 to +2.5 % (step −0.32 to −0.40 ms) | 64 blocks per verify row instead of one, same fold order | [session Q](benchmarks/reports/session-q-20261212.md) |
+| PDL on the decode chains (I) | Planning C1 T = 1 | +1.83 to +1.91 % (step −0.30 ms) | The next kernel on a stream launches before the previous one ends and waits only before its first global access | [session U](benchmarks/reports/session-u-20261213.md) |
+| Hop waits fused into their consumers (I) | Planning C1 T = 1 | +1.5 / +1.1 % (step −0.24 / −0.17 ms) | ~284 poller launches fewer per step | [session AB](benchmarks/reports/session-ab-20261213.md) |
+| Normaliser prefetch in the split verify (I) | Planning C1 T = 1 | +1.3 / +0.9 % (step −0.20 / −0.15 ms) | Vocabulary loads in registers before the fold, same order | [session AA](benchmarks/reports/session-aa-20261213.md) |
 | Host path (free-memory estimate, lite acquire, upload stream) | C1 step / C6 forward | −0.55 ms / −1.7 ms | Host calls taken off the critical path | [r73](benchmarks/reports/r73-host-upload-argmax-20261207.md) |
 | Confidence-gate policy | C1 404k | +1.0 to +1.2 % | Policy chosen from a replayed confidence trace | [r76](benchmarks/reports/r76-gate-policy-contexts-20261207.md) |
 
@@ -816,6 +825,28 @@ Phase H (coding-agent workload) additions:
 | Thinking temperature 0 (`WW_THINKING_TEMPERATURE=0`) | Speed on reasoning | Planning at T = 1 +14–17 %, GSM8K unchanged | Users get the sampling policy they ask for (user decision 2026-12-10) | Per-request override only ([session E](benchmarks/reports/session-e-20261210.md)) |
 | Terse thinking style (`WW_THINK_STYLE=terse`) | Shorter thinking | Session E: +12–14 % tok/s from one seeded draw; paired runs: no effect beyond draw noise | The gain was the draw (§2, traps) | In production 2026-12-10, `none` everywhere since 2026-12-11 ([ledger](benchmarks/experiment-ledger.md), "Think-style verification") |
 | CPU-specific build (`target-cpu=x86-64-v4` / `znver5`) | Faster host code | Not built (user decision 2026-12-11) | Host work is launch / wait / copies, not CPU throughput; expected inside ±3 % noise; a `v4` binary would SIGILL without AVX-512 | A host data loop on the critical path ([ledger, concluded studies](benchmarks/experiment-ledger.md#open-items-2026-12-09)) |
+
+Phase I (planning decode and prompt side) additions:
+
+| Idea | Expected | Measured | Why | Reopen trigger |
+|---|---|---|---|---|
+| Resident dispatch (`WW_RESIDENT_DISPATCH`): no host wait for a layer's routes; misses served from pinned host memory inside the expert pass | −0.31 / −0.48 ms per planning step (replay) | +3.88 / +4.07 ms per step; C1 404k step 18.8 → 26.4 ms | Each host-served route costs ~1.0–1.2 ms (the pass reads a 12.7 MiB expert over PCIe); the note had estimated +0 to +95 µs per miss layer | A miss path that keeps experts off the in-pass PCIe read, ≤ 0.05 ms per route ([session AD](benchmarks/reports/session-ad-20261213.md), [note](docs/notes/resident-dispatch-2026-12-13.md)) |
+| Launch fusion `prep` (`prepare` into `mx_project`) | −0.25 to −0.47 ms | +0.89 / +0.94 ms; C6 −4.6 % alone | Hypothesis, not traced: the fused projection rounds the FP32 activation in every CTA | A projection that rounds once per tile column, plus a trace with `prepare` on the path ([session AB](benchmarks/reports/session-ab-20261213.md)) |
+| Launch fusion `entry` | −0.14 to −0.24 ms | −0.04 / +0.05 ms | Flat | With resident dispatch, now rejected ([round-2 note §12](docs/notes/planning-gap-round2-2026-12-13.md)) |
+| O_DIRECT prefix restores (`WW_PREFIX_RESTORE_DIRECT`) | Pass 2 0.82 → ~0.72–0.78 s (CPU bench) | Engine reads 0.22–58 s against 0.15–0.17 s buffered | Hypothesis, not traced: the snapshots were written minutes earlier in the same boot; `O_DIRECT` skips the page-cache copy and waits for writeback | Direct reads only for files not resident in the page cache ([session AB](benchmarks/reports/session-ab-20261213.md), [note §11](docs/notes/context-restore-400k-2026-12-13.md)) |
+| Batch drafter select (`WW_DRAFT_BATCH_SELECT=1`) | −0.018 ms traced | −0.0094 / −0.0087 ms (bar −0.01) | Half the traced saving; inside the control spread at seed 1000 | Only with the device-side gate ([session AC](benchmarks/reports/session-ac-20261213.md)) |
+| Arrival order with burst-aware eviction (`WW_PROMPT_ORDER=arrival`, `WW_PREFIX_EVICT=burst`) | vLLM-like burst TTFT, first wave within ±3 % | First / mean TTFT 180.0 / 180.7 → 30.9 / 107.0 s; first warm C6 wave −3.9 %; worst short turn 1.34× round robin | Late async stores of the last prompt pushed the first prompts' checkpoints to disk; with `chain` instead the closed-loop user-turn median rose 1.71 → 2.29 / 2.42 s | A short-bypass limit above `burst=2` or a two-class priority hint ([session W](benchmarks/reports/session-w-20261213.md), [session X](benchmarks/reports/session-x-20261213.md)) |
+| Protect the last checkpoint (`WW_PREFIX_PROTECT_LAST`) | Essays and own-output images stay in RAM | Session X: own-output 11 of 15 from disk, essays 0/6 from RAM; session AA (fixed): essays 3/3, own-output disk fallbacks 11 against 2 | Six protected ~370k entries leave no room in the 6 GiB tier for the next image | Protection that ends when the next image is stored, or a cap on protected bytes ([session AA](benchmarks/reports/session-aa-20261213.md)) |
+| Device-side gate, one read-back (b4) | −0.05 to −0.10 ms | Not built: ceiling ~−0.045 ms traced, net ~−0.02 (estimate) | The select phase is mostly the drafter forward's GPU tail | Design kept in the [round-2 note §10](docs/notes/planning-gap-round2-2026-12-13.md) |
+| Drafter dense split (b1) | −0.15 to −0.25 ms | Not built: halving every unsplit projection for free −0.046 / −0.059 ms; a split's hop +0.16 ms | The large drafter projections were already split | Head-parallel drafter attention or drafter EP ([round-2 note §11](docs/notes/planning-gap-round2-2026-12-13.md)) |
+| Adaptive expert-cache cap (g2) | −0.2 to −0.5 ms | Not run: 1,039–1,215 MiB free per GPU, room −1.0 to −2.0 GiB | No VRAM to grow into at planning contexts | A change that frees ≥ 4 GiB per GPU ([session AA](benchmarks/reports/session-aa-20261213.md)) |
+| Decode graphs at planning contexts | −0.31 to −0.60 ms | +1.49 / +1.54 ms per step | A replay costs more than the launches it replaces | A replay cheaper than its launches, traced first ([session Q](benchmarks/reports/session-q-20261212.md)) |
+| Decode expert balance (`WW_EXPERT_BALANCE`) | −0.20 / −0.34 ms (modelled) | Seed 1000: −0.13 / +0.03 and −0.14 / −0.08 ms (two variants, two neighbouring controls); gate −0.15 ms at both seeds | A 1 GiB plan covered 11.1 / 13.1 % of the expert jobs; the gain stayed above the gate at seed 1000 | A 2 GiB plan, or a trace showing the owner wait falls ([note](docs/notes/expert-balance-2026-12-12.md)) |
+
+Not promoted for smaller effects: the device-resident draft ids (−0.04 / −0.02 ms), the q-fold hoist (−0.12 / −0.10 ms
+beside prefetch's −0.20 / −0.15) and the 128 MiB tokenizer text cache (~10 ms over the fast tokenizer)
+([session Q](benchmarks/reports/session-q-20261212.md), [session AA](benchmarks/reports/session-aa-20261213.md),
+[session Y](benchmarks/reports/session-y-20261213.md)).
 
 Three ideas lost first and won later, after the bottleneck moved:
 
