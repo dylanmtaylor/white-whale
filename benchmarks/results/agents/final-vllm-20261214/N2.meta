@@ -1,0 +1,71 @@
+start 2026-12-14T06:05:20-08:00 label=N2 engine=native
+image=white-whale:4c1fe9e image_id=sha256:8ae2350742fa345175285b03bbe9e3630d306e1d9697b7d53cd563617f8153bb revision=4c1fe9e6ea01781ca95fb7c6b92815c0ae1674a5 args=native-flags.env(182 production flags) WW_PREFIX_TURN_STEPS=1 WW_IDLE_OWN_OUTPUT=1 WW_DEFAULT_MAX_TOKENS=65536 WW_MOE_STATS=0 WW_STEP_TIMING=1 harness=8102d731
+xid_before=0
+boot_start 2026-12-14T06:05:20-08:00 home_free=175G
+env_unexpected_diff=> WW_ADAPTIVE_DRAFT_BUDGET=0 > WW_ADAPTIVE_DRAFT_BUDGET_TRACE=0 > WW_BATCH_DRAFT_BUDGET_PER_REQUEST= > WW_DROP_UNSUPPORTED_TOOLS=0 > WW_FAULT_EXIT_SECONDS=30 > WW_HTTP_HEADER_TIMEOUT_S=30 > WW_HTTP_IDLE_TIMEOUT_S=600 > WW_HTTP_MAX_CONNECTIONS=1024 > WW_HTTP_WRITE_TIMEOUT_S=60 > WW_MODEL_ALIASES=deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner > WW_MOE_CUDA_GRAPH=0 > WW_MOE_CUDA_GRAPH_TRACE=0 > WW_PEER_REDUCE=1 > WW_PREFIX_DISK_OPTIONAL= > WW_SHUTDOWN_DRAIN_S=120 > WW_STEP_HANG_S=300 
+serving 2026-12-14T06:06:54-08:00 home_free=175G
+vram_after_boot 1, 9512, 87830 2, 5824, 91518 
+phase_boot 2026-12-14T06:06:55-08:00 home_free=175G
+warmup 2026-12-14T06:06:55-08:00 home_free=175G
+prime_rc=0 2026-12-14T06:10:02-08:00
+prime_wall_s=187.084443735
+phase_prime 2026-12-14T06:10:02-08:00 home_free=163G
+coding_rc=0 2026-12-14T06:13:37-08:00
+phase_coding 2026-12-14T06:13:37-08:00 home_free=151G
+c1_rc=0 2026-12-14T06:13:48-08:00
+phase_c1 2026-12-14T06:13:48-08:00 home_free=151G
+25k_rc=0 2026-12-14T06:14:21-08:00
+phase_final25k 2026-12-14T06:14:21-08:00 home_free=150G
+nhash_rc=0 2026-12-14T06:14:40-08:00
+phase_nhash 2026-12-14T06:14:40-08:00 home_free=149G
+pwarm_rc=0 2026-12-14T06:14:42-08:00
+prompt_a_19000_rc=0 2026-12-14T06:14:47-08:00
+prompt_a_62000_rc=0 2026-12-14T06:15:02-08:00
+prompt_a_160000_rc=0 2026-12-14T06:15:42-08:00
+phase_prompts-a 2026-12-14T06:15:42-08:00 home_free=145G
+prompt_w_19000_rc=0 2026-12-14T06:15:43-08:00
+prompt_w_62000_rc=0 2026-12-14T06:15:43-08:00
+prompt_w_160000_rc=0 2026-12-14T06:15:44-08:00
+phase_prompts-w 2026-12-14T06:15:44-08:00 home_free=145G
+prompt_b_19000_rc=0 2026-12-14T06:15:49-08:00
+prompt_b_62000_rc=0 2026-12-14T06:16:04-08:00
+prompt_b_160000_rc=0 2026-12-14T06:16:44-08:00
+phase_prompts-b 2026-12-14T06:16:44-08:00 home_free=141G
+short_rc=0 2026-12-14T06:19:23-08:00
+phase_short 2026-12-14T06:19:23-08:00 home_free=141G
+essay_400k_rc=0 2026-12-14T06:23:02-08:00
+phase_essay-400k 2026-12-14T06:23:02-08:00 home_free=126G
+essay_400k2_rc=0 2026-12-14T06:23:34-08:00
+phase_essay-400k2 2026-12-14T06:23:34-08:00 home_free=126G
+needles_rc=0 2026-12-14T06:26:10-08:00
+phase_needles 2026-12-14T06:26:10-08:00 home_free=116G
+phase_app-ud1-before 2026-12-14T06:26:10-08:00 home_free=116G
+app_ud1_rc=0 2026-12-14T06:30:01-08:00
+phase_app-ud1-after 2026-12-14T06:30:01-08:00 home_free=115G
+phase_app-ud2-before 2026-12-14T06:30:01-08:00 home_free=115G
+app_ud2_rc=0 2026-12-14T06:33:51-08:00
+phase_app-ud2-after 2026-12-14T06:33:51-08:00 home_free=114G
+phase_app-plan-t0-before 2026-12-14T06:33:51-08:00 home_free=114G
+app_plan-t0_rc=0 2026-12-14T06:40:51-08:00
+phase_app-plan-t0-after 2026-12-14T06:40:51-08:00 home_free=114G
+phase_app-plan-t1-s1000-before 2026-12-14T06:40:51-08:00 home_free=114G
+app_plan-t1-s1000_rc=0 2026-12-14T06:48:48-08:00
+phase_app-plan-t1-s1000-after 2026-12-14T06:48:48-08:00 home_free=112G
+phase_app-plan-t1-s20261210-before 2026-12-14T06:48:48-08:00 home_free=112G
+app_plan-t1-s20261210_rc=0 2026-12-14T06:57:49-08:00
+phase_app-plan-t1-s20261210-after 2026-12-14T06:57:49-08:00 home_free=111G
+phase_app-code-t0-before 2026-12-14T06:57:49-08:00 home_free=111G
+app_code-t0_rc=0 2026-12-14T07:05:11-08:00
+phase_app-code-t0-after 2026-12-14T07:05:11-08:00 home_free=111G
+phase_app-code-t1-s20261210-before 2026-12-14T07:05:11-08:00 home_free=111G
+app_code-t1-s20261210_rc=0 2026-12-14T07:11:19-08:00
+phase_app-code-t1-s20261210-after 2026-12-14T07:11:19-08:00 home_free=111G
+phase_app-plan-c3-t1-s1000-before 2026-12-14T07:11:19-08:00 home_free=111G
+app_plan-c3-t1-s1000_rc=0 2026-12-14T07:24:00-08:00
+phase_app-plan-c3-t1-s1000-after 2026-12-14T07:24:00-08:00 home_free=111G
+phase_final 2026-12-14T07:24:00-08:00 home_free=111G
+64G	/home/theo/llm/white-whale/benchmarks/results/agents/final-vllm-20261214/prefix-scratch
+cores_copied=0
+fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=263 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=0 hang=0
+xid_after=0
+rc=0 end 2026-12-14T07:24:12-08:00 home_free=175G

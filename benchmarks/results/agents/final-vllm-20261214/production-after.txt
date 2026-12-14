@@ -1,0 +1,13 @@
+white-whale:latest sha256:8ae2350742fa345175285b03bbe9e3630d306e1d9697b7d53cd563617f8153bb ["serve","--host","0.0.0.0","--port","8001","--max-model-len","524288","--chunk-size","12288"] host nvidia healthy
+/home/theo/llm/white-whale/plans -> /plans
+/home/theo/.cache/white-whale/prefix -> /prefix
+/mnt/models/dsv41-flash-exl3 -> /mnt/models/dsv41-flash-exl3
+/usr/local/cuda -> /usr/local/cuda
+
+--- tools/ww status
+container  white-whale: running, image white-whale:latest, health healthy
+/health    http://127.0.0.1:8001/health: 200
+/v1/models DeepSeek V4.1 Flash, deepseek-flash, deepseek-v4-flash, deepseek-chat, deepseek-reasoner (key: LITELLM_MASTER_KEY in /home/theo/llm/models/.env)
+pin        none: follows white-whale:latest (pin file /home/theo/llm/models/.env)
+health=200
+xid=0 recorded 2026-12-14T11:05:00-08:00 after the session was stopped (user decision: two runs per engine)

@@ -1,0 +1,14 @@
+# host state after the V3 prime (2026-12-14T10:32:08-08:00), after phase phase_prime
+ 10:32:08 up  8:32,  1 user,  load average: 35.37, 31.58, 17.75
+               total        used        free      shared  buff/cache   available
+Mem:             246         137           1           0         110         109
+Swap:             39           3          36
+--- /proc/pressure/io
+some avg10=15.35 avg60=30.26 avg300=21.91 total=2406051351
+full avg10=13.97 avg60=27.60 avg300=20.06 total=2229532140
+--- page-cache residency of the two Engram shards (fincore -b)
+        RES   PAGES        SIZE FILE
+18527764480 4523380 55454410760 model-00047-of-00048.safetensors
+18932092928 4622093 55455924776 model-00048-of-00048.safetensors
+--- LMCache disk tier
+4.1G	/home/theo/.cache/dsv41-flash-exl3/lmcache-final-V3

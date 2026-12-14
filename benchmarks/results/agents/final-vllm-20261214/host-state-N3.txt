@@ -1,0 +1,15 @@
+# host state during N3 (2026-12-14T09:15:19-08:00), after phase phase_prompts-b
+ 09:15:19 up  7:16,  1 user,  load average: 1.97, 3.82, 11.68
+               total        used        free      shared  buff/cache   available
+Mem:             246          81           7          64         223         165
+Swap:             39           3          36
+--- /proc/pressure/io
+some avg10=0.00 avg60=0.00 avg300=0.53 total=2287192166
+full avg10=0.00 avg60=0.00 avg300=0.49 total=2119997856
+--- /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=54178757
+full avg10=0.00 avg60=0.00 avg300=0.00 total=54087265
+--- page-cache residency of the two Engram shards (fincore -b)
+        RES    PAGES        SIZE FILE
+53436854272 13046107 55454410760 model-00047-of-00048.safetensors
+53436407808 13045998 55455924776 model-00048-of-00048.safetensors

@@ -1,0 +1,10 @@
+Session V, 2026-12-14: files of runs that are NOT part of the comparison tables.
+
+The user decided on 2026-12-14 (10:00 PST) to stop after two runs per engine. The data set is N1, N2 (White Whale)
+and V1, V2 (vLLM).
+
+- N3-*, N3.*: a complete third White Whale run (09:03-10:22 PST, rc=0, no faults). Outside the comparison; shown only
+  in the report's appendix (tables-n3-appendix.md; runs-all.jsonl, app_runs-all.jsonl hold N1 N2 N3 V1 V2).
+- V3-*, V3.*: INCOMPLETE. The vLLM run was stopped at 11:03 PST during its planning phase (the session was ended with
+  SIGTERM; the coordinator also stopped the container). No V3.server.log; its LMCache dir was deleted afterwards.
+  Used only for the page-cache observation (host-state-V3-*.txt).

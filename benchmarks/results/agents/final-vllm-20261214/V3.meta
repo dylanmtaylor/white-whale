@@ -1,0 +1,51 @@
+start 2026-12-14T10:22:10-08:00 label=V3 engine=vllm
+image=dsv41-flash-1017-exl3-3bpw-sm120-lmcache image_id=sha256:3689a42b8a151bf85d72d03b733ec6f353dba5936ff2558b577687c4f5908aa0 compose=/home/theo/llm/models/dsv41-flash-exl3.yml sha256=047bd9b4fa55b758 lmcache_dir=/root/.cache/lmcache-final-V3
+xid_before=0
+boot_start 2026-12-14T10:22:10-08:00 home_free=175G
+ Container dsv41-flash-exl3 Creating 
+ Container dsv41-flash-exl3 Created 
+ Container dsv41-flash-exl3 Starting 
+ Container dsv41-flash-exl3 Started 
+serving 2026-12-14T10:27:30-08:00 home_free=175G
+vram_after_boot 1, 4700, 92642 2, 4700, 92642 
+phase_boot 2026-12-14T10:27:30-08:00 home_free=175G
+warmup 2026-12-14T10:27:31-08:00 home_free=175G
+prime_rc=1 2026-12-14T10:32:00-08:00
+prime_wall_s=269.717434959
+phase_prime 2026-12-14T10:32:00-08:00 home_free=170G
+coding_rc=0 2026-12-14T10:37:04-08:00
+phase_coding 2026-12-14T10:37:04-08:00 home_free=166G
+c1_rc=0 2026-12-14T10:37:18-08:00
+phase_c1 2026-12-14T10:37:18-08:00 home_free=166G
+25k_rc=0 2026-12-14T10:38:20-08:00
+phase_final25k 2026-12-14T10:38:20-08:00 home_free=166G
+nhash_rc=0 2026-12-14T10:38:42-08:00
+phase_nhash 2026-12-14T10:38:42-08:00 home_free=166G
+pwarm_rc=0 2026-12-14T10:38:44-08:00
+prompt_a_19000_rc=0 2026-12-14T10:38:50-08:00
+prompt_a_62000_rc=0 2026-12-14T10:39:10-08:00
+prompt_a_160000_rc=0 2026-12-14T10:40:02-08:00
+phase_prompts-a 2026-12-14T10:40:02-08:00 home_free=165G
+prompt_w_19000_rc=0 2026-12-14T10:40:03-08:00
+prompt_w_62000_rc=0 2026-12-14T10:40:03-08:00
+prompt_w_160000_rc=0 2026-12-14T10:40:04-08:00
+phase_prompts-w 2026-12-14T10:40:04-08:00 home_free=165G
+prompt_b_19000_rc=0 2026-12-14T10:40:10-08:00
+prompt_b_62000_rc=0 2026-12-14T10:40:30-08:00
+prompt_b_160000_rc=0 2026-12-14T10:41:22-08:00
+phase_prompts-b 2026-12-14T10:41:22-08:00 home_free=164G
+short_rc=0 2026-12-14T10:45:44-08:00
+phase_short 2026-12-14T10:45:44-08:00 home_free=164G
+essay_400k_rc=0 2026-12-14T10:51:11-08:00
+phase_essay-400k 2026-12-14T10:51:11-08:00 home_free=160G
+essay_400k2_rc=0 2026-12-14T10:52:03-08:00
+phase_essay-400k2 2026-12-14T10:52:03-08:00 home_free=160G
+needles_rc=0 2026-12-14T10:55:35-08:00
+phase_needles 2026-12-14T10:55:35-08:00 home_free=156G
+phase_app-ud1-before 2026-12-14T10:55:35-08:00 home_free=156G
+app_ud1_rc=0 2026-12-14T10:58:57-08:00
+phase_app-ud1-after 2026-12-14T10:58:57-08:00 home_free=156G
+phase_app-ud2-before 2026-12-14T10:58:57-08:00 home_free=156G
+app_ud2_rc=0 2026-12-14T11:01:20-08:00
+phase_app-ud2-after 2026-12-14T11:01:20-08:00 home_free=156G
+phase_app-plan-t0-before 2026-12-14T11:01:20-08:00 home_free=156G

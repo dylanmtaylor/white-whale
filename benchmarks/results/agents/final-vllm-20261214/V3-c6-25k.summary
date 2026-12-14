@@ -1,0 +1,2 @@
+/home/theo/llm/white-whale/benchmarks/results/agents/final-vllm-20261214/V3-c6-25k-c1.jsonl: waves [250] mean 250.3 tok/s; hashes ['d05735e3']
+/home/theo/llm/white-whale/benchmarks/results/agents/final-vllm-20261214/V3-c6-25k-c6.jsonl: waves [469] mean 468.9 tok/s; hashes ['f1d11000', 'd5cfc2d9', '891d79f7', 'f297835d']
