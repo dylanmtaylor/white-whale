@@ -20,9 +20,18 @@ What a host needs to run White Whale, for anyone choosing or checking hardware b
 ## GPU check and fixed sizing
 
 - The engine refuses to start unless exactly two CUDA devices are visible and both report a name containing "RTX PRO 6000" and compute capability 12.0 (memory size is not checked).
-- The sizing is fixed, not re-derived per host, and assumes these cards: 80 GiB expert cache per GPU, 1 GiB MoE headroom and a 12 GiB transient pool in the TP2 profile (the base `compose.yml` alone: 88 / 4 / 4 GiB), a 524,288-token context, six resident sessions and the KV tiers below.
 - Kernels are built for sm_120 only (`WW_CUDA_ARCH` sm_120 / sm_120f / sm_120a).
 - `plans/cold-local.json` depends on the model and the 2 × 96 GB split, not on the host.
+
+The sizing is fixed, not re-derived per host, and assumes these cards:
+
+| Setting | TP2 profile | Base `compose.yml` alone |
+|---|---:|---:|
+| Expert cache per GPU | 80 GiB | 88 GiB |
+| MoE headroom | 1 GiB | 4 GiB |
+| Transient pool | 12 GiB | 4 GiB |
+
+It also assumes a 524,288-token context, six resident sessions and the KV tiers [below](#memory-and-storage-budget).
 
 ## Memory and storage budget
 
@@ -37,10 +46,15 @@ What a host needs to run White Whale, for anyone choosing or checking hardware b
 
 ## Platform
 
-- White Whale was built and tuned on the [benchmark workstation](../README.md#benchmark-workstation), and every published number comes from it. Other systems that meet the hard requirements (two RTX PRO 6000 cards, ≥ 256 GB RAM) can run it but may not reach the same performance; other platforms are untested.
-- The CPU model is not the constraint: decode is GPU-paced, and at six sessions the host spends 33.4 ms of each step waiting in the route read-back ([kernel roofline](notes/kernel-roofline-r73-2026-12-07.md)). Other x86-64 CPUs are untested; set `RAYON_NUM_THREADS` to their physical core count.
-- The GPUs need two CPU-attached PCIe slots: cold experts are copied from pinned host RAM over PCIe ([static expert placement](notes/static-expert-placement.md)) and the two cards exchange activations peer-to-peer in every layer ([hop fusion](notes/r4-9-hop-fusion-2026-12-06.md)). The link generation and width of the tested Threadripper PRO slots were not recorded.
+- White Whale was built and tuned on the [benchmark workstation](../README.md#benchmark-workstation), and every published number comes from it.
+- Other systems that meet the hard requirements (two RTX PRO 6000 cards, ≥ 256 GB RAM) can run it but may not reach the same performance. Other platforms are untested.
+- The CPU model is not the constraint: decode is GPU-paced. At six sessions the host spends 33.4 ms of each step waiting in the route read-back ([kernel roofline](notes/kernel-roofline-r73-2026-12-07.md)).
+- Other x86-64 CPUs are untested; set `RAYON_NUM_THREADS` to their physical core count.
+- The GPUs need two CPU-attached PCIe slots, for two kinds of traffic:
+  - cold experts are copied from pinned host RAM over PCIe ([static expert placement](notes/static-expert-placement.md));
+  - the two cards exchange activations peer-to-peer in every layer ([hop fusion](notes/r4-9-hop-fusion-2026-12-06.md)).
+- The link generation and width of the tested Threadripper PRO slots were not recorded.
 - **Untested:** a platform that splits the lanes x8 + x8 (as AM5 boards do) halves each card's link bandwidth for expert fetches and peer-to-peer copies; expect lower throughput at high concurrency.
 - Host RAM: 256 GB is the tested configuration. The budget above sums to ~236 GB with both RAM tiers full, so 192 GB would not hold it.
 - The model pack needs an NVMe drive, because the Engram tables are read randomly from it (the tested pack drive sits on a PCIe Gen5 x4 link, [round 8](../benchmarks/reports/round8-20261129.md)).
-- The optional CPU-experts path (`WW_CPU_EXPERTS=1`) pays off only from about 180 GB/s of DRAM bandwidth ([research note](notes/research-next-levers-2026-11-30.md)) and is off in production, so platforms with less memory bandwidth leave it off.
+- The optional CPU-experts path (`WW_CPU_EXPERTS=1`) pays off only from about 180 GB/s of DRAM bandwidth ([research note](notes/research-next-levers-2026-11-30.md)). It is off in production; platforms with less memory bandwidth leave it off.

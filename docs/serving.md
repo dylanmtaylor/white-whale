@@ -4,13 +4,14 @@ How the engine serves requests: the prefix cache, concurrency, live KV offload a
 
 ## Run
 
-- Setup, the `ww` Compose function and the image build: [setup](setup.md); operation (stop, logs, `/health`, `/metrics`, `/admin/flags`, upgrade): [operate](operate.md).
+- Setup, the `ww` Compose function and the image build: [setup](setup.md).
+- Operation (stop, logs, `/health`, `/metrics`, `/admin/flags`, upgrade): [operate](operate.md).
 - Every variable, flag, route and Compose profile: [CONFIGURATION.md](../CONFIGURATION.md).
 - Overlays of earlier releases: [Compose profiles](../deploy/profiles/README.md).
 
 Both on-disk KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`): the prefix snapshots ([prefix tier](glossary.md#prefix-tier)) and the live swap (`live/`).
 
-- The directory is shared by every image: the snapshot key covers neither the engine binary nor most prompt-path flags, so a new image restores old snapshots as-is.
+- The directory is shared by every image. The snapshot key covers neither the engine binary nor most prompt-path flags, so a new image restores old snapshots as-is.
 - Wipe the `*.kv` files whenever you switch images or change a prompt-path flag ([key contents and procedure](operate.md#prefix-tier-and-live-swap)).
 - The benchmark harness keeps a separate tier per image id instead ([harness](../benchmarks/harness/README.md)).
 
@@ -26,8 +27,11 @@ The native prefix cache saves target attention state and the [drafter](glossary.
 The worker serves up to **six concurrent text requests of 524,288 tokens each**, for **3,145,728 total context positions**:
 
 - Input and generated output share each request's window. Each request has independent sliding-window KV, compressed KV, drafter state and sampling.
-- At full size the six sets of compressed target KV and sliding windows occupy 3,252 MiB on the first inference GPU and 2,178 MiB on the second. Drafter windows, index buffers, activations, model weights and expert slots use additional VRAM.
-- The 6 GiB RAM prefix tier can hold the last prefill checkpoint for six full-window requests: at 524,096 cached positions their six target images and drafter sidecars total 5.27 GiB. The disk prefix tier holds another 64 GiB.
+- At full size the six sets of compressed target KV and sliding windows occupy 3,252 MiB on the first inference GPU and 2,178 MiB on the second.
+- Drafter windows, index buffers, activations, model weights and expert slots use additional VRAM.
+- The 6 GiB RAM prefix tier can hold the last prefill checkpoint for six full-window requests.
+  - At 524,096 cached positions, their six target images and drafter sidecars total 5.27 GiB.
+  - The disk prefix tier holds another 64 GiB.
 
 Scheduling:
 
@@ -49,7 +53,9 @@ The backing store:
 
 - places each image in RAM if space is available, then uses an anonymous file on the NVMe drive mounted at `/prefix/live`;
 - checks disk writeback before releasing the GPU state and verifies the checksum on restore;
-- releases the backing space on completion and cancellation. These files belong to ongoing connections and disappear when their owner exits; reusable prompt snapshots survive a service restart in the separate prefix cache.
+- releases the backing space on completion and cancellation.
+
+These files belong to ongoing connections and disappear when their owner exits. Reusable prompt snapshots survive a service restart in the separate prefix cache.
 
 The live tiers use the original LMCache budgets of **48 GiB RAM and 128 GiB disk**.
 
@@ -88,4 +94,8 @@ For a valid prompt, the native service caps an otherwise valid output budget at 
 
 [Direct and proxy boundary checks](../benchmarks/results/clients/context-limits-live.jsonl) · [Installed Codex classification](../benchmarks/results/clients/codex-context-classification.json) · [Release tests](../benchmarks/results/context/test-context-release.txt)
 
-The optional LiteLLM patch preserves oversized-request errors for Codex. The earlier Engram prototype is archived separately. [Model pack](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) · [LiteLLM patch](../integrations/litellm-context-errors/) · [Archived prototype](https://github.com/theogravity/white-whale/tree/archive/vllm-engram-prototype)
+Related resources:
+
+- [Model pack](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000).
+- [LiteLLM patch](../integrations/litellm-context-errors/): the optional patch that preserves oversized-request errors for Codex.
+- [Archived prototype](https://github.com/theogravity/white-whale/tree/archive/vllm-engram-prototype): the earlier Engram prototype, archived separately.
