@@ -75,6 +75,9 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
 - **Shared target directory** (`~/.cache/white-whale-target`): worktrees reuse each other's compiled dependencies.
   Cargo judges freshness by file times, so the wrapper cleans the workspace's own packages when another checkout
   built last; one build at a time per directory. `WW_BUILD_TARGET=` opts out (the checkout's own `target/`).
+- **nvcc object cache** (`~/.cache/white-whale-nvcc`, outside every target directory): `build.rs` compiles the CUDA
+  units in parallel and copies unchanged ones from the cache, so the wrapper's clean costs the Rust compile only
+  ([Native build](docs/setup.md#native-build)).
 - `tools/ww_build.sh --status` shows open windows, waiting reasons and running builds; the interface and every
   variable: its header and [CONFIGURATION.md](CONFIGURATION.md#harness-variables).
 - Transition: the wrapper still honours `/tmp/ww-cargo.lock` (it waits while a session holds it, and holds it shared

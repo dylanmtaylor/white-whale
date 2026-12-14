@@ -1,7 +1,16 @@
-use std::{env, ffi::OsString, fs, path::PathBuf, process::Command};
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 // The engine's `WW_*` env helper with the legacy-prefix alias (std-only), shared with the binary.
 #[path = "src/env.rs"]
 mod ww_env;
+// Parallel nvcc and the content-addressed object cache (docs/setup.md, "Native build").
+#[path = "build_support/nvcc.rs"]
+mod nvcc;
 
 /// A build-time `WW_*` variable with the legacy fallback; both spellings trigger a rebuild, and a
 /// legacy hit or a conflict is shown as a cargo warning.
@@ -30,6 +39,56 @@ fn git_revision() -> String {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".into())
+}
+
+/// Compile the native units: `WW_NVCC_JOBS` workers (default `min(cargo's jobs, 8)`), objects cached under
+/// `WW_NVCC_CACHE` (default `$HOME/.cache/white-whale-nvcc`, empty = off) within `WW_NVCC_CACHE_MIB` (default 4096).
+fn compile_native(nvcc_path: &Path, units: &[nvcc::Unit], out: &Path) {
+    let str_var =
+        |name: &str| build_var(name).map(|v| v.into_string().unwrap_or_else(|_| panic!("{name} is not unicode")));
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // Cargo's job count (-j / CARGO_BUILD_JOBS) as it reaches build scripts.
+    let num_jobs = env::var("NUM_JOBS").ok();
+    let jobs = nvcc::worker_count(str_var("WW_NVCC_JOBS").as_deref(), num_jobs.as_deref(), cpus)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let limit = nvcc::cache_limit(str_var("WW_NVCC_CACHE_MIB").as_deref()).unwrap_or_else(|e| panic!("{e}"));
+    let cache = nvcc::cache_dir(build_var("WW_NVCC_CACHE"), env::var_os("HOME"))
+        .map(|dir| nvcc::Cache { dir, limit_bytes: limit })
+        .filter(|c| match fs::create_dir_all(&c.dir) {
+            Ok(()) => true,
+            Err(e) => {
+                println!("cargo:warning=nvcc object cache off: {}: {e}", c.dir.display());
+                false
+            }
+        });
+    // nvcc's own variables change the compile without appearing on its command line.
+    let nvcc_env: Vec<(&str, Option<OsString>)> = ["NVCC_PREPEND_FLAGS", "NVCC_APPEND_FLAGS", "NVCC_CCBIN"]
+        .into_iter()
+        .map(|name| {
+            println!("cargo:rerun-if-env-changed={name}");
+            (name, env::var_os(name))
+        })
+        .collect();
+    let (cache, toolchain) = match cache.map(|c| (c, nvcc::toolchain_identity(nvcc_path, &nvcc_env))) {
+        Some((c, Ok(id))) => (Some(c), id),
+        Some((_, Err(e))) => {
+            println!("cargo:warning=nvcc object cache off: {e}");
+            (None, Vec::new())
+        }
+        None => (None, Vec::new()),
+    };
+    let stats =
+        nvcc::run(nvcc_path, units, jobs, &toolchain, cache.as_ref(), out).unwrap_or_else(|e| panic!("{e}"));
+    println!(
+        "white-whale nvcc: {} units, {} jobs, {} compiled, {} cache hits, {} stored, {} evicted, cache {}",
+        units.len(),
+        jobs,
+        stats.compiled,
+        stats.hits,
+        stats.stored,
+        stats.evicted,
+        cache.as_ref().map_or("off".into(), |c| c.dir.display().to_string())
+    );
 }
 
 fn main() {
@@ -127,15 +186,16 @@ fn main() {
         ];
     }
     let pdl_check = env::var_os("CARGO_FEATURE_PDL_CHECK").is_some();
-    let mut objects = Vec::new();
-    for entry in fs::read_dir("native").unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|s| s != "cu") {
-            continue;
-        }
-        if path.ends_with("flash_mla.cu") && !flash {
-            continue;
-        }
+    // Sorted: the archive member order must not depend on the file system's directory order.
+    let mut sources: Vec<PathBuf> = fs::read_dir("native")
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|s| s == "cu"))
+        .filter(|path| flash || !path.ends_with("flash_mla.cu"))
+        .collect();
+    sources.sort();
+    let mut units = Vec::new();
+    for path in sources {
         // Architecture-specific instructions in the prefill kernel require
         // family ISA code only. The default -arch shorthand also emits plain sm_120.
         let target = if path.ends_with("flash_mla.cu") {
@@ -144,57 +204,40 @@ fn main() {
             format!("-arch={arch}")
         };
         let object = out.join(path.file_stem().unwrap()).with_extension("o");
-        assert!(
-            Command::new(cuda.join("bin/nvcc"))
-                .args(["-std=c++17", "-O3", &target, "-Xcompiler", "-fPIC", "-c"])
-                // Record every native device allocation and release (see release_trace.cuh).
-                .args(["-include", "native/release_trace.cuh"])
-                .args(
-                    if matches!(
-                        path.file_name().and_then(|x| x.to_str()),
-                        Some("moe.cu" | "recipe_prefill.cu")
-                    ) {
-                        &recipe_flags[..]
-                    } else {
-                        &[]
-                    }
-                )
-                .args(
-                    if path.ends_with("recipe_prefill.cu") && !recipe_flags.is_empty() {
-                        &["--expt-relaxed-constexpr", "--use_fast_math"][..]
-                    } else {
-                        &[]
-                    }
-                )
-                .args(if path.ends_with("flash_mla.cu") {
-                    &flash_flags[..]
-                } else {
-                    &[][..]
-                })
-                // `pdl-check`: the `WW_PDL=check` race amplifier (native/pdl.cuh);
-                // without it no kernel carries any check-mode code.
-                .args(if pdl_check { &["-DWW_PDL_CHECK"][..] } else { &[][..] })
-                .args(if path.ends_with("attention.cu") && flash {
-                    &["-DDS4_FLASHINFER_PREFILL"][..]
-                } else {
-                    &[][..]
-                })
-                .arg(&path)
-                .arg("-o")
-                .arg(&object)
-                .status()
-                .unwrap()
-                .success(),
-            "nvcc failed for {}",
-            path.display()
-        );
-        objects.push(object);
+        let mut args: Vec<OsString> =
+            ["-std=c++17", "-O3", &target, "-Xcompiler", "-fPIC", "-c"].map(OsString::from).to_vec();
+        // Record every native device allocation and release (see release_trace.cuh).
+        args.extend(["-include", "native/release_trace.cuh"].map(OsString::from));
+        if matches!(path.file_name().and_then(|x| x.to_str()), Some("moe.cu" | "recipe_prefill.cu")) {
+            args.extend(recipe_flags.iter().map(OsString::from));
+        }
+        if path.ends_with("recipe_prefill.cu") && !recipe_flags.is_empty() {
+            args.extend(["--expt-relaxed-constexpr", "--use_fast_math"].map(OsString::from));
+        }
+        if path.ends_with("flash_mla.cu") {
+            args.extend(flash_flags.iter().map(OsString::from));
+        }
+        // `pdl-check`: the `WW_PDL=check` race amplifier (native/pdl.cuh);
+        // without it no kernel carries any check-mode code.
+        if pdl_check {
+            args.push("-DWW_PDL_CHECK".into());
+        }
+        if path.ends_with("attention.cu") && flash {
+            args.push("-DDS4_FLASHINFER_PREFILL".into());
+        }
+        args.push(path.clone().into());
+        units.push(nvcc::Unit { source: path, args, object });
+    }
+    let objects: Vec<PathBuf> = units.iter().map(|u| u.object.clone()).collect();
+    if !units.is_empty() {
+        compile_native(&cuda.join("bin/nvcc"), &units, &out);
     }
     if !objects.is_empty() {
         let lib = out.join("libwhitewhale.a");
         let _ = fs::remove_file(&lib);
+        // `D`: zero member timestamps, uids and modes, so the archive depends only on the objects.
         assert!(Command::new("ar")
-            .arg("crs")
+            .arg("crsD")
             .arg(lib)
             .args(objects)
             .status()

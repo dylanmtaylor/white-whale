@@ -96,6 +96,22 @@ groups, `src/residual.rs`, `src/model.rs` chunk handling):
 
 When unsure, bump: the cost is one cold prefill per conversation, the alternative is restored KV of other arithmetic.
 
+## Build script (`build.rs`)
+
+Rule (2026-12-13): **the native build output depends only on the sources, the flags and the toolchain.** Units
+compile in parallel and come from a shared object cache ([Native build](docs/setup.md#native-build)), so:
+
+- Nothing in `build.rs` or `build_support/` may depend on the wall clock, the checkout path, the directory order or
+  the worker count for its output. File mtimes only order cache eviction.
+- Every nvcc input goes on the unit's argument list or is a file nvcc reads through `#include`: the cache key covers
+  exactly those (plus the toolchain). A new environment variable that changes a compile becomes an nvcc argument in
+  `build.rs`; never let nvcc read it directly.
+- A header generated into `OUT_DIR` must not use `__FILE__`, and no debug or line-info flag (`-g`, `-G`,
+  `-lineinfo`) may be added without checking `portable_out_dir` in `build_support/nvcc.rs`: either would put the
+  checkout path into an object.
+- Check a change to the build with `WW_NVCC_JOBS=1 WW_NVCC_CACHE=` against the default: the `libwhitewhale.a`
+  hashes must match ([Native build](docs/setup.md#native-build)); `tests/nvcc_cache.rs` covers the key.
+
 ## Production promotions
 
 - A promoted setting goes into `deploy/profiles/tp2-prefill.yml` (the production settings); roll it out with
