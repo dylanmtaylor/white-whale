@@ -304,6 +304,7 @@ fn admit<'t, E: BatchEngine>(
     job: Job,
     runtime: &tokio::runtime::Handle,
     metrics: &Mutex<Metrics>,
+    failed: &mut bool,
 ) -> Option<Box<Active<'t, E::Session>>> {
     let Job { input, wire, reply, mut track, restore } = job;
     if reply.closed() {
@@ -361,6 +362,7 @@ fn admit<'t, E: BatchEngine>(
                 cancel_job(metrics, &mut track, &output.id, *why);
                 return None;
             }
+            *failed = true;
             request_errors::record_error(&output.id, ErrorPhase::Admit, &err);
             respond(reply, &output, Err(err), runtime);
             None
@@ -1032,6 +1034,10 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             if slots[index].is_some() {
                 continue;
             }
+            // A probe in this pass found a sticky error: admit nothing more (the loop top refuses).
+            if !liveness.is_up() {
+                break;
+            }
             let Some(i) = next_runnable(&mut waiting, &slots, engine, max_held, metrics) else {
                 break;
             };
@@ -1042,7 +1048,11 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     if let Some(wait) = job.track.own_output_wait {
                         crate::model::own_output::record_wait(wait);
                     }
-                    let mut admitted = admit(engine, tokenizer, job, runtime, metrics);
+                    let mut admit_failed = false;
+                    let mut admitted = admit(engine, tokenizer, job, runtime, metrics, &mut admit_failed);
+                    if admit_failed {
+                        probe_after_failure(engine, &liveness, "admission");
+                    }
                     if let Some(a) = &mut admitted {
                         // At admission the committed position is exactly the prefix
                         // restored for this prompt. Live swap restores are separate.
@@ -1095,6 +1105,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                             Err(err.context("restoring live session")),
                             runtime,
                         );
+                        probe_after_failure(engine, &liveness, "resume");
                         None
                     }
                 },
@@ -1105,6 +1116,10 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     refresh_holds::<E>(&mut waiting, &slots, bound, metrics);
                 }
             }
+        }
+        // Down since the probe above: no step on a broken context; the loop top answers everyone.
+        if !liveness.is_up() {
+            continue;
         }
         // `thinking_temperature`: each runnable session's temperature for this
         // step, from its parser's state after the tokens committed so far
@@ -1207,10 +1222,8 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                 ended.push((a.session, tool, clean, a.parser.tools()));
             }
         }
-        if step_failed && liveness.is_up() {
-            if let Some(fault) = engine.probe_fault() {
-                liveness.mark_down(format!("sticky CUDA error after a failed step: {fault}"));
-            }
+        if step_failed {
+            probe_after_failure(engine, &liveness, "step");
         }
         // `others`: any session still resident or waiting, or another one
         // that ended in this step (`WW_IDLE_OWN_OUTPUT=solo`).
@@ -1232,6 +1245,18 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             jobs.close();
             refuse_all(&mut slots, &mut waiting, &mut jobs, &|| anyhow!("inference worker stopped: {reason}"), runtime);
             std::panic::resume_unwind(panic);
+        }
+    }
+}
+
+/// Runtime review R3: after an engine error (a failed step, admission or resume), probe the devices
+/// once for a sticky CUDA error and mark the engine down when one is found. Admission and resume
+/// are probed too (review of fix/api-liveness, F2): with no session resident, a sticky error that
+/// surfaces there would otherwise fail every request while `/health` stayed 200.
+fn probe_after_failure<E: BatchEngine>(engine: &mut E, liveness: &super::liveness::Liveness, what: &str) {
+    if liveness.is_up() {
+        if let Some(fault) = engine.probe_fault() {
+            liveness.mark_down(format!("sticky CUDA error after a failed {what}: {fault}"));
         }
     }
 }

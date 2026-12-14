@@ -1597,14 +1597,24 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
     let handle = runtime.handle().clone();
     let mut engine = ServingModel { model, swap };
     let exited = liveness.clone();
+    // Set once the listener begins to stop: from then on the queue closing is the normal shutdown,
+    // not a fault (review F1: the worker's exit used to mark the engine down on every SIGTERM, which
+    // could turn a clean stop into a non-zero exit that skipped the prefix tier's flush).
+    let stopping = Arc::new(AtomicBool::new(false));
+    let stopping_worker = stopping.clone();
     let worker = std::thread::Builder::new()
         .name("inference".into())
         .spawn(move || {
             schedule(&mut engine, &tokenizer, jobs, limits, &metrics, &handle);
             // A panic marked the engine down inside `schedule`; a return means the queue closed.
-            exited.mark_down("inference thread exited (job queue closed)");
+            if !stopping_worker.load(Ordering::SeqCst) {
+                exited.mark_down("inference thread exited while serving (job queue closed)");
+            }
+            // `engine` (with the prefix tier: its drop flushes pending persists) is dropped here.
         })?;
     let fault_liveness = liveness.clone();
+    // Why the engine was down when the listener began to stop (`None`: up): decides the exit code.
+    let mut down_at_stop = None;
     let served = runtime.block_on(async {
         // Signal handlers only from here: SIGTERM during the load stops the process as before.
         let mut terminate =
@@ -1622,6 +1632,8 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
                 true
             }
         };
+        down_at_stop = fault_liveness.reason();
+        stopping.store(true, Ordering::SeqCst);
         stop.notify_one();
         // A fault shutdown gives open connections `DRAIN` to finish, then stops waiting.
         let finished = if fault {
@@ -1636,10 +1648,28 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
             None => Ok(()),
         }
     });
-    // Review H1: the engine is down and WW_FAULT_EXIT_SECONDS is on: exit non-zero without
-    // waiting for the inference thread (it may be dead or stuck in the faulted device).
-    if let Err(down) = liveness::exit_result(&liveness, fault_exit) {
+    // Review H1: the engine is down and WW_FAULT_EXIT_SECONDS is on: exit non-zero. The inference
+    // thread may be dead or stuck in the faulted device, so it gets a bounded wait only (review F3):
+    // once the runtime's tasks (and with them the job queue's senders) are gone it leaves its loop
+    // and drops the engine, whose prefix tier writes its pending persists (host-only disk I/O).
+    if let Err(down) = liveness::exit_result(down_at_stop.as_deref(), fault_exit) {
         runtime.shutdown_timeout(Duration::from_secs(5));
+        let deadline = Instant::now() + liveness::FLUSH_WAIT;
+        while !worker.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if worker.is_finished() {
+            match worker.join() {
+                Ok(()) => eprintln!("inference thread ended (prefix tier flushed)"),
+                Err(_) => eprintln!("inference thread ended with a panic (prefix tier flush not confirmed)"),
+            }
+        } else {
+            eprintln!(
+                "inference thread still busy after {} s: exiting without waiting (pending prefix persists are lost; \
+                 their temporary files are removed at the next boot)",
+                liveness::FLUSH_WAIT.as_secs()
+            );
+        }
         return served.and(Err(down));
     }
     // Dropping the router closes the job queue. Keep Tokio's runtime alive
@@ -2220,10 +2250,15 @@ mod tests {
         pub(super) gpu_fault: Option<String>,
         /// A sticky CUDA error: every step fails and `probe_fault` reports it.
         pub(super) sticky: Option<String>,
+        /// Every `start` fails with this error (a sticky error that surfaces at admission).
+        pub(super) fail_start: Option<String>,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
         fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32, _: Option<u64>) -> Result<TestSession> {
+            if let Some(error) = &self.fail_start {
+                return Err(anyhow!("{error}"));
+            }
             self.idle_calls_at_start = Some(self.idle_calls);
             self.started_at.get_or_insert_with(Instant::now);
             let id = *ids.last().unwrap();

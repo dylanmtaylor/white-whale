@@ -97,7 +97,8 @@ The boot log line is one of `admin flags: enabled (key required)`, `admin flags:
 | GET | `/health` | | - | never | no | Empty 200 while the engine serves; 503 otherwise, see [Health](#health) |
 
 - Unknown paths get a JSON 404 and wrong methods a JSON 405, both in the path's wire shape.
-- A handler that panics answers a JSON 500 in its wire's shape, not a reset connection.
+- A handler that panics answers a JSON 500 in its wire's shape, not a reset connection. A panic after a stream's
+  headers were sent cannot become a 500: the connection closes without an error event.
 - Wire by path: `/anthropic/...` and `/v1/messages...` are Anthropic; `/v1/responses...` and `/responses...` are Responses; everything else is OpenAI.
 - Every response carries `request-id` and `x-request-id` (same value, `req_<hex>`).
 
@@ -108,13 +109,19 @@ read it.
 
 | State | Answer | Other routes |
 |---|---|---|
-| Starting: the port is bound before the model loads | 503 `{"status":"starting","phase":"loading"}`, then `"phase":"warming"` during warm-up | 503 in the path's wire shape, `retry-after: 5` |
+| Starting: the port is bound before the model loads | 503 `{"status":"starting","phase":"loading"}`, then `"phase":"warming"` during warm-up | 503 in the path's wire shape, `retry-after: 5`, before any key check (nothing is served yet, so a missing key is not a 401 until the engine serves) |
 | Serving | 200, empty body | As documented |
-| Down: the inference thread panicked or exited, a lasting GPU fault (failed cache snapshot or restore), or a sticky CUDA error after a failed step | 503 `{"status":"down","reason":"..."}` | Generation routes 503 (`engine is down: <reason>`); requests in flight end with a 500 or the wire's error event |
+| Down: the inference thread panicked or exited while serving, a lasting GPU fault (a failed DSpark snapshot or restore with a sticky CUDA error), or a sticky CUDA error after a failed step, admission or resume | 503 `{"status":"down","reason":"..."}` | Generation routes 503 (`engine is down: <reason>`); requests in flight end with a 500 or the wire's error event |
 
 - A port that is already taken fails the boot at once, before the model loads.
 - `WW_FAULT_EXIT_SECONDS` (default 30, [CONFIGURATION.md](CONFIGURATION.md)) after going down, the listener stops
   and the process exits non-zero, so `restart: always` restarts the engine; 0 keeps it up and only reports.
+- Before that exit, open connections get 10 s to finish and the inference thread up to 30 s to end, so the prefix
+  tier writes its pending persists; a thread stuck in a faulted device is not waited for longer.
+- A fault that survives a restart (a broken card) repeats the cycle: one full model load, 503 `down`, exit. Docker
+  restarts at once each time (its back-off resets after 10 s of running), so `ww status` and the logs show it.
+- Request errors that are not sticky CUDA errors (an out-of-memory the scratch recovery could not absorb, a cached
+  DSpark state that fails validation) fail only their request; `/health` stays 200.
 - `/metrics` `health` mirrors the down state (`{status: 503, ok: false, reason}`).
 
 ### `/v1/models`
@@ -161,7 +168,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `id` | string | The response's `request-id` header value |
 | `wire` | string | `anthropic`, `openai`, `responses` |
 | `model_id` | string | The model id as requested |
-| `phase` | string | `queued` (intake or waiting), `prefill`, `decode`, `draining` (resident, its stream is backed up: the client has not read the buffered events), `swapped` (suspended to the swap tier), `done`, `cancelled` (finished because its client went away: `requests_cancelled`) |
+| `phase` | string | `queued` (intake or waiting), `prefill`, `decode`, `draining` (resident, its stream is backed up: the client has not read the buffered events), `swapped` (suspended to the swap tier), `done`, `cancelled` (finished because its client went away: `requests_cancelled`). Finished rows are `done` or `cancelled` (since 2026-12-13): a consumer that tells live from finished rows tests `finished_at`, not `phase == "done"` |
 | `started_at` | u64 | Arrival (request headers received), unix ms |
 | `prepare_ms` | f64 | Arrival to the request being queued: body read, JSON parse, chat template, tokenization (part of `ttft_ms`) |
 | `context_tokens` | u64 | Prompt + generated tokens |

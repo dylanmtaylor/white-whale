@@ -91,6 +91,43 @@ async fn a_sticky_cuda_error_marks_the_engine_down() {
     tokio::task::spawn_blocking(move || worker.join().unwrap()).await.unwrap();
 }
 
+/// Review F2 (docs/notes/api-liveness-2026-12-13-review.md): a sticky error that surfaces at
+/// admission, with no session resident (so no step ever runs), is probed too: the engine goes
+/// down instead of failing every request with a 500 while `/health` stays 200.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sticky_error_at_admission_marks_the_engine_down() {
+    let (state, app, worker) = serve_with(|| TestEngine {
+        sticky: Some("device 0: cudaErrorLaunchFailure (719): unspecified launch failure".into()),
+        fail_start: Some("restoring the prefix: CUDA error 719".into()),
+        ..Default::default()
+    });
+    let (code, body) = send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await;
+    assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    let (code, body) = send(&app, "GET", "/health", None).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("sticky CUDA error after a failed admission: device 0: cudaErrorLaunchFailure"), "{body}");
+    let (code, _) = send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    drop((app, state));
+    tokio::task::spawn_blocking(move || worker.join().unwrap()).await.unwrap();
+}
+
+/// The other side of F2: an admission error without a sticky code (a validation error, an OOM the
+/// first `cudaGetLastError` reset) fails that request only; the engine stays up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_non_sticky_admission_error_fails_only_its_request() {
+    let (state, app, worker) = serve_with(|| TestEngine {
+        fail_start: Some("cudaMalloc: out of memory".into()),
+        ..Default::default()
+    });
+    let (code, _) = send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await;
+    assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(send(&app, "GET", "/health", None).await.0, StatusCode::OK);
+    assert!(state.liveness.is_up());
+    drop((app, state));
+    tokio::task::spawn_blocking(move || worker.join().unwrap()).await.unwrap();
+}
+
 /// A lasting GPU fault (`Model::gpu_fault`): the scheduler marks the engine down and refuses the
 /// requests it holds with `EngineDown` (503 at the handler) instead of admitting them.
 #[test]

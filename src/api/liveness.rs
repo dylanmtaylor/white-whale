@@ -1,6 +1,7 @@
 //! Engine liveness behind `GET /health` (review H1, docs/notes/code-review-api-2026-12-13.md).
 //!
-//! - The inference thread marks the engine down when it panics or exits, and when the model reports
+//! - The inference thread marks the engine down when it panics or exits while serving (not after
+//!   the listener began a normal stop), and when the model reports
 //!   a lasting GPU fault (`BatchEngine::fault`).
 //! - `GET /health` then answers 503 `{"status":"down","reason":...}`; `/metrics` `health` mirrors it.
 //! - `serve` stops the listener `WW_FAULT_EXIT_SECONDS` after the fault (default 30; 0 = only
@@ -14,6 +15,9 @@ use tokio::sync::watch;
 pub(super) const DEFAULT_FAULT_EXIT_SECONDS: u64 = 30;
 /// After the fault shutdown starts: how long open connections may take to finish.
 pub(super) const DRAIN: Duration = Duration::from_secs(10);
+/// After the listener stopped on a fault: how long the inference thread may take to leave its loop
+/// and drop the engine (the prefix tier writes its pending persists in that drop).
+pub(super) const FLUSH_WAIT: Duration = Duration::from_secs(30);
 
 /// Up until the first `mark_down`; the first reason wins.
 pub(super) struct Liveness {
@@ -88,9 +92,11 @@ pub(super) async fn fault_shutdown(liveness: &Liveness, grace: Option<Duration>)
 }
 
 /// What `serve` returns once the listener stopped: an error (the process exits non-zero, so the
-/// restart policy restarts it) when the engine is down and the fault exit is on.
-pub(super) fn exit_result(liveness: &Liveness, grace: Option<Duration>) -> Result<()> {
-    match (liveness.reason(), grace) {
+/// restart policy restarts it) when the engine was down as the listener began to stop and the
+/// fault exit is on. `down` is `Liveness::reason` read at that moment, not later: the worker's exit
+/// after a normal SIGTERM stop is no fault (review F1).
+pub(super) fn exit_result(down: Option<&str>, grace: Option<Duration>) -> Result<()> {
+    match (down, grace) {
         (Some(reason), Some(_)) => Err(anyhow!("engine down, exiting so the restart policy restarts it: {reason}")),
         _ => Ok(()),
     }
@@ -134,7 +140,7 @@ mod tests {
             // Up: nothing fires.
             let idle = tokio::time::timeout(Duration::from_millis(100), fault_shutdown(&l, grace)).await;
             assert!(idle.is_err());
-            assert!(exit_result(&l, grace).is_ok());
+            assert!(exit_result(l.reason().as_deref(), grace).is_ok());
             let l2 = l.clone();
             let waiter = tokio::spawn(async move { fault_shutdown(&l2, grace).await });
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -142,11 +148,17 @@ mod tests {
             l.mark_down("GPU fault: test");
             tokio::time::timeout(Duration::from_secs(5), waiter).await.unwrap().unwrap();
             assert!(marked.elapsed() >= Duration::from_millis(50));
-            assert!(exit_result(&l, grace).unwrap_err().to_string().contains("GPU fault: test"));
+            assert!(exit_result(l.reason().as_deref(), grace).unwrap_err().to_string().contains("GPU fault: test"));
             // WW_FAULT_EXIT_SECONDS=0: report only.
             let never = tokio::time::timeout(Duration::from_millis(100), fault_shutdown(&l, None)).await;
             assert!(never.is_err());
-            assert!(exit_result(&l, None).is_ok());
+            assert!(exit_result(l.reason().as_deref(), None).is_ok());
+            // Review F1: the decision uses the state when the listener began to stop; a later
+            // `mark_down` (the worker leaving after a normal SIGTERM stop) is not a fault exit.
+            let clean = Liveness::default();
+            let at_stop = clean.reason();
+            clean.mark_down("inference thread exited while serving (job queue closed)");
+            assert!(exit_result(at_stop.as_deref(), grace).is_ok());
         });
     }
 }
