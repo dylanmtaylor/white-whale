@@ -11,5 +11,9 @@
 !tools
 !tests
 !THIRD_PARTY_NOTICES.md
+# Expert placement plans the runtime stage copies to /plans (JSON only).
+!plans
+plans/**
+!plans/*.json
 !LICENSE
 **/__pycache__

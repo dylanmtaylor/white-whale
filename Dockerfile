@@ -15,4 +15,7 @@ COPY target/release/white-whale /usr/local/bin/white-whale
 # (docs/notes/rename-white-whale-2026-12-09.md, stage 3). Copy the binary out with `docker cp -L` or by the entrypoint path.
 RUN ln -s white-whale /usr/local/bin/ds4-flash-rs
 COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/white-whale/
+# Static expert placement plans (WW_COLD_PLAN, WW_BALANCE_PLAN): the repo's plans/*.json ship in the image at /plans.
+# A bind mount at /plans (compose.yml, WW_PLANS_DIR) overrides them.
+COPY plans/*.json /plans/
 ENTRYPOINT ["/usr/local/bin/white-whale"]

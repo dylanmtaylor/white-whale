@@ -16,6 +16,14 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
+## v0.1.1
+
+Plans bundled in the image: `ghcr.io/theogravity/white-whale:0.1.1`.
+
+- **Plans:** every `plans/*.json` ships inside the image at `/plans`, so there is no manual download and the plans bind mount is optional (a mount at `/plans` replaces the bundled set). `WW_COLD_PLAN=/plans/<file>` selects another bundled plan ([bundled plans](docs/setup.md#bundled-plans)).
+- **Engine:** unchanged: the same source as 0.1.0 (which already carries the dashboard session-max fix); outputs identical.
+- **Image `0.1.0`** bundles no plans: pinned to it, keep the plans mount.
+
 ## v0.1.0
 
 First published image: `ghcr.io/theogravity/white-whale:0.1.0` (also `:0.1`, `:latest`, `:sha-<short>`), built by the release workflow from `deploy/Dockerfile.source` (self-contained: bundled CUDA runtime, no host CUDA needed).

@@ -43,17 +43,30 @@ Clone the repository:
 git clone https://github.com/theogravity/white-whale.git && cd white-whale
 ```
 
-Or fetch only what the compose file mounts, in the repository's layout. Relative paths resolve from the compose file's directory, so `../plans` is the plans mount and `./no-host-cuda` the empty CUDA stand-in:
+Or fetch only the compose file, in the repository's layout. Relative paths resolve from the compose file's directory, so `./no-host-cuda` is the empty CUDA stand-in:
 
 ```sh
-mkdir -p white-whale/deploy/no-host-cuda white-whale/plans && cd white-whale
+mkdir -p white-whale/deploy/no-host-cuda && cd white-whale
 curl -fsSLo deploy/compose.published.yml https://raw.githubusercontent.com/theogravity/white-whale/main/deploy/compose.published.yml
-curl -fsSLo plans/cold-planning.json https://raw.githubusercontent.com/theogravity/white-whale/main/plans/cold-planning.json
 ```
 
-The engine needs `plans/cold-planning.json`: the production settings load it at boot (`WW_COLD_PLAN`, `WW_HOT_PIN=1`) and refuse to start without it.
+Without the repository layout: [README, Run without cloning](../README.md#run-without-cloning) has a standalone `compose.yml` with only the settings that differ from the engine defaults, plus the `.env`, ready to copy and paste.
 
-Without the repository layout: [README, Run without cloning](../README.md#run-without-cloning) has a standalone `compose.yml` with only the settings that differ from the engine defaults, plus the `.env` and the plan fetch, ready to copy and paste.
+#### Bundled plans
+
+The image (`0.1.1` and later) bundles every `plans/*.json` of its release at `/plans`, so nothing is downloaded. The production settings load a [cold plan](glossary.md#cold-plan) at boot (`WW_COLD_PLAN`, `WW_HOT_PIN=1`) and refuse to start without it.
+
+| File | Built for | Read by |
+|---|---|---|
+| `cold-planning.json` | **Default.** Coding statistics x 1 + two planning runs x 0.5 each, 4,900 cold experts; production since 2026-12-13 ([session AC](../benchmarks/reports/session-ac-20261213.md)) | `WW_COLD_PLAN` |
+| `cold-local.json` | Coding statistics (Nov 29), 4,900 cold experts; production before 2026-12-13 | `WW_COLD_PLAN` |
+| `cold-mixed.json` | Merged expert statistics of several workloads, 4,900 cold experts; not used in production | `WW_COLD_PLAN` |
+| `cold-agent30.json` | The Diffbot recipe's agent plan (`plan-1017-agent30-c512.json`), backbone layers 0–39; not used in production | `WW_COLD_PLAN` |
+| `balance-planning.json` | Decode expert balance: the most-routed experts of a planning run, 1.0 GiB per device (built against `cold-local.json`); off in production | `WW_BALANCE_PLAN` |
+
+- **Switch plans:** set `WW_COLD_PLAN=/plans/<file>` in `deploy/.env`, then `up -d`. The plan is read at boot only.
+- **Own plans:** a bind mount at `/plans` replaces the whole bundled set; uncomment the plans volume in `deploy/compose.published.yml` (`WW_PLANS_DIR`). `tools/make_plan.py` builds a plan.
+- **Image `0.1.0`** bundles none: pinned to it, fetch `https://raw.githubusercontent.com/theogravity/white-whale/v0.1.0/plans/cold-planning.json` into `plans/` and uncomment that volume.
 
 ### 4. Set the variables
 
@@ -76,7 +89,7 @@ chmod 600 deploy/.env
 | `WW_MODEL_DIR` | `/mnt/models/dsv41-flash-exl3` | The pack directory |
 | `WW_DEFAULT_MAX_TOKENS` | empty | `65536` (recommended). Empty: an OpenAI-wire request without `max_tokens` may generate up to the whole window (~524k tokens) ([API.md, Limits](../API.md#limits)) |
 
-- Where they differ from the defaults: `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS` (the physical core count), `WW_VERSION`.
+- Where they differ from the defaults: `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS` (the physical core count), `WW_VERSION`, `WW_COLD_PLAN` ([bundled plans](#bundled-plans)).
 - Every variable: [CONFIGURATION.md](../CONFIGURATION.md#setup-variables); `deploy/.env.example` lists them with comments.
 - `deploy/.env` is also the file `tools/ww` reads. `WW_TP2_IMAGE` there has no effect on the published file, which selects its image with `WW_VERSION`.
 

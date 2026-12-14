@@ -94,22 +94,19 @@ WW_MODEL_DIR=/mnt/models/dsv41-flash-exl3
 # Prefix tier and live KV swap (~192 GiB, NVMe)
 WW_HOST_PREFIX_DIR=$HOME/.cache/ds4-flash-rs/prefix
 # Optional: pin a release (default latest), e.g. WW_VERSION=0.1.0; versions: CHANGELOG.md
+# Optional: another bundled plan, e.g. WW_COLD_PLAN=/plans/cold-agentic.json (list: docs/setup.md)
 EOF
 chmod 600 .env
 ```
 
-Create the prefix tier and plans directories. The container runs as `1000:1000`; if `id -u` / `id -g` differ, add `WW_RUN_UID` / `WW_RUN_GID` to `.env`:
+Create the prefix tier directory. The container runs as `1000:1000`; if `id -u` / `id -g` differ, add `WW_RUN_UID` / `WW_RUN_GID` to `.env`:
 
 ```sh
 . ./.env
-mkdir -p "$WW_HOST_PREFIX_DIR" plans && chmod 700 "$WW_HOST_PREFIX_DIR"
+mkdir -p "$WW_HOST_PREFIX_DIR" && chmod 700 "$WW_HOST_PREFIX_DIR"
 ```
 
-Fetch the cold-expert plan the engine loads at boot (the image does not bundle it; `main` is what the current release was cut from, pin the tag `v0.1.0` in the URL if you pin `WW_VERSION`):
-
-```sh
-curl -fsSL -o plans/cold-planning.json https://raw.githubusercontent.com/theogravity/white-whale/main/plans/cold-planning.json
-```
+The image bundles the expert placement plans the engine loads at boot (`/plans`, image `0.1.1` and later), so there is nothing to download. Only a pin to `WW_VERSION=0.1.0` needs them on the host: `mkdir plans && curl -fsSL -o plans/cold-planning.json https://raw.githubusercontent.com/theogravity/white-whale/v0.1.0/plans/cold-planning.json`, plus the volume `- ./plans:/plans:ro`.
 
 Save this as `compose.yml`. It sets only the production settings that differ from the engine defaults; `tests/test_readme_compose.py` checks that it runs the same engine settings as `deploy/compose.published.yml`.
 
@@ -148,11 +145,6 @@ services:
         target: /prefix
         bind:
           create_host_path: false
-      # Static expert placement plans: plans/cold-planning.json beside this file.
-      - type: bind
-        source: ${WW_PLANS_DIR:-./plans}
-        target: /plans
-        read_only: true
       # The model pack, at the fixed container path.
       - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}:/mnt/models/dsv41-flash-exl3:ro
     environment:
@@ -290,7 +282,7 @@ services:
       WW_HEAD_TOKEN_TILES: "${WW_HEAD_TOKEN_TILES:-8}"  # token tiles per vocabulary-head CTA
       WW_STABLE_DOT_WS_R: "${WW_STABLE_DOT_WS_R:-8}"  # rows per stable_dot CTA
       WW_STABLE_DOT_WS_TB: "${WW_STABLE_DOT_WS_TB:-4}"  # tokens per stable_dot CTA
-      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning.json}"  # cold-expert plan in the plans mount (WW_HOT_PIN needs it)
+      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning.json}"  # cold-expert plan, bundled at /plans (WW_HOT_PIN needs it)
       WW_COLD_PROMPT: "${WW_COLD_PROMPT:-1}"  # wide prompts run cold experts from host copies
       WW_HOT_PIN: "${WW_HOT_PIN:-1}"  # load and pin the hot set at startup
       WW_FULL_TAIL_ROWS: "${WW_FULL_TAIL_ROWS:-524288}"  # prompts below this run on full slots
@@ -346,7 +338,7 @@ A clone runs `deploy/compose.published.yml`, which lists every production settin
 # 2. Model pack (~328 GiB) at the pinned revision, into the compose default directory
 hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 \
   --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /mnt/models/dsv41-flash-exl3
-# 3. The compose file: clone the repo (or fetch only the compose file and its plan, see Setup)
+# 3. The compose file: clone the repo (or fetch only the compose file, see Setup); the image bundles the plans
 git clone https://github.com/theogravity/white-whale.git && cd white-whale
 # 4. Three variables in deploy/.env, beside the compose file (an empty WW_API_KEY = open server on 0.0.0.0)
 cat > deploy/.env <<EOF

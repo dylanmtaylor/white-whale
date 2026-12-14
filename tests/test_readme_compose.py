@@ -23,7 +23,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from test_compose_published import environment, parse
+from test_bundled_plans import runtime_copies
+from test_compose_published import environment, parse, without_plans_bind
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
@@ -192,33 +193,27 @@ class ReadmeCompose(unittest.TestCase):
                     "network_mode", "command", "healthcheck"):
             self.assertEqual(self.svc[key], self.pub[key], key)
 
-    def test_volumes_without_the_cuda_bind(self):
-        # compose.yml's paths are relative to the repo root, the layout of the README directory (plans/ beside it);
-        # the host-CUDA bind is the one the self-contained image does not need (deploy/bundled-cuda.env).
-        expected = [l for l in self.base["volumes"] if "WW_CUDA_DIR" not in l]
-        self.assertEqual(len(expected), len(self.base["volumes"]) - 1)
+    def test_volumes_without_the_cuda_and_plans_binds(self):
+        # compose.yml's paths are relative to the repo root, the layout of the README directory. The self-contained
+        # image needs neither the host-CUDA bind (deploy/bundled-cuda.env) nor the plans bind (it bundles plans/).
+        expected = [l for l in without_plans_bind(self.base["volumes"]) if "WW_CUDA_DIR" not in l]
+        self.assertEqual(len(expected), len(self.base["volumes"]) - 5)
         self.assertEqual(self.svc["volumes"], expected)
 
-    def test_plans_fetched_from_the_ref_the_image_follows(self):
-        # The image default is `latest` (moved by every non-prerelease release), so the plan comes from `main`,
-        # the ref releases are cut from; a pinned WW_VERSION pairs with the tag in the URL (README says so).
+    def test_plans_come_from_the_image(self):
+        # Every /plans/... path the environment names is a file of the repo's plans/, and the runtime stage of
+        # deploy/Dockerfile.source copies plans/*.json to /plans: the README fetches no plan for the default image.
         version = re.search(r"WW_VERSION:-(latest|[\d.]+)\}", self.svc["image"][0])[1]
         self.assertEqual(version, re.search(r"WW_VERSION:-(latest|[\d.]+)\}", self.pub["image"][0])[1])
-        shell = "\n".join(blocks("sh"))
-        ref = "main" if version == "latest" else "v" + version
-        if version == "latest":
-            self.assertIn("WW_VERSION=0.1.0", shell)   # the pin example in the .env block
-        else:
-            self.assertIn(f"\nWW_VERSION={version}\n", shell)
-        fetched = set(re.findall(
-            rf"curl -fsSL -o (plans/\S+) https://raw\.githubusercontent\.com/theogravity/white-whale/{re.escape(ref)}/(\S+)",
-            shell))
-        self.assertTrue(fetched)
-        self.assertTrue(all(local == remote for local, remote in fetched), fetched)
         needed = {"plans/" + v.split("/plans/", 1)[1] for v in self.env.values() if v.startswith("/plans/")}
-        self.assertEqual(needed, {local for local, _ in fetched})
+        self.assertIn("plans/cold-planning.json", needed)
         for path in needed:
             self.assertTrue((REPO / path).is_file(), path)
+            self.assertTrue(path.endswith(".json"), path)
+        self.assertIn(("plans/*.json", "/plans/"), runtime_copies(DOCKERFILE))
+        shell = "\n".join(blocks("sh"))
+        self.assertNotRegex(shell, r"curl[^\n]*plans/")
+        self.assertNotRegex(shell, r"mkdir[^\n]*\bplans\b")
 
     def test_env_file_names_the_setup_variables(self):
         shell = "\n".join(blocks("sh"))
