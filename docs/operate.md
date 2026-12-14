@@ -8,7 +8,7 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 
 | Command | What it runs |
 |---|---|
-| `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Refuses when the image is missing; creates the prefix directory for `WW_RUN_UID`/`WW_RUN_GID` (chown as root, else a warning when they cannot write it); adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override); stops and removes a container still running under the pre-rename name ([names](names.md)). `--profile base` runs `compose.yml` alone |
+| `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S] [--force]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Refuses when the image is missing; creates the prefix directory for `WW_RUN_UID`/`WW_RUN_GID` (chown as root, else a warning when they cannot write it); adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override); stops and removes a container still running under the pre-rename name ([names](names.md)). `--profile base` runs `compose.yml` alone |
 | `ww down [--timeout S]` | `docker compose ... down --timeout 240` (graceful; up to 4 min for in-flight requests) |
 | `ww status [--json]` | `docker inspect` (state, image, health), `GET /health`, `GET /v1/models` with the key; prints the `/health` state (`starting` with its phase, `down` with the reason) and where the image pin comes from (`pin`); exit 1 unless `/health` answers 200 |
 | `ww logs [-f] [--tail N]` | `docker logs [-f] [--tail N] white-whale` |
@@ -17,7 +17,13 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 | `ww top [ARGS...]` | `white-whale top` on the host when the binary is on `PATH`, else `docker exec -it white-whale white-whale top` (needs an image with the `top` subcommand); the standalone dashboard is [`ww-top`](dashboard.md) |
 | `ww switch-image TAG` | Pins `WW_TP2_IMAGE=TAG` in the pin file and records the previous pin in a `# ww: previous WW_TP2_IMAGE=...` line ([Image selection](#image-selection)); `TAG` = `latest` removes the pin |
 | `ww unpin` | Same as `ww switch-image latest`: production follows `white-whale:latest` |
-| `ww rollback [--dry-run]` | Pins the image production ran before, one source per state: pinned, the pin file's last `# ww: previous` line; following `white-whale:latest`, the image the docker tag `white-whale:previous` names (every move of `latest` tags the image it replaces first: `promote` and `LATEST=1` builds); else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one. It names the source it used; a `white-whale:previous` equal to `latest` (a rebuild that changed nothing) is ignored with a note |
+| `ww rollback [--dry-run]` | Pins the image production ran before, one source per state: pinned, the pin file's last `# ww: previous` line; following `white-whale:latest`, the image the docker tag `white-whale:previous` names (what production ran before the last move of `latest`; [Upgrade and rollback](#upgrade-and-rollback)); else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one. It names the source it used; a `white-whale:previous` equal to `latest` (a rebuild that changed nothing) is ignored with a note |
+
+`ww up` never starts production beside another GPU job (since 2026-12-14, [ops review pass 8, W4](notes/code-review-ops-pass8-2026-12-13.md#w4-toolsww-up-starts-production-beside-a-running-harness-engine)):
+
+- it refuses with exit 75 while the harness engine `white-whale-bench` runs, naming it and `docker compose -p white-whale-bench down`;
+- it holds the [GPU job lock](../benchmarks/harness/README.md#gpu-job-lock) for the compose call, taken without waiting by the harness's reentrant rule (a harness restore proceeds); held by another job: exit 75 with the holders. A lock file that does not exist is not created;
+- `--force` skips both checks.
 
 Further operations:
 
@@ -38,8 +44,8 @@ Two rules, one condition each (since 2026-12-13, [ops review pass 4, S1 and S2](
 
 | Goal | Command |
 |---|---|
-| Roll production to the image a session tested | `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` from the production checkout (a retag of the existing image, nothing is built; prints its revision label, tags the image it replaces `white-whale:previous` for `tools/ww rollback`, warns when a pin is active and when run from another checkout or a linked worktree), then `tools/ww down && tools/ww up` |
-| Production follows a new build | `LATEST=1 deploy/build-image.sh host`, then `tools/ww down && tools/ww up`. Tags the image `latest` named `white-whale:previous` first, like `promote`. Not for a roll: it builds the checkout's HEAD, which no session tested ([ops review pass 5, T2](notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)) |
+| Roll production to the image a session tested | `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` from the production checkout (a retag of the existing image, nothing is built; prints its revision label, tags the image production runs `white-whale:previous` for `tools/ww rollback`, warns when a pin is active and when run from another checkout or a linked worktree), then `tools/ww down && tools/ww up` |
+| Production follows a new build | `LATEST=1 deploy/build-image.sh host`, then `tools/ww down && tools/ww up`. Once the build succeeded it tags the image production runs `white-whale:previous`, then moves `latest`, like `promote`. Not for a roll: it builds the checkout's HEAD, which no session tested ([ops review pass 5, T2](notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)) |
 | Pin an image (a build, a release, a rollback target) | `tools/ww switch-image <image>`, then `tools/ww down && tools/ww up` |
 | Follow `white-whale:latest` again | `tools/ww switch-image latest` (or `tools/ww unpin`) |
 | See where the image comes from | `tools/ww status` (line `pin`), `tools/ww env` (`image pin`) |
@@ -63,6 +69,9 @@ Upgrade:
 Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback. `tools/ww rollback` selects the previous image (`--dry-run` prints it; the sources, in order: the [Commands](#commands) table), `tools/ww switch-image TAG` any other; switching images needs the same `tools/ww down` as an upgrade. A rollback to an image older than the prompt-path epoch (2026-12-13) also needs the prefix-tier wipe ([below](#prefix-tier-and-live-swap)).
 
 - `white-whale:previous` is one host-wide docker tag, moved by every path that moves `white-whale:latest` (since 2026-12-13, [ops review pass 7, V4](notes/code-review-ops-pass7-2026-12-13.md#v4-rollback-loses-its-target-after-a-latest1-build-or-a-worktree-promote)); no file in any checkout records the previous image.
+- It names the image production ran before the move: the pinned image when a pin is set, else `latest` (since 2026-12-14, [pass 8, W2](notes/code-review-ops-pass8-2026-12-13.md#w2-white-whaleprevious-follows-latest-not-production)).
+- It moves by image id, right before `latest` moves and only after a build succeeded, so a failed build moves no tag ([pass 8, W1](notes/code-review-ops-pass8-2026-12-13.md#w1-keep_previous-records-a-move-that-has-not-happened-yet)).
+- `promote` refuses `white-whale:previous` and the moving tags as its source; `tools/ww rollback` is the rollback.
 - It is read only while production follows `latest`. After an `unpin` the pin file's history line stays for a later pinned rollback; to go back to that pin instead, `tools/ww switch-image <pin>`.
 
 ## Prefix tier and live swap

@@ -299,6 +299,7 @@ class Up(WwTestCase):
         self.assertEqual(self.compose_calls(), [])
         # a harness restore: the driver holds the lock and runs `ww up` as its descendant (reentrant)
         holder.kill()
+        # sandbox: the scratch copy of tools/ww, the fake docker first on PATH, a private lock file
         r = subprocess.run(["bash", "-c", 'source "$1"; ww_gpu_lock "$2" || exit 9; shift 2; "$@"', "drv",
                             str(REPO / "tools" / "ww_env.sh"), str(self.lock), sys.executable, "-I",
                             str(self.repo / "tools" / "ww"), "up", "--no-wait", "--no-env-file"],
@@ -1075,6 +1076,7 @@ class PreviousTag(WwTestCase):
         env = _sandbox.env() | {"DRY_RUN": "1", "LATEST": "1", "WW_RECIPE_DIR": str(self.t / "recipe"),
                                 "DOCKER_STATE": str(self.state_file)} | extra
         env["PATH"] = f"{self.t / 'bin'}:{env['PATH']}"
+        # sandbox: DRY_RUN=1 under WW_TEST_SANDBOX=1, a scratch checkout, the stateful fake docker
         r = subprocess.run(["bash", str(self.repo / "deploy" / "build-image.sh"), *args], env=env,
                            capture_output=True, text=True, timeout=60)
         state = self.state()

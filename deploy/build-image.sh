@@ -12,8 +12,8 @@
 #           container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda). With CARGO_TARGET_DIR set (the
 #           shared target directory of tools/ww_build.sh, the way to build on the workstation), the binary built there
 #           is copied to target/release/white-whale first.
-#   TAG     the image name (not a moving tag, not white-whale:previous). Default: the release scheme white-whale:<short sha>. The moving tags are
-#           white-whale:latest (the tp2-prefill.yml and tools/ww default) and ds4-flash-rs:ww-env-latest (deprecated
+#   TAG     the image name, never a moving tag or white-whale:previous (refused). Default: the release scheme
+#           white-whale:<short sha>. The moving tags are white-whale:latest (the tp2-prefill.yml and tools/ww default) and ds4-flash-rs:ww-env-latest (deprecated
 #           alias of white-whale:latest, kept for one release cycle; docs/notes/rename-white-whale-2026-12-09.md).
 #           Tag rule (since 2026-12-13, ops review pass 4, S1): the moving tags move ONLY with LATEST=1, whatever the
 #           checkout, its state or the production pin. Without it the build gets TAG (default white-whale:<short sha>)

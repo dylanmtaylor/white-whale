@@ -149,8 +149,9 @@ auth_cleanup() {
 # FILE cannot be opened. Call it in the shell that needs the lock, never in $(...): the descriptor would close with it.
 # ww_gpu_lock_holders FILE: print the pids that hold FILE (step 2's rule), one per line; nothing when it is free.
 # ww_close_inherited_fds: close every descriptor above 2 of this shell except the script it runs (bash keeps it open).
-# A background helper of a lock holder (hang/hang_watchdog.sh) calls it first: it keeps none of its parent's
-# descriptors, so it never holds the GPU job lock after the holder exits (pass 7, V3).
+# A background helper of a lock holder calls it first (benchmarks/harness/lib.sh harness_bg for every background
+# loop, hang/hang_watchdog.sh itself): it keeps none of its parent's descriptors, so it never holds the GPU job lock
+# after the holder exits (pass 7, V3; pass 8, W3). tools/ww up takes the lock with ww_gpu_lock for its compose call.
 WW_GPU_LOCK_DEFAULT=/tmp/ds4-gpu-job.lock
 _ww_ppid() { awk '/^PPid:/ {print $2}' "/proc/$1/status" 2>/dev/null; }
 _ww_is_ancestor() { # _ww_is_ancestor PID: PID is a proper ancestor of this shell (parent pids from /proc/<pid>/status)
