@@ -137,9 +137,11 @@ auth_cleanup() {
 # script takes it once and every driver and GPU test it runs proceeds.
 #   1. Inherited descriptor: a descriptor of this process names FILE and holds the lock (WW_GPU_LOCK_FD first, then
 #      any other: `flock FILE cmd`, a session's `exec 9>>FILE; flock 9`). Nothing to take.
-#   2. Ancestor holder: the process the kernel's lock table names as holding FILE (/proc/locks; once that process is
-#      gone, a live process with FILE open, which inherited its descriptor) is an ancestor of this process (a child
-#      whose descriptors were closed, e.g. by Python's subprocess). Nothing to take. The owner line in FILE
+#   2. Ancestor holder: a process that holds the lock is an ancestor of this process (a child whose descriptors were
+#      closed, e.g. by Python's subprocess). Nothing to take. A holder is a live process with a descriptor on FILE
+#      whose /proc/<pid>/fdinfo shows the FLOCK, i.e. it shares the open file description that holds the lock (pass
+#      8, W5: the pid /proc/locks records is only the process that took the lock, which may have closed its
+#      descriptor while an unrelated process keeps the lock through an inherited one). The owner line in FILE
 #      (`pid=<pid> comm=<name> since=<time>`, written by step 3) is for people only: any `exec 9>FILE` empties it, so
 #      no decision reads it (pass 7, V1).
 #   3. Otherwise flock -n (-w WAIT_S when given) on a new descriptor; on success the owner line goes to FILE and
@@ -165,11 +167,6 @@ _ww_is_ancestor() { # _ww_is_ancestor PID: PID is a proper ancestor of this shel
     return 1
 }
 _ww_comm() { cat "/proc/$1/comm" 2>/dev/null || echo '?'; }   # the command name only, never the arguments
-# _ww_lock_acquirer INODE: the pid /proc/locks records for the FLOCK on INODE (the process that took it; the entry
-# outlives that process while another process keeps the descriptor), or nothing when no lock is held
-_ww_lock_acquirer() {
-    awk -v i=":$1" '$2 == "FLOCK" && substr($6, length($6) - length(i) + 1) == i { print $5; exit }' /proc/locks 2>/dev/null
-}
 _ww_descends_from() { # _ww_descends_from PID ROOT: PID is ROOT or one of its descendants
     local p=$1 n=0
     while [ -n "$p" ] && [ "$p" -gt 1 ] && [ $n -lt 64 ]; do
@@ -179,21 +176,21 @@ _ww_descends_from() { # _ww_descends_from PID ROOT: PID is ROOT or one of its de
     return 1
 }
 ww_gpu_lock_holders() { # ww_gpu_lock_holders FILE [SELF]: SELF (default this shell) and its descendants are left out
-    local f=${1:-} self=${2:-$BASHPID} want ino pid pat p
+    local f=${1:-} self=${2:-$BASHPID} want pat link p
     [ -n "$f" ] || return 1
     want=$(readlink -m -- "$f")
-    ino=$(stat -L -c %i -- "$want" 2>/dev/null) || return 1
-    pid=$(_ww_lock_acquirer "$ino")
-    [ -n "$pid" ] || return 0   # no FLOCK on the file: free
-    if [ -d "/proc/$pid" ]; then printf '%s\n' "$pid"; return 0; fi
-    # the acquirer is gone but the lock is held: the live processes with the file open share its descriptor (one
-    # find over /proc, never a readlink per descriptor). The caller and its own children (the pipeline below,
-    # a shell whose descriptor the caller opened) are not holders.
+    [ -e "$want" ] || return 0   # no file: nobody holds it
+    # Every descriptor naming the file (one find over /proc), kept when its fdinfo carries a FLOCK line: the kernel
+    # lists a lock under the open file description that holds it, in every process that shares that description
+    # (pass 8, W5). A descriptor on the file without the lock (a waiter, a plain open) is no holder; a process that
+    # vanishes during the scan is skipped (find's errors and the failed reads are ignored, the remaining output
+    # still counts). The caller and its own children (the pipeline below) are not holders.
     pat=$(printf '%s' "$want" | sed 's/[][*?\\]/\\&/g')
-    for p in $(find /proc/[0-9]*/fd -maxdepth 1 -lname "$pat" -printf '%h\n' 2>/dev/null \
-            | sed 's#^/proc/##; s#/fd$##' | sort -un); do
-        [ -d "/proc/$p" ] && ! _ww_descends_from "$p" "$self" && printf '%s\n' "$p"
-    done
+    while IFS= read -r link; do
+        p=${link#/proc/}; p=${p%%/*}
+        grep -qs '^lock:.*FLOCK' "/proc/$p/fdinfo/${link##*/}" || continue
+        _ww_descends_from "$p" "$self" || printf '%s\n' "$p"
+    done < <(find /proc/[0-9]*/fd -maxdepth 1 -lname "$pat" 2>/dev/null) | sort -un
     return 0
 }
 ww_gpu_lock() {
