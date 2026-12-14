@@ -22,7 +22,9 @@ env -u SHELLOPTS bash tools/test_all.sh          # add --quick to skip the debug
 
 It prints a summary with the test counts and exits 1 if any step failed.
 
-- The cargo steps (6, 7, 9) run through `tools/ww_build.sh`: memory-capped, in the shared target directory ([AGENTS.md, "Build and test"](../AGENTS.md#build-and-test)). Their compile phase is frozen while a benchmark measures; the tests themselves run unfrozen once no GPU session is in progress ([ops review pass 2, N8](notes/code-review-ops-pass2-2026-12-13.md#n8-frozen-test-runs-fail-on-their-own-timeouts); [pass 3, R5](notes/code-review-ops-pass3-2026-12-13.md#r5-the-unfrozen-test-phase-overlaps-later-windows)).
+- The cargo steps (6, 7, 9) run through `tools/ww_build.sh`: memory-capped, in the shared target directory ([AGENTS.md, "Build and test"](../AGENTS.md#build-and-test)).
+  - Their compile phase is frozen while a benchmark measures.
+  - The tests themselves run unfrozen once no GPU session is in progress ([ops review pass 2, N8](notes/code-review-ops-pass2-2026-12-13.md#n8-frozen-test-runs-fail-on-their-own-timeouts); [pass 3, R5](notes/code-review-ops-pass3-2026-12-13.md#r5-the-unfrozen-test-phase-overlaps-later-windows)).
 - Steps 5 and 8 also wait until no timed window is open (`tools/ww_build.sh --wait-windows`). Run `tools/test_all.sh` directly, not through the wrapper: a wrapped run freezes every step, and a frozen test fails its wall-clock timeouts after the thaw.
 - The feature step needs `WW_FLASHINFER_DIR` (FlashInfer `946200de` checkout, on the workstation `/home/theo/.cache/flashinfer-946200de-handoff`; the wrapper finds it in `deploy/.env` or there when unset) and the model pack's `recipe/` (`WW_RECIPE_DIR`, default `/mnt/models/dsv41-flash-exl3/recipe`).
 - Without them the step is reported SKIP.
@@ -44,9 +46,25 @@ No test reaches the host's docker, GPUs or systemd, production, or the real buil
 | Deny stubs | `docker`, `nvidia-smi`, `systemctl`, `systemd-run` and `journalctl` go first on `PATH`; each logs its arguments to the run's `blocked.log` and exits 97. A test that needs a working fake puts its own stub before them |
 | Private paths | `WW_MEASURING_FILE`, `WW_MEASURING_PROTOCOL`, `WW_GPU_LOCK`, `WW_BUILD_LOCK`, `WW_BUILD_STATE_DIR`, `WW_BUILD_TARGET` in a temporary directory; `WW_BUILD_SCOPE=0`; `WW_PROD_REPO` a scratch checkout whose `tools/ww` is a deny stub; `WW_RESTORE_CMD` a deny stub |
 | Stub engine | `WW_TEST_SANDBOX_BASE`: a loopback HTTP server (`/health`, `/v1/models`). `tools/ww`, `tools/ww_env.py`, `lib.sh` and `warm_bracket.sh` use it instead of `127.0.0.1:8001` when neither `WW_BASE` nor `WW_PORT` is set |
-| Second belt | `WW_TEST_SANDBOX=1`: `tools/ww up`, `down`, `switch-image`, `unpin`, `rollback` and `deploy/build-image.sh` (except `DRY_RUN=1`) refuse with exit 3 (the message says to unset it to run for real). `tools/test_all.sh` and CI set it for the whole suite. Never export it in a shell: outside a live sandbox directory every `lib.sh` driver refuses at its start ([pass 6, U3](notes/code-review-ops-pass6-2026-12-13.md#u3-a-leaked-ww_test_sandbox1-stops-production-and-refuses-its-restore)) |
+| Second belt | `WW_TEST_SANDBOX=1` makes the production commands refuse ([details](#second-belt-ww_test_sandbox1)) |
 | `_sandbox.env(**extra)` | The one environment helper: strips `SHELLOPTS` and every `WW_*` and legacy-prefix name, re-applies the sandbox settings, then `extra`. `ww=True` leaves `WW_TEST_SANDBOX` out for a test that drives `tools/ww up` / `down` against its own fake docker |
-| Verdict | A test that reached a deny stub fails, unless it is decorated with `_sandbox.expect_blocked(NAME)` (then it asserts the calls with `_sandbox.blocked_since`). A blocked call outside a test fails the run at exit (status 1, the log printed); a clean run ends with `test sandbox: blocked-command log empty` |
+| Verdict | A test that reached a deny stub fails, unless it is decorated with `_sandbox.expect_blocked(NAME)` ([details](#verdict)) |
+
+#### Second belt (`WW_TEST_SANDBOX=1`)
+
+- `tools/ww up`, `down`, `switch-image`, `unpin`, `rollback` and `deploy/build-image.sh` (except `DRY_RUN=1`) refuse
+  with exit 3. The message says to unset it to run for real.
+- `tools/test_all.sh` and CI set it for the whole suite.
+- Never export it in a shell: outside a live sandbox directory every `lib.sh` driver refuses at its start
+  ([pass 6, U3](notes/code-review-ops-pass6-2026-12-13.md#u3-a-leaked-ww_test_sandbox1-stops-production-and-refuses-its-restore)).
+
+#### Verdict
+
+- A test decorated with `_sandbox.expect_blocked(NAME)` asserts the calls with `_sandbox.blocked_since`.
+- A blocked call outside a test fails the run at exit (status 1, the log printed).
+- A clean run ends with `test sandbox: blocked-command log empty`.
+
+#### Static checks
 
 - `tests/test_sandbox.py` enforces the import and fails on any subprocess call that names `docker`, `nvidia-smi`, `systemctl`, `systemd-run`, `journalctl`, `tools/ww` or `build-image.sh` without a `# sandbox: <why it is safe>` comment (`// sandbox:` for `Command::new` in Rust tests).
 - `WrapperFreezeScope` creates real systemd scopes: it runs only with `WW_TEST_REAL_SCOPES=1`, set by a person outside a GPU session.
@@ -80,10 +98,12 @@ The production image is always built with both native features: `deploy/build-im
 
 `build.rs` runs nvcc in parallel and reuses objects from the shared cache ([Native build](setup.md#native-build)).
 
-- **Shared target directory:** when another checkout built last, `tools/ww_build.sh` runs `cargo clean -p` on the
-  workspace packages, which deletes the engine's `OUT_DIR` objects. The cache (`~/.cache/white-whale-nvcc`) lives
-  outside every target directory, so `clean -p` never touches it and the kernels come back from it: such a rebuild
-  costs the Rust compile of the engine, not the nvcc compile of every unit ([measurements](notes/nvcc-build-cache-2026-12-13.md)).
+- **Shared target directory:** a rebuild after another checkout costs the Rust compile of the engine, not the nvcc
+  compile of every unit ([measurements](notes/nvcc-build-cache-2026-12-13.md)).
+  - When another checkout built last, `tools/ww_build.sh` runs `cargo clean -p` on the workspace packages, which
+    deletes the engine's `OUT_DIR` objects.
+  - The cache (`~/.cache/white-whale-nvcc`) lives outside every target directory, so `clean -p` never touches it and
+    the kernels come back from it.
 - `tests/nvcc_cache.rs` (9 tests, no GPU) covers the cache key (every flag, define, header byte, dependency path and
   toolchain change misses; another `OUT_DIR` hits), the `tmpxft` normalisation, the settings and the LRU eviction.
 - With nvcc present it also compiles a small unit: a cache hit equals a fresh compile byte for byte, a touched but
@@ -101,7 +121,11 @@ sha256sum /tmp/serial/release/build/white-whale/*/out/libwhitewhale.a /tmp/paral
 
 ## Ignored tests
 
-Every `#[ignore]` attribute carries a reason string; all need hardware or local data except one offline helper. Some tests are compiled only with a feature, so the ignored count differs between the feature sets; the run's summary line gives the current count (`tools/test_all.sh` prints it). The total is not kept here: it drifted with every new GPU test (2026-12-13, [ops review pass 2](notes/code-review-ops-pass2-2026-12-13.md#4-docs-sample-10-claims)).
+Every `#[ignore]` attribute carries a reason string. All need hardware or local data except one offline helper.
+
+- Some tests are compiled only with a feature, so the ignored count differs between the feature sets.
+- The run's summary line gives the current count (`tools/test_all.sh` prints it).
+- The total is not kept here: it drifted with every new GPU test (2026-12-13, [ops review pass 2](notes/code-review-ops-pass2-2026-12-13.md#4-docs-sample-10-claims)).
 
 Counts per reason on 2026-12-09:
 
@@ -137,7 +161,28 @@ Pack-dependent CPU tests (since 2026-12-13, [ops review M13](notes/code-review-o
 - **Not in CI:** the engine crate's `cargo test`. Its build script compiles the CUDA kernels with nvcc, and the production features need the pack's `recipe/` kernels and a FlashInfer checkout. It runs on the GPU host with `tools/test_all.sh` before every promotion.
 - Every action is pinned by commit SHA, with the tag in a comment.
 
-`env -u SHELLOPTS bash tools/test_gpu.sh [--no-features] [TEST_FILTER]` runs the ignored tests (`--include-ignored --test-threads=1`) on `WW_GPUS` (default 1,2) with the engine flags of the command below and the production features. Its compile runs first through `tools/ww_build.sh` (memory cap, shared target directory, frozen in timed windows); then each test target runs through the wrapper. Its test phase first waits until no GPU session is in progress (a session's driver ends only once production is up or known DOWN), then checks that no process holds one of the inference GPUs (`WW_BUILD_TEST_GATE`), right before the target's tests. Before the check it takes the [GPU job lock](../benchmarks/harness/README.md#gpu-job-lock) (`WW_GPU_LOCK`, default `/tmp/ds4-gpu-job.lock`; every harness boot holds it since [ops review pass 6, U1](notes/code-review-ops-pass6-2026-12-13.md#u1-libsh-drivers-boot-without-the-gpu-lock)) and holds it until the target's tests end; a lock held by another process stops the run with exit 75 ([pass 5, T3](notes/code-review-ops-pass5-2026-12-13.md#t3-the-gpu-test-gate-takes-no-gpu-lock)). A session that holds it already passes it down, by the same reentrant rule as the drivers: an inherited descriptor (`WW_GPU_LOCK_FD`, or `flock /tmp/ds4-gpu-job.lock tools/test_gpu.sh`) or an ancestor that holds it by the kernel's lock table (since 2026-12-13, [pass 7, V1](notes/code-review-ops-pass7-2026-12-13.md#v1-the-ancestor-rule-trusts-a-truncatable-owner-record)). A busy card stops the run with exit 1 (since 2026-12-13, [ops review pass 3, R5](notes/code-review-ops-pass3-2026-12-13.md#r5-the-unfrozen-test-phase-overlaps-later-windows); check after the wait: [pass 4, S4](notes/code-review-ops-pass4-2026-12-13.md#s4-the-gpu-tests-can-start-on-cards-production-is-booting-on)). Stop the serving profile first and restart it afterwards (commands below).
+`env -u SHELLOPTS bash tools/test_gpu.sh [--no-features] [TEST_FILTER]` runs the ignored tests on the GPUs; stop the
+serving profile first and restart it afterwards ([commands below](#gpu-and-checkpoint-tests)).
+
+- It runs them with `--include-ignored --test-threads=1` on `WW_GPUS` (default 1,2), with the engine flags of the
+  command below and the production features.
+- Its compile runs first through `tools/ww_build.sh` (memory cap, shared target directory, frozen in timed windows).
+  Then each test target runs through the wrapper.
+
+Before each target's tests, the test phase does three things in order:
+
+1. It waits until no GPU session is in progress. A session's driver ends only once production is up or known DOWN.
+2. It takes the [GPU job lock](../benchmarks/harness/README.md#gpu-job-lock) (`WW_GPU_LOCK`, default
+   `/tmp/ds4-gpu-job.lock`) and holds it until the target's tests end.
+   - Every harness boot holds it since [ops review pass 6, U1](notes/code-review-ops-pass6-2026-12-13.md#u1-libsh-drivers-boot-without-the-gpu-lock).
+   - A lock held by another process stops the run with exit 75 ([pass 5, T3](notes/code-review-ops-pass5-2026-12-13.md#t3-the-gpu-test-gate-takes-no-gpu-lock)).
+3. Right before the target's tests, it checks that no process holds one of the inference GPUs (`WW_BUILD_TEST_GATE`).
+   A busy card stops the run with exit 1 (since 2026-12-13, [ops review pass 3, R5](notes/code-review-ops-pass3-2026-12-13.md#r5-the-unfrozen-test-phase-overlaps-later-windows); check after the wait: [pass 4, S4](notes/code-review-ops-pass4-2026-12-13.md#s4-the-gpu-tests-can-start-on-cards-production-is-booting-on)).
+
+A session that holds the lock already passes it down, by the same reentrant rule as the drivers:
+
+- an inherited descriptor (`WW_GPU_LOCK_FD`, or `flock /tmp/ds4-gpu-job.lock tools/test_gpu.sh`);
+- an ancestor that holds it by the kernel's lock table (since 2026-12-13, [pass 7, V1](notes/code-review-ops-pass7-2026-12-13.md#v1-the-ancestor-rule-trusts-a-truncatable-owner-record)).
 
 ## GPU and checkpoint tests
 
@@ -172,7 +217,12 @@ The serving image always carries the two-rank expert and FlashInfer kernels: `de
 env -u SHELLOPTS bash tools/ww_build.sh deploy/build-image.sh host   # white-whale:<sha>
 ```
 
-Never roll production by hand: no manual build or tag of `white-whale:latest` and no recreate of the production container. A tested candidate goes to production through [Image selection](operate.md#image-selection): `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` (the image a session tested) or `tools/ww switch-image white-whale:<sha>`, then `tools/ww down && tools/ww up` ([ops review pass 5, T1](notes/code-review-ops-pass5-2026-12-13.md#t1-a-documented-manual-roll)). `WW_FLASHINFER_PREFILL` is on in the TP2 profile; to try a different value, use a harness boot (`ENV=VAL` arguments), not production.
+Never roll production by hand: no manual build or tag of `white-whale:latest` and no recreate of the production container ([ops review pass 5, T1](notes/code-review-ops-pass5-2026-12-13.md#t1-a-documented-manual-roll)). A tested candidate goes to production through [Image selection](operate.md#image-selection):
+
+1. `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` (the image a session tested) or `tools/ww switch-image white-whale:<sha>`;
+2. then `tools/ww down && tools/ww up`.
+
+`WW_FLASHINFER_PREFILL` is on in the TP2 profile. To try a different value, use a harness boot (`ENV=VAL` arguments), not production.
 
 ### SM120 E4M3 prompt index scores
 
@@ -277,7 +327,7 @@ On two RTX PRO 6000 Blackwell cards, 512-query index-stage medians with resident
 | 131,072 | 4.298 | 2.295 | 3.923 | 2.106 |
 | 252,500 | 8.624 | 4.496 | 7.958 | 4.186 |
 
-These are index-stage timings only; end-to-end request TTFT has not been qualified. The recommended TP2 profile enables the flag; set `WW_TP2_INDEX=0` to disable it.
+These are index-stage timings only; end-to-end request [TTFT](glossary.md#ttft) has not been qualified. The recommended TP2 profile enables the flag; set `WW_TP2_INDEX=0` to disable it.
 
 ```bash
 export CUDA_VISIBLE_DEVICES="$(nvidia-smi -i "${WW_GPUS:-1,2}" --query-gpu=uuid --format=csv,noheader | paste -sd,)"
