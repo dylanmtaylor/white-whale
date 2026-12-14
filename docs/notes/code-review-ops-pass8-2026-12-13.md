@@ -169,3 +169,45 @@ Nothing at High. Four Medium:
   colliding inode on another device cannot be created on purpose. Below Medium (a wrong pid in the refusal; a false
   admission only when that pid is also an ancestor).
 - `python3 -m pytest`: not installed. The production checkout, the running session's files and lock were not opened.
+
+## 6. Fixed (2026-12-14, branch `fix/ops-pass8`)
+
+One rule per concern, in one place. The previous image stays one docker tag, now with one meaning ("what production
+ran before this move of `latest`") and one ordered step that moves it; background loops start through one `lib.sh`
+helper; `tools/ww up` takes the GPU job lock through the harness's own `ww_gpu_lock` instead of a second
+implementation. No new env knob (`--force` is a flag of `ww up`).
+
+| Finding | Change | File:line | Test |
+|---|---|---|---|
+| W1 | Every move of the moving tags is one step, `move_latest`: `keep_previous`, then the moving tags. A build tags `TAG` alone and moves the moving tags only after it succeeded, so a failed `LATEST=1` build moves no tag. `promote` resolves its source to an image id first, refuses `white-whale:previous` (and, as before, the moving tags) as the source, and tags by that id; `keep_previous` tags by id too. `TAG` may not be a moving tag or `white-whale:previous` | `deploy/build-image.sh:90`, `:107`, `:121`, `:127`, `:153`, `:206` | `test_ww.py` `PreviousTag` (stateful fake docker, the dry run's tag lines replayed): `test_promote_from_previous_or_latest_is_refused_before_any_tag` (S1: refused, no tag line, state unchanged; promoting `white-whale:aaa` swaps), `test_a_failed_latest_1_build_leaves_previous_intact` (S2: a missing recipe and a foreign shared target directory fail with no tag line; a good build prints the build, then `previous`, then the moving tags); `BuildImage` `test_a_latest_1_build_keeps_the_previous_image_after_the_build`, `test_promote_refusals` |
+| W2 | `keep_previous` keeps the image production runs: the pin (`WW_TP2_IMAGE` from the shell or the env files, not a moving tag) when one is set, else `white-whale:latest`. `tools/ww rollback` keeps its order (pinned: the pin history; following `latest`: `white-whale:previous`); its docstrings, help and the source it prints now say "the image production ran before the last move of white-whale:latest" | `deploy/build-image.sh:81`, `:90`; `tools/ww:47`, `:713`, `:743` | `test_ww.py` `PreviousTag` `test_pinned_production_previous_is_the_pinned_image_and_rollback_selects_it` (S3: pin `aaa`, promote `ccc`, `switch-image latest`, `rollback --dry-run` selects `white-whale:aaa`; unpinned, the image `latest` named) |
+| W3 | `lib.sh` `harness_bg CMD...` starts a background helper in a subshell that first runs `ww_close_inherited_fds`, and adds its pid to `HARNESS_BG_PIDS` (`HARNESS_BG_PID` for the caller). `decode.sh` and `vllm_reference.sh` (`vram_sampler`) and `verify_rows.sh` (`poller`) use it | `benchmarks/harness/lib.sh:606`; `decode.sh:12`; `vllm_reference.sh:98`; `verify_rows.sh:126` | `test_harness_restore.py` `GpuJobLock`: `test_a_killed_driver_leaves_no_background_helper_holding_the_lock` (driver takes the lock, starts the sampler, SIGKILL: the orphaned sampler runs, a fresh `ww_gpu_lock` takes the lock; the bare `&` of the probe still leaves it held by `bash`), `test_no_harness_script_backgrounds_a_loop_with_a_bare_ampersand` (static: no function with a loop and no `done` followed by a bare `&` outside `harness_bg`) |
+| W4 | `tools/ww up` refuses with exit 75 while `white-whale-bench` runs (it names the container and `docker compose -p white-whale-bench down`), before anything changes. Its compose call runs under the GPU job lock: a `bash` that sources `tools/ww_env.sh`, takes `WW_GPU_LOCK` with `ww_gpu_lock` (non-blocking, reentrant: the restore's `tools/ww up` is a descendant of the holder) and execs compose; held by another job: exit 75 naming the holders. A missing lock file is not created (a root `ww up` would leave a root-owned file). `--force` skips both. `lib.sh` `production_env` keeps `WW_GPU_LOCK`, so the restore checks the run's own lock file; the lock names never reach compose. There is no `ww restart` subcommand; `down` is unchanged. The harness messages stay as written | `tools/ww:55-73`, `:285`, `:299`, `:789`; `benchmarks/harness/lib.sh:290` | `test_ww.py` `Up`: `test_up_refuses_beside_a_running_harness_engine_unless_forced` (exit 75, no compose call; `--force` runs compose), `test_up_holds_the_gpu_job_lock_while_compose_runs` (the fake docker finds the lock held during compose and no lock name in its environment; no file: none created), `test_up_refuses_while_another_gpu_job_holds_the_lock` (exit 75 naming the holder; a lock-holding parent's `ww up` proceeds) |
+
+Tests adjusted: `test_ww.py` `WwTestCase` gives every `ww` run a private `WW_GPU_LOCK` and a `PATH` with the system
+tools behind the fake docker and the deny stubs; `BuildImage` expects the tag lines after the build and by id;
+`test_names.py` `ImageTags` reads the moving tags from the tag lines; `test_sandbox.py`
+`test_production_env_keeps_the_sandbox_marker` expects `WW_GPU_LOCK` beside the sandbox names.
+
+Docs: `docs/operate.md` (`ww up` row and its refusal list, rollback row, roll rows, "Upgrade and rollback"),
+harness README ("GPU job lock": Helpers, new Manual restore row), `AGENTS.md` (image rules), `CONFIGURATION.md` via
+`tools/configuration.toml` (`WW_GPU_LOCK`, `WW_RESTORE_CMD`), the headers of `build-image.sh`, `ww_env.sh`, `tools/ww`.
+
+| Check | Result |
+|---|---|
+| `WW_TEST_SANDBOX=1 python3 -m unittest discover -s tests -p 'test_*.py'` | `Ran 539 tests in 163.243s`, `OK (skipped=21)`; `test sandbox: blocked-command log empty (9 expected calls)` (8 new tests) |
+| `bash -n` on every changed shell file; `python3 -m py_compile` on `tools/ww` and the changed tests | Pass |
+| `python3 tools/check_links.py`, `check_names.py`, `gen_configuration.py --check`, `gen_notes_index.py --check` | Pass |
+
+- Not run: no GPU, Docker, build or `tools/test_all.sh` cargo step. `docker tag sha256:<id> NAME` (the by-id tags)
+  was not run against a real daemon; the fakes accept it.
+- Behaviour changes for operators:
+  - `LATEST=1 deploy/build-image.sh promote white-whale:previous` is refused: roll back with `tools/ww rollback`, or
+    promote the image's stable tag. `TAG` = a moving tag or `white-whale:previous` is refused for builds.
+  - A `LATEST=1` build moves `latest` only after it succeeded; while production is pinned, `promote` and `LATEST=1`
+    builds tag the pinned image `white-whale:previous`.
+  - `tools/ww up` exits 75 while `white-whale-bench` runs or another job holds `/tmp/ds4-gpu-job.lock`
+    (`WW_GPU_LOCK`); `--force` starts anyway.
+- Behaviour changes for session scripts: start background loops with `harness_bg` (a bare `&` loop fails
+  `test_harness_restore.py`); a session that holds the lock and runs `tools/ww up` itself proceeds (it is the
+  holder's descendant), one that runs it while another job holds the lock gets exit 75.
