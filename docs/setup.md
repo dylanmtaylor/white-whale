@@ -12,7 +12,7 @@ How to install White Whale on a new host, for anyone setting it up outside the b
    - `WW_MODEL_DIR`: the pack.
    - Where they differ from the defaults: `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS`.
 3. Build the image ([next section](#build-the-image)): `env -u SHELLOPTS bash deploy/build-image.sh source`.
-4. Start it: `tools/ww up` ([Operate](operate.md#commands) lists every `ww` subcommand). It creates the prefix directory (mode 700, owned by you: keep `WW_RUN_UID`/`WW_RUN_GID` equal to `id -u`/`id -g`) and runs this, which returns once the container is healthy:
+4. Start it: `tools/ww up` ([Operate](operate.md#commands) lists every `ww` subcommand). It creates the prefix directory (mode 700; owned by `WW_RUN_UID`/`WW_RUN_GID` when run as root, else by you, with a warning when those ids differ from `id -u`/`id -g`; the engine refuses to boot on a tier it cannot write, [Operate](operate.md#prefix-tier-and-live-swap)) and runs this, which returns once the container is healthy:
    ```sh
    docker compose -p models --env-file deploy/.env --env-file deploy/bundled-cuda.env \
      -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
@@ -35,8 +35,9 @@ How to install White Whale on a new host, for anyone setting it up outside the b
 
 `deploy/build-image.sh` builds the current checkout (revision label = `git rev-parse HEAD`) and reads unset build names from `deploy/.env`.
 
-- **Without a tag argument** it tags `white-whale:<short sha>` and moves `white-whale:latest` (the Compose default) plus the deprecated alias `ds4-flash-rs:ww-env-latest`.
-- **With `WW_TP2_IMAGE` set or a tag argument** it tags only that name (`LATEST=1` also moves the moving tags).
+- **Without a tag argument** it tags `white-whale:<short sha>`. While production follows the moving tags (`WW_TP2_IMAGE` unset, `white-whale:latest` or `ds4-flash-rs:ww-env-latest`) it also moves `white-whale:latest` (the Compose default) and the deprecated alias `ds4-flash-rs:ww-env-latest`.
+- **`WW_TP2_IMAGE` pinned to another image** (`tools/ww switch-image`, `tools/ww rollback`): the build never retags that name. It gets `white-whale:<short sha>` only and prints the `tools/ww switch-image` line that selects it (since 2026-12-13, [ops review M10](notes/code-review-ops-2026-12-13.md#m10-a-default-image-build-can-retag-the-production-selection)).
+- **With a tag argument** it tags only that name (`LATEST=1` also moves the moving tags). Building the selected name itself from a checkout with uncommitted changes needs `FORCE=1`.
 - **`WW_TARGET_CPU` unset (default)** builds the portable x86-64 binary that every published image uses. **Set** (`znver5`, `native`, `x86-64-v4`) it adds `-C target-cpu=<value>`: a native build that runs only on CPUs with those instructions, labelled `io.whitewhale.target-cpu` on the image. Use it only when a side-by-side measurement shows a significant end-to-end gain; the engine's host path is mostly launch- and wait-bound, so the usual answer is none ([CPU audit](notes/pcie-nvme-bandwidth-audit-2026-12-13.md)).
 
 ```sh

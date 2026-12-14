@@ -192,13 +192,17 @@ services:
       WW_PREFIX_RESTORE_READERS:
       WW_PREFIX_CHECKSUM:
       WW_AGENT_TEXT_CACHE_MIB:
-      # Pass-throughs (engine defaults: off, 64 MiB, 4 workers, off; runtime-switchable): O_DIRECT snapshot reads and
-      # queue-time pins of RAM restores, built 2026-12-13 (CPU bench only; docs/notes/context-restore-400k-2026-12-13.md
-      # section 10), GPU arms in benchmarks/harness/plans/context-restore-bracket.md round 3.
+      # Pass-throughs (engine defaults: off, 64 MiB, 4 workers; runtime-switchable): O_DIRECT snapshot reads, built
+      # 2026-12-13 (docs/notes/context-restore-400k-2026-12-13.md section 10); WW_PREFIX_RESTORE_DIRECT killed in
+      # session AB (engine disk reads 0.22-58 s against 0.15-0.17 s buffered).
       WW_PREFIX_RESTORE_DIRECT:
       WW_PREFIX_RESTORE_CHUNK_MIB:
       WW_PREFIX_RESTORE_HASH_THREADS:
-      WW_PREFIX_QUEUE_PIN:
+      # Session AC (2026-12-13): queue-time pins of RAM restores (engine default off; runtime-switchable). Essays
+      # two-pass, two pairs: synchronous fallbacks 1 / 0 (control) -> 0 / 0, pass-2 last TTFT 0.77 / 0.83 s against
+      # 0.81 / 0.81, hashes = pass 1, C6 flat. benchmarks/reports/session-ac-20261213.md,
+      # benchmarks/harness/plans/context-restore-bracket.md round 3
+      WW_PREFIX_QUEUE_PIN: "${WW_PREFIX_QUEUE_PIN:-1}"
       # Session L (2026-12-11): resident-first cold experts. A wide prompt step runs a cold-plan expert from its VRAM
       # slot when the expert cache holds one, instead of copying it over PCIe; bit-exact (GPU test + every session L
       # hash). 128-1,024-row prompt steps 266 -> 123 ms median (with turn steps). benchmarks/reports/session-l-20261211.md
@@ -349,7 +353,11 @@ services:
       WW_HEAD_TOKEN_TILES: "${WW_HEAD_TOKEN_TILES:-8}"
       WW_STABLE_DOT_WS_R: "${WW_STABLE_DOT_WS_R:-8}"
       WW_STABLE_DOT_WS_TB: "${WW_STABLE_DOT_WS_TB:-4}"
-      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-local.json}"
+      # Session AC (2026-12-13): planning-weighted cold plan (g1; coding stats x 1 + planning seeds 1000 / 20261210 x 0.5
+      # each, 4,900 cold; was /plans/cold-local.json). Boot-only. Prompt path unchanged (prime, coding prime, plan1,
+      # planning greedy hashes equal); planning C1 T = 1 expert misses per step -44 % / see the report, identical texts.
+      # benchmarks/reports/session-ac-20261213.md, benchmarks/harness/plans/planning-cold-plan.md
+      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning.json}"
       WW_COLD_PROMPT: "${WW_COLD_PROMPT:-1}"
       WW_HOT_PIN: "${WW_HOT_PIN:-1}"
       # Pass-throughs, not production settings (engine defaults: no plan, off, bias 1, off): decode expert balance

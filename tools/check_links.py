@@ -96,6 +96,10 @@ def check_file(md: Path):
             if SCHEME.match(target):
                 continue
             path, _, frag = target.partition("#")
+            if path.startswith("/"):
+                # an absolute host path (the model pack under /mnt/models, ...): it exists only on the host that wrote
+                # the record, so it is not checkable in CI or on another host
+                continue
             if path:
                 dest = (md.parent / path).resolve()
                 try:

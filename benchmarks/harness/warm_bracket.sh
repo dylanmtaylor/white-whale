@@ -61,6 +61,10 @@
 #                     A hold that ends without RELEASE (timeout, container gone) writes <out>/HOLD-EXPIRED; with
 #                     RESTORE_IF_EXPIRED=1 production is then restored even under NO_RESTORE=1 (an abandoned driver
 #                     session does not leave production down).
+#   HOLD_MEASURE=1    the whole hold is a timed window (lib.sh measure_begin: tools/ww_build.sh freezes builds), as
+#                     the work done against a held engine is not known here. HOLD_MEASURE=0 for callers that mark their
+#                     own windows (turn_ttft.sh boots): builds may then run between their client runs. The arms' phases
+#                     are timed windows anyway (warm_bracket.py, except the prime, `pre` and `needle`).
 # Run with `env -u SHELLOPTS bash warm_bracket.sh ...`. Never uses pkill.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -68,7 +72,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
 PYW=(python3 -I "$HERE/warm_bracket.py")
 SERVICE=white-whale-bench   # harness container (override.yml container_name); production is white-whale
-usage() { sed -n '2,64p' "$0" >&2; exit "${1:-64}"; }
+usage() { sed -n '2,68p' "$0" >&2; exit "${1:-64}"; }
 die() { echo "warm_bracket: $*" >&2; exit 2; }
 MODE=real
 while [ $# -gt 0 ]; do
@@ -277,9 +281,11 @@ else
     rc=$?
 fi
 if [ $rc = 0 ] && [ "${HOLD:-0}" = 1 ]; then
+    [ "${HOLD_MEASURE:-1}" = 1 ] && measure_begin hold   # lib.sh: builds stay frozen for the whole hold
     echo "$(date -Is) holding the engine (touch $OUT/RELEASE to finish)" | tee -a "$OUT/runner.log" > "$OUT/HOLDING"
     held=0
     while [ ! -e "$OUT/RELEASE" ] && running "$SERVICE" && [ $held -lt "${HOLD_MAX_S:-21600}" ]; do sleep 10; held=$((held + 10)); done
+    measure_end
     echo "$(date -Is) hold ended after ${held} s ($([ -e "$OUT/RELEASE" ] && echo released || { running "$SERVICE" && echo timeout || echo 'container gone'; }))" >> "$OUT/runner.log"
     rm -f "$OUT/HOLDING"
     [ -e "$OUT/RELEASE" ] || touch "$OUT/HOLD-EXPIRED"

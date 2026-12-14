@@ -49,6 +49,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "tools"))  # runs under python3 -I
 import ww_env  # noqa: E402  (WW_* names, legacy-prefix alias)
 import app_build  # noqa: E402  (the `app` phase: tools/app_build.py, its log parser and summary)
+import ww_measure  # noqa: E402  (timed-window markers read by tools/ww_build.sh)
 AGENTS = REPO / "benchmarks" / "results" / "agents"
 
 
@@ -119,6 +120,10 @@ APP_PHASES = ("app", "app-short", "plan1")
 # App-fixture phases whose hash difference invalidates the arm (plan1 is the identity fixture of runtime arms); a
 # difference in the other app phases fails only that phase.
 STRICT_APP_PHASES = ("plan1",)
+# Phases whose client run is a timed window (ww_measure, tools/ww_build.sh freezes builds meanwhile): every arm phase
+# with a speed metric. Not the prime steps, the `pre` warm-up pass (no verdict) or the identity-only `needle` phase:
+# builds may run there.
+UNTIMED_PHASES = ("pre", "needle")
 # Prime steps: the six-stream prime (reference hashes), then one pass of every workload the phases use, so
 # that every arm (also the first) starts its phases from restored prefixes instead of one cold arm.
 PRIME_STEPS = {
@@ -944,9 +949,11 @@ class Session:
     def step(self, name, step, prefix, since, xid0):
         out, err = self.out / f"{prefix}{step}.jsonl", self.out / f"{prefix}{step}.err"
         m0 = self.engine.metrics()
-        t0 = time.time()
-        rc = self.ph.run(step, out, err)
-        t1 = time.time()
+        timed = self.a.backend == "docker" and name != "prime" and step not in UNTIMED_PHASES
+        with ww_measure.window(f"{name}:{step}", enabled=timed):
+            t0 = time.time()
+            rc = self.ph.run(step, out, err)
+            t1 = time.time()
         m1 = self.engine.metrics()
         (self.out / f"{prefix}metrics-{step}.json").write_text(json.dumps(m1))
         self.check_fault(since, xid0, f"{name} {step}")

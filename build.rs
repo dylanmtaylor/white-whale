@@ -34,6 +34,15 @@ fn git_revision() -> String {
 
 fn main() {
     println!("cargo:rustc-env=WHITE_WHALE_GIT_REVISION={}", git_revision());
+    // Tests that need the model pack's tokenizer (src/chat.rs, src/tokenizer_mode.rs) are compiled as `#[ignore]`
+    // with the reason when it is absent, so a run without the pack reports them as ignored instead of passing them
+    // (ops review M13). Decided when this script runs (WW_PACK changes rerun it; a pack mounted later needs a rebuild
+    // or `-- --include-ignored`). Not rerun-if-changed on the file: a missing path would rerun nvcc on every build.
+    println!("cargo:rustc-check-cfg=cfg(ww_pack)");
+    let pack = PathBuf::from(build_var("WW_PACK").unwrap_or("/mnt/models/dsv41-flash-exl3".into()));
+    if pack.join("tokenizer.json").is_file() {
+        println!("cargo:rustc-cfg=ww_pack");
+    }
     let cuda = PathBuf::from(env::var_os("CUDA_HOME").unwrap_or("/usr/local/cuda".into()));
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=CUDA_HOME");

@@ -311,6 +311,10 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_PREFIX_RESTORE_READERS", &["1", "6", "16"]),
         ("WW_PREFIX_RESTORE_CHUNK_MIB", &["1", "64", "1024"]),
         ("WW_PREFIX_RESTORE_HASH_THREADS", &["1", "4", "16"]),
+        ("WW_PREFIX_PERSIST_THREADS", &["1", "2", "8"]),
+        ("WW_PREFIX_PERSIST_QUEUE", &["1", "8", "64"]),
+        ("WW_PREFIX_PERSIST_MIB", &["1", "2048", "4097", "1048576"]),
+        ("WW_PREFIX_DISK_TOUCH_S", &["0", "1", "60", "4097", "86400"]),
         ("WW_PREFIX_CHECKSUM", &["sha256", "blake3", "xxh3"]),
         ("WW_AGENT_TEXT_CACHE_MIB", &["1", "32", "128", "1024"]),
     ];
@@ -391,6 +395,12 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_PREFIX_RESTORE_HASH_THREADS", Some("2")), 2);
     assert_eq!(code("WW_PREFIX_QUEUE_PIN", None), 0);
     assert_eq!(code("WW_PREFIX_QUEUE_PIN", Some("1")), 1);
+    assert_eq!(code("WW_PREFIX_PERSIST_THREADS", None), 2);
+    assert_eq!(code("WW_PREFIX_PERSIST_THREADS", Some("4")), 4);
+    assert_eq!(code("WW_PREFIX_PERSIST_QUEUE", None), 8);
+    assert_eq!(code("WW_PREFIX_PERSIST_MIB", None), 2048);
+    assert_eq!(code("WW_PREFIX_DISK_TOUCH_S", None), 60);
+    assert_eq!(code("WW_PREFIX_DISK_TOUCH_S", Some("0")), 0);
     assert_eq!(code("WW_PREFIX_CHECKSUM", None), 2);
     assert_eq!(code("WW_PREFIX_CHECKSUM", Some("sha256")), 0);
     assert_eq!(code("WW_PREFIX_CHECKSUM", Some("blake3")), 1);
@@ -551,6 +561,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &PREFIX_SHARE_EXTENT, &PROMPT_ORDER, &PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_PROTECT_LAST,
         &PREFIX_RESTORE_ASYNC, &PREFIX_RESTORE_READERS, &PREFIX_CHECKSUM, &AGENT_TEXT_CACHE_MIB,
         &PREFIX_RESTORE_DIRECT, &PREFIX_RESTORE_CHUNK_MIB, &PREFIX_RESTORE_HASH_THREADS, &PREFIX_QUEUE_PIN,
+        &PREFIX_PERSIST_THREADS, &PREFIX_PERSIST_QUEUE, &PREFIX_PERSIST_MIB, &PREFIX_DISK_TOUCH_S,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -1628,6 +1639,44 @@ fn direct_restore_and_queue_pin_flags_switch_at_runtime_and_reset() {
     assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!((now(), queue_pin_now()), boot);
     for cell in [&PREFIX_RESTORE_DIRECT, &PREFIX_RESTORE_CHUNK_MIB, &PREFIX_RESTORE_HASH_THREADS, &PREFIX_QUEUE_PIN] {
+        assert_eq!(cell.get(), None);
+    }
+}
+
+/// `WW_PREFIX_PERSIST_THREADS` / `_QUEUE` / `_MIB` and `WW_PREFIX_DISK_TOUCH_S`
+/// (code review P3, P6): adopted on a busy engine, read at the next store or
+/// RAM hit as the boot parses the same text; empty = the defaults; a reset
+/// returns to the boot values; invalid values get the store's 400 text.
+#[test]
+fn persist_and_disk_touch_flags_switch_at_runtime_and_reset() {
+    use crate::prefix::persist::{limits_now, parse_mib, parse_queue, parse_threads, parse_touch_s, touch_s_now, Limits};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let var = |name| crate::env::var(name).ok();
+    let boot = (limits_now(), touch_s_now());
+    assert_eq!(
+        boot,
+        (
+            Limits {
+                threads: parse_threads(var("WW_PREFIX_PERSIST_THREADS").as_deref()).unwrap(),
+                queue: parse_queue(var("WW_PREFIX_PERSIST_QUEUE").as_deref()).unwrap(),
+                bytes: parse_mib(var("WW_PREFIX_PERSIST_MIB").as_deref()).unwrap() << 20,
+            },
+            parse_touch_s(var("WW_PREFIX_DISK_TOUCH_S").as_deref()).unwrap(),
+        )
+    );
+    let names = ["WW_PREFIX_PERSIST_THREADS", "WW_PREFIX_PERSIST_QUEUE", "WW_PREFIX_PERSIST_MIB", "WW_PREFIX_DISK_TOUCH_S"];
+    let out = adopt_global(&[(names[0], "4"), (names[1], "16"), (names[2], "512"), (names[3], "0")], true);
+    assert!(matches!(out, Outcome::Applied { .. }), "{out:?}");
+    assert_eq!((limits_now(), touch_s_now()), (Limits { threads: 4, queue: 16, bytes: 512 << 20 }, 0));
+    adopt_global(&[(names[0], ""), (names[1], ""), (names[2], ""), (names[3], "")], true);
+    assert_eq!((limits_now(), touch_s_now()), (Limits { threads: 2, queue: 8, bytes: 2048 << 20 }, 60));
+    for (name, bad) in [(names[0], "0"), (names[0], "9"), (names[1], "65"), (names[2], "0"), (names[3], "86401")] {
+        let e = global().parse(&set(&[(name, bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("{name}={bad:?} is invalid")), "{e}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((limits_now(), touch_s_now()), boot);
+    for cell in [&PREFIX_PERSIST_THREADS, &PREFIX_PERSIST_QUEUE, &PREFIX_PERSIST_MIB, &PREFIX_DISK_TOUCH_S] {
         assert_eq!(cell.get(), None);
     }
 }

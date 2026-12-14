@@ -85,7 +85,7 @@ Point a client at it: send `"model": "DeepSeek V4.1 Flash"` with `Authorization:
 | Start / stop | `tools/ww up`, `tools/ww down` (graceful; up to 4 min for in-flight requests) |
 | State, logs, settings | `tools/ww status`, `tools/ww logs -f`, `tools/ww env` |
 | Metrics / dashboard | `GET /metrics` (bearer token), live view [`ww-top`](docs/dashboard.md) |
-| Upgrade / rollback | `tools/ww switch-image TAG` / `tools/ww rollback` (older tags: [CHANGELOG.md](CHANGELOG.md)), wipe the prefix tier, `tools/ww down` + `tools/ww up` |
+| Upgrade / rollback | `tools/ww switch-image TAG` / `tools/ww rollback` (older tags: [CHANGELOG.md](CHANGELOG.md)), `tools/ww down` + `tools/ww up` |
 
 Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wipe rule: [docs/operate.md](docs/operate.md).
 

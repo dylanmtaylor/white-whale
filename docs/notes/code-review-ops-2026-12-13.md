@@ -240,3 +240,18 @@ the findings and for reviewers of later operational changes. Nothing was changed
   - The sampling kernel's T<1 branch has no test (`native/sample.cu:46-57`).
 - **Dependencies:** `tokenizers` default features pull in `onig_sys` and `esaxx-rs` (C/C++ builds) and `indicatif`. `default-features = false` with only the needed features would shrink the build and the advisory surface. Not measured.
 - **Deprecated aliases:** every Rust read goes through `crate::env` and every native read through `ds_getenv_flag`, and `reads_go_through_the_alias_helpers` enforces it. The env self-test calls `set_var` while other test threads run (`src/env.rs:203-214`), a latent race under edition 2021.
+
+## Fix status: H2, M6, M9, M10, M13 (2026-12-13, branch `fix/ops-harness-compose`)
+
+Dated correction to this record: these five findings are fixed on the branch (not merged at the time of writing).
+
+| Finding | Status | Fix | Tests |
+|---|---|---|---|
+| H2 | Fixed | `lib.sh` `install_restore_trap`: harness engine down, `restore_at_exit`, `production_postcheck`, on any exit. The seven drivers, `gate.sh`, `profile.sh`, `perf_capture.sh` and `confidence_trace_boot.sh` install it before `server_up`; `server_up` installs it itself in a top-level script without an `EXIT` trap. `clear_mode3_hang.sh` now applies `restore_at_exit`. Nested drivers (under `gate.sh`) leave the restore to the outer one; `KEEP=1` leaves production down | `tests/test_harness_restore.py`: static check of every stopping driver, plus stub runs (failed boot, `repro196.sh`, `NO_RESTORE=1`, `SERVER=external`, `gate.sh` restoring once, signal, `KEEP=1`, subshell, stale owner) |
+| M6 | Fixed | `compose.yml` defaults `WW_TP2_ASYNC_PEER` to `0`, with the Xid 31 reason in a comment. The other base defaults that differ from the profile are features left off, or the base memory sizing (`WW_MOE_CACHE_GIB` 88 with `WW_MOE_HEADROOM_MIB` 4096, `WW_TRANSIENT_POOL_MIB` 4096): no other hazard found | `tests/test_configuration.py` `BaseComposeSafety` |
+| M9 | Fixed | The engine fails its boot on a configured disk tier it cannot create, write or lock (`src/prefix.rs` `check_disk_dir`, `disk_unusable`); `WW_PREFIX_DISK_OPTIONAL=1` keeps the old lenient behaviour. `tools/ww up` creates the tier for `WW_RUN_UID`/`WW_RUN_GID` as root and warns when those ids cannot write it | `prefix::tests::unusable_disk_tier_fails_the_boot_unless_optional` (engine cargo test, run on the GPU host); `tests/test_ww.py` `Up` prefix-tier cases |
+| M10 | Fixed | `deploy/build-image.sh` never retags `WW_TP2_IMAGE`: without a tag it builds `white-whale:<short sha>`, and moves the moving tags only while the selection is unset or a moving tag; otherwise it prints the `tools/ww switch-image` line. Rebuilding the selected name from a dirty checkout needs `FORCE=1` | `tests/test_ww.py` `BuildImage` (`DRY_RUN=1`); `tests/test_names.py` updated |
+| M13 | Fixed | `.github/workflows/ci.yml` (push, pull request, `workflow_call`): Python suite, docs checks, `bash -n`, `cargo test -p ww-top`. `release-image.yml` publishes only after it passes on the release ref; every action is pinned by SHA. The two pack tests are compiled as ignored with the reason when the build found no tokenizer (`build.rs` cfg `ww_pack`) | The workflow itself; [testing, Continuous integration](../testing.md#continuous-integration) |
+
+- Not done from the M13 bounded fix: a CUDA-toolkit job for the engine crate and `rust-toolchain.toml` (the engine crate stays on the GPU host; CI pins Rust 1.100.0 itself).
+- `tools/env_rename.py --check` failed on this note's legacy-name examples (`DS4_*`, `DS4_X`); the note is now listed with the other records that name the alias on purpose.
