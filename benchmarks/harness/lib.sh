@@ -282,10 +282,12 @@ apply_env() {
 # WW_* name (and legacy-prefix name) is removed (the production compose would otherwise pick them up over the env
 # files). WW_ENV_FILE stays: it names the env files (and the key) production starts with, not a server setting. So do
 # the test sandbox's WW_TEST_SANDBOX* names (tests/_sandbox.py): tools/ww refuses up / down under WW_TEST_SANDBOX=1.
+# And WW_GPU_LOCK: `tools/ww up` takes the lock this run holds (reentrant: the run is its ancestor), never another
+# file; it drops the name before compose (ops review pass 8, W4).
 production_env() {
     local unset=(-u SHELLOPTS) n
     for n in "${SETUP_VARS[@]}" $(compgen -e); do
-        case $n in WW_ENV_FILE|WW_TEST_SANDBOX|WW_TEST_SANDBOX_*) ;; WW_*|DS4_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac  # ww-env: legacy (exported legacy names are stripped too)
+        case $n in WW_ENV_FILE|WW_GPU_LOCK|WW_TEST_SANDBOX|WW_TEST_SANDBOX_*) ;; WW_*|DS4_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac  # ww-env: legacy (exported legacy names are stripped too)
     done
     env "${unset[@]}" "$@"
 }

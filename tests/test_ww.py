@@ -47,6 +47,18 @@ elif a[0] == "ps":
 elif a[0] == "compose":
     with open(os.environ["CALLS"] + ".prefix", "a") as f:
         f.write(dict(os.environ).get("WW_HOST_PREFIX_DIR", "<unset>") + "\\n")  # the stub's own read
+    import fcntl   # is the GPU job lock held while compose runs (a new open file description conflicts)?
+    with open(os.environ["CALLS"] + ".lock", "a") as f:
+        if not os.path.exists(os.environ["LOCK_FILE"]):
+            f.write("absent\\n")
+        else:
+            with open(os.environ["LOCK_FILE"], "a") as lk:
+                try:
+                    fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    f.write("free\\n")
+                except BlockingIOError:
+                    f.write("held\\n")
+        f.write(" ".join(sorted(k for k in os.environ if k.startswith("WW_GPU_LOCK"))) + "\\n")
     sys.exit(int(os.environ.get("COMPOSE_RC", "0")))
 """
 
@@ -63,7 +75,7 @@ class WwTestCase(unittest.TestCase):
         t = self.t = Path(self.tmp.name)
         repo = self.repo = t / "repo"
         for rel in ("compose.yml", "CHANGELOG.md", "deploy/profiles/tp2-prefill.yml", "deploy/bundled-cuda.env",
-                    "tools/ww", "tools/ww_env.py"):
+                    "tools/ww", "tools/ww_env.py", "tools/ww_env.sh"):
             (repo / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / rel, repo / rel)
         (t / "bin").mkdir()
@@ -71,8 +83,13 @@ class WwTestCase(unittest.TestCase):
         docker.write_text(FAKE_DOCKER.replace("{python}", sys.executable))
         docker.chmod(0o755)
         (t / "home").mkdir()
-        self.env = {"PATH": str(t / "bin"), "HOME": str(t / "home"), "CALLS": str(t / "calls"),
-                    "XDG_CACHE_HOME": str(t / "cache"), "LANG": "C.UTF-8"}
+        # PATH: the fake docker first, the sandbox's deny stubs, then the system (bash and flock for the GPU job lock
+        # of `ww up`); WW_GPU_LOCK: a private lock file, never the host's
+        self.lock = t / "gpu.lock"
+        self.lock.touch()
+        self.env = {"PATH": f"{t / 'bin'}:{_sandbox.sandbox_path(os.defpath)}", "HOME": str(t / "home"),
+                    "CALLS": str(t / "calls"), "XDG_CACHE_HOME": str(t / "cache"), "LANG": "C.UTF-8",
+                    "WW_GPU_LOCK": str(self.lock), "LOCK_FILE": str(self.lock)}
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -241,6 +258,53 @@ class Up(WwTestCase):
         r = self.ww("up", "--no-env-file", env={"COMPOSE_RC": "3"}, check=False)
         self.assertEqual(r.returncode, 3)
         self.assertIn("compose up failed", r.stderr)
+
+    # Ops review pass 8, W4 (probe_ww_up.py): `ww up`, the manual restore every harness failure names, used to start
+    # production beside a running harness engine; it now refuses (exit 75) unless --force, and holds the GPU job lock
+    # (the harness's reentrant rule) while compose runs
+    def test_up_refuses_beside_a_running_harness_engine_unless_forced(self):
+        r = self.ww("up", "--no-wait", "--no-env-file", env={"RUNNING": "white-whale-bench"}, check=False)
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertIn("the harness engine white-whale-bench is running", r.stderr)
+        self.assertIn("docker compose -p white-whale-bench down", r.stderr)
+        self.assertEqual(self.compose_calls(), [])
+        self.assertIn(["ps", "-q", "-f", "name=^white-whale-bench$"], self.calls())
+        r = self.ww("up", "--no-wait", "--no-env-file", "--force", env={"RUNNING": "white-whale-bench"})
+        self.assertEqual(len(self.compose_calls()), 1, r.stderr)
+        self.assertEqual((self.t / "calls.lock").read_text(), "free\n\n")   # --force: no lock either
+
+    def test_up_holds_the_gpu_job_lock_while_compose_runs(self):
+        self.ww("up", "--no-wait", "--no-env-file")
+        # held during compose; neither lock name reaches compose
+        self.assertEqual((self.t / "calls.lock").read_text(), "held\n\n")
+        self.assertRegex(self.lock.read_text(), r"^pid=\d+ comm=bash ")
+        # no lock file: nobody holds it, none is created
+        self.lock.unlink()
+        self.ww("up", "--no-wait", "--no-env-file")
+        self.assertFalse(self.lock.exists())
+        self.assertEqual(len(self.compose_calls()), 2)
+
+    def test_up_refuses_while_another_gpu_job_holds_the_lock(self):
+        holder = subprocess.Popen(["bash", "-c", 'source "$1"; ww_gpu_lock "$2" || exit 1; echo held; exec sleep 120',
+                                   "holder", str(REPO / "tools" / "ww_env.sh"), str(self.lock)],
+                                  env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        r = self.ww("up", "--no-wait", "--no-env-file", check=False)
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertIn(f"held by pid {holder.pid} (sleep)", r.stderr)
+        self.assertIn("production was not started", r.stderr)
+        self.assertEqual(self.compose_calls(), [])
+        # a harness restore: the driver holds the lock and runs `ww up` as its descendant (reentrant)
+        holder.kill()
+        r = subprocess.run(["bash", "-c", 'source "$1"; ww_gpu_lock "$2" || exit 9; shift 2; "$@"', "drv",
+                            str(REPO / "tools" / "ww_env.sh"), str(self.lock), sys.executable, "-I",
+                            str(self.repo / "tools" / "ww"), "up", "--no-wait", "--no-env-file"],
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.compose_calls()), 1)
 
     def test_down(self):
         self.ww("down")

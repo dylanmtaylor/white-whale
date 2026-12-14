@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ww: run and use a White Whale server from this checkout (Python 3 standard library only).
 
-    ww up [--profile tp2|base] [--bundled-cuda] [-f FILE]... [--no-wait] [--timeout S]
+    ww up [--profile tp2|base] [--bundled-cuda] [-f FILE]... [--no-wait] [--timeout S] [--force]
     ww down [--timeout S]
     ww status [--json]
     ww logs [-f] [--tail N]
@@ -50,6 +50,27 @@ CHANGELOG = REPO / "CHANGELOG.md"
 PREVIOUS = "white-whale:previous"
 # Container name of the pre-rename deployment (rename note, stage 2): stopped by `ww up`, one release cycle.
 LEGACY_CONTAINERS = ("dsv41-flash-rust",)
+# The harness engine (benchmarks/harness/lib.sh SERVICE): `ww up` never starts production beside it (ops review pass 8,
+# W4); both bind the engine port on the host network and load onto the same cards
+HARNESS_CONTAINER = "white-whale-bench"
+EX_TEMPFAIL = 75   # another GPU job runs: the harness's refusal status (benchmarks/harness/README.md, GPU job lock)
+# The compose call of `ww up` runs under the GPU job lock (WW_GPU_LOCK, default in tools/ww_env.sh), taken by the
+# harness's own rule (tools/ww_env.sh ww_gpu_lock: non-blocking, reentrant for a harness restore, whose driver holds
+# it) in the shell that then execs compose, so the lock is held exactly while compose runs. A lock file that does not
+# exist is held by nobody (not created: a root `ww up` would leave a root-owned file the harness cannot open).
+LOCKED = r'''source "$1"; f=${2:-$WW_GPU_LOCK_DEFAULT}; shift 2
+if [ -e "$f" ]; then
+    ww_gpu_lock "$f"; rc=$?
+    if [ "$rc" = 1 ]; then
+        echo "ww: refused: $WW_GPU_LOCK_WHY: one GPU job at a time (benchmarks/harness/README.md, GPU job lock);" \
+             "production was not started. Wait for that job, or pass --force" >&2
+        exit 75
+    fi
+    [ "$rc" = 0 ] || echo "ww: warning: $WW_GPU_LOCK_WHY: starting without the GPU job lock" >&2
+fi
+unset WW_GPU_LOCK_FD
+exec "$@"
+'''
 # Compose defaults of the setup variables ww reports (compose.yml / deploy/profiles/tp2-prefill.yml).
 DEFAULTS = {
     "WW_PORT": "8001",
@@ -261,6 +282,10 @@ def cmd_up(a):
             "another with `ww switch-image TAG` (docs/setup.md)")
     # The self-contained image (deploy/Dockerfile.source) bundles CUDA: label io.whitewhale.cuda=bundled-*.
     bundled = a.bundled_cuda or (not a.host_cuda and (info.split("|") + [""])[1].startswith("bundled"))
+    if not a.force and docker_out("ps", "-q", "-f", f"name=^{HARNESS_CONTAINER}$"):
+        die(f"refused: the harness engine {HARNESS_CONTAINER} is running (a benchmark run, or one left behind): "
+            "production would share its GPUs and port. Let the run end, or take it down (`docker compose -p "
+            f"{HARNESS_CONTAINER} down`), then `ww up`; --force starts beside it", EX_TEMPFAIL)
     prefix = Path(ww_env.expand_home(setting("WW_HOST_PREFIX_DIR")))
     prepare_prefix_dir(prefix)
     for c in LEGACY_CONTAINERS:
@@ -271,7 +296,12 @@ def cmd_up(a):
     cmd = compose_cmd(a.profile, bundled, a.file) + ["up", "--no-build", "-d"]
     if not a.no_wait:
         cmd += ["--wait", "--wait-timeout", str(a.timeout)]
-    r = run(cmd, env=os.environ | compose_overrides(prefix))
+    if not a.force:
+        cmd = ["bash", "-c", LOCKED, "ww-up", str(TOOLS / "ww_env.sh"), os.environ.get("WW_GPU_LOCK", "")] + cmd
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WW_GPU_LOCK")}   # lock names never reach compose
+    r = run(cmd, env=env | compose_overrides(prefix))
+    if r.returncode == EX_TEMPFAIL and not a.force:
+        sys.exit(EX_TEMPFAIL)   # the lock refusal above (stderr); compose itself never exits 75
     if r.returncode:
         _, container = compose_names()
         die(f"compose up failed (exit {r.returncode}); `ww logs` or `docker logs {container}` shows why", r.returncode)
@@ -756,6 +786,9 @@ def main(argv=None):
     p.add_argument("--no-env-file", action="store_true",
                    help="start even without deploy/.env or WW_ENV_FILE (compose defaults, no key)")
     p.add_argument("--timeout", type=int, default=900, help="seconds to wait for a healthy container (default 900)")
+    p.add_argument("--force", action="store_true",
+                   help=f"start even while the harness engine {HARNESS_CONTAINER} runs or another GPU job holds the "
+                        "GPU job lock (both refuse with exit 75 otherwise)")
     p.set_defaults(fn=cmd_up)
     p = sub.add_parser("down", help="docker compose down (graceful, up to 4 min for in-flight requests)")
     p.add_argument("--timeout", type=int, default=240)
