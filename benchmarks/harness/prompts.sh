@@ -9,7 +9,9 @@ NOMETRICS=$([ "${SERVER:-}" = external ] && echo --no-metrics)   # other servers
 if [ "${SERVER:-}" = external ]; then load_key || exit 1; else install_restore_trap; server_up "$@" || exit 1; fi
 s=${SEED:-$(( (RANDOM<<15) + RANDOM ))}
 python3 "$REPO/tools/cold_prefill.py" --base "$BASE" $NOMETRICS --timing-only 5000,$((s+7)) > "$OUT/$label.warm" 2>&1
+measure_begin "$label"   # lib.sh: timed window (tools/ww_build.sh freezes builds)
 python3 "$REPO/tools/cold_prefill.py" --base "$BASE" $NOMETRICS --timing-only ${PROMPTS:-19000,$s 62000,$((s+1))} > "$OUT/$label.jsonl" 2> "$OUT/$label.err"
+measure_end
 [ "${SERVER:-}" = external ] || { save_log "$label"; [ -n "${KEEP:-}" ] || server_down; }
 python3 - "$OUT/$label.jsonl" <<'PY' | tee -a "$OUT/summary.log"
 import json, sys

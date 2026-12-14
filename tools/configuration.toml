@@ -456,6 +456,58 @@ meaning = "warm_bracket.sh: extra session-wide boot env on top of production.env
 [harness.CORES]
 default = "1"
 meaning = "warm_bracket.sh: GPU core dumps (core-compose.yml)."
+
+[harness.HOLD_MEASURE]
+default = "1"
+meaning = "warm_bracket.sh HOLD=1: the whole hold is a timed window (builds through tools/ww_build.sh stay frozen). 0 for callers that mark their own windows (turn_ttft.sh boots)."
+
+[harness.WW_MEASURING_FILE]
+default = "/tmp/ww-measuring"
+meaning = "Timed-window marker: one line per process with an open window (lib.sh measure_begin / measure_end, tools/ww_measure.py). tools/ww_build.sh freezes its build while a live line exists."
+
+[harness.WW_MEASURING_PROTOCOL]
+default = "/tmp/ww-measuring-protocol"
+meaning = "One line per running driver that marks its windows (lib.sh writes it at a driver's start). Without a live line, a running harness engine makes tools/ww_build.sh wait as before the protocol."
+
+[harness.WW_MEASURE_ACK_S]
+default = "30"
+meaning = "measure_begin waits at most this long for every running build to report frozen, then measures anyway with a stderr line."
+
+[harness.WW_BUILD_TARGET]
+default = "$HOME/.cache/white-whale-target"
+meaning = "tools/ww_build.sh: shared CARGO_TARGET_DIR (dependencies compiled once for every worktree; one build at a time per directory). Empty: the checkout's own target/. A different checkout than the last one cleans the workspace's own packages first."
+
+[harness.WW_BUILD_MEM_HIGH]
+default = "24G"
+meaning = "tools/ww_build.sh: MemoryHigh of the build scope and of ww-build.slice (all concurrent builds together)."
+
+[harness.WW_BUILD_MEM_MAX]
+default = "32G"
+meaning = "tools/ww_build.sh: MemoryMax of the build scope and of ww-build.slice."
+
+[harness.WW_BUILD_CPUS]
+default = "12-23,36-47"
+meaning = "tools/ww_build.sh: CPUs of the build (AllowedCPUs and taskset). Empty: no restriction."
+
+[harness.WW_BUILD_SCOPE]
+default = "1"
+meaning = "tools/ww_build.sh: 1 = transient user scope (memory cap, cgroup v2 freezer); 0 or no user systemd = no cap, frozen with SIGSTOP / SIGCONT of the process group."
+
+[harness.WW_BUILD_LOCK]
+default = "/tmp/ww-cargo.lock"
+meaning = "tools/ww_build.sh: the pre-wrapper build lock, honoured for a transition period: builds wait while another process holds it exclusively and hold it shared while they run."
+
+[harness.WW_BUILD_BLOCK_CONTAINERS]
+default = "white-whale-bench dsv41-flash-exl3"
+meaning = "tools/ww_build.sh: containers that make builds wait while no running driver marks its windows (WW_MEASURING_PROTOCOL)."
+
+[harness.WW_BUILD_POLL_S]
+default = "2"
+meaning = "tools/ww_build.sh: poll interval of the markers and containers."
+
+[harness.WW_BUILD_THAW_GRACE_S]
+default = "10"
+meaning = "tools/ww_build.sh: a frozen build thaws this long after the last window closed (back-to-back phases do not thaw it)."
 [flags.WW_ACT_TRACE]
 group = "observability"
 kind = "bool"

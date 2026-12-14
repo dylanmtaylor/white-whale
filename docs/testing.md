@@ -22,14 +22,15 @@ env -u SHELLOPTS bash tools/test_all.sh          # add --quick to skip the debug
 
 It prints a summary with the test counts and exits 1 if any step failed.
 
-- The feature step needs `WW_FLASHINFER_DIR` (FlashInfer `946200de` checkout, on the workstation `/home/theo/.cache/flashinfer-946200de-handoff`) and the model pack's `recipe/` (`WW_RECIPE_DIR`, default `/mnt/models/dsv41-flash-exl3/recipe`).
+- The cargo steps (6, 7, 9) run through `tools/ww_build.sh`: memory-capped, in the shared target directory, and frozen while a benchmark measures ([AGENTS.md, "Build and test"](../AGENTS.md#build-and-test)).
+- The feature step needs `WW_FLASHINFER_DIR` (FlashInfer `946200de` checkout, on the workstation `/home/theo/.cache/flashinfer-946200de-handoff`; the wrapper finds it in `deploy/.env` or there when unset) and the model pack's `recipe/` (`WW_RECIPE_DIR`, default `/mnt/models/dsv41-flash-exl3/recipe`).
 - Without them the step is reported SKIP.
 
 Individual steps:
 
 ```sh
-cargo test --release --locked
-WW_FLASHINFER_DIR=... cargo test --release --locked --features recipe-prefill,flashinfer-prefill
+env -u SHELLOPTS bash tools/ww_build.sh cargo test --release --locked
+env -u SHELLOPTS bash tools/ww_build.sh cargo test --release --locked --features recipe-prefill,flashinfer-prefill
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 

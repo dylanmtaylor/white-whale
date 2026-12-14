@@ -25,6 +25,8 @@
 #                     (install_restore_trap)
 #   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose gives them to the
 #                     container; the samplers and GPU-in-use checks query them
+#   WW_MEASURING_FILE / WW_MEASURING_PROTOCOL  timed-window and protocol markers read by tools/ww_build.sh
+#                     (default /tmp/ww-measuring, /tmp/ww-measuring-protocol; measure_begin below)
 # Every driver takes ENV=VAL arguments; they are exported after production.env, so they win.
 set -o pipefail
 HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -69,6 +71,99 @@ OUT="$(cd "$OUT" && pwd)"; export WW_BENCH_OUT="$OUT"
 export WW_SESSION_DIR="${WW_SESSION_DIR:-$OUT}"
 mkdir -p "$WW_SESSION_DIR"
 PROD_MARKER="$WW_SESSION_DIR/production-stopped"
+
+# Timed windows (tools/ww_build.sh; README "Builds beside a GPU session"). Builds on the workstation run through
+# tools/ww_build.sh, which freezes them while WW_MEASURING_FILE has a live entry, so a build never competes with a
+# measurement for CPU, memory bandwidth or disk. Drivers call measure_begin LABEL / measure_end around every timed
+# window (client runs whose times, rates or step costs are results), never around boots, primes, identity-only runs,
+# image builds or analysis: builds may run there.
+#   - One line per process in each marker file: `pid=<pid> session=<name> label=<label> driver=<script> since=<time>`
+#     (tools/ww_measure.py writes the same for Python drivers). A line counts while its pid lives, so a killed driver
+#     leaves nothing that blocks builds.
+#   - Nested-safe: a per-process depth counter; only the outermost begin / end edit the file. measure_end at depth 0
+#     and a second measure_clear are no-ops.
+#   - measure_begin waits (<= WW_MEASURE_ACK_S, 30 s) until every running build reports frozen (WW_BUILD_STATE_DIR),
+#     so the window starts with no build running.
+#   - WW_MEASURING_PROTOCOL: a driver (a script in this directory that sources this file) writes a line there at its
+#     start; measure_clear (its exit trap, restore_at_exit) removes it. It tells ww_build.sh that the running harness
+#     engine's windows are marked. Without a live line, a running harness engine makes builds wait as before.
+#   - A line carries build=<pid> when the driver itself runs inside a ww_build.sh build (a test suite): that build
+#     ignores it and does not freeze itself.
+WW_MEASURING_FILE=${WW_MEASURING_FILE:-/tmp/ww-measuring}
+WW_MEASURING_PROTOCOL=${WW_MEASURING_PROTOCOL:-/tmp/ww-measuring-protocol}
+_WW_MEASURE_DEPTH=0
+# _ww_marker FILE add LINE | FILE del: replace / remove this process's line (and drop the lines of dead pids) under
+# the file's lock; an empty file is removed.
+_ww_marker() {
+    local f=$1 op=$2 line=${3:-}
+    (
+        flock -w 10 7 || exit 0
+        tmp="$f.tmp.$$"; : > "$tmp" || exit 0
+        if [ -f "$f" ]; then
+            while IFS= read -r l; do
+                p=${l#pid=}; p=${p%% *}
+                [ "$p" = "$$" ] && continue
+                [ -n "$p" ] && [ -d "/proc/$p" ] && echo "$l"
+            done < "$f" >> "$tmp"
+        fi
+        [ "$op" = add ] && echo "$line" >> "$tmp"
+        if [ -s "$tmp" ]; then mv -f "$tmp" "$f"; else rm -f "$tmp" "$f"; fi
+    ) 7>>"$f.lock"
+}
+_ww_marker_line() { # _ww_marker_line LABEL
+    local l=${1:-window} s
+    s=$(basename "${WW_SESSION_DIR:-${OUT:-harness}}")
+    echo "pid=$$ session=${s// /_} label=${l// /_} driver=$(basename "$0")${WW_BUILD_INSIDE:+ build=$WW_BUILD_INSIDE} since=$(date -Is)"
+}
+# measure_wait_builds: wait until no build in WW_BUILD_STATE_DIR is in state running (<= WW_MEASURE_ACK_S s).
+measure_wait_builds() {
+    local dir=${WW_BUILD_STATE_DIR:-/tmp/ww-build.d} t=0 f l p busy
+    [ -d "$dir" ] || return 0
+    while :; do
+        busy=""
+        for f in "$dir"/*; do
+            [ -f "$f" ] || continue
+            l=$(head -1 "$f" 2>/dev/null); p=${l#pid=}; p=${p%% *}
+            [ -n "$p" ] && [ "$p" != "${WW_BUILD_INSIDE:-}" ] && [ -d "/proc/$p" ] && [[ " $l " == *" state=running "* ]] && busy=$p
+        done
+        if [ -z "$busy" ]; then
+            [ $t = 0 ] || echo "measure_begin: waited $t s for builds to freeze" >&2
+            return 0
+        fi
+        if [ $t -ge "${WW_MEASURE_ACK_S:-30}" ]; then
+            echo "measure_begin: build $busy still running after $t s; measuring anyway (tools/ww_build.sh --status)" >&2
+            return 0
+        fi
+        sleep 1; t=$((t + 1))
+    done
+}
+measure_begin() { # measure_begin LABEL: open a timed window (nested calls only count)
+    _WW_MEASURE_DEPTH=$((_WW_MEASURE_DEPTH + 1))
+    [ "$_WW_MEASURE_DEPTH" = 1 ] || return 0
+    _ww_marker "$WW_MEASURING_FILE" add "$(_ww_marker_line "${1:-window}")"
+    measure_wait_builds
+    return 0
+}
+measure_end() { # measure_end: close the window of the matching measure_begin
+    [ "$_WW_MEASURE_DEPTH" -gt 0 ] || return 0
+    _WW_MEASURE_DEPTH=$((_WW_MEASURE_DEPTH - 1))
+    [ "$_WW_MEASURE_DEPTH" = 0 ] && _ww_marker "$WW_MEASURING_FILE" del
+    return 0
+}
+measure_protocol_start() { _ww_marker "$WW_MEASURING_PROTOCOL" add "$(_ww_marker_line protocol)"; }
+# measure_clear: close every window of this process and remove its protocol line (exit traps; restore_at_exit)
+measure_clear() {
+    _WW_MEASURE_DEPTH=0
+    _ww_marker "$WW_MEASURING_FILE" del
+    _ww_marker "$WW_MEASURING_PROTOCOL" del
+    return 0
+}
+# A driver (a script in this directory) declares the protocol at its start; tests that source this file do not.
+if [[ $0 == *.sh ]] && [ "$(basename "$0")" != lib.sh ] && [ "$(cd "$(dirname "$0")" 2>/dev/null && pwd)" = "$HARNESS" ]; then
+    measure_protocol_start
+    # drivers without an EXIT trap of their own (decode.sh, long_ctx.sh, ...); the others call restore_at_exit
+    [ -n "$(trap -p EXIT)" ] || trap measure_clear EXIT
+fi
 
 # Machine-setup names Compose interpolates (docs/notes/portability-2026-12-09.md) and the harness exports. They must
 # never reach the production stack: restore_production strips them (plus every exported WW_* (or legacy-prefix) flag that
@@ -250,6 +345,7 @@ restore_production() {
 # <out>/restore.log; a failed restore writes <out>/RESTORE-FAILED and a stderr line and returns 1.
 restore_at_exit() {
     local force=${1:-} why="" log="$OUT/restore.log"
+    measure_clear   # the run is over: no open window, no protocol line
     _rlog() { echo "$(date -Is) $(basename "$0") $$: $*" >> "$log"; }
     if production_running; then _rlog "end of run: production running, no restore needed"; return 0; fi
     if [ -n "$force" ]; then why=$force

@@ -153,6 +153,39 @@ already serves on `$WW_BASE` (default `127.0.0.1:8001`) instead of starting the 
 Every driver in the table that starts its own engine stops production first and restores it at its end, on any exit
 path, through the trap listed under the [restore rule](#configuration); its last line is `production: up|DOWN`.
 
+## Builds beside a GPU session
+
+Builds on the workstation run through `tools/ww_build.sh` ([AGENTS.md, "Build and test"](../../AGENTS.md#build-and-test)),
+which freezes them while a benchmark is in a timed window. So builds may run during a GPU session, between its
+windows, and never compete with a measurement for CPU, memory bandwidth or disk.
+
+| Part | How |
+|---|---|
+| Window marker | `lib.sh` `measure_begin <label>` / `measure_end` (Python: `tools/ww_measure.py` `window()`; session scripts: `python3 tools/ww_measure.py run <label> -- <cmd>`) add / remove this process's line in `/tmp/ww-measuring` (`WW_MEASURING_FILE`): `pid=… session=… label=… driver=… since=…` |
+| Nesting, cleanup | A per-process depth counter (only the outermost pair edits the file); `measure_end` at depth 0 is a no-op; `restore_at_exit` and the default exit trap run `measure_clear`. A line counts only while its pid lives, so a killed driver blocks nothing |
+| Handshake | `measure_begin` returns once every running build reports frozen (`/tmp/ww-build.d`, at most `WW_MEASURE_ACK_S`, 30 s; usually one 2 s poll), so no build overlaps the window's start |
+| Freeze | The wrapper polls every 2 s and freezes its scope (`systemctl --user freeze`, cgroup v2; else `cgroup.freeze`, else SIGSTOP of the process group); it thaws 10 s after the last window closed, so back-to-back phases do not thaw it |
+| Frozen memory | A frozen build keeps its memory: at most the 32 GiB cap (all builds together), which the kernel may swap out under pressure |
+| Protocol marker | A driver that sources `lib.sh` writes its line to `/tmp/ww-measuring-protocol` at start. While a harness engine (`white-whale-bench`, or the vLLM `dsv41-flash-exl3`) runs and no live protocol line exists, builds wait as before (a session started from an older checkout) |
+| Old lock | Builds wait while a session holds `/tmp/ww-cargo.lock`, and hold it shared while they run (transition period) |
+
+Timed windows per driver (`tests/test_harness_measuring.py` checks that every measuring driver has them, paired, with
+no boot or build inside):
+
+| Driver | Timed window | Outside (builds may run) |
+|---|---|---|
+| `warm_bracket.sh` / `.py` | Every arm phase (`c6`, `c1`, `25k`, `app`, `app-short`, `plan1`); the whole `HOLD=1` hold (the work against a held engine is not known; `HOLD_MEASURE=0` for callers that mark their own) | Boot, prime steps, flag flips, drains, `pre`, `needle` (identity only), report |
+| `turn_ttft.sh` | Each client step, `pair` chain, `cold` / `seed` re-send; its boots hold with `HOLD_MEASURE=0`; `guard` runs `warm_bracket.sh` | Boot, release, select, report, end |
+| `prefix_share.sh` | Each fixture / app client run (`client()`), the guard's shared 404k run (also inside the guard hold) | Boots, warm-up requests, finish checks |
+| `verify_rows.sh` | Each client run, including the greedy planning run: it is the identity gate and also the step-time sample of the fit; the nsys capture from client start to `nsys stop` | Boots, warm-up, sqlite export and analysis |
+| `prefix_grid.sh` | The app first pass of every arm | Boots, `select`, the cold identity re-sends, the guard boot (its phases are windows in `warm_bracket.py`) |
+| `vllm_reference.sh` | Every arm (`vllm_nsys_arm.sh` runs inside one) | vLLM boot, warm-up |
+| `decode.sh`, `prompts.sh`, `mixed.sh`, `repro196.sh` | The client runs (`decode.sh`: `PRE` and the waves; `prompts.sh`: `PROMPTS`, not the 5k warm-up) | Boot, log save, summary |
+| `long_ctx.sh` | `long_ctx_decode.py` (prime + essays: the restore / essays fixtures) | Boot, `SAMPLE` essays (expert-cache fill) |
+| `agent_tail.sh` | The whole arm after the warm-up prompt (the busy wave conditions the tails) | Boot, warm-up |
+| `profile.sh`, `perf_capture.sh` | Client start to the end of its waves (the capture sits inside) | Boot, export, symbolisation, analysis |
+| Not timed | `quality.sh` (correctness only), `gate.sh` (runs the drivers above), `confidence_trace_boot.sh` (trace boot), `clear_mode3_hang.sh` (hang clearance) | Everything |
+
 ## Warm bracket mode (`warm_bracket.sh`)
 
 A cold-boot bracket arm (`abx` in the session drivers) costs ~10 min:
@@ -401,7 +434,8 @@ JSONL records the real tools print and writes step-timing lines with the engine'
 - Mock flags: `WW_MOCK_SPEED` (step-time multiplier), `WW_MOCK_BREAK_HASH=1`, `WW_MOCK_FAULT=1`.
 - `MOCK_ARGS="--conflict-once --step-timing-metrics --reset-step-timing"` exercise 409 handling and the `/metrics`
   step-timing source.
-- Unit tests: `python3 -m unittest tests.test_warm_bracket`.
+- Unit tests: `python3 -m unittest tests.test_warm_bracket`; the timed-window protocol and the build wrapper:
+  `python3 -m unittest tests.test_harness_measuring` (stub docker, a shell loop as the build).
 
 ### App phase (app-building agent fixture)
 
