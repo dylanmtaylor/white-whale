@@ -66,14 +66,17 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
 ```
 
 - **Builds go through `tools/ww_build.sh`** (agents and people), never a bare `cargo` or `build-image.sh` on the
-  workstation. It runs the command in a memory-capped user scope (24 GiB high / 32 GiB max, also for all concurrent
-  builds together; nice 10; CPUs 12–23, 36–47), so a build can no longer push the host into the memory pressure that
-  got the terminal killed on 2026-12-09.
+  workstation. It runs the command in a memory-capped user scope, so a build can no longer push the host into the
+  memory pressure that got the terminal killed on 2026-12-09. The scope:
+  - memory 24 GiB high / 32 GiB max, also for all concurrent builds together;
+  - nice 10;
+  - CPUs 12–23, 36–47.
 - It is **measurement-aware**: it freezes the build while a benchmark is in a timed window (the harness marks them,
   [Benchmarking rules](#benchmarking-rules)) and thaws it afterwards. Builds may therefore run beside a GPU session,
   between its windows; results stay unaltered.
   - `cargo test` compiles as a freezable build, then runs its tests unfrozen once no GPU session is in progress (no
-    window, no live harness driver; a freeze stops the test threads but not their clocks). Run `tools/test_all.sh` directly, not through the wrapper.
+    window, no live harness driver; a freeze stops the test threads but not their clocks).
+  - Run `tools/test_all.sh` directly, not through the wrapper.
   - A window of the build's own caller (a session script that builds inside its `ww_measure.py run` window) does not
     hold the build; any other wait ends after `WW_BUILD_MAX_WAIT_S` (default 7200 s) with exit 2.
   - A wrapper killed with SIGKILL (systemd-oomd) does not orphan its build: its watchdog stops the build and frees the
@@ -93,11 +96,13 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
 - The image: `deploy/build-image.sh host` (fast, host toolchain) or `deploy/build-image.sh source` (self-contained
   Docker build). Release tags `v*` publish `ghcr.io/theogravity/white-whale:<version>` and create the GitHub Release
   from the CHANGELOG section.
-- Image rules ([Operate, Image selection](docs/operate.md#image-selection)): a build is `white-whale:<sha>` and moves
-  `white-whale:latest` only with `LATEST=1`; `LATEST=1 deploy/build-image.sh promote <image>` moves it to an existing,
-  tested image; every move of `white-whale:latest` first tags the image production runs (the pin, else `latest`)
-  `white-whale:previous` (a host-wide docker tag, which `tools/ww rollback` goes back to); the production pin `WW_TP2_IMAGE` lives in one file (the bridged
-  env file, else `deploy/.env`) and only `tools/ww switch-image <image>` / `switch-image latest` change it.
+- Image rules ([Operate, Image selection](docs/operate.md#image-selection)):
+  - a build is `white-whale:<sha>` and moves `white-whale:latest` only with `LATEST=1`;
+  - `LATEST=1 deploy/build-image.sh promote <image>` moves it to an existing, tested image;
+  - every move of `white-whale:latest` first tags the image production runs (the pin, else `latest`)
+    `white-whale:previous`, a host-wide docker tag that `tools/ww rollback` goes back to;
+  - the production pin `WW_TP2_IMAGE` lives in one file (the bridged env file, else `deploy/.env`), and only
+    `tools/ww switch-image <image>` / `switch-image latest` change it.
 - **Tests never touch the host** ([Test sandbox](docs/testing.md#test-sandbox)): every test module imports
   `tests/_sandbox.py` first (docker, nvidia-smi and systemd are deny stubs; markers, locks and `WW_PROD_REPO` are
   private). Never run a test, or a script from a test, outside it.
@@ -112,10 +117,10 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
 - Every setup value (GPUs, paths, port, key, image tag) is a `WW_*` variable with a default; never hard-code this
   workstation's values in code or compose ([docs/setup.md](docs/setup.md)).
 - Secrets: `WW_API_KEY` (unset = open server). Never print or commit a key; grep a diff for `sk-` before committing.
-- Builds are portable x86-64 by default (the published image). A native build (`WW_TARGET_CPU=znver5|native` on
-  `deploy/build-image.sh`) is allowed when the host supports it and a side-by-side measurement shows a significant
-  end-to-end gain; record both columns in the ledger. Prefer runtime CPU dispatch (sha2, blake3 do it) when it reaches
-  the same number ([docs/setup.md](docs/setup.md#build-the-image)).
+- Builds are portable x86-64 by default (the published image) ([docs/setup.md](docs/setup.md#build-the-image)).
+  - A native build (`WW_TARGET_CPU=znver5|native` on `deploy/build-image.sh`) is allowed when the host supports it
+    and a side-by-side measurement shows a significant end-to-end gain. Record both columns in the ledger.
+  - Prefer runtime CPU dispatch (sha2, blake3 do it) when it reaches the same number.
 
 ## Benchmarking rules
 
@@ -132,14 +137,43 @@ ones that produced wrong conclusions when skipped (details in FINDINGS.md, "Trap
 | Net-benefit rule: promote a lever that gains somewhere and is flat elsewhere; reject on a clear regression | Levers that win on one fixture and lose on another are rejected |
 | Prefer runtime arms on a held engine (`HOLD=1`) to cold boots; slope-only arms use the shortest identity fixture | Minutes per arm instead of tens of minutes |
 | Leave production on the best qualified configuration after every session, and verify it is healthy | The engine is in daily use |
-| Roll = promote the session-tested image, never rebuild HEAD at roll time: `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` (a retag) or `tools/ww switch-image white-whale:<sha>` (a pin), then `tools/ww down && tools/ww up`; never a manual `docker tag … white-whale:latest` or a hand edit of `WW_TP2_IMAGE` ([Image selection](docs/operate.md#image-selection)) | Sessions AB and AC rolled with a manual tag; the conditional tag rule and a second pin file split the launchers ([ops review pass 4, S1 / S2](docs/notes/code-review-ops-pass4-2026-12-13.md)); a `LATEST=1` rebuild at roll time ships a binary no session ran ([pass 5, T2](docs/notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)) |
-| Every harness run restores production at its end (normal exit, error or signal) when it is down on the production host (`deploy/.env`, `STOP_PRODUCTION=1`, or a production stop earlier in the session), whatever its state at the start; `NO_RESTORE=1` is the only opt-out (`KEEP=1` keeps the harness engine, so production stays down); the last output line is `production: up` or `production: DOWN` (`lib.sh` `install_restore_trap` + `restore_at_exit`, decision in `<out>/restore.log`; `tests/test_harness_restore.py`) | Session T: the old rule (restore only when production was up at the run's start) left it down for 2 h 10 min |
-| One GPU job at a time: every harness boot and GPU test target holds the GPU job lock (`WW_GPU_LOCK`, `lib.sh` `gpu_lock_take`; held by another job: exit 75, nothing stopped). A session script takes it once, `exec 9>>"${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"; flock 9; export WW_GPU_LOCK_FD=9`, and every driver and `tools/test_gpu.sh` it runs inherits it ([GPU job lock](benchmarks/harness/README.md#gpu-job-lock)) | Drivers booted beside running GPU tests, and GPU tests entered a session between its boots ([ops review pass 6, U1 / U2](docs/notes/code-review-ops-pass6-2026-12-13.md#3-new-findings-next-tier)) |
+| Roll = promote the session-tested image, never rebuild HEAD at roll time ([how](#rolling-production)) | Sessions AB and AC rolled with a manual tag, and a roll-time rebuild ships a binary no session ran ([history](#rolling-production)) |
+| Every harness run restores production at its end when production is down on the production host ([details](#restoring-production)) | Session T: the old rule (restore only when production was up at the run's start) left it down for 2 h 10 min |
+| One GPU job at a time: every harness boot and GPU test target holds the GPU job lock ([details](#one-gpu-job-at-a-time)) | Drivers booted beside running GPU tests, and GPU tests entered a session between its boots ([ops review pass 6, U1 / U2](docs/notes/code-review-ops-pass6-2026-12-13.md#3-new-findings-next-tier)) |
 | Every command under ~10 minutes; long jobs in the background with periodic polls | Long foreground commands cannot be interrupted or redirected |
 | Mark every timed window: drivers call `measure_begin <label>` / `measure_end` (`lib.sh`) around each client run whose times are results, not around boots, primes, identity gates, image builds or analysis; session scripts wrap such runs in `python3 tools/ww_measure.py run <label> -- <cmd>` | `tools/ww_build.sh` freezes builds only inside marked windows; an unmarked measurement can share the host with a build |
 
 Production must be restored at the end of every session (an `EXIT` trap in the driver), and scratch prefix tiers
-deleted. Watch the kernel Xid count before and after every boot; a new Xid stops the session.
+deleted. Watch the kernel [Xid](docs/glossary.md#xid) count before and after every boot; a new Xid stops the session.
+
+### Rolling production
+
+- Promote the image the session tested: `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` (a retag) or
+  `tools/ww switch-image white-whale:<sha>` (a pin). Then `tools/ww down && tools/ww up`.
+- Never a manual `docker tag … white-whale:latest` or a hand edit of `WW_TP2_IMAGE`
+  ([Image selection](docs/operate.md#image-selection)).
+- Why:
+  - sessions AB and AC rolled with a manual tag; the conditional tag rule and a second pin file split the launchers
+    ([ops review pass 4, S1 / S2](docs/notes/code-review-ops-pass4-2026-12-13.md));
+  - a `LATEST=1` rebuild at roll time ships a binary no session ran
+    ([pass 5, T2](docs/notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)).
+
+### Restoring production
+
+Every harness run restores production at its end (normal exit, error or signal) when it is down, whatever its state
+at the start. Code: `lib.sh` `install_restore_trap` + `restore_at_exit`; test: `tests/test_harness_restore.py`.
+
+- It restores on the production host: `deploy/.env`, `STOP_PRODUCTION=1`, or a production stop earlier in the session.
+- `NO_RESTORE=1` is the only opt-out. `KEEP=1` keeps the harness engine, so production stays down.
+- The last output line is `production: up` or `production: DOWN`; the decision is in `<out>/restore.log`.
+
+### One GPU job at a time
+
+- Every harness boot and GPU test target holds the GPU job lock (`WW_GPU_LOCK`, `lib.sh` `gpu_lock_take`).
+  Held by another job: exit 75, nothing stopped.
+- A session script takes it once, and every driver and `tools/test_gpu.sh` it runs inherits it
+  ([GPU job lock](benchmarks/harness/README.md#gpu-job-lock)):
+  `exec 9>>"${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"; flock 9; export WW_GPU_LOCK_FD=9`.
 
 ## Records
 
@@ -151,10 +185,13 @@ deleted. Watch the kernel Xid count before and after every boot; a new Xid stops
 
 ## This workstation versus other hosts
 
-- On the benchmark workstation the engine is one entry of a private model-rotation tool (named in
-  `docs/workstation.md`, in a separate internal repository) behind a LiteLLM proxy. Nothing in this repository requires it: `compose.yml` with the TP2
-  profile is the full production definition, and the public `tools/ww` starts, stops and inspects it (`up`, `down`,
-  `status`, `env`, `logs`, `client`; [Operate](docs/operate.md#commands)); the benchmark harness restores production
-  with `tools/ww up`. Treat any mention of that tool outside `docs/workstation.md` and the dated records as a defect
+- On the benchmark workstation the engine is one entry of a private model-rotation tool behind a LiteLLM proxy. The
+  tool is named in `docs/workstation.md` and lives in a separate internal repository.
+- Nothing in this repository requires it:
+  - `compose.yml` with the TP2 profile is the full production definition;
+  - the public `tools/ww` starts, stops and inspects it (`up`, `down`, `status`, `env`, `logs`, `client`;
+    [Operate](docs/operate.md#commands));
+  - the benchmark harness restores production with `tools/ww up`.
+- Treat any mention of that tool outside `docs/workstation.md` and the dated records as a defect
   (`tests/test_ww.py` enforces it).
 - `~/llm` paths and `~/llm/models/.env` are that workstation's; the bridge is `WW_ENV_FILE`.

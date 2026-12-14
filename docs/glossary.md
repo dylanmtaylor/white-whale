@@ -29,6 +29,7 @@ flag description uses a term you do not know. Each entry links to the place that
 | <a id="hop"></a>Hop | A cross-GPU dependency inside a layer (a copy plus an event, later a P2P store plus a flag) | [FINDINGS](../FINDINGS.md) |
 | <a id="head-parallel"></a>Head-parallel | Prompt attention with its heads split across both GPUs (`WW_HEAD_PARALLEL_PREFILL`) | [CONFIGURATION](../CONFIGURATION.md) |
 | <a id="expert-cache"></a>Expert cache | Per-GPU VRAM slots that hold routed experts (`WW_MOE_CACHE_GIB`); slots grow on demand; `WW_EXPERT_EVICTION` picks the eviction order (production: `lfu`) | [engine](engine.md) |
+| <a id="engram"></a>Engram tables | The model's int4 n-gram lookup tables (103 GiB), memory-mapped from the pack and read randomly; they live in the host page cache | [engine](engine.md) |
 | <a id="hot-set"></a>Hot set | Experts loaded into VRAM at startup and pinned there (`WW_HOT_PIN`) | [static placement](notes/static-expert-placement.md) |
 | <a id="cold-plan"></a>Cold plan | The list of experts (`WW_COLD_PLAN`, built by `tools/make_plan.py`) kept in pinned host memory instead of VRAM | [static placement](notes/static-expert-placement.md) |
 | <a id="prefix-tier"></a>Prefix tier | The RAM and disk store of prompt-prefix KV snapshots; a later prompt with the same prefix restores it instead of prefilling it again | [operate](operate.md#prefix-tier-and-live-swap) |

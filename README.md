@@ -13,10 +13,12 @@ White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Fla
 
 ## Headline benchmarks
 
-White Whale `white-whale:4c1fe9e` (production) against the local vLLM recipe for the same checkpoint (session V,
-2026-12-14). Both ran on the same two GPUs with the same scripts and prompts, a fresh boot per run, **two runs per engine
-(the user's decision, not three)**. Values are the mean of the two runs. Per-run values, the method and the caveats are in
-[BENCHMARKS.md](BENCHMARKS.md).
+The table compares production White Whale (`white-whale:4c1fe9e`) with the local vLLM recipe for the same checkpoint
+(session V, 2026-12-14). Per-run values, the method and the caveats are in [BENCHMARKS.md](BENCHMARKS.md).
+
+- Both engines ran on the same two GPUs with the same scripts and prompts, a fresh boot per run.
+- Each engine ran **two runs (the user's decision, not three)**; values are the mean of the two runs.
+- Terms such as TTFT, C1 / C6 and prime are defined in the [glossary](docs/glossary.md).
 
 | Measure | White Whale | vLLM | Δ |
 |---|---:|---:|---:|
@@ -31,21 +33,27 @@ White Whale `white-whale:4c1fe9e` (production) against the local vLLM recipe for
 | Planning C3, T = 1, aggregate | 268 tok/s | 312 tok/s | −14 % |
 | Agent turns, median TTFT: tool / user | 0.238 / 0.215 s | 0.189 / 0.253 s | +26 / −15 % |
 
-\* vLLM's prefill ran with its Engram tables mostly out of the page cache (2.4 % cached in V2), which this session did not
-control; at a third cached its cold 505k prompt took 52.6 s ([BENCHMARKS.md](BENCHMARKS.md#vllm-prefill-depends-on-the-page-cache)).
+\* vLLM's prefill ran with its [Engram tables](docs/glossary.md#engram) mostly out of the page cache (2.4 % cached in V2).
+This session did not control that. With a third of the tables cached, vLLM's cold 505k prompt took 52.6 s
+([BENCHMARKS.md](BENCHMARKS.md#vllm-prefill-depends-on-the-page-cache)).
 
 Notes on the comparison:
 
-- Both engines decode with their speculative drafters on, as served: White Whale with its production settings (DSpark drafter, code-tuned head, confidence gate, lookup drafting), vLLM with the recipe's DSpark k=5.
-- Tokens per step, and so tok/s, depend on what the model writes ([throughput by content class](BENCHMARKS.md#throughput-by-content-class)); no row here is a drafter-off number.
-- Both engines retrieved 5/5 needles at ~401k tokens in every run; White Whale's outputs were identical across runs and to the frozen references.
+- Both engines decode with their speculative [drafters](docs/glossary.md#drafter) on, as served:
+  - White Whale with its production settings: DSpark drafter, code-tuned head, confidence gate, lookup drafting;
+  - vLLM with the recipe's DSpark k=5.
+- Tokens per step, and so tok/s, depend on what the model writes ([throughput by content class](BENCHMARKS.md#throughput-by-content-class)). No row here is a drafter-off number.
+- Both engines retrieved 5/5 needles at ~401k tokens in every run.
+- White Whale's outputs were identical across runs and to the frozen references.
 
 Where vLLM still leads ([details](BENCHMARKS.md#where-vllm-still-wins)):
 
-- planning decode at ~40–55k context (above);
-- tool-turn TTFT (above);
-- the first client of a six-prompt burst (70 s against 184 s; White Whale reaches the last first token 229 s sooner);
-- a slightly shorter C1 step (17.89 against 18.31 ms; White Whale commits 6.10 tokens per step against 5.07).
+| Case | White Whale | vLLM | Note |
+|---|---:|---:|---|
+| Planning decode at ~40–55k context | Planning rows above | | |
+| Tool-turn TTFT | Agent-turn row above | | |
+| First client of a six-prompt burst | 184 s | 70 s | White Whale reaches the last first token 229 s sooner |
+| C1 step (slightly shorter in vLLM) | 18.31 ms | 17.89 ms | White Whale commits 6.10 tokens per step, vLLM 5.07 |
 
 Earlier benchmark tables and reports are collected in [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md).
 
@@ -64,7 +72,10 @@ CPU, build toolchain, fixed sizing, the memory budget and platform caveats (PCIe
 
 ## Run
 
-Compose runs `${WW_TP2_IMAGE:-white-whale:latest}` with the TP2 profile (`deploy/profiles/tp2-prefill.yml`, the production settings). Full walk-through, the `deploy/.env` variables and both image paths: [docs/setup.md](docs/setup.md).
+Four steps build the image, configure the host, start the engine and check it. Full walk-through, the `deploy/.env` variables and both image paths: [docs/setup.md](docs/setup.md).
+
+- Compose runs the image `${WW_TP2_IMAGE:-white-whale:latest}`.
+- It uses the [TP2](docs/glossary.md#tp2) profile `deploy/profiles/tp2-prefill.yml`, which holds the production settings.
 
 ```sh
 # 1. Image: build this checkout as white-whale:latest (LATEST=1), or pull a release and pin it (tools/ww switch-image TAG)
@@ -72,7 +83,8 @@ LATEST=1 env -u SHELLOPTS bash deploy/build-image.sh source
 #    docker pull ghcr.io/theogravity/white-whale:<version>
 # 2. Setup: set WW_API_KEY (empty = open server on 0.0.0.0), WW_GPUS and WW_MODEL_DIR
 cp deploy/.env.example deploy/.env
-# 3. Start with the TP2 profile (creates the prefix directory, adds deploy/bundled-cuda.env for the self-contained image, waits until healthy)
+# 3. Start with the TP2 profile: creates the prefix directory, waits until healthy,
+#    and adds deploy/bundled-cuda.env for the self-contained image
 tools/ww up
 # 4. Health check: container, image, /health, /v1/models
 tools/ww status
@@ -80,7 +92,10 @@ tools/ww status
 
 `tools/ww` (Python 3, standard library only) wraps Docker Compose with these files; every subcommand and what it runs: [Operate](docs/operate.md#commands).
 
-Point a client at it: send `"model": "DeepSeek V4.1 Flash"` with `Authorization: Bearer $WW_API_KEY` to the Anthropic, OpenAI or DeepSeek routes ([API.md](API.md), [serving guide](docs/serving.md)), or print a coding client's launch line: `eval "$(tools/ww client claude)"` (also `codex`, `pi`, `omp`, `opencode`).
+Point a client at it in one of two ways:
+
+- Send `"model": "DeepSeek V4.1 Flash"` with `Authorization: Bearer $WW_API_KEY` to the Anthropic, OpenAI or DeepSeek routes ([API.md](API.md), [serving guide](docs/serving.md)).
+- Print a coding client's launch line: `eval "$(tools/ww client claude)"` (also `codex`, `pi`, `omp`, `opencode`).
 
 ## Operate
 
@@ -128,9 +143,11 @@ Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wi
 | Desktop GPU | NVIDIA GeForce RTX 5080, excluded from benchmarks |
 | Storage | Samsung 9100 PRO NVMe drives |
 
-- The current comparison ([BENCHMARKS.md](BENCHMARKS.md)) ran at the 600 W default with no clock lock: stock GPU clocks, 600 W, no offsets (`<run>.ambient` in its 2026-12-08 results; `/etc/lact/config.yaml` sets only the power cap and fans).
+- The current comparison ([BENCHMARKS.md](BENCHMARKS.md)) ran with stock GPU clocks: the 600 W default, no clock lock, no offsets.
+  The record is `<run>.ambient` in its 2026-12-08 results; `/etc/lact/config.yaml` sets only the power cap and fans.
 - Some older results in [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md) used 375 W per inference GPU.
-- Detailed CPU/GPU settings and their benchmark dates are in [workstation measurements](benchmarks/results/workstation/); that folder records the 2026-11-25 overclocked state (+450 MHz core / +4000 MHz VRAM offsets, 180 W CPU cap).
+- Detailed CPU/GPU settings and their benchmark dates are in [workstation measurements](benchmarks/results/workstation/).
+  That folder records the 2026-11-25 overclocked state: +450 MHz core and +4000 MHz VRAM offsets, a 180 W CPU cap.
 
 ## Acknowledgements
 
