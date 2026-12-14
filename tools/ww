@@ -532,6 +532,20 @@ def write_image(tag, previous):
     DEPLOY_ENV.write_text("\n".join(out) + "\n")
 
 
+def pin_bridge(tag):
+    """Write WW_TP2_IMAGE=tag into the env file deploy/.env bridges (its WW_ENV_FILE line), which wins over deploy/.env
+    and which a host's own launcher may read too (docs/workstation.md); ops review pass 3, R1. Returns the note."""
+    named = read_env_file(DEPLOY_ENV).get("WW_ENV_FILE")
+    if not named:
+        return "no WW_ENV_FILE bridge in deploy/.env: only tools/ww (and the harness restore) follow this pin"
+    bridge = Path(ww_env.expand_home(named))
+    if not bridge.is_file():
+        return f"the bridged env file {bridge} does not exist: not pinned there (`ww up` refuses until it exists)"
+    lines = [line for line in bridge.read_text().splitlines() if not re.match(r"^\s*WW_TP2_IMAGE\s*=", line)]
+    bridge.write_text("\n".join(lines + [f"WW_TP2_IMAGE={tag}"]) + "\n")
+    return f"also WW_TP2_IMAGE={tag} in the bridged env file {bridge} (WW_ENV_FILE), so every launcher that reads it agrees"
+
+
 def warn_if_overridden(tag):
     """deploy/.env loses to the shell and to the bridged env file (Compose order): say so when either sets another
     image, or the next `ww up` (and the harness restore) silently starts that one."""
@@ -548,6 +562,7 @@ def cmd_switch_image(a):
     write_image(a.tag, previous)
     print(f"WW_TP2_IMAGE={a.tag} in {DEPLOY_ENV} (was {previous}). Apply: `ww down`, wipe the prefix tier "
           "(docs/operate.md, Prefix tier and live swap), `ww up`")
+    print(pin_bridge(a.tag))
     warn_if_overridden(a.tag)
     return 0
 
@@ -596,6 +611,7 @@ def cmd_rollback(a):
         write_image(tag, setting("WW_TP2_IMAGE"))
     print(f"WW_TP2_IMAGE={tag} in {DEPLOY_ENV} (from {how}). Apply: `ww down`, wipe the prefix tier "
           "(docs/operate.md, Prefix tier and live swap), `ww up`")
+    print(pin_bridge(tag))
     warn_if_overridden(tag)
     return 0
 

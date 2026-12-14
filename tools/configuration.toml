@@ -515,11 +515,8 @@ meaning = "tools/ww_build.sh: longest wait for a start (timed windows, a pre-pro
 
 [harness.WW_BUILD_NO_FREEZE_TESTS]
 default = "1"
-meaning = "tools/ww_build.sh: 1 = a cargo test (without --no-run) compiles first as a freezable build (cargo test --no-run), then runs its tests unfrozen once no window is open, since a freeze turns wall-clock timeouts into failures (ops review pass 2, N8). 0 = one freezable phase."
+meaning = "tools/ww_build.sh: 1 = a cargo test (without --no-run) compiles first as a freezable build (cargo test --no-run), then runs its tests unfrozen once no GPU session is in progress (no window, no live protocol driver; ops review pass 3, R5), since a freeze turns wall-clock timeouts into failures (ops review pass 2, N8). 0 = one freezable phase."
 
-[harness.WW_TURN_IDLE_RESTORE_S]
-default = "1800"
-meaning = "turn_ttft.sh CHAIN=1: after a successful step that leaves no held boot, production stays down for the next step and a detached idle restorer applies the restore rule after this many seconds unless another step of the session started (ops review pass 2, N2)."
 [flags.WW_ACT_TRACE]
 group = "observability"
 kind = "bool"

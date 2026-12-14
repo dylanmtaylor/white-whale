@@ -8,8 +8,9 @@
 #   TEST_FILTER     optional libtest name filter (e.g. cuda_index)
 #
 # Needs exclusive use of both inference GPUs: stop the serving profile first (docs/testing.md has the
-# docker compose stop/up pair) and restart it afterwards. The script refuses to start while a compute
-# process holds one of the cards. GPUs: WW_GPUS (default physical cards 1,2) become CUDA_VISIBLE_DEVICES;
+# docker compose stop/up pair) and restart it afterwards. The compile runs first (through tools/ww_build.sh, frozen in
+# timed windows); each test target then runs only while no compute process holds one of the cards: the check is taken
+# right before every target (ops review pass 3, R5), and a busy card stops the run (exit 1). GPUs: WW_GPUS (default physical cards 1,2) become CUDA_VISIBLE_DEVICES;
 # WW_TEST_DEVICE=0, WW_TEST_PEER=1; checkpoint tests read WW_TEST_PACK (default /mnt/models/dsv41-flash-exl3).
 # Tests that need extra opt-in flags (WW_PREFILL_LT=1, WW_GPU_SLOT_TABLE=1, WW_FREE_ALL_DEVICES=1, ...) are
 # listed by reason in docs/testing.md; export the flag and pass the test name as TEST_FILTER.
@@ -165,12 +166,14 @@ if [[ $# -gt 0 && $1 != -- ]]; then filter=("$1"); shift; fi
 gpus=${WW_GPUS:-1,2}
 uuids=$(nvidia-smi -i "$gpus" --query-gpu=uuid --format=csv,noheader | paste -sd,)
 [[ -n $uuids ]] || { echo "test_gpu: no GPUs for WW_GPUS=$gpus" >&2; exit 1; }
-busy=$(nvidia-smi -i "$gpus" --query-compute-apps=pid,process_name --format=csv,noheader || true)
-if [[ -n $busy ]]; then
-    echo "test_gpu: the inference GPUs are in use; stop the serving profile first:" >&2
+gpus_free() { # gpus_free WHEN: exit 1 while a compute process holds one of the inference cards
+    local busy
+    busy=$(nvidia-smi -i "$gpus" --query-compute-apps=pid,process_name --format=csv,noheader || true)
+    [[ -z $busy ]] && return 0
+    echo "test_gpu: the inference GPUs are in use ($1); stop the serving profile first:" >&2
     echo "$busy" >&2
     exit 1
-fi
+}
 if [[ ${#features[@]} -gt 0 && -z ${WW_FLASHINFER_DIR:-} ]]; then
     echo "test_gpu: set WW_FLASHINFER_DIR (FlashInfer 946200de) or pass --no-features" >&2
     exit 1
@@ -182,8 +185,24 @@ export WW_DRAFTER=code WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PREFIX_DIR
     WW_OUTPUT_LOOKUP=repeated WW_ADAPTIVE_LOOKUP=1 WW_LOOKUP_K=128 WW_C1_OUTPUT_CONSENSUS=1 WW_AGENT_TEXT_CACHE=1 \
     WW_IDLE_TOOL_PREFILL_MAX_TOKENS=32768 WW_BATCH_TOPK=1 WW_EXTEND_REPETITION=1 WW_HEAD_ROW_TILES=1 \
     WW_EXPERT_EVICTION=lfu
-# Through the build wrapper (AGENTS.md "Build and test"): memory cap and shared target; the compile phase is frozen in
-# timed windows, the tests run unfrozen (tools/ww_build.sh, WW_BUILD_NO_FREEZE_TESTS). The exported WW_* engine flags
-# above pass through to the test binary.
-exec env -u SHELLOPTS bash "$(dirname "${BASH_SOURCE[0]}")/ww_build.sh" cargo test --release --locked "${features[@]}" \
-    "${filter[@]}" -- --include-ignored --test-threads=1 "$@"
+# Through the build wrapper (AGENTS.md "Build and test"): memory cap and shared target. The compile is a build (frozen
+# in timed windows, bounded by WW_BUILD_MAX_WAIT_S); its JSON lists the test targets. Each target then runs through the
+# wrapper again (compiled already; its unfrozen test phase starts once no GPU session is in progress), right after a
+# GPU check. The exported WW_* engine flags above pass through to the test binaries.
+build=(env -u SHELLOPTS bash tools/ww_build.sh)
+cargo=(cargo test --release --locked "${features[@]}")
+targets=$("${build[@]}" "${cargo[@]}" --no-run --message-format=json < /dev/null | python3 -I -c '
+import json, sys
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"].get("test"):
+        t = m["target"]
+        print("--lib" if "lib" in t["kind"] else "--%s %s" % (t["kind"][0], t["name"]))')
+[[ -n $targets ]] || { echo "test_gpu: the compile listed no test targets" >&2; exit 1; }
+while read -r -a target; do
+    gpus_free "before cargo test ${target[*]}"
+    "${build[@]}" "${cargo[@]}" "${target[@]}" "${filter[@]}" -- --include-ignored --test-threads=1 "$@" < /dev/null
+done <<< "$targets"

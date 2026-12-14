@@ -408,16 +408,33 @@ class Images(WwTestCase):
         self.assertNotIn("# ww: previous", text)
         self.assertEqual(text.count("WW_TP2_IMAGE="), 1)
 
-    def test_switch_image_warns_when_the_bridge_or_the_shell_overrides_it(self):
+    def test_switch_image_and_rollback_pin_the_bridged_env_file_too(self):
+        # ops review pass 3, R1: the bridged file wins over deploy/.env and a host launcher may read it alone
         bridge = self.t / "bridge.env"
-        bridge.write_text("WW_TP2_IMAGE=white-whale:pinned\n")
-        self.deploy_env(f"WW_ENV_FILE={bridge}\n")
+        bridge.write_text(f"LITELLM_MASTER_KEY={KEY}\nWW_TP2_IMAGE=white-whale:pinned\nWW_THINK_STYLE=none\n")
+        self.deploy_env(f"WW_ENV_FILE={bridge}\nWW_TP2_IMAGE=white-whale:old\n")
         r = self.ww("switch-image", "white-whale:new")
-        self.assertIn(f"still resolves to white-whale:pinned ({bridge})", r.stderr)
+        self.assertIn(f"also WW_TP2_IMAGE=white-whale:new in the bridged env file {bridge}", r.stdout)
+        self.assertNotIn("still resolves", r.stderr)
+        self.assertEqual(bridge.read_text(), f"LITELLM_MASTER_KEY={KEY}\nWW_THINK_STYLE=none\nWW_TP2_IMAGE=white-whale:new\n")
+        self.assertNotIn(KEY, r.stdout + r.stderr)
+        r = self.ww("rollback")   # back to what production resolved before: the bridged pin
+        self.assertIn("also WW_TP2_IMAGE=white-whale:pinned in the bridged env file", r.stdout)
+        self.assertIn("WW_TP2_IMAGE=white-whale:pinned\n", bridge.read_text())
+        self.assertEqual(bridge.read_text().count("WW_TP2_IMAGE="), 1)
+        # the shell still wins: warned
         r = self.ww("switch-image", "white-whale:new", env={"WW_TP2_IMAGE": "white-whale:shell"})
         self.assertIn("still resolves to white-whale:shell (environment)", r.stderr)
-        bridge.write_text("")
-        self.assertNotIn("still resolves", self.ww("switch-image", "white-whale:new").stderr)
+
+    def test_switch_image_without_a_bridge_says_who_follows_it(self):
+        self.deploy_env("WW_TP2_IMAGE=white-whale:old\n")
+        r = self.ww("switch-image", "white-whale:new")
+        self.assertIn("no WW_ENV_FILE bridge in deploy/.env: only tools/ww (and the harness restore) follow this pin",
+                      r.stdout)
+        self.deploy_env(f"WW_ENV_FILE={self.t / 'missing.env'}\n")
+        r = self.ww("switch-image", "white-whale:new")
+        self.assertIn("does not exist: not pinned there", r.stdout)
+        self.assertFalse((self.t / "missing.env").exists())
 
     def test_switch_image_creates_deploy_env_and_warns_on_a_missing_tag(self):
         r = self.ww("switch-image", "ghcr.io/x/white-whale:1", env={"MISSING_IMAGES": "ghcr.io/x/white-whale:1"})
@@ -526,6 +543,21 @@ class BuildImage(unittest.TestCase):
         self.assertNotIn("docker build", r.stdout)
         self.assertEqual(self.tags(self.build(env={"LATEST": "1", "FORCE": "1"})), moving)
         self.assertEqual(self.tags(self.build(env={"LATEST": "0"})), only)
+
+    def test_an_agent_worktree_in_the_production_checkout_does_not_hold_latest(self):
+        # ops review pass 3, R1: agent worktrees live in <checkout>/.claude/worktrees/, which the repo ignores
+        (self.repo / ".gitignore").write_text((REPO / ".gitignore").read_text())
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(git + ["commit", "-qam", "ignore rules"], check=True)
+        sha = subprocess.run(git[:3] + ["rev-parse", "--short=7", "HEAD"], capture_output=True, text=True,
+                             check=True).stdout.strip()
+        subprocess.run(git + ["worktree", "add", "-q", str(self.repo / ".claude" / "worktrees" / "agent-x")],
+                       check=True)
+        self.assertEqual(subprocess.run(git[:3] + ["status", "--porcelain"], capture_output=True, text=True).stdout, "")
+        r = self.build(deploy_env="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tags(r), [f"white-whale:{sha}", "white-whale:latest", "ds4-flash-rs:ww-env-latest"])
+        self.assertNotIn("not moved", r.stderr)
 
     def test_a_pin_in_the_bridged_env_file_counts(self):
         bridge = self.t / "bridge.env"

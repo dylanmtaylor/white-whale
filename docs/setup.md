@@ -38,7 +38,7 @@ How to install White Whale on a new host, for anyone setting it up outside the b
 
 - **Without a tag argument** it tags `white-whale:<short sha>`. It also moves `white-whale:latest` (the Compose default) and the deprecated alias `ds4-flash-rs:ww-env-latest` only when all three hold (since 2026-12-13, [ops review pass 2, N4](notes/code-review-ops-pass2-2026-12-13.md#n4-a-tag-less-build-moves-productions-tag)):
   - production follows the moving tags (`WW_TP2_IMAGE` unset, `white-whale:latest` or `ds4-flash-rs:ww-env-latest`);
-  - the checkout is clean (no uncommitted change, no untracked file);
+  - the checkout is clean (no uncommitted change, no untracked file; ignored paths such as agent worktrees under `.claude/` do not count, [pass 3, R1](notes/code-review-ops-pass3-2026-12-13.md#r1-the-latest-tag-rule-never-fires-on-this-workstation));
   - it is the production checkout (`WW_PROD_REPO` when set, else a checkout with `deploy/.env`; a linked worktree has none), or `FORCE=1`.
 
   Otherwise it prints why the moving tags stayed and the `tools/ww switch-image` line that runs the build.

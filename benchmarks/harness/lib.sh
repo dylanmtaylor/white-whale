@@ -93,7 +93,7 @@ WW_MEASURING_FILE=${WW_MEASURING_FILE:-/tmp/ww-measuring}
 WW_MEASURING_PROTOCOL=${WW_MEASURING_PROTOCOL:-/tmp/ww-measuring-protocol}
 _WW_MEASURE_DEPTH=0
 # restore-trap state of this process (install_restore_trap); never taken from the environment
-HARNESS_RESTORE_ARMED= HARNESS_PREV_EXIT_TRAP=
+HARNESS_RESTORE_ARMED= HARNESS_PREV_EXIT_TRAP= HARNESS_RESTORE_PID=
 # _ww_marker FILE add LINE | FILE del: replace / remove this process's line (and drop the lines of dead pids) under
 # the file's lock; an empty file is removed.
 _ww_marker() {
@@ -385,7 +385,7 @@ restore_at_exit() {
 
 # production_postcheck: the last line of every driver, `production: up` or `production: DOWN`, from
 # `tools/ww status --json` (container state; production_running when tools/ww is missing or fails); also logged.
-production_postcheck() {
+production_postcheck() { # production_postcheck [WHY]: WHY in parentheses after `DOWN`
     local st=""
     if [ -x "$PROD_REPO/tools/ww" ]; then
         st=$(production_env "$PROD_REPO/tools/ww" status --json 2>/dev/null | python3 -I -c 'import json, sys
@@ -394,6 +394,7 @@ print("up" if d.get("state") == "running" or d.get("legacy_containers") else "DO
     fi
     if [ -z "$st" ]; then if production_running; then st=up; else st=DOWN; fi; fi
     echo "$(date -Is) $(basename "$0") $$: post-check production: $st" >> "$OUT/restore.log"
+    [ "$st" = DOWN ] && [ -n "${1:-}" ] && st="DOWN ($1)"
     echo "production: $st"
 }
 
@@ -413,15 +414,37 @@ print("up" if d.get("state") == "running" or d.get("legacy_containers") else "DO
 # A previous EXIT trap (a session script's `trap auth_cleanup EXIT`, its own cleanup) is chained, not replaced:
 # harness_on_exit runs it first, in a subshell with the run's exit status in $? (its file and process side effects
 # apply; an `exit` in it cannot skip the restore). lib.sh's own `measure_clear` trap is dropped (restore_at_exit clears
-# the markers). Sets HARNESS_RESTORE_ARMED (not exported: every process decides for itself).
+# the markers). Sets HARNESS_RESTORE_ARMED (not exported: every process decides for itself) and HARNESS_RESTORE_PID.
+# After arming, a script adds its own cleanup with harness_at_exit CMD (ops review pass 3, R2: a later `trap … EXIT`
+# used to replace harness_on_exit). A `trap BODY EXIT` in the arming shell is routed the same way by the `trap`
+# function below: it replaces the script's chained body, never harness_on_exit; `trap - EXIT` drops that body only.
 install_restore_trap() {
     if _restore_owner_is_ancestor; then HARNESS_NESTED=1; else HARNESS_NESTED=; export WW_RESTORE_OWNER=$$; fi
     local prev
     prev=$(_exit_trap_body)
     case $prev in ""|measure_clear|harness_on_exit) ;; *) HARNESS_PREV_EXIT_TRAP=$prev ;; esac
-    trap harness_on_exit EXIT
-    trap 'exit 130' INT TERM HUP
-    HARNESS_RESTORE_ARMED=1
+    builtin trap harness_on_exit EXIT
+    builtin trap 'exit 130' INT TERM HUP
+    HARNESS_RESTORE_ARMED=1 HARNESS_RESTORE_PID=$BASHPID
+}
+# harness_at_exit CMD...: add CMD to the script's cleanup, which harness_on_exit runs before the restore
+harness_at_exit() { HARNESS_PREV_EXIT_TRAP="${HARNESS_PREV_EXIT_TRAP:+$HARNESS_PREV_EXIT_TRAP; }$*"; }
+# trap: the builtin, except `trap BODY … EXIT` in the shell that ran install_restore_trap (see there). Subshells,
+# `trap -p` / `-l` and the other signals of the same call reach the builtin unchanged.
+trap() {
+    if [ -z "${HARNESS_RESTORE_PID:-}" ] || [ "$BASHPID" != "$HARNESS_RESTORE_PID" ] || [ $# -lt 2 ]; then
+        builtin trap "$@"; return
+    fi
+    local body=$1 s rest=()
+    case $body in -p|-l|-P) builtin trap "$@"; return ;; --) shift; body=$1 ;; esac
+    shift
+    for s in "$@"; do
+        case $s in
+        EXIT|0|SIGEXIT) case $body in -|"") HARNESS_PREV_EXIT_TRAP= ;; *) HARNESS_PREV_EXIT_TRAP=$body ;; esac ;;
+        *) rest+=("$s") ;;
+        esac
+    done
+    [ ${#rest[@]} = 0 ] || builtin trap -- "$body" "${rest[@]}"
 }
 # _exit_trap_body: the command of the current EXIT trap (empty: none)
 _exit_trap_body() {
@@ -445,11 +468,13 @@ _restore_owner_is_ancestor() {
 
 harness_on_exit() {
     local rc=$? log="$OUT/restore.log" kept=""
-    trap - EXIT; trap '' INT TERM HUP
-    # the script's own EXIT trap from before install_restore_trap (chained; see there), with the run's status in $?
+    # The restore runs whatever the script's shell options (ops review pass 3, R2): no errexit, no ERR trap, no
+    # nounset, so a failing command below cannot end the handler before the restore.
+    set +eEu; builtin trap - ERR EXIT; builtin trap '' INT TERM HUP
+    # the script's own cleanup (chained; see install_restore_trap), with the run's status in $?
     [ -z "${HARNESS_PREV_EXIT_TRAP:-}" ] || ( (exit "$rc"); eval "$HARNESS_PREV_EXIT_TRAP" ) || true
-    # shellcheck disable=SC2086  # a pid list
-    [ -z "${HARNESS_BG_PIDS:-}" ] || kill $HARNESS_BG_PIDS 2>/dev/null
+    # shellcheck disable=SC2086  # a pid list; finished pids are fine
+    [ -z "${HARNESS_BG_PIDS:-}" ] || kill $HARNESS_BG_PIDS 2>/dev/null || true
     auth_cleanup
     if [ -n "${KEEP:-}" ] && [ "$KEEP" != 0 ] && docker ps -q -f "name=^$SERVICE\$" 2>/dev/null | grep -q .; then
         kept=1

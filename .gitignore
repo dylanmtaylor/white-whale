@@ -30,3 +30,7 @@ benchmarks/results/**/core.*
 
 # per-request transcripts of app_build.py runs (large generated text; the summaries are tracked)
 benchmarks/results/agents/**/*-tr/
+
+# Agent tooling (agent worktrees under .claude/worktrees/, local settings): never shipped, and an agent worktree must not
+# make the production checkout count as dirty for deploy/build-image.sh (ops review pass 3, R1)
+/.claude/

@@ -298,10 +298,39 @@ class StubRunTests(StubFixture):
         (self.d / "state" / "compose_fail").touch()
         self.assert_restored(self.run_sh([HARNESS / "mixed.sh", "x"], {"WW_RESTORE_OWNER": "1"}))
 
+    # Ops review pass 3, R2 (probe P2): the script could still skip the restore.
+    def test_an_exit_trap_set_after_server_up_is_chained(self):
+        (self.d / "state" / "compose_fail").touch()
+        r = self.run_sh([self.write_driver(
+            "server_up || true\n"
+            "trap 'echo own-cleanup' EXIT\n"
+            "harness_at_exit 'echo added-cleanup'\n"
+            "( trap 'echo subshell-exit' EXIT; true )\n"
+            'echo "armed=$HARNESS_RESTORE_ARMED pid=$([ "$HARNESS_RESTORE_PID" = $$ ] && echo self) $(trap -p EXIT)"\n'
+            "exit 1")])
+        self.assertIn("armed=1 pid=self trap -- 'harness_on_exit' EXIT", r.stdout)
+        self.assertIn("subshell-exit", r.stdout)
+        self.assertIn("own-cleanup", r.stdout)
+        self.assertIn("added-cleanup", r.stdout)
+        self.assert_restored(r)
+
+    def test_set_e_with_a_finished_background_pid_restores(self):
+        (self.d / "state" / "compose_fail").touch()
+        r = self.run_sh([self.write_driver("set -euo pipefail\ntrue & HARNESS_BG_PIDS=$!\nwait\n"
+                                           "server_up || exit 1")])
+        self.assert_restored(r)
+
+    def test_an_exiting_err_trap_with_a_finished_background_pid_restores(self):
+        (self.d / "state" / "compose_fail").touch()
+        # `|| exit 1`: an ERR trap that ends the script itself runs no ERR trap in the handler; this one would
+        r = self.run_sh([self.write_driver("set -E\ntrap 'exit 3' ERR\ntrue & HARNESS_BG_PIDS=$!\nwait\n"
+                                           "server_up || exit 1")])
+        self.assert_restored(r)   # exit 3 would mean the ERR trap ended the handler
+
 
 class TurnTtftEndOfStep(StubFixture):
     """Ops review pass 2, N2: turn_ttft.sh restores production after a step that leaves no held boot, unless CHAIN=1,
-    which holds it down for the next step and leaves an idle restorer behind."""
+    an explicit opt-out that holds it down for the next step (pass 3, R3 / R4: no idle restorer)."""
 
     def setUp(self):
         super().setUp()
@@ -311,24 +340,12 @@ class TurnTtftEndOfStep(StubFixture):
         (out / "production-stopped").write_text("x turn_ttft.sh 1: stopped white-whale\n")
         self.env["WW_SESSION_DIR"] = str(out)
 
-    def tearDown(self):
-        pid = self.d / "out" / "idle-restore.pid"
-        if pid.exists():
-            try:
-                os.killpg(int(pid.read_text()), 15)   # setsid: the restorer leads its own group (and its sleep)
-            except (OSError, ValueError):
-                pass
-        super().tearDown()
-
     def step(self, *args, **extra):
         return self.run_sh([HARNESS / "turn_ttft.sh", *args], extra)
 
-    def wait_restores(self, n, timeout):
-        import time
-        deadline = time.monotonic() + timeout
-        while self.restores() < n and time.monotonic() < deadline:
-            time.sleep(0.2)
-        return self.restores()
+    def calls(self):
+        p = self.d / "state" / "calls"
+        return p.read_text() if p.exists() else ""
 
     def test_a_step_without_a_held_boot_restores(self):
         r = self.step("STEP=release")
@@ -338,33 +355,37 @@ class TurnTtftEndOfStep(StubFixture):
         self.assertEqual(r.stdout.strip().splitlines()[-1], "production: up")
         self.assertNotIn(self.SECRET, r.stdout + r.stderr)
 
-    def test_chain_holds_production_down_and_the_idle_restorer_restores(self):
-        r = self.step("STEP=release", "CHAIN=1", WW_TURN_IDLE_RESTORE_S="1")
+    def test_chain_holds_production_down_until_the_next_step(self):
+        r = self.step("STEP=release", "CHAIN=1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("CHAIN=1: production stays down", r.stdout)
-        self.assertEqual(r.stdout.strip().splitlines()[-1], "production: DOWN")
-        self.assertEqual(self.wait_restores(1, 20), 1, self.restore_log())
-        log = self.d / "out" / "idle-restore.log"
-        import time
-        deadline = time.monotonic() + 20
-        while "production:" not in log.read_text() and time.monotonic() < deadline:
-            time.sleep(0.2)
-        self.assertIn("no step for 1 s; applying the restore rule", log.read_text())
-        self.assertIn("production: up", log.read_text())
-
-    def test_a_later_step_cancels_the_idle_restorer(self):
-        import time
-        r = self.step("STEP=release", "CHAIN=1", WW_TURN_IDLE_RESTORE_S="3")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        r = self.step("STEP=release", "CHAIN=1", WW_TURN_IDLE_RESTORE_S="100")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        time.sleep(5)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "production: DOWN (CHAIN=1)")
         self.assertEqual(self.restores(), 0)
-        self.assertIn("a later step started; nothing to do", (self.d / "out" / "idle-restore.log").read_text())
+        self.assertEqual(sorted(p.name for p in (self.d / "out").glob("idle-restore*")), [])
+        r = self.step("STEP=release")
+        self.assertEqual(self.restores(), 1, self.restore_log())
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "production: up")
+
+    def test_a_refused_step_stops_nothing(self):
+        # R3: refused before any production stop; no session state written
+        (self.d / "state" / "run.white-whale").touch()   # production runs
+        (self.d / "out" / "used").mkdir()
+        (self.d / "out" / "used" / "meta").write_text("arm=B\n")
+        for args, extra in ((("STEP=release",), {"WW_IMAGE": ""}),
+                            (("STEP=cold", "ARM=K", "PICK=1"), {}),   # no select-turn.json
+                            (("STEP=boot", "ARM=B", "BOOT=used"), {})):   # <out>/used/meta exists
+            with self.subTest(args=args):
+                r = self.step(*args, **extra)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertNotIn("docker stop", self.calls())
+                self.assertNotRegex(self.calls(), r"compose -p models .* down")
+                self.assertTrue((self.d / "state" / "run.white-whale").exists())
+                self.assertEqual(self.restores(), 0)
+                self.assertFalse((self.d / "out" / "last-step").exists())
 
     def test_dry_run_states_the_rule(self):
         r = self.run_sh([HARNESS / "turn_ttft.sh", "--dry-run", "STEP=guard", "ARM=B", "PHASE=c1", "CHAIN=1"])
-        self.assertIn("CHAIN=1: production stays down, idle restorer after 1800 s", r.stdout)
+        self.assertIn("CHAIN=1: production stays down (next step or tools/ww up)", r.stdout)
         r = self.run_sh([HARNESS / "turn_ttft.sh", "--dry-run", "STEP=cold", "ARM=K", "PICK=1"])
         self.assertIn("else production restored (restore rule; CHAIN=1 holds it down)", r.stdout)
         self.assertNotEqual(self.run_sh([HARNESS / "turn_ttft.sh", "--dry-run", "STEP=end", "CHAIN=2"]).returncode, 0)

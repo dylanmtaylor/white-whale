@@ -109,8 +109,8 @@ class StaticCoverage(unittest.TestCase):
         # ops review pass 2: test_gpu.sh's cargo test goes through the wrapper; test_all.sh's Python and harness-mock
         # steps start only when no window is open (N8)
         gpu = code((REPO / "tools/test_gpu.sh").read_text())
-        self.assertIn('exec env -u SHELLOPTS bash "$(dirname "${BASH_SOURCE[0]}")/ww_build.sh" cargo test', gpu)
-        self.assertNotRegex(gpu, r"(?m)^exec cargo")
+        self.assertIn('build=(env -u SHELLOPTS bash tools/ww_build.sh)', gpu)
+        self.assertNotRegex(gpu, r"(?m)^\s*(exec )?cargo\s")
         lines = code((REPO / "tools/test_all.sh").read_text()).splitlines()
         for step in ("step python-unittest", "step warm-bracket-mock"):
             i = next(n for n, l in enumerate(lines) if l.startswith(step))
@@ -432,6 +432,64 @@ class WrapperFreeze(unittest.TestCase):
                            env=env, capture_output=True, text=True)
         self.assertIn("test run: compile first", r.stdout)
         self.assertIn("cargo +stable test --no-run -p x\n", r.stdout)
+
+    # Ops review pass 3, R5: the unfrozen test phase starts only when no GPU session is in progress: a live protocol
+    # line (a gap between two windows of a session) holds it, not just an open window.
+    def test_the_test_phase_waits_for_the_end_of_a_session(self):
+        bin_ = self.t / "bin"; bin_.mkdir()
+        loop = (f'i=0; while [ ! -e {self.stop} ]; do i=$((i+1)); echo $i > {self.ctr}.tmp; '
+                f'mv {self.ctr}.tmp {self.ctr}; sleep 0.05; done; exit 0')
+        (bin_ / "cargo").write_text('#!/bin/bash\ncase " $* " in *" --no-run "*) exit 0 ;; esac\n' + loop + "\n")
+        (bin_ / "cargo").chmod(0o755)
+        driver = self.holder()
+        (self.t / "proto").write_text(f"pid={driver} session=s label=protocol driver=warm_bracket.sh since=x\n")
+        env = dict(self.env, PATH=f"{bin_}:{os.environ['PATH']}")
+        self.w = subprocess.Popen(["bash", str(WRAPPER), "cargo", "test"], env=env, cwd=self.t,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(2)
+        self.assertEqual(self.count(), 0, "the tests started during a session (between its windows)")
+        self.assertIn("state=waiting", self.state())
+        (self.t / "proto").unlink()
+        self.assert_running()
+        self.assertIn("freeze=0", self.state())
+        self.stop.touch()
+        out, err = self.w.communicate(timeout=30)
+        self.assertEqual(self.w.returncode, 0, err)
+        self.assertIn("a GPU session is in progress: driver warm_bracket.sh", err)
+        # bounded like every other wait
+        (self.t / "proto").write_text(f"pid={driver} session=s label=protocol driver=warm_bracket.sh since=x\n")
+        r = subprocess.run(["bash", str(WRAPPER), "cargo", "test"], env=dict(env, WW_BUILD_MAX_WAIT_S="1"),
+                           cwd=self.t, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("gave up after", r.stderr)
+
+    def test_gpu_suite_checks_the_gpus_after_the_compile_and_before_each_target(self):
+        bin_ = self.t / "bin"; bin_.mkdir()
+        busy = self.t / "busy"
+        calls = self.t / "cargo.calls"
+        art = ('{"reason":"compiler-artifact","executable":"/x/%s","profile":{"test":true},'
+               '"target":{"kind":["%s"],"name":"%s"}}')
+        (bin_ / "cargo").write_text(
+            f'#!/bin/bash\necho "cargo $*" >> {calls}\n'
+            f'case " $* " in *" --no-run "*) rm -f {busy}\n'   # the GPUs come free during the compile
+            f"  echo '{art % ('a', 'lib', 'white_whale')}'\n"
+            f"  echo '{art % ('b', 'test', 'hop_fusion_stage0')}'; exit 0 ;;\n"
+            f'*" --lib "*) echo "1234, engine" > {busy} ;; esac\nexit 0\n')   # the first target's run takes a card
+        (bin_ / "nvidia-smi").write_text(
+            f'#!/bin/bash\ncase " $* " in *query-gpu=uuid*) echo GPU-a; echo GPU-b ;; '
+            f'*query-compute-apps*) cat {busy} 2>/dev/null ;; esac\nexit 0\n')
+        for f in ("cargo", "nvidia-smi"):
+            (bin_ / f).chmod(0o755)
+        busy.write_text("999, other-engine\n")   # busy at the start: the compile still runs
+        env = dict(self.env, PATH=f"{bin_}:{os.environ['PATH']}")
+        r = subprocess.run(["bash", str(REPO / "tools" / "test_gpu.sh"), "--no-features", "flt"], env=env,
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(calls.read_text().splitlines(), [
+            "cargo test --release --locked --no-run --message-format=json",
+            "cargo test --no-run --release --locked --lib flt",
+            "cargo test --release --locked --lib flt -- --include-ignored --test-threads=1"])
+        self.assertIn("the inference GPUs are in use (before cargo test --test hop_fusion_stage0)", r.stderr)
 
     def test_pre_protocol_container_waits_and_protocol_line_releases(self):
         (self.t / "names").write_text("litellm_proxy\nwhite-whale-bench\n")

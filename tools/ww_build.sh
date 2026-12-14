@@ -31,8 +31,10 @@
 #   3. Test runs are not frozen (ops review pass 2, N8): a freeze stops the test threads but not their clocks, so a
 #      wall-clock timeout fails after the thaw. `cargo test` (without --no-run) runs in two phases when
 #      WW_BUILD_NO_FREEZE_TESTS=1 (default): `cargo test --no-run` with the same options (a build: frozen in windows),
-#      then, once no window is open, the tests themselves, never frozen (a window that opens meanwhile is logged;
-#      measure_begin waits up to WW_MEASURE_ACK_S for them).
+#      then the tests themselves, never frozen. The test phase starts only when no GPU session is in progress at all
+#      (ops review pass 3, R5): no open window, no live protocol driver (WW_MEASURING_PROTOCOL; a gap between two
+#      windows of a session does not count), no pre-protocol session; bounded by WW_BUILD_MAX_WAIT_S. A session that
+#      starts during the tests is logged; its first window waits up to WW_MEASURE_ACK_S for them.
 #   4. Backward compatibility: while a container of WW_BUILD_BLOCK_CONTAINERS runs and no driver that marks its
 #      windows is running (WW_MEASURING_PROTOCOL has no live entry; lib.sh writes one at driver start), it waits /
 #      freezes as before the protocol. While another process holds the old lock WW_BUILD_LOCK exclusively, it waits;
@@ -177,6 +179,18 @@ reason() {
         echo "container $c is up and no running driver marks its timed windows (pre-protocol session)"
     fi
 }
+# test_reason: why the unfrozen test phase must not start now: reason, or a live protocol driver (a GPU session in
+# progress, also between its windows) that is not one of the wrapper's own callers
+test_reason() {
+    local why l
+    why=$(reason); [ -n "$why" ] && { echo "$why"; return; }
+    while IFS= read -r l; do
+        own_line "$l" && continue
+        echo "a GPU session is in progress: driver $(field "$l" driver) (pid $(field "$l" pid), session" \
+             "$(field "$l" session)); the unfrozen tests wait for its end"
+        return
+    done < <(live_lines "$PROTO")
+}
 legacy_held() { [ -e "$LEGACY_LOCK" ] && ! flock -n -s "$LEGACY_LOCK" true 2>/dev/null; }
 
 # ------------------------------------------------------------------------------------- orphaned builds
@@ -257,16 +271,16 @@ if [ $MODE = status ]; then
     exit 0
 fi
 
-# wait_until_clear 1|0: until no window holds builds (1: and the target and old locks are taken); bounded by
-# WW_BUILD_MAX_WAIT_S (exit 2)
+# wait_until_clear 1|0|tests: until no window holds builds (1: and the target and old locks are taken; tests: and no
+# GPU session is in progress, test_reason); bounded by WW_BUILD_MAX_WAIT_S (exit 2)
 wait_until_clear() {
     local why now t_wait last=0
     t_wait=$(date +%s)
     while true; do
         note_own
-        why=$(reason)
+        if [ "$1" = tests ]; then why=$(test_reason); else why=$(reason); fi
         if [ -z "$why" ]; then
-            if [ "$1" = 0 ]; then break
+            if [ "$1" != 1 ]; then break
             elif [ "${SHARED:-0}" = 1 ] && ! flock -n -x 8; then why="another build uses the target directory $TARGET"
             elif ! flock -n -s 9; then
                 [ "${SHARED:-0}" = 1 ] && flock -u 8
@@ -412,7 +426,7 @@ if [ $MODE = dry ]; then
     [ -n "$o" ] && echo "own window: $(field "$o" label) (pid $(field "$o" pid), an ancestor): does not hold this build"
     r=$(reason); echo "now: ${r:-may run}$(legacy_held && echo "; old lock $LEGACY_LOCK held")"
     if [ ${#TEST_COMPILE[@]} -gt 0 ]; then
-        echo "test run: compile first (frozen in windows), then the tests unfrozen once no window is open"
+        echo "test run: compile first (frozen in windows), then the tests unfrozen once no GPU session is in progress"
         mk_cmd "${TEST_COMPILE[@]}"; printf '+'; printf ' %q' "${CMD[@]}"; echo
         UNIT=$UNIT-tests; mk_cmd "$@"
     fi
@@ -528,12 +542,13 @@ run_phase() {
     return $rc
 }
 if [ ${#TEST_COMPILE[@]} -gt 0 ]; then
-    say "test run: compiling first (frozen in windows), then the tests unfrozen (WW_BUILD_NO_FREEZE_TESTS=1)"
+    say "test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress" \
+        "(WW_BUILD_NO_FREEZE_TESTS=1)"
     run_phase 1 "${TEST_COMPILE[@]}"; rc=$?
     [ $rc = 0 ] || exit $rc
     UNIT=$UNIT-tests
     set_state waiting
-    wait_until_clear 0
+    wait_until_clear tests
     run_phase 0 "$@"; exit $?
 fi
 run_phase 1 "$@"
