@@ -1,5 +1,5 @@
 <!-- status: record
-conclusion: MERGE-with-fixes. Review of fix/native-timeouts (dfe597d7, base main fa75b57d), CPU only, merged with main's R1 step checks (beed8edf). F2 and F3 are correct as written. F1's abort word is sound (epoch is a kernel argument, so no host-device ordering, stale word or PDL hazard; captures decline hop), but two defects: (1, medium) ds_hop_counters added the aborts to the timeout total, so with R1 a timeout caught by the early check plus the step's later aborted waits counted after it failed the NEXT healthy step too; (2, medium perf) every spin iteration of every poller and folded CTA paid a second LDG.STRONG.SYS + CCTL.IVALL on the hop critical path. Fixed on review/native-timeouts-fixes: aborts are reported apart (/metrics hop_fusion_aborts) and never fail a step; the abort word is read only after 100 us of spinning (SASS: the tight loop is the pre-F1 loop plus a uniform compare); the greedy floor also covers WW_THINKING_TEMPERATURE. Engine cargo test on the merge: 823 passed. GPU gates: the four new tests + R1's late-timeout test + racecheck, then a hop bracket (control = production image) and the spec-verify step-time check.
+conclusion: MERGE-with-fixes. Review of fix/native-timeouts (dfe597d7, base main fa75b57d), CPU only, merged with main 858f94e8 (R1 step checks). F2 and F3 are correct as written. F1's abort word is sound (epoch is a kernel argument, so no host-device ordering, stale word or PDL hazard; captures decline hop), but two defects: (1, medium) ds_hop_counters added the aborts to the timeout total, so with R1 a timeout caught by the early check plus the step's later aborted waits counted after it failed the NEXT healthy step too; (2, medium perf) every spin iteration of every poller and folded CTA paid a second LDG.STRONG.SYS + CCTL.IVALL on the hop critical path. Fixed on review/native-timeouts-fixes: aborts are reported apart (/metrics hop_fusion_aborts) and never fail a step; the abort word is read only after 100 us of spinning (SASS: the tight loop is the pre-F1 loop plus a uniform compare); the greedy floor also covers WW_THINKING_TEMPERATURE. Engine cargo test on the merge: 814 + 6 + 14 passed, 0 failed. GPU gates: the four new tests + R1's late-timeout test + racecheck, then a hop bracket (control = production image) and the spec-verify step-time check.
 link: code-review-native-2026-12-13.md
 -->
 # Review: native review fixes F1–F3 (`fix/native-timeouts`), 2026-12-13
@@ -18,7 +18,7 @@ bracket.
 | Branch | Content |
 |---|---|
 | `fix/native-timeouts` (`dfe597d7`) | reviewed |
-| `review/native-timeouts-fixes` | the branch + `origin/main` (`beed8edf`, R1) merged (one conflict in `ds_hop_wait`: `test_want` and the epoch argument, both kept) + the fixes below + this note |
+| `review/native-timeouts-fixes` | the branch + `origin/main` merged (`beed8edf` with R1: one conflict in `ds_hop_wait`, `test_want` and the epoch argument both kept; then `858f94e8`: generated CONFIGURATION.md only) + the fixes below + this note |
 
 Tests (engine `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` on the fixes branch):
 see §7.
@@ -107,6 +107,8 @@ see §7.
 
 | Run | Result |
 |---|---|
-| Engine `cargo test` on `review/native-timeouts-fixes` (merge + fixes) | 823 passed, 0 failed (lib), see the commit message for the full counts |
+| Engine `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (`tools/ww_build.sh`) on the fixes branch (main `858f94e8` merged) | 814 passed, 130 ignored (unit); `engine_top` 6 passed; `hop_fusion_stage0` 14 passed, 1 ignored; 0 failed |
+| `python3 -m unittest discover -s tests` | 428 passed, 5 skipped |
+| Docs checks (`check_links`, `check_names`, `gen_configuration --check`, `gen_notes_index --check`) | clean |
 | New / changed CPU tests | `hop_fusion_aborts_never_fail_the_next_step` (new), `hop_fusion_abort_word_ends_a_failed_step_within_one_poll` (100 µs gate, a flag landing inside it is still seen), `hop_spin_and_publish_are_the_poller_and_push_protocols` (gate placement, one abort load, `ds_hop_counters` sums timeouts only), `parse_accepts_off_and_numbers_in_range_only` (flag floor) |
 | `tools/sass_diff.py --base dfe597d7` | only the 14 spin kernels differ (+2 instructions each), 441 identical |
