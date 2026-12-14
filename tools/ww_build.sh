@@ -78,7 +78,7 @@
 #   WW_BUILD_TEST_LOCK: a lock file taken (flock -n, exclusive) after the test phase's wait and before the test gate, held
 #     until the tests end (two-phase `cargo test` only). Held by another process: exit 75, the tests never start. The
 #     harness's reentrant rule (tools/ww_env.sh ww_gpu_lock): a lock the caller already holds on an inherited descriptor
-#     (`flock FILE tools/test_gpu.sh`, a session's WW_GPU_LOCK_FD) or through a recorded ancestor owner counts as taken.
+#     (`flock FILE tools/test_gpu.sh`, a session's WW_GPU_LOCK_FD) or held by an ancestor (the kernel's lock table) counts as taken.
 #     tools/test_gpu.sh passes WW_GPU_LOCK (default /tmp/ds4-gpu-job.lock), the GPU job lock every harness boot holds
 #     (lib.sh server_up / stop_production; ops review pass 5, T3 and pass 6, U1 / U2: GPU tests never start while a
 #     harness engine runs or between a session's boots while the session holds it)
@@ -140,8 +140,8 @@ test_gate() {
 # test_lock: WW_BUILD_TEST_LOCK, taken right before the test gate and held (inherited by the tests) until the wrapper
 # and its tests end; a lock another process holds ends the wrapper with exit 75 (ops review pass 5, T3). The same
 # mechanism as every harness boot (tools/ww_env.sh ww_gpu_lock; ops review pass 6, U2): a caller that holds the lock
-# already (an inherited descriptor: `flock FILE tools/test_gpu.sh`, a session's WW_GPU_LOCK_FD; or a recorded owner
-# that is an ancestor) passes it down.
+# already (an inherited descriptor: `flock FILE tools/test_gpu.sh`, a session's WW_GPU_LOCK_FD; or an ancestor that
+# holds it, by the kernel's lock table) passes it down.
 # shellcheck source=ww_env.sh
 source "${SELF%/*}/ww_env.sh"
 test_lock() {

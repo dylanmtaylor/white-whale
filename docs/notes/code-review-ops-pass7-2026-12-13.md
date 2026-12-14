@@ -194,3 +194,51 @@ Nothing at High. Five Medium:
 - `turn_ttft.sh release()` with a `HELD` and no `DONE` (the 10 min wait) was read, not run; the probes used the
   no-`HELD` variant of the same path.
 - `python3 -m pytest`: not installed. The production checkout and session AD's files were not opened.
+
+## 6. Fixed (2026-12-13, branch `fix/ops-pass7`)
+
+One rule per concern, in one place; a mechanism removed where one replaced two (the file record of the previous
+image, the session copy's own restore, the watchdog's explicit kill on one path). The lock primitive stays in
+`tools/ww_env.sh`, the restore rule in `lib.sh`, the previous image in one docker tag.
+
+| Finding | Change | File:line | Test |
+|---|---|---|---|
+| V1 | `ww_gpu_lock` decides the ancestor rule from the kernel: `ww_gpu_lock_holders` reads the `FLOCK` acquirer of the file's inode from `/proc/locks` (when that process is gone, the live processes with the file open, found by one `find -lname`, the caller and its own children left out); the lock counts as held when a holder is an ancestor. The owner line (`pid=… comm=… since=…`) is written as before but informational only; the refusal names the live holders (pid and command name) from the same table, so it survives a wiped line and names an orphan that inherited a dead taker's descriptor. The eight committed session scripts open the lock with `>>` | `tools/ww_env.sh:180`, `:213`; `benchmarks/results/agents/{session-f,session-m,session-o,session-q,head-parallel-mixed,identity-concurrency}-*/…` | `test_harness_restore.py` `GpuJobLock`: `test_a_stale_owner_line_never_admits_a_boot_beside_another_holder` (probe A: exit 75, the `flock` holder named, production untouched), `test_a_siblings_truncating_open_does_not_break_the_sessions_drivers` (probe B: the sibling exits 2, the line is empty, the Python-launched `mixed.sh` boots), `test_the_refusal_names_a_live_holder_when_the_acquirer_is_gone`; `test_a_child_driver_with_the_inherited_descriptor_proceeds` now also expects a child of the holder to proceed without the descriptor |
+| V2 | `_restore_at_exit`, once it holds the lock and has decided to restore: a running `white-whale-bench` belongs to no live job and goes down (`server_down`) before `restore_production`; one that stays up ends the run `production: DOWN` with the reason, `RESTORE-FAILED`. `turn_ttft.sh` `release()`: no `DONE` within 10 min of `RELEASE` and the engine still running: its log is saved (when the hold wrote none) and the engine goes down | `benchmarks/harness/lib.sh:463-468`; `benchmarks/harness/turn_ttft.sh:320-333` | `test_harness_restore.py` `TurnTtftEndOfStep`: `test_an_orphaned_harness_engine_goes_down_before_the_restore` (`STEP=release` and `STEP=end`, the probe's scenario: the bench's `compose down` runs first, the stub restore never saw the bench), `test_an_orphan_that_stays_up_leaves_production_down_with_the_reason` |
+| V3 | `hang_watchdog.sh` calls `ww_close_inherited_fds` (new in `tools/ww_env.sh`: every descriptor above 2 except the script itself) before anything else and ends with exit 0 when `docker ps` no longer lists `$SVC` (no `HANG-<label>` line: a gone engine is no hang). `confidence_trace_boot.sh` registers it in `HARNESS_BG_PIDS` (its success-path `kill` removed: the trap and the self-exit cover every path). The refusal names live holders (V1) | `tools/ww_env.sh:230`; `benchmarks/harness/hang/hang_watchdog.sh:32`, `:89`; `benchmarks/harness/confidence_trace_boot.sh:104` | `test_harness_hang.py` `WatchdogStubTests`: `test_the_watchdog_drops_the_inherited_lock_and_ends_when_the_engine_is_gone` (started with the held descriptor: no descriptor on the lock, `flock -n` succeeds while it runs, exit 0 once the fake `docker ps` is empty), `test_confidence_trace_boot_registers_its_watchdog_for_the_exit_trap`; `test_harness_restore.py` `test_the_refusal_names_a_live_holder_when_the_acquirer_is_gone` |
+| V4 | One host-global record: every move of `white-whale:latest` (`promote`, `LATEST=1 host`, `LATEST=1 source`) first runs `keep_previous`, which tags the image `latest` names `white-whale:previous` (skipped when `latest` already names the promoted image, or does not exist). `tools/ww rollback`: pinned, the pin file's history; following `latest`, `white-whale:previous` (its stable tag, `white-whale:<sha>` first, never a moving tag; ignored with a note when it equals `latest`; a refusal with the `docker tag` fix when it has no other tag); else the CHANGELOG. `promote` warns when the checkout has no `deploy/.env` or is a linked worktree | `deploy/build-image.sh:77`, `:103`, `:117-121`, `:133`; `tools/ww:49`, `:681`, `:701` | `test_ww.py` `BuildImage`: `test_a_latest_1_build_keeps_the_previous_image_first` (both modes, dry run: the tag command precedes the build; no `latest`; no `LATEST=1`), `test_promote_keeps_the_image_it_replaces_as_white_whale_previous` (also: no `.previous-latest` anywhere), `test_promote_warns_outside_the_production_checkout` (no `deploy/.env`; a linked worktree); `Images`: `test_rollback_after_a_move_of_latest_goes_back_to_the_image_it_replaced` (the reviewer's `aaa`/`ccc`/`bbb` case selects `aaa`), `test_a_stale_or_pinned_previous_tag_is_ignored`, `test_following_latest_the_previous_tag_comes_before_pin_history`, `test_a_previous_image_without_a_stable_tag_asks_for_one` |
+| V5 | `clear_mode3_hang.sh` sources `lib.sh` in its own shell and takes the GPU job lock for the whole run (`gpu_lock_take 120 \|\| exit 75`, before the trap and before any arm); the arms' `server_up` inherit it. Its rewrite drops the `session.sh` copy's `restore_production` line (and its log line); the exit trap is the one restore, now on the sourced `lib.sh` | `benchmarks/harness/clear_mode3_hang.sh:72`, `:113`, `:116` | `test_harness_restore.py` `StaticTrapTests` `test_clear_mode3_hang_holds_the_lock_and_its_copy_never_restores_itself` (the lock line precedes the session run; a `--dry-run` with a fake `docker` / `readelf` and a scratch `MAIN` tree: the generated copy has no restore, no lock was taken) |
+
+Removed: `deploy/.previous-latest` (the file record, its `.gitignore` lines, `tools/ww` `previous_latest()` and the
+timestamp ordering against the pin history), the `session.sh` copy's own `restore_production`, the explicit
+`kill $wd` in `confidence_trace_boot.sh`, the owner-line reads in `ww_gpu_lock` (`_ww_has_open`).
+
+Tests adjusted to the new rules: `test_warm_bracket.py` `test_refuses_when_the_gpu_lock_is_held` and
+`test_harness_measuring.py` `test_gpu_suite_takes_the_gpu_job_lock` hold the lock from a sibling process (the test
+process itself is an ancestor of the driver, so its lock now counts as the session's); `test_names.py` `ImageTags` and
+`test_ww.py` `BuildImage` give the dry-run build a fake `docker` (a `LATEST=1` build now asks which image `latest`
+names); `test_sandbox.py` allows `rollback --dry-run` its read-only `docker image inspect`; `test_harness_hang.py`'s
+fake `docker ps` lists the engine until a test marks it gone.
+
+Docs: harness README ("GPU job lock" rows Reentrant / Refusal / Restore / Helpers, the `>>` paragraph, the hang table,
+the turn-TTFT lock paragraph), `docs/operate.md` (rollback row, roll rows, "Upgrade and rollback"), `AGENTS.md`
+(image rules), `docs/testing.md`, `CONFIGURATION.md` via `tools/configuration.toml` (`WW_GPU_LOCK`,
+`WW_GPU_LOCK_RESTORE_WAIT_S`, `WW_BUILD_TEST_LOCK`), the headers of `ww_env.sh`, `build-image.sh`, `hang_watchdog.sh`,
+`clear_mode3_hang.sh`, `ww_build.sh`, `test_gpu.sh`.
+
+| Check | Result |
+|---|---|
+| `WW_TEST_SANDBOX=1 python3 -m unittest discover -s tests -p 'test_*.py'` | `Ran 531 tests in 161.178s`, `OK (skipped=21)`; `test sandbox: blocked-command log empty (9 expected calls)` (11 new tests; the ninth expected call is the dry-run `docker image inspect` of `test_sandbox.py`) |
+| `bash -n` on every changed shell file; `python3 -m py_compile` on `tools/ww` and the changed tests | Pass |
+| `python3 tools/check_links.py`, `check_names.py`, `gen_configuration.py --check`, `gen_notes_index.py --check` | Pass |
+
+- Not run: no GPU, Docker, build or `tools/test_all.sh` cargo step. `turn_ttft.sh release()`'s 10 min path was read,
+  not run (no knob was added to shorten it).
+- Behaviour changes for operators: `tools/ww rollback` no longer reads `deploy/.previous-latest` (delete a leftover
+  file); while production follows `latest` the tag `white-whale:previous` wins over an older unpin history line
+  (`tools/ww switch-image <pin>` goes back to that pin). A `LATEST=1` build or a `promote` from any checkout now
+  records the previous image.
+- Behaviour changes for session scripts: a child of a process that holds the lock proceeds even without the
+  descriptor (the kernel's table names the holder); a watchdog or any helper started with `&` by a lock holder must
+  not keep the descriptor (`ww_close_inherited_fds`), or the lock outlives the holder; `clear_mode3_hang.sh` refuses
+  with exit 75 while another GPU job holds the lock. The running session AD uses the old drivers until it pulls.

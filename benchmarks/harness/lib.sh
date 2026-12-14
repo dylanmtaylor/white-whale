@@ -303,13 +303,14 @@ require_ww_image() {
     return 1
 }
 
-# GPU job lock (ops review pass 6, U1 / U2; README "GPU job lock"): one GPU job at a time. Every harness boot holds
-# WW_GPU_LOCK: server_up and stop_production take it first, before production is stopped, for every driver; drivers
-# that boot otherwise (warm_bracket.sh, vllm_reference.sh) or hold it for a whole session (prefix_grid.sh,
-# verify_rows.sh, prefix_share.sh, gate.sh) call gpu_lock_take themselves. Reentrant within a session (tools/ww_env.sh
-# ww_gpu_lock): a descriptor inherited from the caller (WW_GPU_LOCK_FD; a session script's `exec 9>>"$WW_GPU_LOCK";
-# flock 9; export WW_GPU_LOCK_FD=9`), or a recorded owner that is an ancestor of this process, counts as held, so a
-# session takes it once and every driver and tools/test_gpu.sh it runs proceeds. Held by an unrelated process: the
+# GPU job lock (ops review pass 6, U1 / U2; pass 7, V1; README "GPU job lock"): one GPU job at a time. Every harness
+# boot holds WW_GPU_LOCK: server_up and stop_production take it first, before production is stopped, for every driver;
+# drivers that boot otherwise (warm_bracket.sh, vllm_reference.sh) or hold it for a whole session (prefix_grid.sh,
+# verify_rows.sh, prefix_share.sh, gate.sh, clear_mode3_hang.sh) call gpu_lock_take themselves. Reentrant within a
+# session (tools/ww_env.sh ww_gpu_lock): a descriptor inherited from the caller (WW_GPU_LOCK_FD; a session script's
+# `exec 9>>"$WW_GPU_LOCK"; flock 9; export WW_GPU_LOCK_FD=9`), or a holder in the kernel's lock table (/proc/locks)
+# that is an ancestor of this process, counts as held, so a session takes it once and every driver and
+# tools/test_gpu.sh it runs proceeds (the owner line in the file is informational). Held by an unrelated process: the
 # run is refused with that process's pid and command name; it stops nothing, takes no harness engine down and
 # restores nothing (HARNESS_REFUSED; harness_on_exit, _restore_at_exit).
 GPU_LOCK=${WW_GPU_LOCK:-$WW_GPU_LOCK_DEFAULT}
@@ -419,6 +420,9 @@ restore_production() {
 # whatever production's state at the run's start (the old rule, "only when it was up at the start", left production
 # down for 2 h 10 min in session T: a later boot of the session found it already down). Decision and outcome go to
 # <out>/restore.log; a failed restore writes <out>/RESTORE-FAILED and a stderr line and returns 1.
+# Orphaned harness engine (ops review pass 7, V2): a $SERVICE container that still runs once this run holds the lock
+# belongs to no live GPU job (a hold killed without its trap), so it goes down (server_down) before production starts;
+# one that stays up after that leaves production DOWN with the reason (both engines would bind the port and the cards).
 # Markers (ops review pass 4, S4): the timed windows close first; the protocol line (WW_MEASURING_PROTOCOL) goes LAST,
 # once production is up or known DOWN, so tools/ww_build.sh's test phase (and tools/test_gpu.sh through it) keeps
 # waiting while production boots on the inference cards.
@@ -455,6 +459,17 @@ _restore_at_exit() {
         return 0
     fi
     _rlog "end of run: production DOWN, restoring: $why"
+    if docker ps -q -f "name=^$SERVICE\$" 2>/dev/null | grep -q .; then
+        _rlog "an orphaned harness engine ($SERVICE) runs under no live GPU job (this run holds the lock): taking it down first"
+        server_down
+        if docker ps -q -f "name=^$SERVICE\$" 2>/dev/null | grep -q .; then
+            _rlog "restore outcome: NOT restored, $SERVICE still runs after compose down (take it down by hand:" \
+                  "docker compose -p $HARNESS_PROJECT down, then $PROD_REPO/tools/ww up)"
+            echo "production not restored: the orphaned harness engine $SERVICE is still running; see $log" >&2
+            touch "$OUT/RESTORE-FAILED"
+            return 1
+        fi
+    fi
     restore_production
     if production_running; then _rlog "restore outcome: production running"; return 0; fi
     _rlog "restore outcome: FAILED, production is not running"

@@ -572,15 +572,19 @@ class WrapperFreeze(unittest.TestCase):
             (bin_ / f).chmod(0o755)
         env = dict(self.env, PATH=f"{bin_}:{os.environ['PATH']}", WW_GPU_LOCK=str(lock))
         suite = ["bash", str(REPO / "tools" / "test_gpu.sh"), "--no-features", "flt"]
-        # a session between two boots: it holds the lock, no protocol line, free cards: no test starts
-        holder = open(lock, "w")   # this process holds it (not inherited: subprocess closes the descriptor)
-        fcntl.flock(holder, fcntl.LOCK_EX)
+        # another session between two boots: it holds the lock, no protocol line, free cards: no test starts (a
+        # sibling process: a holder among the suite's ancestors would be its own session, ops review pass 7 V1)
+        holder = subprocess.Popen(["bash", "-c", 'exec 9>>"$1"; flock 9; echo held; exec sleep 120', "_", str(lock)],
+                                  stdout=subprocess.PIPE, text=True)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
         try:
             r = subprocess.run(suite, env=env, capture_output=True, text=True, timeout=120)
         finally:
-            holder.close()
+            holder.kill()
+            holder.wait()
         self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
         self.assertIn(f"the test lock {lock} is held by another process", r.stderr)
+        self.assertIn(f"held by pid {holder.pid} (sleep)", r.stderr)
         self.assertNotIn("--include-ignored", calls.read_text())
         # free: the wrapper takes the lock and holds it while the tests run
         calls.unlink()
@@ -604,7 +608,7 @@ class WrapperFreeze(unittest.TestCase):
         self.assertIn("held by the caller (inherited)", r.stderr)
         self.assertEqual(calls.read_text().splitlines()[-1], "lock: held")
         # ... and a session that took it with the library call, whose child lost the descriptor (Python's subprocess
-        # closes it): the recorded owner is an ancestor
+        # closes it): the holder in the kernel's lock table is an ancestor (pass 7, V1)
         calls.unlink()
         # (the wait: the previous wrapper's watchdog can hold the inherited descriptor for a moment)
         r = subprocess.run(["bash", "-c", 'source "$1"; shift; '

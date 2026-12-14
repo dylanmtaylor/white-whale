@@ -95,9 +95,9 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
   from the CHANGELOG section.
 - Image rules ([Operate, Image selection](docs/operate.md#image-selection)): a build is `white-whale:<sha>` and moves
   `white-whale:latest` only with `LATEST=1`; `LATEST=1 deploy/build-image.sh promote <image>` moves it to an existing,
-  tested image and records the image it replaced (`deploy/.previous-latest`, which `tools/ww rollback` goes back to);
-  the production pin `WW_TP2_IMAGE` lives in one file (the bridged env file, else `deploy/.env`) and
-  only `tools/ww switch-image <image>` / `switch-image latest` change it.
+  tested image; every move of `white-whale:latest` first tags the image it replaces `white-whale:previous` (a host-wide
+  docker tag, which `tools/ww rollback` goes back to); the production pin `WW_TP2_IMAGE` lives in one file (the bridged
+  env file, else `deploy/.env`) and only `tools/ww switch-image <image>` / `switch-image latest` change it.
 - **Tests never touch the host** ([Test sandbox](docs/testing.md#test-sandbox)): every test module imports
   `tests/_sandbox.py` first (docker, nvidia-smi and systemd are deny stubs; markers, locks and `WW_PROD_REPO` are
   private). Never run a test, or a script from a test, outside it.

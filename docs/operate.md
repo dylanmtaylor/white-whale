@@ -17,7 +17,7 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 | `ww top [ARGS...]` | `white-whale top` on the host when the binary is on `PATH`, else `docker exec -it white-whale white-whale top` (needs an image with the `top` subcommand); the standalone dashboard is [`ww-top`](dashboard.md) |
 | `ww switch-image TAG` | Pins `WW_TP2_IMAGE=TAG` in the pin file and records the previous pin in a `# ww: previous WW_TP2_IMAGE=...` line ([Image selection](#image-selection)); `TAG` = `latest` removes the pin |
 | `ww unpin` | Same as `ww switch-image latest`: production follows `white-whale:latest` |
-| `ww rollback [--dry-run]` | Pins the last recorded previous image in the pin file: the pin file's history, or (no pin) the image the last `promote` replaced (`deploy/.previous-latest`), whichever is newer; else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one. It names the source it used |
+| `ww rollback [--dry-run]` | Pins the image production ran before, one source per state: pinned, the pin file's last `# ww: previous` line; following `white-whale:latest`, the image the docker tag `white-whale:previous` names (every move of `latest` tags the image it replaces first: `promote` and `LATEST=1` builds); else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one. It names the source it used; a `white-whale:previous` equal to `latest` (a rebuild that changed nothing) is ignored with a note |
 
 Further operations:
 
@@ -38,8 +38,8 @@ Two rules, one condition each (since 2026-12-13, [ops review pass 4, S1 and S2](
 
 | Goal | Command |
 |---|---|
-| Roll production to the image a session tested | `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` from the production checkout (a retag of the existing image, nothing is built; prints its revision label, records the image it replaced for `tools/ww rollback`, warns when a pin is active), then `tools/ww down && tools/ww up` |
-| Production follows a new build | `LATEST=1 deploy/build-image.sh host`, then `tools/ww down && tools/ww up`. Not for a roll: it builds the checkout's HEAD, which no session tested ([ops review pass 5, T2](notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)) |
+| Roll production to the image a session tested | `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` from the production checkout (a retag of the existing image, nothing is built; prints its revision label, tags the image it replaces `white-whale:previous` for `tools/ww rollback`, warns when a pin is active and when run from another checkout or a linked worktree), then `tools/ww down && tools/ww up` |
+| Production follows a new build | `LATEST=1 deploy/build-image.sh host`, then `tools/ww down && tools/ww up`. Tags the image `latest` named `white-whale:previous` first, like `promote`. Not for a roll: it builds the checkout's HEAD, which no session tested ([ops review pass 5, T2](notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)) |
 | Pin an image (a build, a release, a rollback target) | `tools/ww switch-image <image>`, then `tools/ww down && tools/ww up` |
 | Follow `white-whale:latest` again | `tools/ww switch-image latest` (or `tools/ww unpin`) |
 | See where the image comes from | `tools/ww status` (line `pin`), `tools/ww env` (`image pin`) |
@@ -60,7 +60,10 @@ Upgrade:
 3. `tools/ww down`;
 4. `tools/ww up`.
 
-Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback. `tools/ww rollback` selects the previous image (`--dry-run` prints it), `tools/ww switch-image TAG` any other; switching images needs the same `tools/ww down` as an upgrade. A rollback to an image older than the prompt-path epoch (2026-12-13) also needs the prefix-tier wipe ([below](#prefix-tier-and-live-swap)).
+Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback. `tools/ww rollback` selects the previous image (`--dry-run` prints it; the sources, in order: the [Commands](#commands) table), `tools/ww switch-image TAG` any other; switching images needs the same `tools/ww down` as an upgrade. A rollback to an image older than the prompt-path epoch (2026-12-13) also needs the prefix-tier wipe ([below](#prefix-tier-and-live-swap)).
+
+- `white-whale:previous` is one host-wide docker tag, moved by every path that moves `white-whale:latest` (since 2026-12-13, [ops review pass 7, V4](notes/code-review-ops-pass7-2026-12-13.md#v4-rollback-loses-its-target-after-a-latest1-build-or-a-worktree-promote)); no file in any checkout records the previous image.
+- It is read only while production follows `latest`. After an `unpin` the pin file's history line stays for a later pinned rollback; to go back to that pin instead, `tools/ww switch-image <pin>`.
 
 ## Prefix tier and live swap
 

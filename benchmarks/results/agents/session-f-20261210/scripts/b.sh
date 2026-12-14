@@ -16,7 +16,7 @@ on_exit() {
   note "end rc=$rc xid=$(xid) disk=$(df -h /home | awk 'NR==2{print $4}')"; echo $rc > "$OUT/DONE"
 }
 trap on_exit EXIT
-exec 9>/tmp/ds4-gpu-job.lock; flock -n 9 || { note "GPU lock held"; exit 2; }
+exec 9>>/tmp/ds4-gpu-job.lock; flock -n 9 || { note "GPU lock held"; exit 2; }
 note "start image=$WW_IMAGE xid=$(xid) disk=$(df -h /home | awk 'NR==2{print $4}')"
 stop_production
 metrics() { curl -s -m 10 ${API_KEY:+-H "Authorization: Bearer $API_KEY"} "$BASE/metrics"; }

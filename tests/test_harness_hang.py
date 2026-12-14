@@ -164,7 +164,7 @@ class StubEngine(http.server.BaseHTTPRequestHandler):
 
 DOCKER_STUB = """#!/bin/bash
 echo "docker $*" >> "$STUB_DIR/calls"
-case $1 in logs) echo "engine log line";; esac
+case $1 in logs) echo "engine log line";; ps) [ -e "$STUB_DIR/gone" ] || echo idbench;; esac
 exit 0
 """
 STACKS_STUB = """#!/bin/bash
@@ -256,7 +256,46 @@ class WatchdogStubTests(unittest.TestCase):
         with self.assertRaises(subprocess.TimeoutExpired):
             self.run_watchdog(timeout=3)
         self.assertFalse((self.out / "HANG-L").exists())
-        self.assertEqual(self.calls(), [])
+        self.assertEqual([c for c in self.calls() if not c.startswith("docker ps")], [])
+
+    # Ops review pass 7, V3 (probe_watchdog.sh): a watchdog started by a lock holder inherits the descriptor; it must
+    # drop it at once (never the lock's holder once the driver is gone) and end by itself when the engine is gone
+    def test_the_watchdog_drops_the_inherited_lock_and_ends_when_the_engine_is_gone(self):
+        import fcntl
+        import time
+        self.srv.state["active"] = 0
+        lock = self.d / "gpu.lock"
+        with open(lock, "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            p = subprocess.Popen(["bash", str(self.watchdog), str(self.out), "L"], pass_fds=[fh.fileno()],
+                                 env=self.env | {"WW_GPU_LOCK": str(lock), "WW_GPU_LOCK_FD": str(fh.fileno())},
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(lambda: p.poll() is None and p.kill())
+            deadline = time.monotonic() + 30
+            while not self.srv.state["hits"] and time.monotonic() < deadline:   # the first poll: fds are settled
+                time.sleep(0.1)
+            self.assertTrue(self.srv.state["hits"], "the watchdog never polled")
+            fd_dir = Path(f"/proc/{p.pid}/fd")
+            targets = {os.readlink(f) for f in fd_dir.iterdir() if f.exists()}
+            self.assertNotIn(str(lock), targets, "the watchdog kept the driver's lock descriptor")
+            fcntl.flock(fh, fcntl.LOCK_UN)
+            # the driver released: the lock is free although the watchdog runs
+            r = subprocess.run(["flock", "-n", str(lock), "true"], timeout=10)
+            self.assertEqual(r.returncode, 0, "the watchdog holds the lock")
+            self.assertIsNone(p.poll(), "the watchdog ended while the engine was up")
+            (self.d / "state" / "gone").touch()   # the container is gone (teardown, a dead hold)
+            out, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 0, out + err)
+        self.assertIn("white-whale-bench is gone; ending", err)
+        self.assertFalse((self.out / "HANG-L").exists(), "a gone engine is not a hang")
+        self.assertEqual([c for c in self.calls() if not c.startswith("docker ps")], [])
+
+    def test_confidence_trace_boot_registers_its_watchdog_for_the_exit_trap(self):
+        # V3: lib.sh harness_on_exit kills HARNESS_BG_PIDS on every exit path (an interrupt included)
+        text = (HARNESS / "confidence_trace_boot.sh").read_text()
+        self.assertRegex(text, r'hang_watchdog\.sh" "\$O" "\$label" & wd=\$!; HARNESS_BG_PIDS=\$wd')
+        self.assertNotIn("kill $wd", text)
+        self.assertIn("ww_close_inherited_fds", (HARNESS / "hang" / "hang_watchdog.sh").read_text())
 
 
 if __name__ == "__main__":

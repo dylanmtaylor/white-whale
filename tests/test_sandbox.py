@@ -170,6 +170,7 @@ class Runtime(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout)["base"], _sandbox.BASE, r.stderr)
         self.assertTrue(all(c.startswith("docker ") for c in _sandbox.blocked_since(mark)))
 
+    @_sandbox.expect_blocked("docker")
     def test_tools_ww_refuses_to_change_production(self):
         mark = _sandbox.log_size()
         for args in (["up"], ["down"], ["switch-image", "white-whale:x"], ["unpin"], ["rollback"]):
@@ -177,10 +178,13 @@ class Runtime(unittest.TestCase):
                                env=_sandbox.env(), capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 3, (args, r.stderr))
             self.assertIn("refused", r.stderr)
+        self.assertEqual(_sandbox.blocked_since(mark), [], "refused before any docker call")
+        # the dry run is allowed: it reads image tags (white-whale:previous, ops review pass 7 V4) and changes nothing
         r = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "ww"), "rollback", "--dry-run"],  # sandbox: read
                            env=_sandbox.env(), capture_output=True, text=True, timeout=60)
         self.assertNotEqual(r.returncode, 3, r.stderr)
-        self.assertEqual(_sandbox.blocked_since(mark), [], "refused before any docker call")
+        self.assertTrue(all(c.startswith("docker image inspect") for c in _sandbox.blocked_since(mark)),
+                        _sandbox.blocked_since(mark))
 
     def test_production_env_keeps_the_sandbox_marker(self):
         # lib.sh production_env strips every WW_* name before tools/ww, except the sandbox's (the second belt)

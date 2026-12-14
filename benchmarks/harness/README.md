@@ -184,9 +184,10 @@ one mechanism takes it for all of them.
 |---|---|
 | Where | `lib.sh` `gpu_lock_take` (on `tools/ww_env.sh` `ww_gpu_lock`). `server_up` and `stop_production` call it first, before production is stopped, so every driver that boots through `lib.sh` holds it. `warm_bracket.sh`, `vllm_reference.sh` and the session drivers (`prefix_grid.sh`, `verify_rows.sh`, `prefix_share.sh`, `gate.sh`) call it at their start; `turn_ttft.sh` before each step that boots |
 | GPU tests | `tools/test_gpu.sh` passes the same file to `tools/ww_build.sh` (`WW_BUILD_TEST_LOCK`), which takes it with the same call before the test gate |
-| Reentrant | Held already when a descriptor of the process names the file and holds it (`WW_GPU_LOCK_FD`, exported by the taker; `flock FILE cmd`), or when the owner recorded in the file (`pid=… comm=…`) is an ancestor that still has it open. Nested drivers, the guards' `warm_bracket.sh` and Python-launched drivers proceed |
-| Refusal | Held by an unrelated process: exit 75 with that process's pid and command name (never its arguments). The run stops nothing, takes no harness engine down and restores nothing (`restore.log` records it) |
-| Restore | `restore_at_exit` starts production only while the run can hold the lock (waits up to `WW_GPU_LOCK_RESTORE_WAIT_S`, 120 s, for a released hold), never onto cards another GPU job holds |
+| Reentrant | Held already when a descriptor of the process names the file and holds it (`WW_GPU_LOCK_FD`, exported by the taker; `flock FILE cmd`), or when the process the kernel's lock table (`/proc/locks`) names as the holder is an ancestor (once that process is gone: a live process with the file open, which inherited its descriptor). Nested drivers, the guards' `warm_bracket.sh` and Python-launched drivers proceed. The owner line in the file (`pid=… comm=… since=…`) is for people: no decision reads it (since 2026-12-13, [ops review pass 7, V1](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v1-the-ancestor-rule-trusts-a-truncatable-owner-record)) |
+| Refusal | Held by an unrelated process: exit 75 with the live holders' pids and command names (never their arguments; a process that inherited a dead taker's descriptor is named too). The run stops nothing, takes no harness engine down and restores nothing (`restore.log` records it) |
+| Restore | `restore_at_exit` starts production only while the run can hold the lock (waits up to `WW_GPU_LOCK_RESTORE_WAIT_S`, 120 s, for a released hold), never onto cards another GPU job holds. A `white-whale-bench` still running under no live job (a hold killed without its trap) goes down first; one that stays up leaves production `DOWN` with the reason ([pass 7, V2](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v2-the-restore-rule-starts-production-beside-an-orphaned-harness-engine)) |
+| Helpers | A background helper of a lock holder keeps none of its descriptors: `hang/hang_watchdog.sh` calls `ww_close_inherited_fds` first and ends once the engine is gone, so an orphaned watchdog never holds the lock ([pass 7, V3](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v3-the-hang-watchdog-inherits-the-lock-and-can-hold-it-forever)) |
 
 A session script that runs several drivers or GPU tests takes the lock once and keeps it, so no other job enters
 between its steps:
@@ -197,8 +198,11 @@ env -u SHELLOPTS bash benchmarks/harness/decode.sh a    # inherits fd 9: proceed
 env -u SHELLOPTS bash tools/test_gpu.sh some_test       # the test gate inherits it too
 ```
 
-Open the file with `>>`, not `>`: `>` empties the owner line of a running holder. `tools/ww_measure.py run` passes
-`WW_GPU_LOCK_FD` down.
+Open the file with `>>`, not `>`: `>` empties the owner line, which is there for people reading the file (the lock
+decisions come from the kernel's table, so a `>` breaks nothing else). `tools/ww_measure.py run` passes
+`WW_GPU_LOCK_FD` down. A helper the session starts in the background (`cmd &`) inherits the descriptor and keeps the
+lock alive after the session exits: start such helpers after `exec 9>&-` in a subshell, or have them close every
+inherited descriptor as `hang/hang_watchdog.sh` does (`source tools/ww_env.sh; ww_close_inherited_fds`).
 
 ## Builds beside a GPU session
 
@@ -797,7 +801,9 @@ probe is a few-shot multi-turn GSM8K.
 **GPU lock:** `boot`, `cold`, `seed` and `guard` end the previous hold, then take the [GPU job lock](#gpu-job-lock)
 (waiting up to 120 s: a released hold can keep it for a moment after its `DONE` file appears) before they stop
 production. The held `warm_bracket.sh` inherits it and keeps it after the step exits, until `release` or `end`. A
-guard whose `warm_bracket.sh` exits non-zero fails the step.
+guard whose `warm_bracket.sh` exits non-zero fails the step. A hold that writes no `DONE` within 10 min of its
+`RELEASE` (dead without its trap, or stuck) has its engine taken down by `release` (log saved first), so the restore
+never meets it on the cards ([pass 7, V2](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v2-the-restore-rule-starts-production-beside-an-orphaned-harness-engine)).
 
 Unit tests: `python3 -m unittest tests.test_turn_ttft`. They cover the classifier on the trimmed fixture
 `tests/fixtures/turn_ttft`, chain and re-send against the mock engine's `/v1/chat/completions`, the report and the
@@ -876,10 +882,10 @@ Per-kernel micro harnesses from earlier rounds are in `../micro/`.
 
 | Script | Does |
 |---|---|
-| `hang/hang_watchdog.sh <out-dir> <label>` | Beside a boot: when `/health` answers 503 `down` (the engine's step hang or another fault) or `/metrics` shows active requests and `processed_tokens` frozen for 5 min, writes `HANG-<label>`, dumps host stacks, triggers a user GPU core if the boot armed one, runs cuda-gdb on any core, saves the log, stops the container. Whichever comes first fires, once |
+| `hang/hang_watchdog.sh <out-dir> <label>` | Beside a boot: when `/health` answers 503 `down` (the engine's step hang or another fault) or `/metrics` shows active requests and `processed_tokens` frozen for 5 min, writes `HANG-<label>`, dumps host stacks, triggers a user GPU core if the boot armed one, runs cuda-gdb on any core, saves the log, stops the container. Whichever comes first fires, once. It closes every inherited descriptor first (never the holder of the [GPU job lock](#gpu-job-lock)) and ends on its own once the container is gone; `confidence_trace_boot.sh` registers it in `HARNESS_BG_PIDS`, `warm_bracket.sh` kills it in its own handler |
 | `hang/hang_stacks.sh stacks <container> <out-prefix>` | gdb sidecar (`ds4-gdb:local`, `--pid=container:`, `SYS_PTRACE` only): 2 symbolised `thread apply all bt` samples 5 s apart, per-thread state/wchan, `/proc/<pid>/maps`, a `verdict=symbolised` line |
 | `hang/hang_stacks.sh cudacore <core> <binary\|container\|image> <out>` | `cuda-gdb target cudacore` on a GPU core (exception, kernel, `$errorpc` disassembly, warps, registers), no GPU used |
-| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores), production restored at the end. Defaults to `${WW_IMAGE:-white-whale:latest}` + the main checkout (`IMG=` / `WT=` override); see the note below the table |
+| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores). Holds the [GPU job lock](#gpu-job-lock) for the whole run (its arms inherit it); production restored at the end by its exit trap alone (the `session.sh` copy's own restore line is dropped; [pass 7, V5](../../docs/notes/code-review-ops-pass7-2026-12-13.md#v5-clear_mode3_hangsh-runs-a-session-without-the-lock-and-restores-around-the-rule)). Defaults to `${WW_IMAGE:-white-whale:latest}` + the main checkout (`IMG=` / `WT=` override); see the note below the table |
 
 - **Hang-capture boots keep the engine up** (since 2026-12-13,
   [API pass 4, P1](../../docs/notes/code-review-api-pass4-2026-12-13.md#p1-the-engine-watchdog-races-the-harnesss-hang-forensics)):

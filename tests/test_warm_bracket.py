@@ -631,13 +631,17 @@ class RealPathSafetyTests(unittest.TestCase):
         self.assertNotIn("compose", self.calls())
 
     def test_refuses_when_the_gpu_lock_is_held(self):
-        import fcntl
-        with open(self.d / "gpu.lock", "w") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
-            r = self.run_sh({"STOP_PRODUCTION": "1"})
+        # held by an unrelated process (a sibling of the bracket, not an ancestor: a holder among the bracket's
+        # ancestors would count as the session's own lock, ops review pass 7 V1)
+        holder = subprocess.Popen(["bash", "-c", 'exec 9>>"$1"; flock 9; echo held; exec sleep 120', "_",
+                                   str(self.d / "gpu.lock")], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        r = self.run_sh({"STOP_PRODUCTION": "1"})
         self.assertEqual(r.returncode, 75)   # lib.sh gpu_lock_take (ops review pass 6, U1 / U2)
         self.assertIn("one GPU job at a time", r.stderr)
-        self.assertIn(f"held by pid {os.getpid()} (python", r.stderr)
+        self.assertIn(f"held by pid {holder.pid} (sleep)", r.stderr)
         self.assertNotIn("docker stop", self.calls())
         self.assertNotIn("compose", self.calls())
 

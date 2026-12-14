@@ -3,7 +3,7 @@
 set -u
 S=/home/theo/llm/white-whale/benchmarks/results/agents/session-m-20261212
 cd /home/theo/llm/white-whale
-exec 9>/tmp/ds4-gpu-job.lock
+exec 9>>/tmp/ds4-gpu-job.lock
 flock -w 120 9 || { echo "lock busy" > $S/step3.status; exit 9; }
 xid() { journalctl -k -b 2>/dev/null | grep -ci xid || true; }
 export WW_FLASHINFER_DIR=$HOME/.cache/flashinfer-946200de-handoff
