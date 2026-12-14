@@ -52,6 +52,27 @@ Besides the Compose call, `ww up`:
 
 A `white-whale:previous` equal to `latest` (a rebuild that changed nothing) is ignored with a note.
 
+### Without tools/ww
+
+The published image runs from `deploy/compose.published.yml` with plain Docker Compose ([Setup, Run the published image](setup.md#run-the-published-image)). `C` stands for `docker compose -f deploy/compose.published.yml`; Compose reads `deploy/.env`, the `.env` beside the file.
+
+| `ww` command | Plain Compose |
+|---|---|
+| `ww up` | Once: create the prefix directory ([Setup, step 5](setup.md#5-create-the-prefix-tier-directory)). Then `C up -d --wait` |
+| `ww down` | `C down` (graceful; the 4 min `stop_grace_period`) |
+| `ww logs [-f]` | `docker logs [-f] white-whale`, or `C logs [-f]` |
+| `ww status` | `C ps` (state, image, health), then `curl -s http://127.0.0.1:8001/health`, and `GET /v1/models` with the bearer token |
+| `ww switch-image TAG` | Set `WW_VERSION=<version>` in `deploy/.env`, then `C up -d`: Compose recreates the container on the new image |
+| `ww rollback` | The same with an older version ([CHANGELOG.md](../CHANGELOG.md)) |
+| `ww top` | `docker exec -it white-whale white-whale top` |
+
+What `ww up` does beyond the Compose call ([`ww up`](#ww-up)), and the plain-Compose counterpart:
+
+- **Missing image:** `ww up` refuses; Compose pulls the published image.
+- **Prefix directory:** `ww up` creates it (mode 700); with plain Compose it is the one-line pre-step above.
+- **`deploy/bundled-cuda.env`:** its two values are the defaults in the published file.
+- **Pre-rename container, harness engine, GPU job lock:** these checks protect the benchmark workstation and its harness; a host without them needs no counterpart.
+
 ### Further operations
 
 - `GET /health` answers 200 once the engine serves ([API.md, Health](../API.md#health)). No key is needed; the Compose healthcheck uses it.
@@ -100,6 +121,8 @@ Two rules, one condition each (since 2026-12-13, [ops review pass 4, S1 and S2](
 - `ww up`, `rollback` and the harness restore (`tools/ww up`) all resolve the image from the pin file.
 
 ## Upgrade and rollback
+
+This section covers the `tools/ww` path. With `deploy/compose.published.yml`, an upgrade or rollback is a change of `WW_VERSION` ([Without tools/ww](#without-toolsww)).
 
 Upgrade:
 

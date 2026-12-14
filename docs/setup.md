@@ -1,8 +1,145 @@
 # Setup
 
-How to install White Whale on a new host, for anyone setting it up outside the benchmark workstation: download the pack, fill `deploy/.env`, build or pull the image, start and smoke-test it. Summary: [README, Run](../README.md#run). Hardware and sizing first: [requirements](requirements.md).
+How to install White Whale on a new host, for anyone setting it up outside the benchmark workstation. Summary: [README, Run](../README.md#run). Hardware and sizing first: [requirements](requirements.md).
+
+| Path | For | Section |
+|---|---|---|
+| Published image + `deploy/compose.published.yml` | Most installations: no build, no repo tooling | [Run the published image](#run-the-published-image) |
+| Build from this checkout + `tools/ww` | Development, or a host that builds its own image | [Setup on another machine](#setup-on-another-machine), [Build the image](#build-the-image) |
+
+## Run the published image
+
+The release image `ghcr.io/theogravity/white-whale:<version>` is self-contained: it bundles the CUDA runtime libraries, and only the NVIDIA driver comes from the host. The package is public, so the pull needs no login.
+
+`deploy/compose.published.yml` runs it with exactly the production settings, using plain Docker Compose:
+
+- it is `compose.yml` + the [TP2](glossary.md#tp2) profile `deploy/profiles/tp2-prefill.yml` + `deploy/bundled-cuda.env`, merged into one file;
+- `tests/test_compose_published.py` fails when the two drift apart;
+- it uses the same project and container names as `tools/ww` (`models`, `white-whale`), so one engine runs per host whichever path started it.
+
+### 1. Check the host
+
+The [requirements](requirements.md) apply unchanged:
+
+- two RTX PRO 6000 Blackwell cards;
+- Docker with Compose and the NVIDIA Container Toolkit, with the `nvidia` runtime registered;
+- 256 GB host RAM (tested);
+- NVMe for the ~328 GiB pack and ~192 GiB of KV tiers.
+
+### 2. Download the model pack
+
+Download it with the `hf` CLI, at the pinned revision, into the compose default directory (`WW_MODEL_DIR` selects another):
+
+```sh
+hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 \
+  --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /mnt/models/dsv41-flash-exl3
+```
+
+### 3. Get the compose file
+
+Clone the repository:
+
+```sh
+git clone https://github.com/theogravity/white-whale.git && cd white-whale
+```
+
+Or fetch only what the compose file mounts, in the repository's layout. Relative paths resolve from the compose file's directory, so `../plans` is the plans mount and `./no-host-cuda` the empty CUDA stand-in:
+
+```sh
+mkdir -p white-whale/deploy/no-host-cuda white-whale/plans && cd white-whale
+curl -fsSLo deploy/compose.published.yml https://raw.githubusercontent.com/theogravity/white-whale/main/deploy/compose.published.yml
+curl -fsSLo plans/cold-planning.json https://raw.githubusercontent.com/theogravity/white-whale/main/plans/cold-planning.json
+```
+
+The engine needs `plans/cold-planning.json`: the production settings load it at boot (`WW_COLD_PLAN`, `WW_HOT_PIN=1`) and refuse to start without it.
+
+### 4. Set the variables
+
+Compose reads `deploy/.env`, the `.env` beside the compose file; variables exported in the shell win over it. Three variables matter, plus one recommended:
+
+```sh
+cat > deploy/.env <<EOF
+WW_API_KEY=$(openssl rand -hex 32)
+WW_GPUS=1,2
+WW_MODEL_DIR=/mnt/models/dsv41-flash-exl3
+WW_DEFAULT_MAX_TOKENS=65536
+EOF
+chmod 600 deploy/.env
+```
+
+| Variable | Default | Set it to |
+|---|---|---|
+| `WW_API_KEY` | empty | Any bearer token, e.g. `openssl rand -hex 32`; clients send it as `Authorization: Bearer` or `x-api-key` ([API.md, Auth](../API.md#auth)) |
+| `WW_GPUS` | `1,2` | The two RTX PRO 6000 cards, as host indices or UUIDs from `nvidia-smi -L` |
+| `WW_MODEL_DIR` | `/mnt/models/dsv41-flash-exl3` | The pack directory |
+| `WW_DEFAULT_MAX_TOKENS` | empty | `65536` (recommended). Empty: an OpenAI-wire request without `max_tokens` may generate up to the whole window (~524k tokens) ([API.md, Limits](../API.md#limits)) |
+
+- Where they differ from the defaults: `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS` (the physical core count), `WW_VERSION`.
+- Every variable: [CONFIGURATION.md](../CONFIGURATION.md#setup-variables); `deploy/.env.example` lists them with comments.
+- `deploy/.env` is also the file `tools/ww` reads. `WW_TP2_IMAGE` there has no effect on the published file, which selects its image with `WW_VERSION`.
+
+> **Open server:** with an empty `WW_API_KEY` the engine needs no key. It binds `0.0.0.0` with host networking, so anyone who can reach the port can generate, and the boot log warns `OPEN SERVER on 0.0.0.0:...`. Set a key on any host that others can reach.
+
+### 5. Create the prefix tier directory
+
+`tools/ww up` creates this directory; with plain Compose, create it once before the first start:
+
+```sh
+mkdir -p ~/.cache/ds4-flash-rs/prefix && chmod 700 ~/.cache/ds4-flash-rs/prefix
+```
+
+- **Path:** the default is `$HOME/.cache/ds4-flash-rs/prefix`, the pre-rename path kept for one release cycle; `WW_HOST_PREFIX_DIR` moves it.
+- **Must exist:** the bind has `create_host_path: false`, so a missing directory fails the start.
+- **Owner:** the container runs as `WW_RUN_UID:WW_RUN_GID` (default `1000:1000`), which must be able to write it. If `id -u` / `id -g` differ, set `WW_RUN_UID=$(id -u)` and `WW_RUN_GID=$(id -g)` in `deploy/.env`, or `sudo chown 1000:1000` the directory. The engine refuses to boot on a tier it cannot write.
+- **Size:** ~192 GiB on NVMe: 64 GiB of [prefix](glossary.md#prefix-tier) snapshots (`*.kv`, kept across restarts) and the 128 GiB live-KV swap (`live/`). Contents, upgrades and the wipe rule: [Operate, Prefix tier and live swap](operate.md#prefix-tier-and-live-swap).
+
+### 6. Start
+
+```sh
+docker compose -f deploy/compose.published.yml up -d          # add --wait to return once the container is healthy
+```
+
+- The first start pulls the image.
+- The boot pins ~70 GB of [cold experts](glossary.md#cold-plan) in host RAM and loads a ~67 GiB [hot set](glossary.md#hot-set) per GPU into VRAM ([static expert placement](notes/static-expert-placement.md)).
+- Boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
+- Meanwhile `GET /health` answers 503 `starting`. The healthcheck allows 600 s before it marks the container `unhealthy`.
+
+### 7. Check it
+
+```sh
+docker compose -f deploy/compose.published.yml ps     # STATUS "healthy" once it serves
+curl -s http://127.0.0.1:8001/health                  # 200 once serving; no key needed
+set -a; . deploy/.env; set +a
+AUTH=$(mktemp); printf 'Authorization: Bearer %s\n' "$WW_API_KEY" > "$AUTH"   # key off the command line
+curl -fsS http://127.0.0.1:8001/v1/models -H @"$AUTH"
+curl -fsS http://127.0.0.1:8001/v1/chat/completions -H @"$AUTH" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"DeepSeek V4.1 Flash","messages":[{"role":"user","content":"Say hi"}],"max_tokens":32}'
+rm -f "$AUTH"
+docker exec -it white-whale white-whale top            # live dashboard (docs/dashboard.md)
+```
+
+With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: ... Set WW_GPUS ...`. Compose's `restart: always` then restarts it in a loop; `docker logs white-whale` shows the refusal.
+
+### Logs, stop, upgrade and rollback
+
+`C` stands for `docker compose -f deploy/compose.published.yml`. The same commands with their `tools/ww` equivalents: [Operate, Without tools/ww](operate.md#without-toolsww).
+
+| Task | Command |
+|---|---|
+| Logs | `docker logs -f white-whale` (or `C logs -f`) |
+| Stop | `C down`: graceful. Open requests get up to `WW_SHUTDOWN_DRAIN_S` (120 s) to finish, and the 4 min `stop_grace_period` lets the prefix tier flush |
+| Upgrade | Take the newer release's compose file (`git pull`, or fetch it again as in [step 3](#3-get-the-compose-file)), whose `WW_VERSION` default is that release, or set `WW_VERSION=<version>` in `deploy/.env`; then `C up -d` |
+| Rollback | Set `WW_VERSION=<older version>` in `deploy/.env`, then `C up -d`. Versions: the `## vX.Y.Z` sections of [CHANGELOG.md](../CHANGELOG.md) |
+
+- `C up -d` recreates the container when the image changes; `C pull` first fetches a moved tag.
+- **Upgrade and the prefix tier:** the tier stays. Snapshots of other arithmetic are misses, not errors ([Operate](operate.md#prefix-tier-and-live-swap)).
+- **Rollback and the prefix tier:** every published version is newer than the prompt-path epoch (2026-12-13), so a rollback between published versions needs no wipe.
+- **Rollback and the settings:** an older image ignores `WW_*` names it does not know, with the boot warning `env: warning: unknown WW_* names, ignored`. For exactly the older release's settings, use the compose file from the commit that release was tagged at.
 
 ## Setup on another machine
+
+Build the image from this checkout and run it with `tools/ww` (development, or a host that builds its own image). The published image needs none of this: [Run the published image](#run-the-published-image).
 
 1. Download the pack (any NVMe path; ~328 GiB):
    `hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /data/dsv41-flash-exl3`
@@ -100,10 +237,10 @@ Cache layout and key:
 
 ## Pull a published image
 
-Release tags are built by [`.github/workflows/release-image.yml`](../.github/workflows/release-image.yml) and pushed to the GitHub container registry with build provenance and an SBOM.
+Where the published image comes from, and how to run it with `tools/ww` instead of [the single compose file](#run-the-published-image). Release tags are built by [`.github/workflows/release-image.yml`](../.github/workflows/release-image.yml) and pushed to the GitHub container registry with build provenance and an SBOM.
 
 - The workflow builds `deploy/Dockerfile.source`, the self-contained image; the build uses no GPU.
-- The repository is public. Its package is public once its visibility is set so; a public package needs no login.
+- The repository and its package are public; a public package needs no login.
 - For a private package, log in first with a token that has `read:packages`: `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github user> --password-stdin`.
 - Artifact attestations are only created once the repository is public.
 

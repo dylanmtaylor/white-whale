@@ -189,6 +189,7 @@ at the start. Code: `lib.sh` `install_restore_trap` + `restore_at_exit`; test: `
   tool is named in `docs/workstation.md` and lives in a separate internal repository.
 - Nothing in this repository requires it:
   - `compose.yml` with the TP2 profile is the full production definition;
+  - `deploy/compose.published.yml` is the same definition in one file for the published image;
   - the public `tools/ww` starts, stops and inspects it (`up`, `down`, `status`, `env`, `logs`, `client`;
     [Operate](docs/operate.md#commands));
   - the benchmark harness restores production with `tools/ww up`.
