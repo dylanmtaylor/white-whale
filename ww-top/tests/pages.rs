@@ -1115,10 +1115,11 @@ fn labels_never_move_at(w: u16, h: u16) {
     let c = render_checked(&pre, w, h);
     let big = overview::big_rate(Some(13_034.0));
     // (At 100 columns the panel uses its short labels.)
+    // (The session max is the best per-request rate of the fixture, 8,964 tok/s, not the smoothed 13,034.)
     let (reading, max) = if bw >= 120 {
-        (" 1 reading · prompt tok/s", "session max  13034 tok/s")
+        (" 1 reading · prompt tok/s", "session max   8964 tok/s")
     } else {
-        (" 1 reading", "max   13034")
+        (" 1 reading", "max    8964")
     };
     assert!(
         c.contains(&big[0]) && c.contains(reading) && c.contains(max),
@@ -2438,21 +2439,26 @@ fn done_requests_keep_their_average_speed() {
 #[test]
 fn prompt_processing_session_max() {
     // Idle: the third reserved row of the first-token panel carries the prompt session max.
+    // The max is on the same basis as "last big prompt" (new prompt tokens over the first-token time of a
+    // request with >= 1k new tokens): in the fixture the best row is 17,157 new tokens in 1.914 s = 8,964 tok/s,
+    // whatever the smoothed counter rate of the sample (100 tok/s here, 13,034 below).
     let app = app_with(LIVE_V2, true);
-    assert_eq!(app.prompt_max, 100.0);
+    assert!((app.prompt_max - 8964.0).abs() < 0.5, "{}", app.prompt_max);
     let t = ui::render_text(&app, term_w(120), 40);
-    assert!(t.contains("│ session max        100.0 tok/s"), "{t}");
-    // Reading a prompt: next to the big number.
+    assert!(t.contains("│ session max") && t.contains("8964 tok/s"), "{t}");
+    let big = overview::last_big_prompt(&app).unwrap().2;
+    assert!(big <= app.prompt_max, "last big prompt {big} above the session max {}", app.prompt_max);
+    // Reading a prompt: next to the big number; the smoothed rate (13,034 tok/s) is the big number, not the max.
     let mut v: Value = serde_json::from_str(LIVE_V2).unwrap();
     v["requests"].as_array_mut().unwrap()[0]["phase"] = "prefill".into();
     let pre = app_delta(v, 13_034.0, true);
     let t = ui::render_text(&pre, term_w(120), 40);
-    assert!(t.contains("session max  13034 tok/s"), "{t}");
+    assert!(t.contains("session max") && t.contains("8964 tok/s") && !t.contains("session max  13034"), "{t}");
     // Page 2 prefill section and page 4a tokens.
     let mut app = app_delta(serde_json::from_str(LIVE_V2).unwrap(), 13_034.0, true);
     app.page = Page::Engine;
     let t = render_checked(&app, 170, 45);
-    assert!(t.contains("session max") && t.contains("13034"), "{t}");
+    assert!(t.contains("session max") && t.contains("8964"), "{t}");
     app.page = Page::Steps;
     app.sub = 0;
     let t = render_checked(&app, 170, 45);

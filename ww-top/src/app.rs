@@ -481,10 +481,15 @@ impl App {
                 while self.history.len() > HISTORY {
                     self.history.pop_front();
                 }
-                // The prompt rate is bursty (a 12k-token chunk lands at once, nothing in between), so the
-                // maximum is taken on the smoothed rate, like the panel's number.
-                if let Some(v) = self.prompt_tok_s_recent() {
-                    self.prompt_max = self.prompt_max.max(v);
+                // The prompt session max is the best per-request rate (new prompt tokens over the first-token
+                // time of a request that computed at least 1k new tokens), the same basis as the panel's "last
+                // big prompt", so the two never contradict. It used to be the peak of the 5-second smoothed
+                // rate, which cannot see a short read: seen 2026-12-14, a last big prompt of 3,418 tok/s (1.3k
+                // new tokens in 0.39 s) over a session max of 2,406.
+                if let Some(rows) = c.metrics.as_ref().and_then(metrics::requests) {
+                    for (_, _, rate) in rows.iter().filter_map(metrics::big_prompt) {
+                        self.prompt_max = self.prompt_max.max(rate);
+                    }
                 }
             }
         } else {

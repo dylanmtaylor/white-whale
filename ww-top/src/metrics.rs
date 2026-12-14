@@ -129,6 +129,15 @@ pub fn requests(v: &Value) -> Option<&Vec<Value>> {
     v.get("requests")?.as_array()
 }
 
+/// A request that computed at least 1k new prompt tokens: `(new tokens, first-token seconds, tok/s)`; the
+/// restored prefix is excluded from the tokens, the first-token time covers the whole read. The basis of the
+/// overview's "last big prompt" and of the prompt session max (the max of this over the requests seen).
+pub fn big_prompt(r: &Value) -> Option<(f64, f64, f64)> {
+    let new = num(r, "prompt_tokens")? - num(r, "restored_prefix_tokens").unwrap_or(0.0);
+    let s = num(r, "ttft_ms")? / 1000.0;
+    (new >= 1000.0 && s > 0.0).then(|| (new, s, new / s))
+}
+
 /// Requests generating in one sample: the `decoding` gauge, else the `requests[]` rows in the decode phase.
 pub fn generating(v: &Value) -> usize {
     if let Some(n) = num(v, "decoding") {

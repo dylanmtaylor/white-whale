@@ -208,11 +208,7 @@ pub fn plain_phase(p: &str) -> &str {
 
 /// The newest request that computed at least 1k new prompt tokens: (new tokens, seconds, tok/s).
 pub fn last_big_prompt(app: &App) -> Option<(f64, f64, f64)> {
-    rows_newest(app).iter().find_map(|r| {
-        let new = num(r, "prompt_tokens")? - num(r, "restored_prefix_tokens").unwrap_or(0.0);
-        let s = num(r, "ttft_ms")? / 1000.0;
-        (new >= 1000.0 && s > 0.0).then(|| (new, s, new / s))
-    })
+    rows_newest(app).iter().find_map(metrics::big_prompt)
 }
 
 /// Prompt tokens computed so far and to compute, summed over the requests reading a prompt (restored prefix
