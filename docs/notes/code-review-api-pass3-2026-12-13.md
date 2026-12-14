@@ -1,5 +1,5 @@
 <!-- status: record
-conclusion: Third read-only review of the HTTP API, liveness, shutdown and boot check on main 804fea32 (CPU only; cargo test 888 + 6 + 17 + 9 passed). Every pass-2 fix (N1 write and drain deadlines, N2 boot-time PARSED checks, N3 hard exit, L1 compose pass-through) does what its fix status claims, and the hand-composed hard-exit arm is correct: bounded host-only flush, then stdout/stderr flush and _exit(1); no path returns into main with a busy inference thread on the fault exit. Two new medium findings, no high: the graceful stop joins the inference thread without a bound and never runs the host-only prefix flush, so a stop of a stuck engine runs to Docker's SIGKILL; and an inference thread that blocks without a CUDA error is never reported down (no progress watchdog), so /health stays 200 and restart: always never fires. Seven Lows noted. No fixes made.
+conclusion: Third read-only review of the HTTP API, liveness, shutdown and boot check on main 804fea32 (CPU only; cargo test 888 + 6 + 17 + 9 passed). Every pass-2 fix (N1 write and drain deadlines, N2 boot-time PARSED checks, N3 hard exit, L1 compose pass-through) does what its fix status claims, and the hand-composed hard-exit arm is correct: bounded host-only flush, then stdout/stderr flush and _exit(1); no path returns into main with a busy inference thread on the fault exit. Two new medium findings, no high: the graceful stop joins the inference thread without a bound and never runs the host-only prefix flush, so a stop of a stuck engine runs to Docker's SIGKILL; and an inference thread that blocks without a CUDA error is never reported down (no progress watchdog), so /health stays 200 and restart: always never fires. Seven Lows noted. No fixes made. Status 2026-12-13: Q1, Q2 and the L1 doc correction fixed on branch fix/api-pass3 (section 5); WW_STEP_HANG_S default 300 s.
 link: code-review-api-pass2-2026-12-13.md
 -->
 # Code review, pass 3: HTTP API, liveness and server after the pass-2 fixes
@@ -130,3 +130,89 @@ Checked and sound:
 | Fault during the fault wait | No signal is listened to after the fault select; the fault path is bounded at about 95 s (30 s grace, 10 s `DRAIN`, 5 s runtime stop, 30 s `FLUSH_WAIT`, 20 s flush), below the 240 s grace |
 | Signal during the fault grace | Takes the drain arm; `down_at_stop` is set, so the bounded fault exit follows (about 180 s worst case) |
 | `unwrap` / `expect` from input | None reachable on request paths: the `messages` unwrap (`src/api.rs:473`) follows a checked `as_array`; stops are non-empty and ≤ 1024 bytes (`:572-575`); `Parser::push` slices only at char boundaries (`partial_marker_len` walks `char_indices`, `src/chat.rs:996-1003`); the remaining ones are internal invariants (`src/api/scheduler.rs`) or the never-closed slot semaphore |
+
+## 5. Status 2026-12-13: Q1, Q2 and L1 fixed (branch `fix/api-pass3`)
+
+Appended record; the findings above are unchanged. Not merged when written. L2–L7 are out of scope; L7 is covered
+in passing by Q1's bounded runtime stop.
+
+| Id | Status | Change |
+|---|---|---|
+| Q1 | fixed | The stop and the fault exit share one bounded end (`shutdown::finish_worker`, `api::end_inference_thread`): wait up to `FLUSH_WAIT` (30 s) for the inference thread; still busy: host-only prefix flush (`flush_process`, ≤ 20 s), then `_exit` with 0 for a stop, 1 for a fault; else join |
+| Q1 | fixed | The exit is decided by the engine state read after the drain, so a fault that begins during a stop's drain takes the fault arm (exit 1). The worker's own exit after the stop began is still no fault (`stopping`, F1) |
+| Q2 | fixed | Step watchdog `WW_STEP_HANG_S` (default 300 s, 0 = off, boot-checked through `PARSED`): with a request admitted or queued and no engine call returning for that long, the engine goes down with `step hang: ...`. Then the existing fault path: `/health` 503, admissions refused, the exit after `WW_FAULT_EXIT_SECONDS` |
+| L1 | fixed | API.md "Health" describes the 20 s host-only flush before the busy exit; the exit logs "still busy" once (`stuck_flush_line` names the exit, the `_exit` line does not repeat it) |
+
+### Q1 fixed: the bounded stop
+
+- Stop timeline at the defaults: 120 s drain, 5 s close, 30 s wait, 20 s flush = 175 s, below the 240 s grace.
+- The stuck stop logs `stop with a stuck inference thread: inference thread still busy after 30 s; ...`, then
+  `stop with a stuck inference thread: exiting at once with status 0, without exit handlers or CUDA teardown`.
+- A healthy stop joins as before, then stops the Tokio runtime with a 5 s bound (L7).
+- A thread that ends during the host-only flush is joined, not hard-exited (`finish_worker` checks again).
+
+### Q2 fixed: the step watchdog
+
+Mechanism (`src/step_watch.rs`, `liveness::step_watchdog`):
+
+- **Pending since:** set by the handler when it queues a job and by the scheduler while it holds one; cleared when
+  the scheduler holds nothing, before it reads the queue.
+- **Last step:** stamped when an engine call returns (`step`, an admission's `start`, a `resume`).
+- **Pauses:** a decode-graph recording (`decode_graph::record`) pauses the count; the gap restarts at its end.
+  Capture time was never measured (`docs/notes/decode-graph-50k-2026-12-12-review.md` M1: "unmeasured"), and a
+  recording executes nothing on the GPU, so the pause costs no detection of a device hang.
+- **Tick:** a task on the serving runtime (no new thread), once a second, started after warm-up; it ends once the
+  engine is down. Gap = `now - max(pending since, last step, last pause end)`.
+- **Not runtime-switchable:** runtime flags are adopted by the inference thread between engine calls, the thread the
+  watchdog watches; a stuck engine could never adopt a change. Boot-only, read once by `serve`.
+- `/metrics`: `step_hang_s` (0 = off), `last_step_age_s` (null before the first call), `step_stall_s` (the gap
+  counted now).
+
+Derivation of the default. The watchdog measures the gap between two engine-call completions, so the bound must
+exceed the longest single legitimate call, not the longest request:
+
+| Gap (one engine call) | Longest measured | Source |
+|---|---|---|
+| One step, six ~404k cold prompts (one 12,288-row chunk per session per step) | 8.39 s (p50 5.34 s) | `benchmarks/results/agents/session-r-20261213/PB/metrics-prime.json` `step_time_ms.max`; the largest of the repository's `/metrics` samples |
+| One prompt chunk at 320–384k | 1.135 s per chunk (six per step ≈ 6.8 s) | [prefill profile](prefill-profile-2026-12-08.md), position table |
+| Six chunks at 524k | ≈ 7.4 s (estimate from `876 ms + 0.688 ms per 1k`; not measured) | same note |
+| Cold 505k prompt | 41.45 s TTFT, over about 42 steps (~1 s each) | [BENCHMARKS.md](../../BENCHMARKS.md) |
+| Synchronous disk prefix restore in `start` | 0.42–0.51 s per 722.8 MB | [context restore 400k](context-restore-400k-2026-12-13.md) |
+| O_DIRECT disk read (`WW_PREFIX_RESTORE_DIRECT`, killed arm) | up to 58 s; the synchronous fallback would run it on the scheduler thread | [session AB](../../benchmarks/reports/session-ab-20261213.md) |
+| Own-output replay step | 1.25 s (12,288 rows at 37–49k) | [session N](../../benchmarks/reports/session-n-20261212.md) |
+| Live `resume` from the disk swap tier | ≤ 1.98 s wall | `benchmarks/reports/workstation-history.md`, `benchmarks/results/context/kv-restore-summary.json` |
+| DSpark restore / lookup read | ≤ 6.1 ms / 11.6 ms | `kv-restore-summary.json` |
+| First prompt chunk after boot | ~2.0 s before `WW_WARMUP` (now warmed at boot) | [FINDINGS.md](../../FINDINGS.md) |
+| Historical TP2 peer stall (chunk 16384, superseded) | 17.94 s | [ledger](../../benchmarks/experiment-ledger.md), chunk 8,192 vs 16,384 row |
+| Hop fusion spin bound | 10 s, then the step fails | `WW_HOP_FUSION_TIMEOUT_MS`, [CONFIGURATION.md](../../CONFIGURATION.md) |
+| Decode-graph recording | not measured; paused | above |
+| `suspend` (~900 MB `write_all` + `sync_data`) | not measured; a separate call between steps | `src/swap.rs` |
+
+- Largest legitimate gap: 58 s (the killed O_DIRECT arm); production's largest is 8.39 s.
+- Default 300 s: 5.2x the 58 s outlier, 36x production's largest step, 17x the historical 17.94 s stall.
+- The harness's hang watchdog uses the same 300 s (`benchmarks/harness/hang/hang_watchdog.sh`: `POLL=30` x
+  `STILL=10`, inherited from the r3-kernels watchdog without a stated reason); the table above now justifies it.
+- Its one recorded real hang (GX3, 2026-12-06, `benchmarks/results/agents/r3-kernels-20261206/HANG-GX3`) stalled
+  with `active=1` and no Xid; it was detected after about 5 min. Every Xid on record failed fast with a CUDA error.
+- Detection to restart at the defaults: 300 s + 30 s grace + 10 s drain + 30 s wait + 20 s flush ≈ 6.5 min.
+
+Tests (CPU, no model):
+
+| Finding | Test |
+|---|---|
+| Q1 | `api::liveness_tests::a_stop_with_a_stuck_inference_thread_hard_exits_with_status_0`: a step hook blocks the worker; after the stop the decision is `HardExit(0)` within the 300 ms test bound, the flush runs once |
+| Q1 | `a_stop_with_a_healthy_inference_thread_joins_with_status_0`: join, no flush, status 0 |
+| Q1 | `a_fault_during_the_drain_takes_the_fault_exit`: a step panics while `shutdown::drain` waits; the state after the drain gives status 1 and the panicked worker is joined |
+| Q2 | `a_stalled_step_with_pending_work_marks_the_engine_down_at_the_bound`: 300 ms bound; `/health` 503 `step hang`, intake 503, `/metrics` `step_hang_s`, `last_step_age_s`, `step_stall_s`; the fault exit then chooses `HardExit(1)` |
+| Q2 | `idle_time_and_slow_steps_never_trip_the_watchdog`: four idle bounds, then 120 ms steps under a 250 ms bound |
+| Q2 | `a_capture_pause_suspends_the_step_watchdog`, `step_watch::tests::*` (parse, gap, pause), `env_registry::tests::serve_settings_fail_before_the_load` (`WW_STEP_HANG_S=10m`) |
+
+- Failing first: with the watchdog's `mark_down` and the stuck-arm flush disabled, the stuck-stop, stalled-step and
+  pause tests fail (3 of 20 `liveness_tests`).
+- `cargo test --release --locked --features recipe-prefill,flashinfer-prefill --no-fail-fast` (2026-12-13, CPU):
+  895 passed, 1 failed, 130 ignored; 6; 17 (1 ignored); 9. The one failure,
+  `env_registry::tests::unknown_names_are_reported`, fails on `main` `c6f94dd7` too: `WW_TURN_IDLE_RESTORE_S`
+  (`benchmarks/harness/turn_ttft.sh`) is missing from `EXTERNAL`; not touched here.
+- Python suite: 456 tests, OK (5 skipped).
+- Limit: the fault-during-drain test exercises the order (state read after the drain), not `serve` itself, which needs
+  a model.

@@ -920,6 +920,7 @@ fn serve_settings_fail_before_the_load() {
         (&[("WW_FAULT_EXIT_SECONDS", "30s")][..], "WW_FAULT_EXIT_SECONDS must be a whole number"),
         (&[("WW_FAULT_EXIT_SECONDS", "-1")][..], "WW_FAULT_EXIT_SECONDS must be a whole number"),
         (&[("WW_SHUTDOWN_DRAIN_S", "2m")][..], "WW_SHUTDOWN_DRAIN_S must be a whole number"),
+        (&[("WW_STEP_HANG_S", "10m")][..], "WW_STEP_HANG_S must be a whole number"),
         (&[("WW_MAX_LIVE_SEQS", "32x")][..], "WW_MAX_LIVE_SEQS must be an integer"),
         (&[("WW_MAX_LIVE_SEQS", "0")][..], "WW_MAX_LIVE_SEQS must be between WW_MAX_SEQS and 64"),
         (&[("WW_MAX_SEQS", "6"), ("WW_MAX_LIVE_SEQS", "4")][..], "WW_MAX_LIVE_SEQS must be between WW_MAX_SEQS and 64"),
@@ -937,7 +938,7 @@ fn serve_settings_fail_before_the_load() {
         assert!(err.starts_with("invalid environment (1 setting(s)):"), "{env:?}: {err}");
     }
     for env in [
-        &[("WW_FAULT_EXIT_SECONDS", "0"), ("WW_SHUTDOWN_DRAIN_S", "0")][..],
+        &[("WW_FAULT_EXIT_SECONDS", "0"), ("WW_SHUTDOWN_DRAIN_S", "0"), ("WW_STEP_HANG_S", "0")][..],
         &[("WW_FAULT_EXIT_SECONDS", ""), ("WW_SHUTDOWN_DRAIN_S", "")][..],
         &[("WW_MAX_SEQS", "6"), ("WW_MAX_LIVE_SEQS", "32"), ("WW_SWAP_QUANTUM_STEPS", "32")][..],
         &[("WW_MAX_SEQS", ""), ("WW_MAX_LIVE_SEQS", ""), ("WW_PREFIX_WAIT_MS", ""), ("WW_SWAP_RAM_MIB", "")][..],

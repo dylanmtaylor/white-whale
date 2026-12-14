@@ -9,6 +9,10 @@
 //!   fault wait (stuck in the driver), the process ends with `_exit(1)`: no `atexit` handlers, no
 //!   static destructors (the CUDA runtime's among them), which could block on a lock the stuck
 //!   thread holds. The branch where the thread finished returns normally.
+//! - **Pass 3, Q1, a stop with a stuck inference thread.** The stop arm ends the same way as the
+//!   fault arm ([`finish_worker`]): a bounded wait for the thread, then (still busy) the host-only
+//!   prefix flush and `_exit(0)`. A stop stays exit 0; a fault that began during the drain takes
+//!   the fault arm (exit 1).
 
 use anyhow::{anyhow, Result};
 use std::{
@@ -108,6 +112,38 @@ pub(super) fn wait_for_worker(finished: impl Fn() -> bool, wait: Duration, poll:
         AfterFault::Join
     } else {
         AfterFault::HardExit
+    }
+}
+
+/// How `serve` ends with the inference thread (pass 3, Q1: one sequence for the stop and the fault
+/// arm).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Finish {
+    /// The thread ended: join it and return normally.
+    Join,
+    /// Still busy after the wait and the flush: end the process with `_exit(status)` ([`hard_exit`]).
+    HardExit(i32),
+}
+
+/// The bounded end of the inference thread, shared by the stop arm (`status` 0) and the fault arm
+/// (`status` 1): wait up to `wait` for `finished()`; when the thread is still busy, run `flush`
+/// (the host-only prefix flush, `crate::prefix::persist::flush_process`) once, then decide again: a
+/// thread that ended meanwhile is joined, else the process takes [`Finish::HardExit`].
+pub(super) fn finish_worker(
+    finished: impl Fn() -> bool,
+    wait: Duration,
+    poll: Duration,
+    status: i32,
+    flush: impl FnOnce(),
+) -> Finish {
+    if wait_for_worker(&finished, wait, poll) == AfterFault::Join {
+        return Finish::Join;
+    }
+    flush();
+    if finished() {
+        Finish::Join
+    } else {
+        Finish::HardExit(status)
     }
 }
 

@@ -182,10 +182,12 @@ fn the_idle_scheduler_ticks_the_prefix_tier_while_it_has_work() {
 #[test]
 fn the_stuck_fault_exit_reports_the_prefix_flush() {
     use crate::prefix::persist::Drained;
-    assert!(liveness::stuck_flush_line(None).contains("no prefix tier"));
-    let done = liveness::stuck_flush_line(Some(Drained { parked: 3, left: 0 }));
+    assert!(liveness::stuck_flush_line("fault exit", None).contains("no prefix tier"));
+    let done = liveness::stuck_flush_line("fault exit", Some(Drained { parked: 3, left: 0 }));
     assert!(done.contains("finished (3 deferred written)"), "{done}");
-    let lost = liveness::stuck_flush_line(Some(Drained { parked: 1, left: 2 }));
+    assert_eq!(done.matches("still busy").count(), 1, "{done}");
+    let lost = liveness::stuck_flush_line(liveness::stuck_context(0), Some(Drained { parked: 1, left: 2 }));
+    assert!(lost.starts_with("stop with a stuck inference thread: inference thread still busy after 30 s"), "{lost}");
     assert!(lost.contains("2 prefix disk writes still pending after 20 s are lost"), "{lost}");
 }
 
@@ -328,4 +330,210 @@ fn a_disconnect_before_admission_is_a_cancellation() {
     tracked(&metrics, &mut j, "req_queued");
     drop(reply);
     assert_cancelled(TestEngine::default(), metrics, vec![j], "req_queued");
+}
+
+// ---- Pass 3, Q1: a bounded stop; Q2: the step watchdog -------------------------------------
+
+/// A scheduler whose step blocks until `release` sends (or is dropped), after `entered` reported
+/// the step: the test hook that keeps the inference thread busy, as a hung kernel would.
+fn stuck_engine() -> (
+    impl FnOnce() -> TestEngine + Send + 'static,
+    std::sync::mpsc::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
+) {
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
+    let make = move || TestEngine {
+        step_hook: Some(Box::new(move |_| {
+            let _ = entered_tx.send(());
+            let _ = blocked.recv();
+        })),
+        ..Default::default()
+    };
+    (make, release, entered)
+}
+
+/// The exit status `serve` derives from the engine state after the drain (0 = stop, 1 = fault).
+fn exit_status(state: &ServerState) -> i32 {
+    i32::from(liveness::exit_result(state.liveness.reason().as_deref(), Some(Duration::from_secs(30))).is_err())
+}
+
+/// Q1: a stop while the inference thread is stuck in a step. After the drain (the router released,
+/// the queue closed) the bounded wait expires, the host-only flush runs once, and the decision is
+/// the hard exit with status 0: a stop is not a fault.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_with_a_stuck_inference_thread_hard_exits_with_status_0() {
+    let (make, release, entered) = stuck_engine();
+    let (state, app, worker) = serve_with(make);
+    let request = tokio::spawn({
+        let app = app.clone();
+        async move { send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await }
+    });
+    tokio::task::spawn_blocking(move || entered.recv_timeout(Duration::from_secs(10))).await.unwrap().unwrap();
+    // The stop: the router is released; nothing marked the engine down.
+    drop(app);
+    assert_eq!(exit_status(&state), 0);
+    let flushes = std::sync::atomic::AtomicUsize::new(0);
+    let wait = Duration::from_millis(300);
+    let started = Instant::now();
+    let decision = shutdown::finish_worker(|| worker.is_finished(), wait, Duration::from_millis(10), exit_status(&state), || {
+        flushes.fetch_add(1, Ordering::Relaxed);
+    });
+    let took = started.elapsed();
+    assert_eq!(decision, shutdown::Finish::HardExit(0));
+    assert!(took >= wait && took < wait + Duration::from_secs(2), "{took:?}");
+    assert_eq!(flushes.load(Ordering::Relaxed), 1, "the host-only flush runs once");
+    // Unblock: the request finishes and the worker leaves its loop.
+    drop(release);
+    assert_eq!(request.await.unwrap().0, StatusCode::OK);
+    drop(state);
+    tokio::task::spawn_blocking(move || worker.join().unwrap()).await.unwrap();
+}
+
+/// Q1: a stop with a healthy inference thread: it leaves its loop once the queue closes and is
+/// joined within the wait; no flush runs here (the engine drop flushes) and the status is 0.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_with_a_healthy_inference_thread_joins_with_status_0() {
+    let (state, app, worker) = serve_with(TestEngine::default);
+    assert_eq!(send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await.0, StatusCode::OK);
+    drop(app);
+    let status = exit_status(&state);
+    drop(state);
+    let (decision, flushes) = tokio::task::spawn_blocking(move || {
+        let flushes = std::sync::atomic::AtomicUsize::new(0);
+        let d = shutdown::finish_worker(|| worker.is_finished(), Duration::from_secs(10), Duration::from_millis(10), status, || {
+            flushes.fetch_add(1, Ordering::Relaxed);
+        });
+        worker.join().unwrap();
+        (d, flushes.load(Ordering::Relaxed))
+    })
+    .await
+    .unwrap();
+    assert_eq!((decision, flushes, status), (shutdown::Finish::Join, 0, 0));
+}
+
+/// Q1: a fault that begins during a stop's drain (the step panics while the drain waits for the
+/// request) takes the fault arm: the state read after the drain gives status 1.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fault_during_the_drain_takes_the_fault_exit() {
+    let (state, app, worker) = serve_with(|| TestEngine {
+        step_hook: Some(Box::new(|_| {
+            std::thread::sleep(Duration::from_millis(200));
+            panic!("engine fault during the drain (liveness test)")
+        })),
+        ..Default::default()
+    });
+    let mut listener = tokio::spawn({
+        let app = app.clone();
+        async move { send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await }
+    });
+    // The stop begins while the engine is up.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(exit_status(&state), 0, "up when the stop began");
+    let (out, how) = shutdown::drain(&mut listener, Some(Duration::from_secs(10)), std::future::pending(), || ()).await;
+    assert_eq!(how, shutdown::Drained::Clean);
+    assert_eq!(out.unwrap().unwrap().0, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(exit_status(&state), 1, "the fault during the drain decides the exit");
+    drop((app, state));
+    let decision = tokio::task::spawn_blocking(move || {
+        let d = shutdown::finish_worker(|| worker.is_finished(), Duration::from_secs(10), Duration::from_millis(10), 1, || ());
+        assert!(worker.join().is_err(), "the worker panicked");
+        d
+    })
+    .await
+    .unwrap();
+    assert_eq!(decision, shutdown::Finish::Join);
+}
+
+/// Q2: a step that never returns with a request pending trips the watchdog at the bound: `/health`
+/// 503 "step hang", later requests 503, `/metrics` shows the stall, and the fault exit then chooses
+/// the hard exit with status 1 (the thread is still busy).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_step_with_pending_work_marks_the_engine_down_at_the_bound() {
+    let (make, release, entered) = stuck_engine();
+    let (state, app, worker) = serve_with(make);
+    let bound = Duration::from_millis(300);
+    let watch = lock_metrics(&state.metrics).step_watch.clone();
+    lock_metrics(&state.metrics).step_hang_s = 1;
+    tokio::spawn(liveness::step_watchdog(state.liveness.clone(), watch, Some(bound)));
+    let request = tokio::spawn({
+        let app = app.clone();
+        async move { send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await }
+    });
+    tokio::task::spawn_blocking(move || entered.recv_timeout(Duration::from_secs(10))).await.unwrap().unwrap();
+    let stalled = Instant::now();
+    while state.liveness.is_up() {
+        assert!(stalled.elapsed() < bound + Duration::from_secs(3), "the watchdog did not fire");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // The gap counts from the admission (an engine call that returned just before the step).
+    assert!(stalled.elapsed() + Duration::from_millis(50) >= bound, "{:?}", stalled.elapsed());
+    let (code, body) = send(&app, "GET", "/health", None).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("\"status\":\"down\"") && body.contains("step hang: no inference step completed"), "{body}");
+    let (code, body) = send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("engine is down: step hang"), "{body}");
+    let (_, body) = send(&app, "GET", "/metrics", None).await;
+    let m: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(m["step_hang_s"], 1);
+    assert!(m["last_step_age_s"].as_f64().unwrap() >= 0.2, "{}", m["last_step_age_s"]);
+    assert!(m["step_stall_s"].as_f64().unwrap() >= 0.2, "{}", m["step_stall_s"]);
+    assert_eq!(m["health"]["status"], 503);
+    // The fault exit: the thread is still stuck, so the bounded end chooses `_exit(1)`.
+    let decision =
+        shutdown::finish_worker(|| worker.is_finished(), Duration::from_millis(100), Duration::from_millis(10), exit_status(&state), || ());
+    assert_eq!(decision, shutdown::Finish::HardExit(1));
+    drop(release);
+    let _ = request.await.unwrap();
+    drop((app, state));
+    tokio::task::spawn_blocking(move || worker.join().unwrap()).await.unwrap();
+}
+
+/// Q2: no false alarm. An idle engine never trips (no pending work for many bounds), and slow steps
+/// that each finish within the bound never trip, however long the request runs in total.
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_time_and_slow_steps_never_trip_the_watchdog() {
+    let (state, app, worker) = serve_with(|| TestEngine {
+        step_hook: Some(Box::new(|_| std::thread::sleep(Duration::from_millis(120)))),
+        ..Default::default()
+    });
+    let bound = Duration::from_millis(250);
+    let watch = lock_metrics(&state.metrics).step_watch.clone();
+    tokio::spawn(liveness::step_watchdog(state.liveness.clone(), watch.clone(), Some(bound)));
+    // Idle for four bounds.
+    tokio::time::sleep(bound * 4).await;
+    assert!(state.liveness.is_up());
+    // Steps of 120 ms: the request runs for several bounds, every gap below the bound.
+    let started = Instant::now();
+    assert_eq!(send(&app, "POST", "/v1/chat/completions", Some(chat_body(false))).await.0, StatusCode::OK);
+    assert!(started.elapsed() > bound * 2, "{:?}", started.elapsed());
+    tokio::time::sleep(bound * 4).await;
+    assert!(state.liveness.is_up(), "{:?}", state.liveness.reason());
+    assert_eq!(watch.stall(Instant::now()), None, "idle after the request: no pending work");
+    drop((app, state));
+    tokio::task::spawn_blocking(move || worker.join().unwrap()).await.unwrap();
+}
+
+/// Q2: a pause (a decode-graph recording) suspends the count, and its end restarts the gap.
+#[test]
+fn a_capture_pause_suspends_the_step_watchdog() {
+    let l = liveness::Liveness::default();
+    let watch = crate::step_watch::StepWatch::default();
+    let bound = Duration::from_millis(100);
+    watch.pending();
+    let pause = watch.pause();
+    assert!(!liveness::check_step_hang(&l, &watch, bound, Instant::now() + Duration::from_secs(60)));
+    std::thread::sleep(Duration::from_millis(150));
+    drop(pause);
+    // The recording took longer than the bound; the gap restarts at its end.
+    assert!(!liveness::check_step_hang(&l, &watch, bound, Instant::now()));
+    assert!(l.is_up());
+    assert!(liveness::check_step_hang(&l, &watch, bound, Instant::now() + bound));
+    assert!(l.reason().unwrap().starts_with("step hang"));
+    // Idle: nothing trips.
+    let idle = crate::step_watch::StepWatch::default();
+    let up = liveness::Liveness::default();
+    assert!(!liveness::check_step_hang(&up, &idle, bound, Instant::now() + Duration::from_secs(3600)));
+    assert!(up.is_up());
 }

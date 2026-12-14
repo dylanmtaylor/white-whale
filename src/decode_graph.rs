@@ -1109,6 +1109,9 @@ fn record(
 ) -> Result<(Vec<usize>, *mut c_void, usize)> {
     let device = rt.device;
     let (_, layer, bucket, _, kind) = key;
+    // Pass 3, Q2: the step watchdog does not count a recording (host-side, the GPU executes
+    // nothing); its gap restarts when the recording ends.
+    let _pause = crate::step_watch::global().pause();
     cuda(
         unsafe { ds_dg_capture_begin_peer(device, peer.unwrap_or(-1)) },
         "capture begin",

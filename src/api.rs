@@ -844,6 +844,8 @@ async fn post_request_with_id(
         let index = lock_metrics(&state.metrics).live.table.insert(row);
         track.row = Some(live::RowGuard::new(state.metrics.clone(), index));
     }
+    // Pass 3, Q2: work is pending from the queueing on (`crate::step_watch`).
+    let step_watch = lock_metrics(&state.metrics).step_watch.clone();
     let mut response = if input.stream {
         let (send, recv) = mpsc::channel(32);
         slot.send(Job {
@@ -853,6 +855,7 @@ async fn post_request_with_id(
             track,
             restore: Default::default(),
         });
+        step_watch.pending();
         drop(preparing);
         Sse::new(ReceiverStream::new(recv))
             .keep_alive(KeepAlive::default())
@@ -866,6 +869,7 @@ async fn post_request_with_id(
             track,
             restore: Default::default(),
         });
+        step_watch.pending();
         drop(preparing);
         match recv.await {
             Ok(Ok(v)) => Json(v).into_response(),
@@ -1235,6 +1239,13 @@ struct Metrics {
     /// Seconds since the engine started serving (`Startup` bound the listener earlier); process start to that point.
     uptime_s: f64,
     boot_time_s: f64,
+    /// `WW_STEP_HANG_S` (0 = the step watchdog is off; pass 3, Q2, `crate::step_watch`).
+    step_hang_s: u64,
+    /// Seconds since the scheduler's last engine call (step, admission, resume) returned; null
+    /// before the first.
+    last_step_age_s: Option<f64>,
+    /// The gap the step watchdog counts now: 0 without pending work or during a pause.
+    step_stall_s: f64,
     build: live::Build,
     image: live::Image,
     /// In-flight and the last 16 finished requests (absent with `WW_METRICS_REQUESTS=0`).
@@ -1257,6 +1268,10 @@ struct Metrics {
     /// Engine liveness (`GET /health`); the scheduler marks it down (`liveness`).
     #[serde(skip)]
     liveness: Arc<liveness::Liveness>,
+    /// The scheduler's progress clock (pass 3, Q2): the handler marks work pending as it queues a
+    /// job, the scheduler records each engine call, `liveness::step_watchdog` reads it.
+    #[serde(skip)]
+    step_watch: Arc<crate::step_watch::StepWatch>,
 }
 /// Process start (`mark_process_start`, first thing in `main`): the `boot_time_s` origin.
 static PROCESS_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -1295,6 +1310,8 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
         sample.uptime_s = since.elapsed().as_secs_f64();
         sample.boot_time_s = PROCESS_START.get().map_or(0.0, |p| since.saturating_duration_since(*p).as_secs_f64());
     }
+    let watched = sample.step_watch.sample(Instant::now());
+    (sample.last_step_age_s, sample.step_stall_s) = (watched.last_step_age_s, watched.stall_s);
     let (label, revision) = (s.config.image_tag.clone(), s.config.build_revision.clone());
     sample.build = live::Build {
         engine: ENGINE_NAME,
@@ -1573,6 +1590,8 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
     let fault_exit = liveness::parse_fault_exit(crate::env::var("WW_FAULT_EXIT_SECONDS").ok().as_deref())?;
     // Review pass 2, N1: how long a graceful stop waits for open requests (0 = no deadline).
     let shutdown_drain = shutdown::parse_drain(crate::env::var("WW_SHUTDOWN_DRAIN_S").ok().as_deref())?;
+    // Pass 3, Q2: mark the engine down when work is pending and no engine call returns for this long.
+    let step_hang = crate::step_watch::parse_step_hang(crate::env::var("WW_STEP_HANG_S").ok().as_deref())?;
     let liveness = Arc::new(liveness::Liveness::default());
     // The HTTP limits (review M4) were read and logged by `Startup::bind`, before the model load.
     // Built before warm_up so a WW_TOKENIZER=fast|parallel boot with an unsupported tokenizer.json fails in
@@ -1599,6 +1618,8 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
         swap_quantum_steps: limits.quantum,
         live: live::Live { requests_enabled: config.metrics_requests, ..live::Live::default() },
         liveness: liveness.clone(),
+        step_hang_s: step_hang.map_or(0, |d| d.as_secs()),
+        step_watch: crate::step_watch::global().clone(),
         ..Metrics::default()
     }));
     let bound_metrics = metrics.clone();
@@ -1649,8 +1670,6 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
             // `engine` (with the prefix tier: its drop flushes pending persists) is dropped here.
         })?;
     let fault_liveness = liveness.clone();
-    // Why the engine was down when the listener began to stop (`None`: up): decides the exit code.
-    let mut down_at_stop = None;
     let served = runtime.block_on(async {
         // Signal handlers only from here: SIGTERM during the load stops the process as before.
         let mut terminate =
@@ -1659,6 +1678,9 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
         gate.ready(app);
         lock_metrics(&bound_metrics).serving_since = Some(Instant::now());
+        // Pass 3, Q2: the step watchdog, from serving on (boot and warm-up never trip it); it ends
+        // with the runtime.
+        tokio::spawn(liveness::step_watchdog(fault_liveness.clone(), crate::step_watch::global().clone(), step_hang));
         eprintln!("serving {served} on {local} (engine: {ENGINE_NAME}; api key: {auth})");
         let fault = tokio::select! {
             _ = terminate.recv() => false,
@@ -1668,7 +1690,6 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
                 true
             }
         };
-        down_at_stop = fault_liveness.reason();
         stopping.store(true, Ordering::SeqCst);
         stop.notify_one();
         // A fault shutdown gives open connections `DRAIN` to finish, then stops waiting.
@@ -1693,43 +1714,70 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
             None => Ok(()),
         }
     });
-    // Review H1: the engine is down and WW_FAULT_EXIT_SECONDS is on: exit non-zero. The inference
-    // thread may be dead or stuck in the faulted device, so it gets a bounded wait only (review F3):
-    // once the runtime's tasks (and with them the job queue's senders) are gone it leaves its loop
-    // and drops the engine, whose prefix tier writes its pending persists (host-only disk I/O). A
-    // thread still stuck after the wait leaves that to `persist::flush_process` (review N2).
-    if let Err(down) = liveness::exit_result(down_at_stop.as_deref(), fault_exit) {
+    // Review H1: the engine is down and WW_FAULT_EXIT_SECONDS is on: exit non-zero. Pass 3, Q1: the
+    // state is read after the drain, so a fault that began during a stop's drain takes this arm too
+    // (exit 1). The worker's own exit after the stop began is no fault (`stopping`, review F1).
+    let down = liveness::exit_result(fault_liveness.reason().as_deref(), fault_exit);
+    let status = i32::from(down.is_err());
+    let runtime = if down.is_err() {
+        // The inference thread may be dead or stuck in the faulted device, so it gets a bounded wait
+        // only (review F3): once the runtime's tasks (and with them the job queue's senders) are
+        // gone it leaves its loop and drops the engine, whose prefix tier writes its pending
+        // persists (host-only disk I/O).
         runtime.shutdown_timeout(Duration::from_secs(5));
-        match shutdown::wait_for_worker(|| worker.is_finished(), liveness::FLUSH_WAIT, Duration::from_millis(100)) {
-            shutdown::AfterFault::Join => match worker.join() {
-                Ok(()) => eprintln!("inference thread ended (prefix tier flushed)"),
-                Err(_) => eprintln!("inference thread ended with a panic (prefix tier flush not confirmed)"),
-            },
-            shutdown::AfterFault::HardExit => {
-                // Prefix review pass 2, N2: the engine drop that flushes the prefix tier never runs on
-                // a stuck thread; its parked and pending writes need no GPU, so they are written here
-                // first (bounded by PERSIST_FLUSH_WAIT).
-                let flushed = crate::prefix::persist::flush_process(liveness::PERSIST_FLUSH_WAIT);
-                eprintln!("{}", liveness::stuck_flush_line(flushed));
-                // API review pass 2, N3: returning from `main` would run the C exit handlers and the
-                // CUDA runtime's teardown under a thread stuck in the driver, which can hang the
-                // process so the restart policy never fires. `_exit(1)` skips them.
-                eprintln!(
-                    "inference thread still busy after {} s: exiting at once without exit handlers (persists \
-                     not flushed above are lost; their temporary files are removed at the next boot)\nError: {down:?}",
-                    liveness::FLUSH_WAIT.as_secs()
-                );
-                shutdown::hard_exit(1);
-            }
-        }
-        return served.and(Err(down));
+        None
+    } else {
+        Some(runtime)
+    };
+    // Pass 3, Q1: a stop joins the inference thread with the same bound as the fault exit. The router
+    // was released above, so the job queue is closed and a healthy thread leaves its loop; a thread
+    // stuck in the driver would otherwise hold the stop until Docker's SIGKILL, and the prefix tier's
+    // parked and pending writes would be lost.
+    let joined = end_inference_thread(worker, status, down.as_ref().err());
+    if let Some(runtime) = runtime {
+        // Review L7: bounded, so a blocking task on a wedged device (a `/metrics` GPU sample)
+        // cannot hold the exit either.
+        runtime.shutdown_timeout(Duration::from_secs(5));
     }
-    // Dropping the router closes the job queue. Keep Tokio's runtime alive
-    // while outstanding encoders and the worker release their resources.
-    let joined = worker
-        .join()
-        .map_err(|_| anyhow!("inference worker panicked"));
-    served.and(joined)
+    served.and(down).and(joined)
+}
+
+/// The end of the inference thread, for the stop (`status` 0) and the fault exit (`status` 1):
+/// `shutdown::finish_worker` with `FLUSH_WAIT`, then join it, or (still busy after the wait and the
+/// host-only prefix flush) `_exit(status)` without exit handlers.
+fn end_inference_thread(worker: std::thread::JoinHandle<()>, status: i32, down: Option<&anyhow::Error>) -> Result<()> {
+    let context = liveness::stuck_context(status);
+    let flush = || {
+        // Prefix review pass 2, N2: the engine drop that flushes the prefix tier never runs on a
+        // stuck thread; its parked and pending writes need no GPU, so they are written here
+        // (bounded by PERSIST_FLUSH_WAIT).
+        let flushed = crate::prefix::persist::flush_process(liveness::PERSIST_FLUSH_WAIT);
+        eprintln!("{}", liveness::stuck_flush_line(context, flushed));
+    };
+    match shutdown::finish_worker(|| worker.is_finished(), liveness::FLUSH_WAIT, Duration::from_millis(100), status, flush) {
+        shutdown::Finish::Join => match worker.join() {
+            Ok(()) => {
+                if status != 0 {
+                    eprintln!("inference thread ended (prefix tier flushed)");
+                }
+                Ok(())
+            }
+            Err(_) if status != 0 => {
+                eprintln!("inference thread ended with a panic (prefix tier flush not confirmed)");
+                Ok(())
+            }
+            Err(_) => Err(anyhow!("inference worker panicked")),
+        },
+        shutdown::Finish::HardExit(status) => {
+            // API review pass 2, N3: returning from `main` would run the C exit handlers and the
+            // CUDA runtime's teardown under a thread stuck in the driver, which can hang the
+            // process so the restart policy never fires (fault) or the stop runs to SIGKILL. `_exit`
+            // skips them.
+            let error = down.map(|e| format!("\nError: {e:?}")).unwrap_or_default();
+            eprintln!("{context}: exiting at once with status {status}, without exit handlers or CUDA teardown{error}");
+            shutdown::hard_exit(status);
+        }
+    }
 }
 
 #[derive(PartialEq, Clone, Copy)]

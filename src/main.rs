@@ -29,6 +29,7 @@ mod restore_timing;
 mod runtime;
 mod runtime_flags;
 mod scratch_recovery;
+mod step_watch;
 mod swap;
 mod think_style;
 mod thinking_temperature;
