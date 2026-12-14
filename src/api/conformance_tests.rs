@@ -25,6 +25,8 @@ const PIECES: &[&str] = &[
     // output leaves open (end of sequence inside it).
     BAD_CALL,
     TRUNCATED_CALL,
+    // A trailing blank line (`Script::TrailingBlankLine`).
+    "\n\n",
 ];
 pub(super) const BAD_CALL: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"false\">{Paris</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
 pub(super) const TRUNCATED_CALL: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Par";
@@ -75,6 +77,9 @@ pub(super) enum Script {
     BadTool,
     /// Reasoning, text and an unterminated calls block (`TRUNCATED_CALL`).
     TruncatedTool,
+    /// Reasoning, text and a final blank line (the possible start of a calls
+    /// marker, so a `"\n\n"` stop is held back until the output ends).
+    TrailingBlankLine,
 }
 pub(super) struct Engine {
     pub script: Script,
@@ -172,6 +177,7 @@ pub(super) async fn call_with(
         Script::Text => PIECES[..6].iter().map(|p| piece(&tok, p)).collect(),
         Script::BadTool => PIECES[..6].iter().chain([&BAD_CALL]).map(|p| piece(&tok, p)).collect(),
         Script::TruncatedTool => PIECES[..6].iter().chain([&TRUNCATED_CALL]).map(|p| piece(&tok, p)).collect(),
+        Script::TrailingBlankLine => PIECES[..6].iter().chain([&"\n\n"]).map(|p| piece(&tok, p)).collect(),
     };
     let handle = tokio::runtime::Handle::current();
     let metrics = Arc::new(Mutex::new(Metrics::default()));

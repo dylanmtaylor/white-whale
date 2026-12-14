@@ -2004,7 +2004,7 @@ kind = "int"
 default = "1024"
 status = "active"
 source = "src/api/http_server.rs"
-doc = "Open HTTP connections the server accepts at once; further clients wait in the kernel's accept queue until one closes (the boot log warns at most once a minute when the cap is reached; /metrics http.connections_open)."
+doc = "Open HTTP connections the server accepts at once; further clients wait in the kernel's accept queue until one closes. While every slot is taken, kept-alive connections with no request in flight are shut down gracefully within ~1 s (/metrics http.closed_idle_at_cap), so idle clients cannot hold the slots for the idle timeout (the boot log warns at most once a minute when the cap is reached; /metrics http.connections_open)."
 note = "Integer 1..=65536, else boot fails (src/api/http_server.rs@@pub(super) const MAX_CONNECTIONS: usize = 1024;@@). Boot-only: the connection slots are created when the listener starts (server limits, class B6 of docs/notes/runtime-flags-2026-12-11.md)."
 
 [flags.WW_H_BF16]

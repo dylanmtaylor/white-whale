@@ -294,6 +294,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `closed_header_timeout` | u64 | C | Closed because the request headers did not arrive in time |
 | `closed_idle_timeout` | u64 | C | Kept-alive connections closed after the idle timeout |
 | `closed_body_stalled` | u64 | C | Closed because a request body stopped arriving |
+| `closed_idle_at_cap` | u64 | C | Kept-alive connections with no request in flight, shut down gracefully because every slot was taken |
 
 **`gpu[]`** (absent when no device is visible or with `WW_METRICS_GPU=0`): `index` (engine-visible ordinal), `mem_used`, `mem_total` (bytes, `cudaMemGetInfo` on a short-lived thread, cached 1 s; no NVML, so no UUID, utilisation or power: `ww-top` reads those from `nvidia-smi`).
 
@@ -511,7 +512,8 @@ A request that thinks can get a short instruction in front of its system prompt 
 - Streaming: each call is sent whole once its DSML block closes (arguments in one delta, never split).
 - A calls block the model writes malformed (a value that is not JSON, an unbalanced tag) or leaves open at the end of the output is returned as answer text, byte for byte, instead of failing the request (since 2026-12-13, [code review M3](docs/notes/code-review-api-2026-12-13.md#m3-a-model-dsml-slip-fails-the-whole-request)):
   - OpenAI and DeepSeek routes: the raw text in `content`, no `tool_calls` for that block, `finish_reason: "stop"` (or `"tool_calls"` when an earlier block of the same answer parsed);
-  - Anthropic: a `text` block, `stop_reason: "end_turn"`; Responses: a `message` item;
+  - Anthropic: a `text` block, `stop_reason: "end_turn"` (or `"tool_use"` when an earlier block parsed); Responses: a `message` item;
+  - the text is answer text for the [stop sequences](#stop-sequences) too: it ends before the first match, with the stop reason;
   - `/metrics` `tool_call_parse_failures` counts such blocks (not `request_errors`), and the server logs one warning line per request.
 - A calls block cut by the output limit is dropped; the answer ends with the length reason.
 - Tool results are rendered in the order of the assistant's calls, matched by id.
@@ -609,10 +611,14 @@ A stop sequence ends only the visible answer (since 2026-12-13, [code review M2]
 | The answer text | Generation ends before the match; the match is not returned. The reasoning is returned complete, and calls made before the match are kept |
 | The reasoning (thinking) | Nothing: the reasoning is not searched |
 | A tool call (its DSML block, including the blank line that opens it) | Nothing: the call is parsed and returned |
+| A calls block that does not parse, returned as text ([Tools](#tools)) | Ends generation, as in the answer: the text ends before the match |
 | Text after a tool-call block | Ends generation, as in the answer |
 
 - This matches what OpenAI and Anthropic clients expect: stops apply to the output they show. vLLM searches the whole detokenized output instead, reasoning included.
 - A match that could still be the start of a tool-call block is held back until the block is complete or ruled out, so streamed text never contains a stop sequence.
+- A match held back when the output ends (end of sequence or the output limit) ends the answer with the stop reason on every wire.
+- `stop_sequences` wins when a request sends both spellings. Two stops matching at the same place: the shorter one is reported.
+- A match that begins in answer text already sent and ends inside a calls block (a stop longer than the text before the block) does not fire.
 
 ## Errors
 
@@ -664,7 +670,7 @@ Other request errors (all 400): a final assistant message (`assistant-prefill co
 | Slow reader | Stream dropped after 3 s without reading a full buffer | `WRITE_TIMEOUT` |
 | Request headers | 30 s: from the accept on a new connection, from the next request's first byte on a kept-alive one | `WW_HTTP_HEADER_TIMEOUT_S` |
 | Idle connection | 600 s without a request in flight; also a request body that stops arriving for that long | `WW_HTTP_IDLE_TIMEOUT_S` |
-| Open connections | 1024; further clients wait in the kernel's accept queue | `WW_HTTP_MAX_CONNECTIONS` |
+| Open connections | 1024; further clients wait in the kernel's accept queue. While every slot is taken, idle kept-alive connections are shut down within ~1 s to free slots | `WW_HTTP_MAX_CONNECTIONS` |
 
 - 429 `too many pending requests`: every tokenizer slot is busy. 429 `inference queue is full`: the intake queue is full. Neither is retried by the server.
 - With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the benchmark workstation uses 65536; `deploy/.env.example` sets it).

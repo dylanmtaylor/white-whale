@@ -1982,7 +1982,11 @@ impl<S> Active<'_, S> {
         for delta in self.parser.push("", true)? {
             self.output.append(delta, stream)?;
         }
-        let length = step.finished && !step.eos && !stopped;
+        // The final push can fire a stop the parser held back while a calls
+        // marker was still possible (`Parser::push`): the answer then ended at
+        // that stop, not at the output limit, on every wire (review of
+        // review/api-semantics, F1).
+        let length = step.finished && !step.eos && self.parser.stop.is_none();
         // A calls block the model left open (or wrote malformed, `Parser::push`)
         // is answer text, not a server error (review M3). A block cut by the
         // output limit is dropped as before: `length` says why.

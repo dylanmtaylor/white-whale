@@ -984,6 +984,15 @@ pub fn tool_call_parse_failures() -> u64 {
     TOOL_CALL_PARSE_FAILURES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The earliest stop sequence in `text` (the shortest at a tie, as a
+/// token-by-token push would fire it first).
+fn earliest_stop<'s>(stops: &'s [String], text: &str) -> Option<(usize, &'s str)> {
+    stops
+        .iter()
+        .filter_map(|x| text.find(x.as_str()).map(|i| (i, x.as_str())))
+        .min_by_key(|(i, x)| (*i, x.len()))
+}
+
 fn partial_marker_len(buf: &str, marker: &str) -> usize {
     marker
         .char_indices()
@@ -1063,6 +1072,14 @@ impl Parser {
         if closed {
             raw.push_str(CALLS_END);
         }
+        // The raw block is now answer text, so the answer's stop sequences
+        // apply to it: the text ends before the earliest match and the output
+        // stops there (`push` then moves to `Phase::Done`). A match that
+        // began in answer text already sent cannot be taken back.
+        if let Some((i, stop)) = earliest_stop(&self.stops, &raw) {
+            raw.truncate(i);
+            self.stop = Some(stop.to_owned());
+        }
         Delta::Text(raw)
     }
     /// The output ended (end of sequence, not the length limit) inside a
@@ -1100,7 +1117,7 @@ impl Parser {
                 .filter(|_| text)
                 .filter_map(|x| self.buf.find(x.as_str()).map(|i| (i, x.clone())))
                 .filter(|(i, x)| control.is_none_or(|(j, _)| i + x.len() <= j))
-                .min_by_key(|x| x.0);
+                .min_by_key(|(i, x)| (*i, x.len()));
             // A stop that overlaps the start of a calls-block marker still
             // arriving waits until the marker is complete or ruled out.
             let pending = if end || control.is_some() {
@@ -1120,6 +1137,9 @@ impl Parser {
             } else {
                 control.map(|(i, c)| (i, c.to_owned()))
             };
+            // A held stop keeps the possible marker's start too: text before
+            // the stop that may open the marker is not sent yet (F3).
+            let hold = hold.map(|i| i.min(self.buf.len() - pending));
             let split = marker.as_ref().map(|(i, _)| *i).or(hold).unwrap_or_else(|| {
                 if end {
                     self.buf.len()
@@ -1167,7 +1187,8 @@ impl Parser {
             if marker.is_none() {
                 break;
             }
-            self.phase = if stopping {
+            // `stopping`, or a stop inside a malformed block returned as text.
+            self.phase = if self.stop.is_some() {
                 Phase::Done
             } else {
                 match self.phase {
@@ -1344,6 +1365,212 @@ mod tests {
             assert!(!p.incomplete_call() && p.abandon_call().is_none());
             assert_eq!(p.malformed, 1);
         }
+    }
+
+    /// What one output parses to, fed as `Active::consume` feeds it.
+    #[derive(Debug, PartialEq)]
+    struct Parsed {
+        reason: String,
+        /// Answer text between tool calls (a call starts a new segment).
+        segments: Vec<String>,
+        calls: Vec<Call>,
+        stop: Option<String>,
+        malformed: usize,
+    }
+
+    /// Pushes `chunks` until a stop fires, ends the output, and (unless it
+    /// ended at the output limit) abandons an open calls block.
+    fn drive(thinking: bool, tools: bool, stops: &[&str], chunks: &[&str], length: bool) -> Parsed {
+        let mut p = Parser::new(thinking, tools, stops.iter().map(|s| s.to_string()).collect());
+        let mut out = Parsed { reason: String::new(), segments: vec![String::new()], calls: vec![], stop: None, malformed: 0 };
+        let mut feed = |events: Vec<Delta>, out: &mut Parsed| {
+            for event in events {
+                match event {
+                    Delta::Reason(s) => out.reason += &s,
+                    Delta::Text(s) => *out.segments.last_mut().unwrap() += &s,
+                    Delta::Tool(c) => {
+                        out.calls.push(c);
+                        out.segments.push(String::new());
+                    }
+                }
+            }
+        };
+        for chunk in chunks {
+            feed(p.push(chunk, false).unwrap(), &mut out);
+            if p.stop.is_some() {
+                break;
+            }
+        }
+        feed(p.push("", true).unwrap(), &mut out);
+        if !(length && p.stop.is_none()) {
+            feed(p.abandon_call().into_iter().collect(), &mut out);
+        }
+        out.stop = p.stop.clone();
+        out.malformed = p.malformed;
+        out
+    }
+
+    /// Splits `s` at char boundaries: whole, per char, and pseudo-random cuts.
+    fn chunkings(s: &str, seed: u64) -> Vec<Vec<&str>> {
+        let bounds: Vec<usize> = s.char_indices().map(|(i, _)| i).skip(1).collect();
+        let cut = |keep: &dyn Fn(usize) -> bool| {
+            let mut parts = vec![];
+            let mut at = 0;
+            for (n, &b) in bounds.iter().enumerate() {
+                if keep(n) {
+                    parts.push(&s[at..b]);
+                    at = b;
+                }
+            }
+            parts.push(&s[at..]);
+            parts
+        };
+        let mut x = seed | 1;
+        let random: Vec<bool> = bounds
+            .iter()
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x % 3 == 0
+            })
+            .collect();
+        vec![vec![s], cut(&|_| true), cut(&|n| random[n])]
+    }
+
+    /// Review of the M2 / M3 fixes: the parse does not depend on how the
+    /// decoder splits the text (the same output fed whole, per character and
+    /// in random pieces gives the same reasoning, answer, calls and stop); the
+    /// reasoning is never cut; no answer segment contains a stop sequence,
+    /// also when a malformed calls block is returned as text (F2).
+    #[test]
+    fn stop_and_tool_parsing_do_not_depend_on_chunk_boundaries() {
+        const GOOD: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n<｜DSML｜ parameter name=\"s\" string=\"true\">x STOP\n\ny</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        const BARE: &str = "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"g\">\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        const BAD: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n<｜DSML｜ parameter name=\"n\" string=\"false\">{STOP calls</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        const OPEN: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n<｜DSML｜ parameter name=\"s\" string=\"true\">ST";
+        let fragments = ["plan", " ", "\n", "\n\n", "STOP", "é", "日本", "a<b", "calls", "!", GOOD, BARE, BAD];
+        let stop_sets: [&[&str]; 9] =
+            [&[], &["\n\n"], &["STOP"], &["\n"], &["<"], &["calls"], &["STOP", "\n\n"], &["日本"], &["é!", "a<"]];
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n as u64) as usize
+        };
+        for case in 0..400 {
+            let thinking = case % 2 == 0;
+            let tools = case % 3 != 0;
+            let mut output = String::new();
+            if thinking {
+                for _ in 0..next(4) {
+                    output += fragments[next(10)];
+                }
+                if next(5) != 0 {
+                    output += "</think>";
+                }
+            }
+            for _ in 0..1 + next(10) {
+                output += fragments[next(fragments.len())];
+            }
+            if next(4) == 0 {
+                output += OPEN;
+            }
+            let stops = stop_sets[next(stop_sets.len())];
+            for length in [false, true] {
+                let runs: Vec<Parsed> = chunkings(&output, case as u64)
+                    .iter()
+                    .map(|chunks| drive(thinking, tools, stops, chunks, length))
+                    .collect();
+                for run in &runs[1..] {
+                    assert_eq!(run, &runs[0], "case {case} {output:?} stops {stops:?} length {length}");
+                }
+                let run = &runs[0];
+                if thinking {
+                    let reasoning = output.split_once("</think>").map_or(output.as_str(), |(r, _)| r);
+                    assert_eq!(run.reason, reasoning, "case {case}: the reasoning is never cut");
+                }
+                for segment in &run.segments {
+                    for stop in stops {
+                        assert!(!segment.contains(stop), "case {case} {output:?}: {segment:?} contains {stop:?}");
+                    }
+                }
+                if !tools {
+                    assert!(run.calls.is_empty() && run.malformed == 0);
+                }
+            }
+        }
+    }
+
+    /// Review of the M2 fix: the hold-back in detail. A stop that could be
+    /// the start of a calls marker is held (nothing of it is sent), then
+    /// either becomes the marker (the call is returned, no stop) or fires
+    /// (the text before it was sent, nothing after it); at the end of the
+    /// output (EOS or the limit) a held stop fires and no text is lost.
+    #[test]
+    fn a_stop_that_may_open_a_calls_block_is_held_back() {
+        let mut p = Parser::new(false, true, vec!["\n\n".into()]);
+        assert_eq!(p.push("A", false).unwrap(), vec![Delta::Text("A".into())]);
+        assert_eq!(p.push("\n\n", false).unwrap(), vec![]);
+        assert_eq!(p.push("<｜DSML｜", false).unwrap(), vec![]);
+        assert!(p.stop.is_none());
+        let rest = " calls>\n<｜DSML｜ invoke name=\"f\">\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        assert_eq!(p.push(rest, false).unwrap(), vec![Delta::Tool(Call { name: "f".into(), args: json!({}) })]);
+        assert!(p.stop.is_none());
+        // Ruled out by the next character.
+        let mut p = Parser::new(false, true, vec!["\n\n".into()]);
+        assert_eq!(p.push("A\n\n", false).unwrap(), vec![Delta::Text("A".into())]);
+        assert_eq!(p.push("B", false).unwrap(), vec![]);
+        assert_eq!(p.stop.as_deref(), Some("\n\n"));
+        // Held at the end of the output: fires; "A" was sent, nothing is lost.
+        let mut p = Parser::new(false, true, vec!["\n\n".into()]);
+        assert_eq!(p.push("A\n\n<", false).unwrap(), vec![Delta::Text("A".into())]);
+        assert_eq!(p.push("", true).unwrap(), vec![]);
+        assert_eq!(p.stop.as_deref(), Some("\n\n"));
+        // A stop inside the marker (after its blank line): the marker's
+        // start is held with it, so the call is still parsed when the
+        // decoder splits the marker (F3: the blank line and "<｜DSML｜" used
+        // to be sent as text, the call was lost and the stop fired).
+        for stop in [" ", "<", "calls"] {
+            let mut p = Parser::new(false, true, vec![stop.into()]);
+            let mut events = vec![];
+            let block = ">\n<｜DSML｜ invoke name=\"f\">\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+            for piece in ["Hi", "\n\n", "<｜DSML｜", " calls", block] {
+                events.extend(p.push(piece, false).unwrap());
+            }
+            events.extend(p.push("", true).unwrap());
+            let call = Delta::Tool(Call { name: "f".into(), args: json!({}) });
+            assert_eq!((events, p.stop.as_deref()), (vec![Delta::Text("Hi".into()), call], None), "{stop:?}");
+        }
+        // Without tools nothing is held: the stop fires at once.
+        let mut p = Parser::new(false, false, vec!["\n\n".into()]);
+        assert_eq!(p.push("A\n\n", false).unwrap(), vec![Delta::Text("A".into())]);
+        assert_eq!(p.stop.as_deref(), Some("\n\n"));
+        // Two stops matching at one place: the shorter fires, whole or split.
+        for chunks in [&["xabc"][..], &["xa", "b", "c"]] {
+            let run = drive(false, false, &["abc", "ab"], chunks, false);
+            assert_eq!((run.segments[0].as_str(), run.stop.as_deref()), ("x", Some("ab")), "{chunks:?}");
+        }
+    }
+
+    /// Failing on main (read from the old `Parser::push`), using only the API
+    /// main had: a stop sequence fired inside the reasoning and cut it (M2),
+    /// and a malformed calls block made `push` return an error, which
+    /// `Active::consume` turned into a 500 (M3).
+    #[test]
+    fn main_regressions_stop_in_reasoning_and_malformed_call_error() {
+        let mut p = Parser::new(true, false, vec!["\n\n".into()]);
+        let mut reason = String::new();
+        for d in p.push("step 1\n\nstep 2</think>Answer", false).unwrap() {
+            if let Delta::Reason(s) = d {
+                reason += &s;
+            }
+        }
+        assert_eq!((reason.as_str(), p.stop.as_deref()), ("step 1\n\nstep 2", None));
+        let mut p = Parser::new(false, true, vec![]);
+        let bad = "Hi\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n<｜DSML｜ parameter name=\"a\" string=\"false\">{bad</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        assert!(p.push(bad, false).is_ok());
     }
 
     /// Ops review M12: the Responses wire carries the fields common to all

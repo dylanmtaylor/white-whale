@@ -199,3 +199,95 @@ fn the_open_server_warning_names_the_output_cap() {
     assert!(open_server_warning("127.0.0.1:8001", true, None).is_none());
     assert!(open_server_warning("0.0.0.0:8001", false, None).is_none());
 }
+
+/// Review of the M2 fix, F1: a stop held back at the output limit (the answer
+/// ends with a blank line that could open a calls block, then `max_tokens`)
+/// fires on the final push. Every wire reports the stop, not the limit; before
+/// the fix the Responses wire said `incomplete` while OpenAI said `stop`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_held_back_at_the_output_limit_ends_the_answer_on_every_wire() {
+    let engine = || Engine { script: Script::TrailingBlankLine, ..Engine::default() };
+    // Seven scripted tokens: four of reasoning, "Hello", " world.", "\n\n".
+    for stream in [false, true] {
+        let mut body = openai_body(DEFAULT_MODEL_ID, stream);
+        body["stop"] = json!(["\n\n"]);
+        body["max_tokens"] = json!(7);
+        let reply = call(engine(), "POST", "/v1/chat/completions", Some(body), true).await;
+        if stream {
+            let events = reply.events();
+            assert_eq!(openai_stream_field(&events, "content"), "Hello world.", "{}", reply.body);
+            assert!(events.iter().any(|(_, d)| d["choices"][0]["finish_reason"] == "stop"), "{}", reply.body);
+        } else {
+            let v = reply.json();
+            assert_eq!(v["choices"][0]["message"]["content"], "Hello world.", "{v}");
+            assert_eq!(v["choices"][0]["finish_reason"], "stop");
+        }
+        let mut body = anthropic_body(DEFAULT_MODEL_ID, stream);
+        body["stop_sequences"] = json!(["\n\n"]);
+        body["max_tokens"] = json!(7);
+        let reply = call(engine(), "POST", "/v1/messages", Some(body), true).await;
+        if stream {
+            let events = reply.events();
+            let delta = events.iter().find(|(n, _)| n.as_deref() == Some("message_delta")).unwrap();
+            assert_eq!(delta.1["delta"], json!({"stop_reason":"stop_sequence","stop_sequence":"\n\n"}));
+        } else {
+            let v = reply.json();
+            assert_eq!((v["stop_reason"].as_str(), v["stop_sequence"].as_str()), (Some("stop_sequence"), Some("\n\n")), "{v}");
+            assert_eq!(v["content"][1]["text"], "Hello world.");
+        }
+        let mut body = responses_body(DEFAULT_MODEL_ID, stream);
+        body["stop"] = json!(["\n\n"]);
+        body["max_output_tokens"] = json!(7);
+        let reply = call(engine(), "POST", "/v1/responses", Some(body), true).await;
+        if stream {
+            let n = names(&reply.events());
+            assert!(n.contains(&"response.completed".to_string()) && !n.contains(&"response.incomplete".to_string()), "{n:?}");
+        } else {
+            let v = reply.json();
+            assert_eq!(v["status"], "completed", "{v}");
+            assert!(v.get("incomplete_details").is_none_or(Value::is_null), "{v}");
+            assert_eq!(v["output"][1]["content"][0]["text"], "Hello world.");
+        }
+    }
+    // Without the stop the same output ends at the limit, the blank line kept.
+    let mut body = openai_body(DEFAULT_MODEL_ID, false);
+    body["max_tokens"] = json!(7);
+    let v = call(engine(), "POST", "/v1/chat/completions", Some(body), true).await.json();
+    let choice = &v["choices"][0];
+    assert_eq!((choice["message"]["content"].as_str(), choice["finish_reason"].as_str()), (Some("Hello world.\n\n"), Some("length")), "{v}");
+}
+
+/// Review of the M3 fix, F2: a malformed calls block returned as answer text
+/// is answer text for the stop sequences too, so the visible answer never
+/// contains a stop sequence. `BAD_CALL` holds `Paris`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_inside_a_malformed_tool_call_ends_the_answer_on_every_wire() {
+    let engine = || Engine { script: Script::BadTool, ..Engine::default() };
+    let answer = format!("Hello world.{}", &BAD_CALL[..BAD_CALL.find("Paris").unwrap()]);
+    for stream in [false, true] {
+        let mut body = openai_body(DEFAULT_MODEL_ID, stream);
+        body["stop"] = json!(["Paris"]);
+        let reply = call(engine(), "POST", "/v1/chat/completions", Some(body), true).await;
+        if stream {
+            let events = reply.events();
+            assert_eq!(openai_stream_field(&events, "content"), answer, "{}", reply.body);
+            assert!(events.iter().any(|(_, d)| d["choices"][0]["finish_reason"] == "stop"));
+        } else {
+            let v = reply.json();
+            assert_eq!(v["choices"][0]["message"]["content"].as_str(), Some(answer.as_str()), "{v}");
+            assert_eq!(v["choices"][0]["finish_reason"], "stop");
+        }
+        let mut body = anthropic_body(DEFAULT_MODEL_ID, stream);
+        body["stop_sequences"] = json!(["Paris"]);
+        let reply = call(engine(), "POST", "/v1/messages", Some(body), true).await;
+        if stream {
+            let events = reply.events();
+            let delta = events.iter().find(|(n, _)| n.as_deref() == Some("message_delta")).unwrap();
+            assert_eq!(delta.1["delta"], json!({"stop_reason":"stop_sequence","stop_sequence":"Paris"}));
+        } else {
+            let v = reply.json();
+            assert_eq!(v["content"][1]["text"].as_str(), Some(answer.as_str()), "{v}");
+            assert_eq!((v["stop_reason"].as_str(), v["stop_sequence"].as_str()), (Some("stop_sequence"), Some("Paris")));
+        }
+    }
+}
