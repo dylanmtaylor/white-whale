@@ -509,6 +509,240 @@ The head-parallel row came out of an identity investigation (§2, traps;
 head, the adaptive draft, decode-priority prefill interleave, a larger idle-prefill cap, lenient acceptance, thinking
 temperature 0, the terse thinking style and a CPU-specific build (§5).
 
+### Phase I. Planning decode, prompt-side gaps and a code review (2026-12-12 to 12-13)
+
+**Starting point.** After Phase H vLLM still led on four coding-agent measures:
+
+| Measure | White Whale | vLLM | Source |
+|---|---:|---:|---|
+| Planning C1, T = 1 (tok/s) | 161.8 | 188.0 | [planning-gap ledger](docs/notes/planning-gap-ledger-2026-12-12.md) |
+| Matched user-turn TTFT, median (s) | 1.04 / 1.20 | ~0.2 | [session S](benchmarks/reports/session-s-20261213.md), [CHANGELOG](CHANGELOG.md) |
+| Six cold 25.6k edits sharing a prefix, slowest first token (s) | 3.46 / 3.54 | 2.67 | [session W](benchmarks/reports/session-w-20261213.md) |
+| Six cached ~401k contexts, last first token (s) | 2.46 / 2.95 | 1.45 | [session Y](benchmarks/reports/session-y-20261213.md) |
+
+Thirteen GPU sessions (Q to AD; session V, the vLLM re-comparison, paused after N1 and V1) worked through them
+([ledger, sessions Q–AD](benchmarks/experiment-ledger.md)). Decode levers were bracketed against controls on both
+sides at two T = 1 seed bases (1000 and 20261210) on identical text.
+
+**Promoted** (each image is in the [CHANGELOG](CHANGELOG.md); outputs bit-identical unless the row says otherwise):
+
+| Change | Image | Measured | Source |
+|---|---|---|---|
+| Split sampled verification (`WW_SPEC_VERIFY_SPLIT=64`): 64 GPU blocks per verify row instead of one | `cc596d8` | Planning C1 T = 1 step −0.32 to −0.40 ms, +2.0 to +2.5 % | [session Q](benchmarks/reports/session-q-20261212.md) |
+| Own-output reuse, round 5 (`WW_IDLE_OWN_OUTPUT=1`) | `34713c6` | Matched user-turn median 1.04 / 1.20 → 0.24 / 0.25 s; multi-turn greedy texts change | [session S](benchmarks/reports/session-s-20261213.md) |
+| PDL on the decode step's same-stream chains (`WW_PDL=1`) | `e2b992d` | Planning C1 T = 1 +1.83 to +1.91 %, step −0.30 ms; 2,452 launches per step | [session U](benchmarks/reports/session-u-20261213.md) |
+| Share extents at a common cold step end (`WW_PREFIX_SHARE_EXTENT=step`) | `f82531f` | Six cold 25.6k edits 3.46 / 3.54 → 2.63 / 2.63 s | [session W](benchmarks/reports/session-w-20261213.md) |
+| Chain eviction in the RAM prefix tier (`WW_PREFIX_EVICT=chain`) | `c7d35c8` | First warm C6 wave after the prime 511.4 → 542.9 tok/s (+6.2 %), wave-1 restores 5/1 → 6/0 RAM/disk | [session X](benchmarks/reports/session-x-20261213.md) |
+| Async disk restores, exact fast tokenizer, XXH3 checksums (`WW_PREFIX_RESTORE_ASYNC=1`, `WW_TOKENIZER=fast`) | `7e6a429` | Six cached ~401k contexts 2.46 / 2.95 → 0.82 s | [session Y](benchmarks/reports/session-y-20261213.md) |
+| Normaliser prefetch in the split verify (`WW_SPEC_VERIFY_PREFETCH=8`) | `3e03ef8` | Planning step −0.20 / −0.15 ms | [session AA](benchmarks/reports/session-aa-20261213.md) |
+| Hop waits fused into their consumer kernels (`WW_DECODE_FUSE=hop`) | `bccab1e8` | Planning step −0.24 / −0.17 ms, ~284 launches fewer per step | [session AB](benchmarks/reports/session-ab-20261213.md) |
+| Planning-weighted cold plan (`WW_COLD_PLAN=/plans/cold-planning.json`) and queue pins (`WW_PREFIX_QUEUE_PIN=1`) | `a6c6072` | Planning misses per step −44.5 / −42.0 %, step −0.53 / −0.52 ms; pins remove the last synchronous restore fallback | [session AC](benchmarks/reports/session-ac-20261213.md) |
+| The review fixes, settings unchanged | `4c1fe9e` | Planning step −0.094 / +0.007 ms against `a6c6072`, identical texts | [session AD](benchmarks/reports/session-ad-20261213.md) |
+
+#### I1. The decode step on planning text
+
+Round 1 of the planning-gap ledger split vLLM's lead (188.0 against 161.8 tok/s) into 43 % T = 0 step cost at equal
+rows, 36 % the T = 1 sampling path, 8 % the drafter head and smaller parts. Session O's trace put 0.617 ms of the
+sampling path in one kernel: `spec_verify_rows` ran one block per row over the whole vocabulary
+([planning-gap ledger](docs/notes/planning-gap-ledger-2026-12-12.md)).
+
+- **Split verification (session Q).** The verify runs as three launches with the normalisers in the single block's
+  order, so it is bit-identical by construction. 64 blocks per row won; keeping the draft ids on the GPU added only
+  −0.04 / −0.02 ms and was not promoted ([session Q](benchmarks/reports/session-q-20261212.md)).
+- **PDL (sessions R, T, U).** Each converted kernel is compiled twice; the plain instantiation keeps the pre-PDL SASS.
+  - Session R: −0.36 to −0.51 ms per planning step, but the image cost +1.2 to +1.5 % with the flag off, so the merge
+    gate failed ([session R](benchmarks/reports/session-r-20261213.md)).
+  - Session T: the lean build removed the flag-off cost, but +2.24 / +1.27 % against the two controls missed the
+    +1.5 % gate on the closing side ([session T](benchmarks/reports/session-t-20261213.md)).
+  - Session U: five-arm C P C P C brackets at both seeds gave +1.83 to +1.91 % and promotion
+    ([session U](benchmarks/reports/session-u-20261213.md), [note](docs/notes/pdl-decode-2026-12-12.md)).
+- **Decode graphs at planning contexts: killed (session Q).** Bit-identical, but +1.49 / +1.54 ms per planning step
+  against eager launches ([note](docs/notes/decode-graph-50k-2026-12-12.md)).
+- **Decode expert balance: not promoted (session Q).** Replicas of hot experts on the lighter GPU gave −0.13 / +0.03
+  and −0.14 / −0.08 ms (two variants, seed 1000, against the two neighbouring controls); the gate was −0.15 ms at
+  both seeds ([note](docs/notes/expert-balance-2026-12-12.md)).
+
+After PDL planning C1 T = 1 stood at 168.8 / 166.7 tok/s against vLLM's 188 (session U). Round 2 (I5) took it from
+there.
+
+#### I2. Agent turns: own-output reuse
+
+A user turn re-sends the previous prompt plus the engine's own answer, and White Whale re-prefilled those ~8k tokens
+(~1.4–1.6 s per user turn) ([ledger, open items](benchmarks/experiment-ledger.md#open-items-2026-12-09),
+[turn-TTFT note](docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md)). Own-output reuse prefills the next turn, as
+the client will re-send it, at idle on the cold step rule, so a restore equals a cold prefill. The earlier rounds
+(sessions N, P, R) were exact but failed a speed or cost gate.
+
+- **Round 4 (session R):** matched user turns 0.215–0.274 s against 0.93–1.51 s, but a Codex-like client was proven
+  by one exact re-send of an empty-reasoning turn, and a drop-reasoning client waited 161 ms once behind a replay
+  admitted 10 ms after its request arrived ([session R](benchmarks/reports/session-r-20261213.md)).
+- **Round 5 (session S), promoted.** The proof semantics ([CHANGELOG](CHANGELOG.md), `34713c6`;
+  [review](docs/notes/own-output-r5-2026-12-13-review.md)):
+  - a conversation is replayed only after an exact re-send of a turn with a non-empty reasoning, or when its first
+    prompt already shows a re-sent reasoning in a tool-call turn;
+  - an exact re-send of an empty-reasoning turn is neutral;
+  - clients that drop the reasoning get no replay and never wait, and no replay step starts while a request is
+    arriving.
+- **Costs that ship with it:** end clips change multi-turn greedy texts (restored = cold still holds), so cached
+  conversations start cold once; disk writes rose 8.70 → 12.68 GB at six sessions (session R); thinking-off
+  conversations are never proven, so they get no reuse ([ledger](benchmarks/experiment-ledger.md#open-items-2026-12-09)).
+
+#### I3. Prompt side: burst order, share extents, chain eviction
+
+The design note took on two prompt-side gaps: the six-client 404k burst (first / mean TTFT 180.0 / 180.7 s under
+round robin against vLLM's 49.1 / 159.1 s) and the six-edit fan-out
+([burst and share-extent note](docs/notes/burst-ttft-and-share-extents-2026-12-13.md)).
+
+- **Share extents (session W), promoted.** A follower may restore its leader at a common cold step end, not only at a
+  chunk multiple. The six followers restore 25,600 tokens and prefill 25 rows instead of 1,049; every hash equals a
+  cold `WW_PREFIX_SHARE=0` reference ([session W](benchmarks/reports/session-w-20261213.md)).
+- **Arrival order with burst eviction (session W), not promoted.** First / mean / last TTFT 30.9 / 107.0 / 183.0 s
+  with identical hashes, but the first warm C6 wave ran −3.9 % below round robin (gate ±3 %; plain arrival order
+  −9.2 %). The CHANGELOG row for `f82531f` gives −4.0 %; the report's −3.9 % is used here.
+- **Why the first wave lost.** An entry-level replay of session W reproduced every arm's RAM bytes: staggered stores
+  sent the earliest prompts' `last_prefix` checkpoints to disk. `chain` evicts superseded checkpoints first
+  (shallowest first), which kept all six in RAM under either order (note §9).
+- **Chain eviction (session X), promoted** for round robin: +6.2 % on the first warm wave, the 400k essays' second
+  pass no worse ([session X](benchmarks/reports/session-x-20261213.md)).
+- **Arrival order with `chain` (session X), not promoted.** The first wave passed (−1.9 %), but the closed-loop
+  user-turn median rose 1.71 → 2.29 / 2.42 s.
+- **Protect-last (`WW_PREFIX_PROTECT_LAST`), not promoted twice.**
+  - Session X: 11 of 15 own-output images fell back to disk and the essays restored 0/6 from RAM.
+  - A CPU correction found the cause: a restore released the protection before the replay image was stored (note
+    §11).
+  - Session AA, on the fixed image: the essays recovered (3/3, 0.79 s), but own-output disk fallbacks were still 11
+    against 2. Six protected ~370k entries leave no room for the next image
+    ([session AA](benchmarks/reports/session-aa-20261213.md)).
+
+#### I4. Restoring cached contexts
+
+The six cached ~401k contexts took 2.6 s against vLLM's 1.5 s. The copy was not the cost (~0.05 s at 50 GB/s per
+GPU); the time was request preparation plus serial disk reads and SHA-256 on the scheduler thread
+([context-restore note](docs/notes/context-restore-400k-2026-12-13.md)).
+
+| Part | Before | After (session Y) | How |
+|---|---:|---:|---|
+| Request preparation (tokenising ~1.4 MB) | 0.48–0.59 s | 10–17 ms | `WW_TOKENIZER=fast`: own scanners plus a port of HF's BPE loop |
+| One disk restore | 0.38–0.44 s, serial | 0.13–0.18 s, started at queue time | `WW_PREFIX_RESTORE_ASYNC=1`: reader threads |
+| Checksum of a 722.8 MB snapshot | SHA-256 320.8 ms | XXH3 15.5 ms | `WW_PREFIX_CHECKSUM` default `xxh3`; the file magic names the algorithm |
+| Pass-2 last first token | 2.46 / 2.95 s | **0.82 s** (vLLM 1.45 s; all-warm floor 0.69–0.71 s) | |
+
+The CHANGELOG row gives the preparation time as 0.49–0.59 s; the report's 0.48–0.59 s is used here.
+
+- **Tokenizer premise corrected.** The regex was not the cost: HF's split search took 27–37 ms of a 337–407 ms encode,
+  and the rest was offset bookkeeping. The fast path produced identical ids on every fixture, 1,111,110 exhaustive
+  edge strings and 200,000 random samples ([tokenizer note](docs/notes/tokenizer-fast-2026-12-13.md)).
+- **An older image discards XXH3 files** (it does not know the magic): one cold prefill each after a rollback
+  ([CHANGELOG](CHANGELOG.md), `7e6a429`).
+- **O_DIRECT restores, killed (session AB).** The CPU bench had read a cold 721 MB file in 53.5 ms instead of 197 ms.
+  In the engine the direct reads took 0.22–58 s against 0.15–0.17 s buffered, and pass 2 took up to 58.6 s
+  ([session AB](benchmarks/reports/session-ab-20261213.md), note §11).
+- **Queue pins (session AC), promoted.** A queued request's RAM hit is pinned until admission, so it is never lost to
+  the images the async reads insert: synchronous fallbacks 1 / 0 → 0 / 0, pass 2 flat
+  ([session AC](benchmarks/reports/session-ac-20261213.md)).
+- **PCIe and NVMe audit.** Per copy the GPU links ran at the Gen5 x16 rate (pinned H2D 57.5 GB/s, peer 56.5 GB/s), but
+  each link was busy only 3–6 % of a C1 decode window. More copy streams or engines cannot help; the slow paths were
+  the serial ones above ([audit](docs/notes/pcie-nvme-bandwidth-audit-2026-12-13.md),
+  [session Z](benchmarks/reports/session-z-20261213.md)).
+
+#### I5. Planning-gap round 2: where the last ~11 % sits
+
+The round-2 note started from 168.8 / 166.7 tok/s at 15.77 / 16.35 ms and 2.66 / 2.73 tokens per step, against
+vLLM's 188 at 16.9 ms and 3.17 tokens. At White Whale's tokens per step the gap needs a 14.15 ms step (−1.6 ms)
+([round-2 note §0](docs/notes/planning-gap-round2-2026-12-13.md)).
+
+Session Z traced both engines on the same fixture (note §7):
+
+| Part of a planning T = 1 step | White Whale | vLLM |
+|---|---|---|
+| Step, traced | 18.63 ms (15.79 untraced) | 16.58 ms (16.86 untraced) |
+| Launches | ~3,530 | two graph launches (1,418 kernels in the target graph) |
+| Both GPUs working | 4.86 ms, 26 % of the step | 12.77 ms, 77 % |
+| Host | Replay with an infinitely fast host: −2.41 to −2.96 ms (the CPU model had said −1.02) | 0.55 ms of eager kernels and host between replays |
+| Expert misses | 0.39 ms on the critical path (traced), 3.4 uploads per step | CPU-expert waits 1.14–1.19 ms inside the graph |
+| Engram gather | | NVMe gather 1.35–1.75 ms inside the graph |
+| Drafter | 1.79 ms | 1.07 ms |
+
+vLLM's misses cost more than White Whale's. Its lead comes from both cards working 77 % of the step, two graph
+launches instead of ~3,530 and 6 verified rows per step. The lever list (note §3 summary, §8–§14):
+
+| Lever | Modelled | Measured | Verdict |
+|---|---|---|---|
+| Normaliser prefetch / q-fold hoist in the split verify (e1 + e2) | −0.1 to −0.2 ms | prefetch 8: −0.20 / −0.15 ms; hoist −0.12 / −0.10 | Prefetch promoted (session AA); hoist off |
+| Exact launch-fusion groups `prep`, `hop`, `entry` | −0.25 to −0.47 / −0.21 to −0.39 / −0.14 to −0.24 ms | +0.89 / +0.94, **−0.24 / −0.17**, −0.04 / +0.05 ms | `hop` promoted (session AB); `prep` rejected; `entry` flat |
+| Planning-weighted cold plan (g1) | 35 % fewer misses (simulated); coding misses about double | −44.5 / −42.0 % misses, step −0.53 / −0.52 ms; C6 after planning 98.4 → 70.5 misses per step | Promoted (session AC) |
+| Adaptive cache cap (g2) | −0.2 to −0.5 ms | Room probe: 1,039–1,215 MiB free per GPU, room −1.0 to −2.0 GiB | Killed before its arms (session AA) |
+| Device-side gate (b4) | −0.05 to −0.10 ms | CPU trace analysis: ceiling ~−0.045 ms traced, net ~−0.02 (estimate) | Not built (below the −0.03 kill line) |
+| Batch drafter select (part of b4's ceiling) | −0.018 ms traced | −0.0094 / −0.0087 ms | Kept off (bar −0.01; session AC) |
+| Drafter dense split (b1) | −0.15 to −0.25 ms | Already split above 32M elements; halving the rest for free −0.046 / −0.059 ms, hop cost +0.16 | Not built |
+| Resident dispatch (c) | −0.31 / −0.48 ms (replay) | **+3.88 / +4.07 ms** per step | Rejected (session AD) |
+
+- **Resident dispatch.** The host stopped waiting for each layer's routes; the device served a missing expert from its
+  pinned host copy inside the expert pass. Gates 1–4 passed (premise, padding, identity with forced misses, a
+  12-minute stress), but each host-served route cost ~1.0–1.2 ms, the pass reading a 12.7 MiB expert over PCIe. The
+  note had estimated +0 to +95 µs per miss layer ([resident-dispatch note](docs/notes/resident-dispatch-2026-12-13.md),
+  [session AD](benchmarks/reports/session-ad-20261213.md)).
+- **The cold plan beat its own simulation.** The simulator assumed independent rows and missed token locality; after
+  planning the C6 coding fixture ran 490.3 → 539.2 tok/s (note §14).
+- **Where planning stood at the end.** The session AC controls ran 170.3 / 168.4 tok/s (15.63 / 16.19 ms), and the cold
+  plan took the step to 15.10 / 15.66 ms (+3.5 / +3.4 %) ([session AC](benchmarks/reports/session-ac-20261213.md)).
+  vLLM's reference is 188.2 / 187.7 tok/s.
+
+#### I6. The code-review loop and what it left behind
+
+On 2026-12-13 five read-only CPU reviews covered the engine at `main` `adeeecf6`. Each area was reviewed again after
+its fixes merged, until a pass found no new High or Medium finding; the loop closed after ops pass 8
+([ledger, serving status](benchmarks/experiment-ledger.md)).
+
+| Area | Passes | Defect classes found and fixed | Notes |
+|---|---:|---|---|
+| HTTP API, scheduler, liveness | 4 | Liveness: a worker panic or sticky CUDA fault left `/health` at 200, so `restart: always` never fired; no step watchdog. Cancellation counted as errors. Stop sequences matched inside reasoning and tool calls. A malformed tool call returned HTTP 500. No header, idle, write or drain deadlines | [pass 1](docs/notes/code-review-api-2026-12-13.md) … [pass 4](docs/notes/code-review-api-pass4-2026-12-13.md) |
+| Rust GPU runtime | 2 | A timed-out hop-fusion step was committed (the step check ran before the last pollers); the panic and health gap | [pass 1](docs/notes/code-review-runtime-2026-12-13.md), [pass 2](docs/notes/code-review-runtime-pass2-2026-12-13.md) |
+| Native kernels | 2 | One hop timeout made every later wait of the step spin its 10 s bound (up to ~40 min per failed step): fixed with an abort word. A tiny positive temperature overflowed `s/tp` and committed the drafter's token: below 1e-6 is now greedy. A race on the slow builder's missing counter | [pass 1](docs/notes/code-review-native-2026-12-13.md), [pass 2](docs/notes/code-review-native-pass2-2026-12-13.md) |
+| Prefix tier | 3 | The snapshot key covered neither the engine build nor most prompt-path flags: it now carries a prompt-path epoch, so the first boot of `4c1fe9e` misses every stored snapshot once. Also a reader-slot leak, orphaned `.tmp` files, unbounded persist threads, pins that could fill the tier | [pass 1](docs/notes/code-review-prefix-2026-12-13.md) … [pass 3](docs/notes/code-review-prefix-pass3-2026-12-13.md) |
+| Build, ops, harness, tests | 8 | Garbage `WW_*` values booted silently (19 numeric parses fell back): now `invalid environment`, fatal for unknown names with `WW_STRICT_ENV=1`. Harness drivers stopped production without a restore. Tag-less builds moved `latest`. No GPU lock for tests. Rollback lost its target. Tests reached real docker | [pass 1](docs/notes/code-review-ops-2026-12-13.md) … [pass 8](docs/notes/code-review-ops-pass8-2026-12-13.md) |
+
+- Session AD validated the fixes on the GPU and `white-whale:4c1fe9e` became production at 23:20 PST, settings and
+  outputs unchanged ([session AD](benchmarks/reports/session-ad-20261213.md)).
+- Ops pass 8's four Medium findings (W1–W4: the `previous` tag, the lock kept by helper loops, `tools/ww up` beside a
+  running harness engine) have no fix on `main` yet.
+
+**The incident.** On 2026-12-13 at 19:35, a CPU test (`test_turn_ttft.py`) ran a refused step without stubs, from a
+worktree, and reached the production checkout's `tools/ww up` and the real docker. Session AD was booting its own
+engine on the same GPUs; that boot failed, and production's first boot hit CUDA out of memory before it recovered
+([ops pass 4, incident](docs/notes/code-review-ops-pass4-2026-12-13.md),
+[route](docs/notes/code-review-ops-pass5-2026-12-13.md)).
+
+**Tooling that came out of the loop:**
+
+| Tool | What it does | Source |
+|---|---|---|
+| Test sandbox (`tests/_sandbox.py`) | Deny stubs for `docker`, `nvidia-smi` and systemd first on `PATH`; private lock, marker and checkout paths; `WW_TEST_SANDBOX=1` makes `tools/ww` and `build-image.sh` refuse; a test that reaches a stub fails | [testing](docs/testing.md#test-sandbox) |
+| Build wrapper (`tools/ww_build.sh`) | Every cargo and image build in a memory-capped user scope (24G high / 32G max by default), frozen while a benchmark window is open; tests run unfrozen once no GPU session runs; a watchdog stops builds whose wrapper was killed | [`tools/ww_build.sh`](tools/ww_build.sh) header |
+| nvcc object cache | The 20 CUDA units compile in parallel and unchanged ones come from a shared content-addressed cache: nvcc stage 89 s serial, 17.5–19.2 s parallel cold, 0.8–1.0 s warm; `libwhitewhale.a` byte-identical | [nvcc build cache](docs/notes/nvcc-build-cache-2026-12-13.md) |
+| Promote-based rolls | `LATEST=1 deploy/build-image.sh promote` moves the tested image, not a rebuild; `white-whale:previous` records the replaced image for `tools/ww rollback` | [ops pass 5](docs/notes/code-review-ops-pass5-2026-12-13.md), [pass 7](docs/notes/code-review-ops-pass7-2026-12-13.md) |
+| GPU job lock | Every harness driver and GPU test takes one lock; a session's own children re-enter it; a refusal names the holder's pid | [harness README](benchmarks/harness/README.md#gpu-job-lock), [ops pass 6](docs/notes/code-review-ops-pass6-2026-12-13.md) |
+
+#### I7. The dashboard
+
+`ww-top` gained `/metrics` v3 and the full paged layout in `white-whale:32cd104`
+([session R](benchmarks/reports/session-r-20261213.md)). The `ww-top` commits of 2026-12-12 to 12-14 fixed what
+it showed ([dashboard guide](docs/dashboard.md)):
+
+- per-concurrency decode maxima (C1 / Cn), sidebar-tree navigation, arrow keys only;
+- "max seen" is the best steady rate, counted only over samples with no request started or finished inside them; a
+  short request between two polls had shown a "1 request max" of 998 tok/s;
+- the prompt rate is a 5-second average (chunks land 12k tokens at a time), and a request reading its prompt shows
+  tokens done of total and its read rate;
+- no average for requests with fewer than 2 generated tokens or 50 ms of decode;
+- the prompt session maximum uses the last-big-prompt basis; the smoothed peak had read 2,406 tok/s below a last big
+  prompt of 3,418 (2026-12-14).
+
+**Rejected or parked** in this phase: decode graphs and expert balance at planning contexts, the device-resident
+draft ids, arrival order with `burst` or `chain`, protect-last, O_DIRECT restores, the 128 MiB text cache, the
+q-fold hoist, the `prep` and `entry` fusion groups, the adaptive cache cap, the device-side gate, the drafter split,
+batch select and resident dispatch (§5).
+
 ## 4. What made the difference, ranked
 
 Ranked by the size of the measured effect on the metric each change targeted. The large multiples came from
