@@ -156,11 +156,10 @@ services:
       # The model pack, at the fixed container path.
       - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}:/mnt/models/dsv41-flash-exl3:ro
     environment:
+      # ==== 1. Your settings, from .env: WW_API_KEY and WW_GPUS are required; the rest are optional overrides ====
       # Bearer token from WW_API_KEY in .env (empty = OPEN SERVER on 0.0.0.0); the engine reads it under this name.
-      # ==== 1. Your settings, from .env: WW_API_KEY and WW_GPUS are required ====
       LITELLM_MASTER_KEY: ${WW_API_KEY:-}
       WW_MODEL_ID: ${WW_MODEL_ID:-DeepSeek V4.1 Flash}  # served model id (API.md, Overview)
-      #      Optional: RAYON_NUM_THREADS (physical core count), WW_MODEL_ID; the GPU lines follow WW_GPUS.
       RAYON_NUM_THREADS: "${RAYON_NUM_THREADS:-24}"  # host CPU threads: set to the physical core count
       CUDA_DEVICE_ORDER: PCI_BUS_ID
       NVIDIA_VISIBLE_DEVICES: ${WW_GPUS:-1,2}  # WW_GPUS: the two inference cards (host indices or UUIDs)
