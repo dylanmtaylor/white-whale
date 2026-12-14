@@ -3766,7 +3766,7 @@ kind = "float"
 default = "unset (off: the thinking segment samples at the request temperature)"
 status = "experimental"
 source = "src/thinking_temperature.rs"
-doc = "Sampling temperature of the thinking segment, in [0, 2]. While a request's output is still inside its reasoning (before </think>), each step samples the target, and WW_SPEC_SAMPLING's p and draft gate, at this value; the visible answer keeps the request's temperature. 0 = greedy reasoning; empty = off. A request's own thinking_temperature (OpenAI, Responses) or thinking.temperature (Anthropic) wins."
+doc = "Sampling temperature of the thinking segment, in [0, 2]. While a request's output is still inside its reasoning (before </think>), each step samples the target, and WW_SPEC_SAMPLING's p and draft gate, at this value; the visible answer keeps the request's temperature. 0 = greedy reasoning, and so is any value below 1e-6 (the greedy floor of the request wires, API.md Sampling); empty = off. A request's own thinking_temperature (OpenAI, Responses) or thinking.temperature (Anthropic) wins."
 note = "Read by the scheduler between steps, so a runtime change applies from the next step. Unset is byte-identical to the flag not existing. Step granularity, the </think> boundary cut, never-closed thinking and the trace fields (speculative-line thinking_temperature / boundary_cuts, /metrics requests[].thinking_temperature): API.md, Thinking temperature. Bracket plan benchmarks/harness/plans/thinking-temperature-bracket.md. Not in the production profile: a user-visible policy."
 
 [flags.WW_THINK_STYLE]

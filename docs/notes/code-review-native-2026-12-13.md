@@ -166,3 +166,67 @@ session. Nothing was changed; every finding is a proposal.
 - **Alignment:** float2/float4 loads on 584-, 132- and 1,024-byte records, mailbox float4, `prep` float2 gated on
   `x & 7`.
 - **RNG:** Philox uniforms are strictly inside (0, 1), so no `log(0)`.
+
+## 6. Status of the Medium findings (2026-12-13)
+
+Fixed on branch `fix/native-timeouts` (not merged). The CPU tests pass (engine `cargo test`, 2026-12-13: 816 passed, 0 failed); the GPU arms are written and listed in
+[`tools/test_gpu.sh`](../../tools/test_gpu.sh) ("Native code review fixes") but not yet run (no GPU session).
+
+| ID | Status | Fix | Tests |
+|---|---|---|---|
+| F1 | fixed (2026-12-13) | Per-step abort word: later waits of a failed step stop within one poll | CPU `hop_fusion_abort_word_ends_a_failed_step_within_one_poll`; GPU `cuda_hop_timeout_aborts_the_step` |
+| F2 | fixed (2026-12-13) | Greedy floor at the request boundary; non-finite normaliser rejects in both verifier copies | CPU `a_tiny_request_temperature_is_greedy`, `a_tiny_temperature_is_greedy_on_every_wire`, `a_tiny_temperature_rejects_the_draft_and_commits_the_target_token`; GPU tp = 1e-40 arms |
+| F3 | fixed (2026-12-13) | Barrier after `missing = 0` in the slow builder | GPU `cuda_slow_builder_counts_every_missing_route`, then racecheck |
+
+Correction (2026-12-13, [review of these fixes](native-timeouts-2026-12-13-review.md)): aborted waits no longer count
+as timeouts (with main's R1 checks they failed the next healthy step), and the abort word is read only after 100 µs of
+spinning, not on every poll. The F1 bullets below describe the branch as first written.
+
+### F1 fix
+
+- **Word:** one per device, `accum[16]` (its own 128-byte line), 0 at boot.
+- **Epoch:** the host starts a new one per step (`ds_hop_step_begin`, called from `hop::clear_direct`; host only, no
+  launch). Every wait carries it; `HopSpin` keeps its 48 bytes (`kind` and `timing` are now `u16`, plus a `u32` epoch).
+- **Timeout:** the first wait that times out stores the epoch with `st.release.sys` after its status writes.
+- **Spin:** every poller and fused spin loads the word once per spin iteration (`ld.acquire.sys`) and stops when it
+  holds the step's epoch. A wait whose flag is already reached loads nothing more.
+- **Counting:** aborted waits go to the new status word `aborts`; `ds_hop_counters` adds them to the timeout count, so
+  `hop::check_step` fails the step as before (no change in `src/model.rs`).
+- **Bookkeeping:** sequence numbers and `pending` are untouched; an aborted wait consumes its number like a timed-out
+  one.
+- **GPU test:** ten pollers at the 10 s bound must finish in < 15 s (~100 s before); a new step's first wait still times
+  out; eight fused CTAs abort.
+
+### F2 fix
+
+- **Request boundary:** `temperature` and the thinking temperature below 1e-6 become 0 (greedy) on every wire
+  (`spec_sampling::request_temperature`, two lines in `api::prepare`; [API.md](../../API.md#sampling)).
+- **Kernels:** in `spec_verify_rows` and `spec_verify_finish`, a draft row whose normaliser is not finite rejects. Its
+  token is a draw from P with the residual key (`spec_verify_fallback`): the target's argmax at a tiny tp.
+- **Acceptance:** a non-finite P(x) or Q(x) never accepts.
+- **Models:** the reference `verify_row` and the split CPU model follow; the split stays bit-identical to the single
+  block.
+
+### F3 fix
+
+- `__syncthreads()` after `missing = 0` in `build_decode_descriptors`.
+- Siblings checked: the fast builder and the resident-dispatch builder initialise before their first barrier;
+  `ncodes` (`cpuexp.cu`) and `s_taken` (`attention_index_batch.cuh`) are correct.
+- GPU test: 2,000 builds with `WW_FAST_BUILD` unset (48 and 700 tokens), `counts[2]` equal to the host's miss count
+  every time; then `compute-sanitizer --tool racecheck` on it (command in `tools/test_gpu.sh`).
+
+### SASS and registers
+
+`tools/sass_diff.py --base origin/main`, extended to `sample.cu`, `parallel_dense.cu` and `decode_fuse.cu` (CUDA 13.5,
+`-arch=sm_120f`): 474 functions compared, only the touched kernels differ.
+
+| Kernel | Instructions | Registers (`-Xptxas -v`) |
+|---|---|---|
+| `hop_poll_kernel` (both PDL instantiations) | 74–76 → 106–108 | 16 → 20 |
+| Spin consumers: `hop_interleave_split(FuseSpin)`, `scatter_peer_spin`, `prepare(FuseSpin)`, `mx_project(FuseRound)` with `Spin` | +47 each (+34 on two `mx_project` tiles) | unchanged |
+| `build_decode_descriptors<384, 6>` | +1 | 40 → 40 |
+| `spec_verify_rows` | 1,955 → 2,438 (the fallback path) | 40 → 48 |
+| `spec_verify_finish` | 1,090 → 1,597 (the fallback path) | 40 → 46 |
+
+- No touched function spills or has a stack frame.
+- The `mx_project(FuseRound)` instantiations without the spin are byte-identical: `HopSpin` kept its size.
