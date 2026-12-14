@@ -1,0 +1,20 @@
+2026-12-13T14:45:09-08:00 holding RP1; /home free  207G
+2026-12-13T14:45:10-08:00 warm-up rc=0 {"prompt_tokens": 36, "completion_tokens": 64, "total_tokens": 100, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 64}, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 36}
+2026-12-13T14:45:10-08:00 start 400k
+2026-12-13T14:48:48-08:00 end 400k rc=0
+2026-12-13T14:48:48-08:00 start 400k2
+2026-12-13T14:49:18-08:00 end 400k2 rc=0
+2026-12-13T14:49:18-08:00 start p3a
+2026-12-13T14:49:19-08:00 end p3a rc=0
+2026-12-13T14:49:19-08:00 start p3b
+2026-12-13T14:49:20-08:00 end p3b rc=0
+2026-12-13T14:49:21-08:00 start c6
+2026-12-13T14:52:56-08:00 end c6 rc=0
+2026-12-13T14:52:56-08:00 start gz-g1
+2026-12-13T14:56:55-08:00 end gz-g1 rc=0
+2026-12-13T14:56:55-08:00 gz-g1 tok/s 174.58 app_steps 12730 metric_steps 12730 hashes {'plan-configurator-state': 'bd69ad3e1899', 'plan-fastapi-review': 'f2c88bd52bba'} misses 106636 misses/step 8.377 fetch_split/step 6.337 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 7852
+2026-12-13T14:56:55-08:00 start gz-g2
+2026-12-13T15:01:34-08:00 end gz-g2 rc=0
+2026-12-13T15:01:34-08:00 gz-g2 tok/s 206.37 app_steps 15309 metric_steps 15309 hashes {'plan-rust-async': '2c10e19dcca4', 'plan-dashboard-spec': '276dd8351570'} misses 135603 misses/step 8.858 fetch_split/step 6.756 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3522
+2026-12-13T15:01:34-08:00 fatal-grep lines: 0; xid=519
+2026-12-13T15:01:34-08:00 release: all runs done

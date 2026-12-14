@@ -1033,6 +1033,11 @@ struct Metrics {
     /// present when the variable is set or a pin was taken.
     #[serde(skip_serializing_if = "Option::is_none")]
     prefix_queue_pin: Option<crate::prefix::restore_pool::stats::QueuePinStats>,
+    /// Disk-tier write and LRU counters (`WW_PREFIX_PERSIST_*`,
+    /// `WW_PREFIX_DISK_TOUCH_S`); present when a disk tier is configured or
+    /// a persist was accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prefix_disk_io: Option<crate::prefix::persist::stats::Stats>,
     /// `WW_IDLE_OWN_OUTPUT` / `WW_PREFIX_OWN_OUTPUT_KV` counters; present
     /// when either is set (environment or runtime) or a counter moved.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1249,6 +1254,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.prefix_restore_async = crate::prefix::restore_pool::stats::stats();
     sample.prefix_restore_direct = crate::prefix::direct::stats::stats();
     sample.prefix_queue_pin = crate::prefix::restore_pool::stats::queue_pin_stats();
+    sample.prefix_disk_io = crate::prefix::persist::stats::stats();
     sample.own_output = crate::model::own_output::stats();
     sample.index_select_batch = crate::attention::index_batch::stats();
     sample.swap = s.swap.stats();

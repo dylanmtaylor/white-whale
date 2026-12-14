@@ -67,7 +67,9 @@ services:
       WW_EXPERT_PREAD: ${WW_EXPERT_PREAD:-1}
       WW_TP2_SHARD_FROM_FULL: ${WW_TP2_SHARD_FROM_FULL:-1}
       WW_HOST_PAGE_POLICY: ${WW_HOST_PAGE_POLICY:-cold}
-      WW_TP2_ASYNC_PEER: ${WW_TP2_ASYNC_PEER:-1}
+      # Off, as in production and the engine default: with it on, the concurrent 400k test hit Xid 31 in 2 of 2 runs
+      # (0 of 5 off; docs/engine.md). Base compose is never less safe than production (ops review M6, 2026-12-13).
+      WW_TP2_ASYNC_PEER: ${WW_TP2_ASYNC_PEER:-0}
       WW_TP2_GROUP_ROWS: ${WW_TP2_GROUP_ROWS:-2048}
       WW_RANK_RECLAIM: ${WW_RANK_RECLAIM:-0}
       WW_GPU_SLOT_TABLE: ${WW_GPU_SLOT_TABLE:-1}
@@ -113,6 +115,8 @@ services:
       WW_PREFIX_RAM_MIB: ${WW_PREFIX_RAM_MIB:-6144}
       WW_PREFIX_DISK_MIB: ${WW_PREFIX_DISK_MIB:-65536}
       WW_PREFIX_DIR: /prefix
+      # Unset: a /prefix the container user (WW_RUN_UID) cannot write fails the boot; 1: serve without the disk tier.
+      WW_PREFIX_DISK_OPTIONAL: ${WW_PREFIX_DISK_OPTIONAL:-}
       WW_TP_DENSE: ${WW_TP_DENSE:-1}
       WW_TP2_PREFILL: ${WW_TP2_PREFILL:-1}
       WW_PREFILL_LT: ${WW_PREFILL_LT:-1}

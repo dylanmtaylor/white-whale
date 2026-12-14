@@ -157,12 +157,18 @@ static NEW: OnceLock<BTreeMap<String, OsString>> = OnceLock::new();
 fn old() -> &'static BTreeMap<String, OsString> {
     OLD.get_or_init(|| parse_env_file("tests/fixtures/production.ds4.env"))
 }
-/// production.env without the settings added after the rename (the comparable part).
+/// production.env without the settings added after the rename (the comparable part), with the
+/// values changed after the rename mapped back to the fixture's.
 fn new() -> &'static BTreeMap<String, OsString> {
     NEW.get_or_init(|| {
         let mut m = parse_env_file("benchmarks/harness/production.env");
         for name in ADDED_AFTER_RENAME {
             m.remove(*name);
+        }
+        for (name, before, now) in CHANGED_AFTER_RENAME {
+            if m.get(*name).is_some_and(|v| v == *now) {
+                m.insert((*name).to_string(), OsString::from(*before));
+            }
         }
         m
     })
@@ -190,7 +196,12 @@ const ADDED_AFTER_RENAME: &[&str] = &[
     "WW_TOKENIZER",
     "WW_SPEC_VERIFY_PREFETCH",
     "WW_DECODE_FUSE",
+    "WW_PREFIX_QUEUE_PIN",
 ];
+
+/// Production values changed after the rename: (name, fixture value, production.env value).
+const CHANGED_AFTER_RENAME: &[(&str, &str, &str)] =
+    &[("WW_COLD_PLAN", "/plans/cold-local.json", "/plans/cold-planning.json")];
 
 /// The rewritten production env boots with the identical effective configuration.
 #[test]
@@ -201,6 +212,9 @@ fn old_and_new_production_env_resolve_identically() {
     let full = parse_env_file("benchmarks/harness/production.env");
     for name in ADDED_AFTER_RENAME {
         assert!(full.contains_key(*name) && is_known(name), "{name}: listed as added but not a production.env flag");
+    }
+    for (name, _, now) in CHANGED_AFTER_RENAME {
+        assert_eq!(full.get(*name).and_then(|v| v.to_str()), Some(*now), "{name}: listed as changed");
     }
     // Same settings, key by key, once the old names are mapped.
     let mapped: BTreeMap<String, OsString> = old.iter().map(|(k, v)| (canonical_name(k), v.clone())).collect();

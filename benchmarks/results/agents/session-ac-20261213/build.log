@@ -1,0 +1,81 @@
+   Compiling ww-top v0.1.0 (/home/theo/llm/white-whale/ww-top)
+   Compiling white-whale v0.1.0 (/home/theo/llm/white-whale)
+warning: method `encode` is never used
+   --> src/chat.rs:157:12
+    |
+130 | impl Prompt {
+    | ----------- method in this implementation
+...
+157 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 4 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 15.61s
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.23kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 156B done
+#3 DONE 0.0s
+
+#4 [1/4] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#4 resolve docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 113.88MB 0.1s done
+#5 DONE 0.1s
+
+#4 [1/4] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#4 CACHED
+
+#6 [2/4] COPY target/release/white-whale /usr/local/bin/white-whale
+#6 DONE 0.1s
+
+#7 [3/4] RUN ln -s white-whale /usr/local/bin/ds4-flash-rs
+#7 DONE 0.1s
+
+#8 [4/4] COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/white-whale/
+#8 DONE 0.0s
+
+#9 exporting to image
+#9 exporting layers
+#9 exporting layers 2.2s done
+#9 exporting manifest sha256:f62cec730a81f8b279de5eef4157c5820cd772c0424fd12a4dc571772e7e2b74 done
+#9 exporting config sha256:dd78eb3eb83f8219f9fecc56c8ea8b6909ef5f8737b3aa72e1a3419bb16a6f90 done
+#9 exporting attestation manifest sha256:2c6b38de72b8400e9b88f7c85b270684971cdad5edc46be0bdcd1f71b4e69b45 0.0s done
+#9 exporting manifest list sha256:223a8b3c6c7a6a7db3eadafb7f30f3168dc817ff62d56484ece6f0513c78f760 done
+#9 naming to docker.io/library/white-whale:a6c6072 done
+#9 unpacking to docker.io/library/white-whale:a6c6072
+#9 unpacking to docker.io/library/white-whale:a6c6072 0.3s done
+#9 DONE 2.5s
+WW_ white-whale
+build-image: tagged white-whale:a6c6072

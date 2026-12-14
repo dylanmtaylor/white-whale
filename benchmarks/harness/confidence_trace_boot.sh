@@ -13,7 +13,7 @@
 #   c1     long_decode.py --clients 1 --output 768 --rounds 2      (C1 404k coding)
 #   25k    edit_scaling.py --clients 6 --waves 2 --vary 7          (decode.sh SERVER=external)
 #   essay  ESSAY=1 only: long_ctx.sh WORDS=127000 WAVES=2 (6 x 400k essays; ~10 min of cold prefill)
-# Then production is restored (lib.sh restore_production: tools/ww up) whatever happened.
+# Then production is restored by the restore rule (lib.sh restore_at_exit: tools/ww up), whatever happened.
 #
 # Image. The attributed trace line (session/step/round/source/width/sessions/committed) needs an engine built from
 # experiment/confidence-trace-replay (default-off flag; identical to r71 otherwise):
@@ -69,7 +69,7 @@ services:
 YML
 export WW_EXTRA_COMPOSE="-f $O/trace-compose.yml"
 source "$HARNESS/lib.sh"
-trap 'auth_cleanup; restore_production' EXIT
+install_restore_trap   # lib.sh: engine down, the restore rule, `production: up|DOWN` last, on any exit
 label=T
 HIST=$REPO/benchmarks/results/agents/vllm-gap-coding-20261205/histories.json
 CHECK=$REPO/benchmarks/results/agents/r71-20261206/check.py
@@ -131,7 +131,7 @@ if server_up WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW
 else
     rc=1; echo "server_up failed" >> "$O/$label.meta"; docker logs -t $SERVICE > "$O/$label.server.log" 2>&1; server_down
 fi
-auth_cleanup; restore_production; trap - EXIT
+auth_cleanup; restore_at_exit || true   # restore before the analysis; the exit trap then finds production up
 log="$O/$label.server.log"
 xa=$(xid_count)
 lines=$(grep -c 'draft-confidence ' "$log")

@@ -1,0 +1,11 @@
+  Skipped .env (real secrets; never overwritten)
+Rebuilt /home/theo/llm/lite-llm/docker-compose.yml
+Rebuilt /home/theo/llm/searxng/docker-compose.yml
+Rebuilt /home/theo/llm/models/dsv41-flash-exl3.yml
+Rebuilt /home/theo/llm/models/dsv41-flash-rust.yml
+Rebuilt /home/theo/llm/models/qwen38-flash-next-nvfp4.yml
+Rebuilt /home/theo/llm/models/white-whale.yml
+Wrote /home/theo/llm/lite-llm/litellm_config.yaml with 7 model(s)
+No model is currently running.
+Starting white-whale (white-whale)...
+
