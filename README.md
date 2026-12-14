@@ -157,14 +157,15 @@ services:
       - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}:/mnt/models/dsv41-flash-exl3:ro
     environment:
       # Bearer token from WW_API_KEY in .env (empty = OPEN SERVER on 0.0.0.0); the engine reads it under this name.
+      # ==== 1. Your settings, from .env: WW_API_KEY and WW_GPUS are required ====
       LITELLM_MASTER_KEY: ${WW_API_KEY:-}
       WW_MODEL_ID: ${WW_MODEL_ID:-DeepSeek V4.1 Flash}  # served model id (API.md, Overview)
-      # ---- Host and GPUs ----
+      #      Optional: RAYON_NUM_THREADS (physical core count), WW_MODEL_ID; the GPU lines follow WW_GPUS.
       RAYON_NUM_THREADS: "${RAYON_NUM_THREADS:-24}"  # host CPU threads: set to the physical core count
       CUDA_DEVICE_ORDER: PCI_BUS_ID
       NVIDIA_VISIBLE_DEVICES: ${WW_GPUS:-1,2}  # WW_GPUS: the two inference cards (host indices or UUIDs)
       CUDA_VISIBLE_DEVICES: "0,1"  # inside the container they are always devices 0 and 1
-      # ---- Production settings that differ from the engine defaults (CONFIGURATION.md) ----
+      # ==== 2. Production settings: leave them as they are (every value differs from the engine default; CONFIGURATION.md) ====
       WW_SWAP_DIR: /prefix/live
       WW_PREFIX_RAM_MIB: ${WW_PREFIX_RAM_MIB:-6144}  # prefix tier, RAM (6 GiB)
       WW_PREFIX_DIR: /prefix
@@ -312,7 +313,8 @@ services:
       WW_MOE_FUSED: ${WW_MOE_FUSED:-1}
       WW_SLOT_ASYNC_ALLOC: ${WW_SLOT_ASYNC_ALLOC:-1}
       WW_HEAD_PARALLEL_PREFILL: ${WW_HEAD_PARALLEL_PREFILL:-1}
-      # ---- Engine defaults, set so the prefix tier keys match deploy/compose.published.yml ----
+      # ==== End of the production settings ====
+      # ==== 3. Engine defaults, kept so prefix snapshots stay shared with deploy/compose.published.yml ====
       WW_PREFILL_ROUTER_BOUNDS: "${WW_PREFILL_ROUTER_BOUNDS:-0}"  # CPU prompt-router pruning: off
       WW_TP2_GROUP_ROWS: "${WW_TP2_GROUP_ROWS:-2048}"  # routed rows per TP2 prompt expert group
       WW_WIDE_STAGE: "${WW_WIDE_STAGE:-1}"  # wide backbone batches staged through the peer
@@ -321,6 +323,7 @@ services:
       WW_PREFILL_BATCHED_MQA: ${WW_PREFILL_BATCHED_MQA:-0}
       WW_PACKED_INDEX: ${WW_PACKED_INDEX:-1}
       WW_EXPERT_STAGED: ${WW_EXPERT_STAGED:-1}
+      # ==== End of settings ====
 ```
 
 </details>
