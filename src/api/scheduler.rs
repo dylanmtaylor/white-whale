@@ -1223,8 +1223,8 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
     }
     }));
     match run {
-        // The job queue closed: the server is shutting down.
-        Ok(()) => liveness.mark_down("inference thread exited (job queue closed)"),
+        // The job queue closed: the server is shutting down (`serve` marks the exit itself).
+        Ok(()) => (),
         Err(panic) => {
             let reason = format!("inference thread panicked: {}", super::panic_text(&*panic));
             liveness.mark_down(reason.clone());

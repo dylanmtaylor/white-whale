@@ -1590,9 +1590,14 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
     let app = router(state);
     let handle = runtime.handle().clone();
     let mut engine = ServingModel { model, swap };
+    let exited = liveness.clone();
     let worker = std::thread::Builder::new()
         .name("inference".into())
-        .spawn(move || schedule(&mut engine, &tokenizer, jobs, limits, &metrics, &handle))?;
+        .spawn(move || {
+            schedule(&mut engine, &tokenizer, jobs, limits, &metrics, &handle);
+            // A panic marked the engine down inside `schedule`; a return means the queue closed.
+            exited.mark_down("inference thread exited (job queue closed)");
+        })?;
     let fault_liveness = liveness.clone();
     let served = runtime.block_on(async {
         // Signal handlers only from here: SIGTERM during the load stops the process as before.
