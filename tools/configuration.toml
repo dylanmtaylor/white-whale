@@ -2441,7 +2441,7 @@ default = "4096"
 status = "build"
 source = "build.rs"
 doc = "Size limit of the nvcc object cache; after each build the least recently used objects (by mtime) are evicted down to it."
-note = "One full-feature build stores ~20 objects (see docs/setup.md, Native build). Read by build.rs@@let limit = nvcc::cache_limit(str_var(\"WW_NVCC_CACHE_MIB\").as_deref()).unwrap_or_else(|e| panic!(\"{e}\"));@@."
+note = "One full-feature build stores 20 objects, 16 MiB (docs/notes/nvcc-build-cache-2026-12-13.md). Read by build.rs@@let limit = nvcc::cache_limit(str_var(\"WW_NVCC_CACHE_MIB\").as_deref()).unwrap_or_else(|e| panic!(\"{e}\"));@@."
 
 [flags.WW_NVCC_JOBS]
 group = "build"

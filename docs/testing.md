@@ -63,6 +63,10 @@ The production image is always built with both native features: `deploy/build-im
 
 `build.rs` runs nvcc in parallel and reuses objects from the shared cache ([Native build](setup.md#native-build)).
 
+- **Shared target directory:** when another checkout built last, `tools/ww_build.sh` runs `cargo clean -p` on the
+  workspace packages, which deletes the engine's `OUT_DIR` objects. The cache (`~/.cache/white-whale-nvcc`) lives
+  outside every target directory, so `clean -p` never touches it and the kernels come back from it: such a rebuild
+  costs the Rust compile of the engine, not the nvcc compile of every unit ([measurements](notes/nvcc-build-cache-2026-12-13.md)).
 - `tests/nvcc_cache.rs` (no GPU) covers the cache key (every flag, define, header byte, dependency path and toolchain
   change misses; another `OUT_DIR` hits), the `tmpxft` normalisation, the settings and the LRU eviction. With nvcc
   present it also compiles a small unit: a cache hit equals a fresh compile byte for byte, a touched but unchanged
@@ -71,8 +75,9 @@ The production image is always built with both native features: `deploy/build-im
   build. Both give the same `libwhitewhale.a`:
 
 ```sh
-WW_NVCC_JOBS=1 WW_NVCC_CACHE= CARGO_TARGET_DIR=/tmp/serial cargo build --release --locked --features recipe-prefill,flashinfer-prefill
-CARGO_TARGET_DIR=/tmp/parallel cargo build --release --locked --features recipe-prefill,flashinfer-prefill
+B="env -u SHELLOPTS bash tools/ww_build.sh"
+WW_BUILD_TARGET=/tmp/serial WW_NVCC_JOBS=1 WW_NVCC_CACHE= $B cargo build --release --locked --features recipe-prefill,flashinfer-prefill
+WW_BUILD_TARGET=/tmp/parallel $B cargo build --release --locked --features recipe-prefill,flashinfer-prefill
 sha256sum /tmp/serial/release/build/white-whale/*/out/libwhitewhale.a /tmp/parallel/release/build/white-whale/*/out/libwhitewhale.a
 ```
 
