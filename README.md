@@ -70,39 +70,49 @@ CPU, build toolchain, fixed sizing, the memory budget and platform caveats (PCIe
 
 ## Run
 
-Four steps build the image, configure the host, start the engine and check it. Full walk-through, the `deploy/.env` variables and both image paths: [docs/setup.md](docs/setup.md).
+Most installations run the published image `ghcr.io/theogravity/white-whale:<version>`. It is self-contained: the CUDA runtime is bundled, and only the NVIDIA driver comes from the host.
 
-- Compose runs the image `${WW_TP2_IMAGE:-white-whale:latest}`.
-- It uses the [TP2](docs/glossary.md#tp2) profile `deploy/profiles/tp2-prefill.yml`, which holds the production settings.
+- `deploy/compose.published.yml` runs it with the production settings, using plain Docker Compose.
+- Full walk-through, logs, upgrade and rollback: [Setup, Run the published image](docs/setup.md#run-the-published-image).
 
 ```sh
-# 1. Image: build this checkout as white-whale:latest (LATEST=1), or pull a release and pin it (tools/ww switch-image TAG)
-LATEST=1 env -u SHELLOPTS bash deploy/build-image.sh source
-#    docker pull ghcr.io/theogravity/white-whale:<version>
-# 2. Setup: set WW_API_KEY (empty = open server on 0.0.0.0), WW_GPUS and WW_MODEL_DIR
-cp deploy/.env.example deploy/.env
-# 3. Start with the TP2 profile: creates the prefix directory, waits until healthy,
-#    and adds deploy/bundled-cuda.env for the self-contained image
-tools/ww up
-# 4. Health check: container, image, /health, /v1/models
-tools/ww status
+# 1. Requirements: two RTX PRO 6000 Blackwell cards, NVIDIA Container Toolkit, ~520 GiB NVMe (table above)
+# 2. Model pack (~328 GiB) at the pinned revision, into the compose default directory
+hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 \
+  --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /mnt/models/dsv41-flash-exl3
+# 3. The compose file: clone the repo (or fetch only the compose file and its plan, see Setup)
+git clone https://github.com/theogravity/white-whale.git && cd white-whale
+# 4. Three variables in deploy/.env, beside the compose file (an empty WW_API_KEY = open server on 0.0.0.0)
+cat > deploy/.env <<EOF
+WW_API_KEY=$(openssl rand -hex 32)
+WW_GPUS=1,2
+WW_MODEL_DIR=/mnt/models/dsv41-flash-exl3
+EOF
+# 5. Prefix tier directory (~192 GiB on NVMe; the container runs as 1000:1000, see Setup), then start
+mkdir -p ~/.cache/ds4-flash-rs/prefix && chmod 700 ~/.cache/ds4-flash-rs/prefix
+docker compose -f deploy/compose.published.yml up -d
+# 6. Check: health (no key), the model list (bearer token), the live dashboard
+curl -s http://127.0.0.1:8001/health
+set -a; . deploy/.env; set +a
+curl -s http://127.0.0.1:8001/v1/models -H "Authorization: Bearer $WW_API_KEY"
+docker exec -it white-whale white-whale top
 ```
 
-`tools/ww` (Python 3, standard library only) wraps Docker Compose with these files; every subcommand and what it runs: [Operate](docs/operate.md#commands).
+Point a client at it: send `"model": "DeepSeek V4.1 Flash"` with `Authorization: Bearer $WW_API_KEY` to the Anthropic, OpenAI or DeepSeek routes ([API.md](API.md), [serving guide](docs/serving.md)).
 
-Point a client at it in one of two ways:
-
-- Send `"model": "DeepSeek V4.1 Flash"` with `Authorization: Bearer $WW_API_KEY` to the Anthropic, OpenAI or DeepSeek routes ([API.md](API.md), [serving guide](docs/serving.md)).
-- Print a coding client's launch line: `eval "$(tools/ww client claude)"` (also `codex`, `pi`, `omp`, `opencode`).
+**Build it yourself:** the image builds from this checkout, and `tools/ww` (Python 3, standard library only) is the development path: start and stop, image pins, rollback, client launch lines such as `eval "$(tools/ww client claude)"`. Steps: [Setup on another machine](docs/setup.md#setup-on-another-machine); every `ww` command: [Operate](docs/operate.md#commands).
 
 ## Operate
 
-| Task | Command |
-|---|---|
-| Start / stop | `tools/ww up`, `tools/ww down` (graceful; up to 4 min for in-flight requests) |
-| State, logs, settings | `tools/ww status`, `tools/ww logs -f`, `tools/ww env` |
-| Metrics / dashboard | `GET /metrics` (bearer token), live view [`ww-top`](docs/dashboard.md) |
-| Upgrade / rollback | `tools/ww switch-image TAG` / `tools/ww rollback` (older tags: [CHANGELOG.md](CHANGELOG.md)), `tools/ww down` + `tools/ww up` |
+`C` stands for `docker compose -f deploy/compose.published.yml`. The `tools/ww` column is the development path from a checkout.
+
+| Task | Published image | `tools/ww` |
+|---|---|---|
+| Start / stop | `C up -d`, `C down` (graceful; up to 4 min for in-flight requests) | `tools/ww up`, `tools/ww down` |
+| State, logs | `C ps`, `GET /health`, `docker logs -f white-whale` | `tools/ww status`, `tools/ww logs -f`, `tools/ww env` |
+| Metrics / dashboard | `GET /metrics` (bearer token), `docker exec -it white-whale white-whale top` ([dashboard](docs/dashboard.md)) | The same, or `tools/ww top` |
+| Upgrade | Set `WW_VERSION=<version>` in `deploy/.env`, or use a newer copy of the compose file; then `C up -d` | `tools/ww switch-image TAG`, then `tools/ww down` + `tools/ww up` |
+| Rollback | Set `WW_VERSION=<older version>` (versions: [CHANGELOG.md](CHANGELOG.md)); then `C up -d` | `tools/ww rollback`, then `tools/ww down` + `tools/ww up` |
 
 Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wipe rule: [docs/operate.md](docs/operate.md).
 
@@ -111,7 +121,7 @@ Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wi
 | Topic | Documentation |
 |---|---|
 | Hardware, sizing, memory budget, platform | [Requirements](docs/requirements.md) |
-| Install, build or pull the image | [Setup](docs/setup.md) |
+| Run the published image, or build it yourself | [Setup](docs/setup.md) |
 | Stop, logs, metrics, flags, upgrade, rollback, prefix tier | [Operate](docs/operate.md) |
 | What runs on the benchmark workstation | [Workstation](docs/workstation.md) |
 | Production images and what changed | [CHANGELOG.md](CHANGELOG.md) |
