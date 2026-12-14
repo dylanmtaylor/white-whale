@@ -94,7 +94,8 @@ docker compose -f deploy/compose.published.yml up -d
 # 6. Check: health (no key), the model list (bearer token), the live dashboard
 curl -s http://127.0.0.1:8001/health
 set -a; . deploy/.env; set +a
-curl -s http://127.0.0.1:8001/v1/models -H "Authorization: Bearer $WW_API_KEY"
+AUTH=$(mktemp); printf 'Authorization: Bearer %s\n' "$WW_API_KEY" > "$AUTH"   # key off the command line
+curl -fsS http://127.0.0.1:8001/v1/models -H @"$AUTH"
 docker exec -it white-whale white-whale top
 ```
 
