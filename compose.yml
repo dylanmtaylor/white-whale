@@ -36,6 +36,9 @@ services:
       # Seconds the engine keeps answering 503 down before it exits for a restart (API.md "Health";
       # 0 = report only, never exit).
       WW_FAULT_EXIT_SECONDS: ${WW_FAULT_EXIT_SECONDS:-30}
+      # Work pending and no inference step completed for this long: engine down ("step hang"), then the fault exit
+      # above (API.md "Health"; 0 = off).
+      WW_STEP_HANG_S: ${WW_STEP_HANG_S:-300}
       # 1 = drop server/built-in tools (web_search, custom, mcp) instead of answering 400.
       WW_DROP_UNSUPPORTED_TOOLS: ${WW_DROP_UNSUPPORTED_TOOLS:-0}
       # Reasoning style for thinking requests (API.md "Reasoning style"): terse prepends tools/think_styles/terse.txt

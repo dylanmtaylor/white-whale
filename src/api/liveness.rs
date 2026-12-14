@@ -23,23 +23,34 @@ pub(super) const FLUSH_WAIT: Duration = Duration::from_secs(30);
 /// parked and pending disk writes, which `crate::prefix::persist::flush_process` runs host-only.
 pub(super) const PERSIST_FLUSH_WAIT: Duration = Duration::from_secs(20);
 
-/// The fault exit's log line when the inference thread did not finish: what the host-only flush
-/// of the prefix tier wrote (`flushed`: `None` = no serving tier).
-pub(super) fn stuck_flush_line(flushed: Option<crate::prefix::persist::Drained>) -> String {
-    let busy = format!("inference thread still busy after {} s", FLUSH_WAIT.as_secs());
+/// The log line of a stuck exit (the fault exit, or a stop with a stuck inference thread: pass 3,
+/// Q1): the inference thread did not finish within `FLUSH_WAIT`; what the host-only flush of the
+/// prefix tier wrote (`flushed`: `None` = no serving tier). `context` names the exit. The one
+/// "still busy" mention of the exit (pass 3, L1: it used to be logged twice).
+pub(super) fn stuck_flush_line(context: &str, flushed: Option<crate::prefix::persist::Drained>) -> String {
+    let busy = format!("{context}: inference thread still busy after {} s", FLUSH_WAIT.as_secs());
     match flushed {
-        None => format!("{busy}: exiting without waiting (no prefix tier)"),
+        None => format!("{busy}; no prefix tier to flush"),
         Some(d) if d.left == 0 => format!(
-            "{busy}: exiting without waiting; the prefix tier's disk writes finished ({} deferred written)",
+            "{busy}; the prefix tier's disk writes finished ({} deferred written)",
             d.parked
         ),
         Some(d) => format!(
-            "{busy}: exiting; {} prefix disk writes still pending after {} s are lost ({} deferred queued; their \
+            "{busy}; {} prefix disk writes still pending after {} s are lost ({} deferred queued; their \
              temporary files are removed at the next boot)",
             d.left,
             PERSIST_FLUSH_WAIT.as_secs(),
             d.parked
         ),
+    }
+}
+
+/// The context of the stuck-exit log lines: the stop arm (exit 0) or the fault exit (exit 1).
+pub(super) fn stuck_context(status: i32) -> &'static str {
+    if status == 0 {
+        "stop with a stuck inference thread"
+    } else {
+        "fault exit"
     }
 }
 
@@ -113,6 +124,52 @@ pub(super) async fn fault_shutdown(liveness: &Liveness, grace: Option<Duration>)
     let Some(grace) = grace else { return std::future::pending().await };
     liveness.wait_down().await;
     tokio::time::sleep(grace).await;
+}
+
+/// Pass 3, Q2: the step watchdog's check at `now`: marks the engine down (reason "step hang")
+/// when work is pending and no engine call returned for `bound`. True when it marked it down.
+pub(super) fn check_step_hang(
+    liveness: &Liveness,
+    watch: &crate::step_watch::StepWatch,
+    bound: Duration,
+    now: std::time::Instant,
+) -> bool {
+    match watch.stall(now) {
+        Some(gap) if gap >= bound && liveness.is_up() => {
+            liveness.mark_down(format!(
+                "step hang: no inference step completed for {} s with requests pending (WW_STEP_HANG_S={})",
+                gap.as_secs(),
+                bound.as_secs()
+            ));
+            true
+        }
+        _ => false,
+    }
+}
+
+/// How often the step watchdog looks: once a second, more often for a short test bound.
+pub(super) fn step_tick(bound: Duration) -> Duration {
+    (bound / 4).clamp(Duration::from_millis(10), Duration::from_secs(1))
+}
+
+/// Pass 3, Q2: the liveness tick for step progress. Runs on the serving runtime (no thread of its
+/// own) from the moment the engine serves; ends once the engine is down (whatever the cause), at
+/// once with `bound == None` (`WW_STEP_HANG_S=0`). A hang then takes the fault path: `/health`
+/// 503, admissions refused, the exit after `WW_FAULT_EXIT_SECONDS` with the busy-thread hard exit.
+pub(super) async fn step_watchdog(
+    liveness: std::sync::Arc<Liveness>,
+    watch: std::sync::Arc<crate::step_watch::StepWatch>,
+    bound: Option<Duration>,
+) {
+    let Some(bound) = bound else { return };
+    let mut tick = tokio::time::interval(step_tick(bound));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    while liveness.is_up() {
+        tick.tick().await;
+        if check_step_hang(&liveness, &watch, bound, std::time::Instant::now()) {
+            return;
+        }
+    }
 }
 
 /// What `serve` returns once the listener stopped: an error (the process exits non-zero, so the

@@ -19,6 +19,11 @@ pub(crate) fn shutdown_drain(var: Lookup) -> Result<(), String> {
     super::shutdown::parse_drain(var("WW_SHUTDOWN_DRAIN_S").as_deref()).map(drop).map_err(text)
 }
 
+/// `WW_STEP_HANG_S` (`step_watch::parse_step_hang`; pass 3, Q2).
+pub(crate) fn step_hang(var: Lookup) -> Result<(), String> {
+    crate::step_watch::parse_step_hang(var("WW_STEP_HANG_S").as_deref()).map(drop).map_err(text)
+}
+
 /// `WW_MAX_SEQS`, `WW_MAX_LIVE_SEQS`, `WW_SWAP_QUANTUM_STEPS` together (`WW_MAX_LIVE_SEQS` is
 /// bounded by `WW_MAX_SEQS`).
 pub(crate) fn sequence_limits(var: Lookup) -> Result<(), String> {

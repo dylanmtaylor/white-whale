@@ -113,23 +113,35 @@ read it.
 |---|---|---|
 | Starting: the port is bound before the model loads | 503 `{"status":"starting","phase":"loading"}`, then `"phase":"warming"` during warm-up | 503 in the path's wire shape, `retry-after: 5`, before any key check (nothing is served yet, so a missing key is not a 401 until the engine serves) |
 | Serving | 200, empty body | As documented |
-| Down: the inference thread panicked or exited while serving, a lasting GPU fault (a failed DSpark snapshot or restore with a sticky CUDA error), or a sticky CUDA error after a failed step, admission or resume | 503 `{"status":"down","reason":"..."}` | Generation routes 503 (`engine is down: <reason>`); requests in flight end with a 500 or the wire's error event |
+| Down: the inference thread panicked or exited while serving, a lasting GPU fault (a failed DSpark snapshot or restore with a sticky CUDA error), a sticky CUDA error after a failed step, admission or resume, or a step hang (below) | 503 `{"status":"down","reason":"..."}` | Generation routes 503 (`engine is down: <reason>`); requests in flight end with a 500 or the wire's error event |
 
 - A port that is already taken fails the boot at once, before the model loads.
 - `WW_FAULT_EXIT_SECONDS` (default 30, [CONFIGURATION.md](CONFIGURATION.md)) after going down, the listener stops
   and the process exits non-zero, so `restart: always` restarts the engine; 0 keeps it up and only reports.
+- **Step hang:** with a request admitted or queued, no inference step (nor admission or resume) completing for
+  `WW_STEP_HANG_S` (default 300 s; 0 = off) marks the engine down with the reason `step hang: ...`. It catches a
+  thread blocked in the driver without an error. An idle engine, a decode-graph recording, boot and warm-up never
+  count; the longest legitimate gap measured is 8.4 s per step in production
+  ([API pass 3, Q2](docs/notes/code-review-api-pass3-2026-12-13.md#q2-fixed-the-step-watchdog)).
+  `/metrics` shows `step_hang_s`, `last_step_age_s` and `step_stall_s`.
 - Before that exit, open connections get 10 s to finish and the inference thread up to 30 s to end, so the prefix
   tier writes its pending persists; a thread stuck in a faulted device is not waited for longer.
-- When the thread is still busy after those 30 s (stuck in the driver), the process ends with `_exit(1)` after
-  flushing its logs: no exit handlers and no CUDA runtime teardown, which could block on a lock the stuck thread
-  holds and keep the container from exiting and restarting. Its pending prefix persists are lost; their temporary
-  files are removed at the next boot. A thread that ended takes the normal exit (since 2026-12-13,
+- When the thread is still busy after those 30 s (stuck in the driver):
+  - the prefix tier's parked and pending disk writes are written host-only for up to 20 s; only writes still
+    pending after that are lost (their temporary files are removed at the next boot);
+  - the process then ends with `_exit(1)` after flushing its logs: no exit handlers and no CUDA runtime teardown,
+    which could block on a lock the stuck thread holds and keep the container from exiting and restarting.
+- A thread that ended takes the normal exit (since 2026-12-13,
   [API pass 2, N3](docs/notes/code-review-api-pass2-2026-12-13.md#n3-the-fault-exit-with-a-busy-worker-runs-process-exit-teardown)).
 - A bad `WW_FAULT_EXIT_SECONDS` (or any serving setting read after the load) fails the boot before the model loads.
-- A stop (SIGTERM or SIGINT: `tools/ww down`, `docker stop`) is no fault: open requests get `WW_SHUTDOWN_DRAIN_S`
-  (default 120 s) to finish, then the remaining connections are closed; the inference thread is joined (the prefix
-  tier flushes) and the exit code is 0. A second signal during the drain shortens the rest to 5 s
-  ([Limits](#limits)).
+- A stop (SIGTERM or SIGINT: `tools/ww down`, `docker stop`) is no fault, exit code 0:
+  - open requests get `WW_SHUTDOWN_DRAIN_S` (default 120 s) to finish, then the remaining connections are closed;
+    a second signal during the drain shortens the rest to 5 s ([Limits](#limits));
+  - the inference thread then gets the same bounded end as on a fault: up to 30 s to finish (the prefix tier
+    flushes), else the 20 s host-only flush and `_exit(0)`, logged as `stop with a stuck inference thread`. The
+    whole stop stays within about 175 s, below Compose's 4 min grace
+    ([API pass 3, Q1](docs/notes/code-review-api-pass3-2026-12-13.md#q1-fixed-the-bounded-stop));
+  - a fault that begins during the drain takes the fault exit (exit 1).
 - A fault that survives a restart (a broken card) repeats the cycle: one full model load, 503 `down`, exit. Docker
   restarts at once each time (its back-off resets after 10 s of running), so `ww status` and the logs show it.
 - Request errors that are not sticky CUDA errors (an out-of-memory the scratch recovery could not absorb, a cached
@@ -168,6 +180,9 @@ One JSON object, read-only, no engine call.
 | `ttft_ms_sum`, `ttft_count` | f64, u64 | C | Arrival (request headers received, before body read, JSON parse and tokenization) to the first committed output token, summed over `ttft_count` requests |
 | `uptime_s` | f64 | G | Since the engine started serving (the listener is bound earlier, at process start; [Health](#health)) |
 | `boot_time_s` | f64 | | Process start to serving (checkpoint open, warm-up) |
+| `step_hang_s` | u64 | G | `WW_STEP_HANG_S`, the step watchdog's bound (0 = off; [Health](#health)) |
+| `last_step_age_s` | f64 or null | G | Seconds since the scheduler's last engine call (step, admission, resume) returned; null before the first |
+| `step_stall_s` | f64 | G | The gap the step watchdog counts now: 0 with no request pending or during a decode-graph recording |
 | `build` | object | | `engine`, `version` (crate), `revision` (`WW_BUILD_REVISION`, set by the images; else the build's `git rev-parse`; else `unknown`), `image_label` (`WW_IMAGE_TAG`, null when unset) |
 | `image` | object | | `label`, `revision`: the same values under the names `ww-top` reads |
 

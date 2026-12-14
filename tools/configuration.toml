@@ -3720,6 +3720,15 @@ source = "native/moe.cu"
 doc = "Early x staging to the peer (ds_moe_peer_stage_early) runs on its own non-blocking peer stream, event-ordered, instead of the peer's null stream."
 note = "Production profile sets 1."
 
+[flags.WW_STEP_HANG_S]
+group = "server"
+kind = "int"
+default = "300 s"
+status = "active"
+source = "src/api.rs"
+doc = "Step-progress watchdog: when a request is admitted or queued and no engine call (step, admission, resume) returns for this many seconds, the engine is marked down with the reason \"step hang\" (GET /health 503, generation requests 503) and exits after WW_FAULT_EXIT_SECONDS like any fault (busy inference thread: host-only prefix flush, then _exit(1)). An idle engine, a decode-graph recording, boot and warm-up never count. /metrics shows step_hang_s, last_step_age_s and step_stall_s. 0 = off."
+note = "Integer 0..=86400, else the boot fails before the model loads (src/env_registry.rs PARSED; src/step_watch.rs@@pub(crate) const DEFAULT_STEP_HANG_S: u64 = 300;@@). Default: more than 5x the longest legitimate gap found in the repository (58 s, a synchronous direct-I/O restore of a killed arm; production's longest step 8.4 s), derivation in docs/notes/code-review-api-pass3-2026-12-13.md (Q2 fixed). Boot-only: read once when serve starts the watchdog (src/api.rs@@let step_hang = crate::step_watch::parse_step_hang(crate::env::var(\"WW_STEP_HANG_S\").ok().as_deref())?;@@); runtime flags are adopted by the inference thread between engine calls, the very thread the watchdog watches, so a stuck engine could never adopt a change. Code review API pass 3, Q2."
+
 [flags.WW_STEP_TIMING]
 group = "observability"
 kind = "bool"

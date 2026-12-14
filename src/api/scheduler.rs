@@ -863,6 +863,8 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
     }
     let _close = CloseOnExit(flags);
     let liveness = lock_metrics(metrics).liveness.clone();
+    // Pass 3, Q2: the progress clock of the step watchdog (`crate::step_watch`).
+    let watch = lock_metrics(metrics).step_watch.clone();
     let mut slots: Vec<Option<Box<Active<'_, E::Session>>>> =
         (0..limits.resident).map(|_| None).collect();
     let mut waiting: VecDeque<Waiting<'_, E::Session>> = VecDeque::new();
@@ -941,6 +943,9 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         // Step boundary: adopt queued runtime flag changes.
         flags.service(active != 0 || !waiting.is_empty());
         if active == 0 && waiting.is_empty() {
+            // Nothing held: no pending work for the step watchdog. Cleared before the queue is
+            // read, so a job queued from here on (the handler marks it) stays pending.
+            watch.idle();
             record::<E>(metrics, &mut slots, &waiting, false, None);
             let job = match jobs.try_recv() {
                 Ok(job) => job,
@@ -1040,6 +1045,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             };
             enqueue(engine, &mut waiting, job);
         }
+        watch.pending();
         // A fixed intake budget prevents a stream of disconnected arrivals
         // from consuming the model thread. FIFO includes both new and saved work.
         for _ in active + waiting.len()..limits.live {
@@ -1084,6 +1090,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     }
                     let mut admit_failed = false;
                     let mut admitted = admit(engine, tokenizer, job, runtime, metrics, &mut admit_failed);
+                    watch.stepped();
                     if admit_failed {
                         probe_after_failure(engine, &liveness, "admission");
                     }
@@ -1123,7 +1130,11 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     }
                     admitted
                 }
-                Waiting::Suspended(mut a) => match engine.resume(&mut a.session) {
+                Waiting::Suspended(mut a) => match {
+                    let resumed = engine.resume(&mut a.session);
+                    watch.stepped();
+                    resumed
+                } {
                     Ok(()) => {
                         a.slice_steps = 0;
                         a.track.resume_decode(Instant::now());
@@ -1186,6 +1197,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         }
         let step_started = Instant::now();
         let outcomes = engine.step(&mut states);
+        watch.stepped();
         let step_ms = step_started.elapsed().as_secs_f64() * 1e3;
         let expected = states.len();
         // Include the newly committed target KV before removing any finished row.
