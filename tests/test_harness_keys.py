@@ -29,7 +29,7 @@ FORBIDDEN = [
 # Dated records (never rewritten: AGENTS.md, "Records") and raw session data keep the commands they ran.
 RECORDS = ("benchmarks/results/", "benchmarks/reports/", "docs/notes/", "benchmarks/harness/plans/",
            "benchmarks/experiment-ledger.md", "CHANGELOG.md", "FINDINGS.md")
-SKIP_DIRS = {".git", "target", "__pycache__", "node_modules", ".run"}
+SKIP_DIRS = {".git", "target", "__pycache__", "node_modules", ".run", ".claude"}
 SUFFIXES = {".sh", ".py", ".md", ".yml", ".yaml", ".toml", ".env", ".rs", ".mjs", ".js"}
 # Documentation examples that use a placeholder (path, exact line content). Keep it short; never a real command.
 ALLOW = set()
