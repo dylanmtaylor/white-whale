@@ -703,6 +703,8 @@ Other request errors (all 400): a final assistant message (`assistant-prefill co
 - With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the benchmark workstation uses 65536; `deploy/.env.example` sets it).
 - Connection deadlines never cut a request in flight: from its complete headers until its response is written, neither timeout applies. The engine has no request timeout of its own, so a prefill of minutes before the first byte (a 500k-token prompt) and a stream of any length run to the end. Slow readers are handled by the stream's own 3 s limit (since 2026-12-13, [code review M4](docs/notes/code-review-api-2026-12-13.md#m4-no-header-read-timeout-idle-timeout-or-connection-cap)).
 - `0` turns either timeout off. `/metrics` `http` counts the connections each deadline closed.
+- The connection layer runs from the bind on, so the deadlines and the cap also apply while the engine is starting
+  ([Health](#health)); a bad `WW_HTTP_*` value fails the boot before the model loads.
 
 ### Response headers
 
