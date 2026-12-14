@@ -17,7 +17,7 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 | `ww top [ARGS...]` | `white-whale top` on the host when the binary is on `PATH`, else `docker exec -it white-whale white-whale top` (needs an image with the `top` subcommand); the standalone dashboard is [`ww-top`](dashboard.md) |
 | `ww switch-image TAG` | Pins `WW_TP2_IMAGE=TAG` in the pin file and records the previous pin in a `# ww: previous WW_TP2_IMAGE=...` line ([Image selection](#image-selection)); `TAG` = `latest` removes the pin |
 | `ww unpin` | Same as `ww switch-image latest`: production follows `white-whale:latest` |
-| `ww rollback [--dry-run]` | Pins the last recorded previous image, else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one, in the pin file |
+| `ww rollback [--dry-run]` | Pins the last recorded previous image in the pin file: the pin file's history, or (no pin) the image the last `promote` replaced (`deploy/.previous-latest`), whichever is newer; else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one. It names the source it used |
 
 Further operations:
 
@@ -38,7 +38,7 @@ Two rules, one condition each (since 2026-12-13, [ops review pass 4, S1 and S2](
 
 | Goal | Command |
 |---|---|
-| Roll production to the image a session tested | `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` (a retag of the existing image, nothing is built; prints its revision label), then `tools/ww down && tools/ww up` |
+| Roll production to the image a session tested | `LATEST=1 deploy/build-image.sh promote white-whale:<sha>` from the production checkout (a retag of the existing image, nothing is built; prints its revision label, records the image it replaced for `tools/ww rollback`, warns when a pin is active), then `tools/ww down && tools/ww up` |
 | Production follows a new build | `LATEST=1 deploy/build-image.sh host`, then `tools/ww down && tools/ww up`. Not for a roll: it builds the checkout's HEAD, which no session tested ([ops review pass 5, T2](notes/code-review-ops-pass5-2026-12-13.md#t2-latest1-promotes-a-rebuild-not-the-tested-image)) |
 | Pin an image (a build, a release, a rollback target) | `tools/ww switch-image <image>`, then `tools/ww down && tools/ww up` |
 | Follow `white-whale:latest` again | `tools/ww switch-image latest` (or `tools/ww unpin`) |

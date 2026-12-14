@@ -635,9 +635,24 @@ class RealPathSafetyTests(unittest.TestCase):
         with open(self.d / "gpu.lock", "w") as fh:
             fcntl.flock(fh, fcntl.LOCK_EX)
             r = self.run_sh({"STOP_PRODUCTION": "1"})
-        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.returncode, 75)   # lib.sh gpu_lock_take (ops review pass 6, U1 / U2)
         self.assertIn("one GPU job at a time", r.stderr)
+        self.assertIn(f"held by pid {os.getpid()} (python", r.stderr)
         self.assertNotIn("docker stop", self.calls())
+        self.assertNotIn("compose", self.calls())
+
+    def test_an_inherited_gpu_lock_counts_as_held(self):
+        # ops review pass 6, U2: a session that holds the lock passes its descriptor down; the bracket proceeds
+        import fcntl
+        (self.d / "state" / "run.white-whale").touch()
+        (self.d / "state" / "compose_fail").touch()
+        with open(self.d / "gpu.lock", "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            r = self.run_sh({"STOP_PRODUCTION": "1", "WW_GPU_LOCK_FD": str(fh.fileno())}, pass_fds=[fh.fileno()])
+        self.assertEqual(r.returncode, 2, r.stderr)   # the stub's failing boot, past the lock
+        self.assertNotIn("one GPU job at a time", r.stderr)
+        self.assertIn(" up ", self.calls())
+        self.assertTrue(self.state("restored"))
 
     def test_boot_failure_restores_production(self):
         (self.d / "state" / "run.white-whale").touch()

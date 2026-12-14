@@ -194,8 +194,11 @@ export WW_DRAFTER=code WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PREFIX_DIR
 # (a session's driver ends only once production is up or known DOWN), then runs this script's GPU-free check as its
 # test gate, right before the target's tests (ops review pass 4, S4: the check used to come before that wait). Before
 # the gate it takes the GPU job lock (WW_BUILD_TEST_LOCK = WW_GPU_LOCK, default /tmp/ds4-gpu-job.lock, the lock every
-# harness boot holds) and holds it until the target's tests end; held by another process: exit 75 (ops review pass 5,
-# T3). A caller that holds the lock already (`flock /tmp/ds4-gpu-job.lock tools/test_gpu.sh ...`) passes it down. The
+# harness boot holds: lib.sh server_up / stop_production) and holds it until the target's tests end; held by another
+# process: exit 75 (ops review pass 5, T3). A caller that holds the lock already passes it down, by the harness's
+# reentrant rule (tools/ww_env.sh ww_gpu_lock; ops review pass 6, U2): an inherited descriptor (a session script's
+# `exec 9>>"$WW_GPU_LOCK"; flock 9; export WW_GPU_LOCK_FD=9`, or `flock /tmp/ds4-gpu-job.lock tools/test_gpu.sh ...`)
+# or a recorded owner that is an ancestor. The
 # exported WW_* engine flags above pass through to the test binaries.
 build=(env -u SHELLOPTS bash tools/ww_build.sh)
 cargo=(cargo test --release --locked "${features[@]}")

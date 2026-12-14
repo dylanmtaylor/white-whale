@@ -76,10 +76,12 @@
 #   WW_BUILD_TEST_GATE: a shell command run after the test phase's wait and right before the tests (two-phase `cargo
 #     test` only); a non-zero exit ends the wrapper with that status (tools/test_gpu.sh: its GPU-free check)
 #   WW_BUILD_TEST_LOCK: a lock file taken (flock -n, exclusive) after the test phase's wait and before the test gate, held
-#     until the tests end (two-phase `cargo test` only). Held by another process: exit 75, the tests never start. A lock
-#     the caller already holds on an inherited descriptor (`flock FILE tools/test_gpu.sh`) counts as taken.
-#     tools/test_gpu.sh passes WW_GPU_LOCK (default /tmp/ds4-gpu-job.lock), the lock every harness boot holds (ops review
-#     pass 5, T3: GPU tests never start between a session's boots while the session holds it)
+#     until the tests end (two-phase `cargo test` only). Held by another process: exit 75, the tests never start. The
+#     harness's reentrant rule (tools/ww_env.sh ww_gpu_lock): a lock the caller already holds on an inherited descriptor
+#     (`flock FILE tools/test_gpu.sh`, a session's WW_GPU_LOCK_FD) or through a recorded ancestor owner counts as taken.
+#     tools/test_gpu.sh passes WW_GPU_LOCK (default /tmp/ds4-gpu-job.lock), the GPU job lock every harness boot holds
+#     (lib.sh server_up / stop_production; ops review pass 5, T3 and pass 6, U1 / U2: GPU tests never start while a
+#     harness engine runs or between a session's boots while the session holds it)
 # Exit status: COMMAND's; 130 / 143 when interrupted (the build is stopped first); 2 for a usage error or a wait
 # longer than WW_BUILD_MAX_WAIT_S.
 # A login SHELLOPTS with onecmd / posix would run only the next line: re-exec without it (one command, on purpose).
@@ -135,26 +137,24 @@ test_gate() {
     say "the test gate refused the test phase (exit $rc): $WW_BUILD_TEST_GATE"
     exit $rc
 }
-# test_lock: WW_BUILD_TEST_LOCK, taken right before the test gate and held (fd TEST_LOCK_FD, inherited by the tests)
-# until the wrapper and its tests end; a lock another process holds ends the wrapper with exit 75 (ops review pass 5, T3)
-TEST_LOCK_FD=""
+# test_lock: WW_BUILD_TEST_LOCK, taken right before the test gate and held (inherited by the tests) until the wrapper
+# and its tests end; a lock another process holds ends the wrapper with exit 75 (ops review pass 5, T3). The same
+# mechanism as every harness boot (tools/ww_env.sh ww_gpu_lock; ops review pass 6, U2): a caller that holds the lock
+# already (an inherited descriptor: `flock FILE tools/test_gpu.sh`, a session's WW_GPU_LOCK_FD; or a recorded owner
+# that is an ancestor) passes it down.
+# shellcheck source=ww_env.sh
+source "${SELF%/*}/ww_env.sh"
 test_lock() {
-    local f=${WW_BUILD_TEST_LOCK:-} want fd
+    local f=${WW_BUILD_TEST_LOCK:-} rc=0
     [ -n "$f" ] || return 0
-    want=$(readlink -m -- "$f")
-    # a caller that holds the lock already (`flock FILE tools/test_gpu.sh`) passes its descriptor down: same open file
-    for fd in /proc/$$/fd/*; do
-        fd=${fd##*/}
-        [ "$fd" -gt 2 ] 2>/dev/null || continue
-        [ "$(readlink -- "/proc/$$/fd/$fd" 2>/dev/null)" = "$want" ] || continue
-        if flock -n -x "$fd" 2>/dev/null; then TEST_LOCK_FD=$fd; say "test lock $f: held by the caller (fd $fd)"; return 0; fi
-    done
-    exec {TEST_LOCK_FD}>>"$f" || { say "cannot open the test lock $f"; exit 75; }
-    if ! flock -n -x "$TEST_LOCK_FD"; then
-        say "the test lock $f is held by another process (a GPU session or GPU job): the tests do not start (exit 75)"
-        exit 75
-    fi
-    return 0
+    ww_gpu_lock "$f" || rc=$?
+    case $rc in
+    0) [ "$WW_GPU_LOCK_HOW" = taken ] || say "test lock $f: held by the caller ($WW_GPU_LOCK_HOW)"; return 0 ;;
+    2) say "cannot open the test lock $f"; exit 75 ;;
+    esac
+    say "the test lock $f is held by another process (a GPU session or GPU job: $WW_GPU_LOCK_WHY): the tests do not" \
+        "start (exit 75)"
+    exit 75
 }
 # Nested call (a test suite run through this wrapper calls it again per cargo step): the outer build's scope,
 # locks and freezing already cover it.

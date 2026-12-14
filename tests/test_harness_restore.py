@@ -88,7 +88,7 @@ class StaticTrapTests(unittest.TestCase):
 # `logs` prints the serving line with `serving`.
 DOCKER_STUB = r"""#!/bin/bash
 S=$STUB_DIR; echo "docker $*" >> $S/calls
-name() { for a in "$@"; do case $a in name=*) n=${a#name=^}; echo ${n%\$};; esac; done; }
+name() { for a in "$@"; do case $a in name=*) n=${a#name=}; n=${n#^}; echo ${n%\$};; esac; done; }
 case $1 in
 image) if [ "$3" = -f ]; then echo WW_; exit 0; fi
        echo sha256:0123456789abcdef0123456789abcdef; exit 0;;
@@ -330,6 +330,164 @@ class StubRunTests(StubFixture):
         r = self.run_sh([self.write_driver("set -E\ntrap 'exit 3' ERR\ntrue & HARNESS_BG_PIDS=$!\nwait\n"
                                            "server_up || exit 1")])
         self.assert_restored(r)   # exit 3 would mean the ERR trap ended the handler
+
+
+# The drivers that boot through lib.sh server_up (or stop_production first) and used to take no GPU job lock (ops
+# review pass 6, U1), with the arguments that reach their first boot.
+LIB_BOOT_DRIVERS = (["agent_tail.sh", "x"], ["decode.sh", "x"], ["long_ctx.sh", "x"],
+                    ["confidence_trace_boot.sh", "OUT="], ["prompts.sh", "x"], ["mixed.sh", "x"], ["repro196.sh", "x", "2"], ["quality.sh", "x"],
+                    ["perf_capture.sh", "x"], ["vllm_reference.sh", "OUT"], ["profile.sh", "x"])
+
+
+class GpuJobLock(StubFixture):
+    """Ops review pass 6, U1 / U2: every lib.sh boot holds the GPU job lock (WW_GPU_LOCK), reentrant within a session:
+    held by an unrelated process, a driver refuses (exit 75) before it stops production or boots, takes no engine down
+    and restores nothing; an inherited descriptor or a recorded ancestor owner lets it proceed."""
+
+    def setUp(self):
+        super().setUp()
+        self.lock = self.d / "gpu.lock"
+        self.env["WW_GPU_LOCK"] = str(self.lock)
+        self.env.pop("WW_GPU_LOCK_FD", None)
+        (self.d / "vllm.yml").write_text("services: {}\n")
+        self.env["VLLM_COMPOSE"] = str(self.d / "vllm.yml")
+
+    def hold(self):
+        """An unrelated process (a sibling of the drivers, not an ancestor) takes the lock with the library call and
+        keeps it; returns (Popen, its pid)."""
+        p = subprocess.Popen(["bash", "-c", 'source "$1"; ww_gpu_lock "$2" || exit 1; echo held; exec sleep 120',
+                              "holder", str(REPO / "tools" / "ww_env.sh"), str(self.lock)],
+                             env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        self.assertEqual(p.stdout.readline().strip(), "held")
+        return p
+
+    def calls(self):
+        p = self.d / "state" / "calls"
+        return p.read_text() if p.exists() else ""
+
+    def argv(self, drv):
+        out = {"OUT": str(self.d / "vout"), "OUT=": f"OUT={self.d / 'ctb'}"}   # never the repo's results/
+        return [HARNESS / drv[0]] + [out.get(a, a) for a in drv[1:]]
+
+    def test_each_lib_driver_refuses_while_another_process_holds_the_lock(self):
+        for drv in LIB_BOOT_DRIVERS:
+            with self.subTest(driver=drv[0]):
+                self.setUp()
+                holder = self.hold()
+                (self.d / "state" / "compose_fail").touch()
+                r = self.run_sh(self.argv(drv), {"STOP_PRODUCTION": "1"})
+                self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+                self.assertIn("one GPU job at a time", r.stderr)
+                self.assertIn(f"held by pid {holder.pid} (sleep)", r.stderr)   # pid and command name, no arguments
+                self.assertNotIn("sleep 120", r.stderr)
+                calls = self.calls()
+                for bad in ("docker stop", "docker rm", " compose "):
+                    self.assertNotIn(bad, calls)
+                self.assertTrue((self.d / "state" / "run.white-whale").exists(), "production was stopped")
+                self.assertEqual(self.restores(), 0)
+                self.assertFalse((self.d / "out" / "RESTORE-FAILED").exists())
+                holder.kill()
+                self.tearDown()
+
+    def test_a_child_driver_with_the_inherited_descriptor_proceeds(self):
+        import fcntl
+        (self.d / "state" / "compose_fail").touch()
+        with open(self.lock, "a") as fh:   # the session: takes the lock once, its drivers inherit the descriptor
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            r = subprocess.run(["bash", str(HARNESS / "decode.sh"), "x"], pass_fds=[fh.fileno()],
+                               env=self.env | {"WW_GPU_LOCK_FD": str(fh.fileno())}, capture_output=True, text=True,
+                               timeout=180)
+            self.assert_restored(r)
+            # without the descriptor the same session's lock is another process's: refused
+            r = self.run_sh([HARNESS / "decode.sh", "x"])
+            self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+
+    def test_a_session_that_holds_the_lock_runs_its_drivers_and_the_python_wrapped_ones(self):
+        # the documented session pattern, and a driver started through Python (whose subprocess closes descriptors):
+        # the recorded owner is its ancestor
+        (self.d / "state" / "compose_fail").touch()
+        session = self.d / "session.sh"
+        session.write_text(
+            f'source "{REPO}/tools/ww_env.sh"\nww_gpu_lock "$WW_GPU_LOCK" || exit 75\n'
+            f'bash "{HARNESS}/decode.sh" x; echo "direct=$?"\n'
+            f'python3 -c \'import subprocess, sys; sys.exit(subprocess.run(["bash", "{HARNESS}/mixed.sh", "y"],'
+            f' env=dict(__import__("os").environ, WW_GPU_LOCK_FD="")).returncode)\'; echo "python=$?"\n')
+        r = self.run_sh([session])
+        self.assertIn("direct=1", r.stdout, r.stderr)
+        self.assertIn("python=1", r.stdout, r.stderr)
+        self.assertEqual(self.restores(), 2, self.restore_log())
+        self.assertNotIn("refused", r.stderr)
+
+    def test_two_unrelated_drivers_cannot_both_boot(self):
+        import signal
+        import time
+        a = subprocess.Popen(["bash", str(HARNESS / "decode.sh"), "a"], env=self.env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(lambda: a.poll() is None and os.killpg(a.pid, signal.SIGKILL))
+        deadline = time.monotonic() + 60
+        while " up " not in self.calls() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertIn(" up ", self.calls(), "the first driver did not boot")
+        r = self.run_sh([HARNESS / "quality.sh", "b"])
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertIn(f"held by pid {a.pid}", r.stderr)
+        self.assertEqual(self.calls().count(" up "), 1, "the second driver booted too")
+        self.assertTrue((self.d / "state" / "run.white-whale-bench").exists(), self.calls() + r.stderr + self.restore_log())
+        self.assertIn("refused", self.restore_log())
+        os.killpg(a.pid, signal.SIGTERM)
+        out, _ = a.communicate(timeout=60)
+        self.assertEqual(out.strip().splitlines()[-1], "production: up")
+        self.assertEqual(self.restores(), 1)
+
+    def test_the_lock_is_taken_in_lib_sh_not_per_driver(self):
+        # one mechanism (lib.sh gpu_lock_take -> tools/ww_env.sh ww_gpu_lock): no driver opens the lock itself
+        for p in sorted(HARNESS.rglob("*.sh")):
+            for n, line in code_lines(p):
+                self.assertNotRegex(line, r"exec 9>|flock (-\S+ )*(9|\"?\$\{?WW_GPU_LOCK)|WW_GPU_LOCK=|wait_gpu_lock",
+                                    f"{p.name}:{n}")
+        self.assertIn("gpu_lock_take || exit 75", (HARNESS / "lib.sh").read_text())
+
+
+# Ops review pass 6, U3: WW_TEST_SANDBOX=1 leaked into a real shell (no live sandbox directory) refuses the run first;
+# with a sandbox directory, a refused `tools/ww down` ends the run before the docker fallback.
+class LeakedSandboxFlag(StubFixture):
+    def calls(self):
+        p = self.d / "state" / "calls"
+        return p.read_text() if p.exists() else ""
+
+    def assert_untouched(self, r):
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("unset WW_TEST_SANDBOX to run for real", r.stderr)
+        for bad in ("docker stop", "docker rm", " up "):
+            self.assertNotIn(bad, self.calls())
+        self.assertTrue((self.d / "state" / "run.white-whale").exists(), "production was stopped")
+        self.assertFalse((self.d / "out" / "RESTORE-FAILED").exists())
+        self.assertNotIn("RESTORE FAILED", r.stderr)
+        self.assertEqual(self.restores(), 0)
+
+    def test_the_reviewers_probe_refuses_before_any_stop(self):
+        # probe_leak.py: production running, STOP_PRODUCTION=1, no WW_RESTORE_CMD, a failing boot
+        (self.d / "state" / "compose_fail").touch()
+        env = {k: v for k, v in self.env.items() if k not in ("WW_RESTORE_CMD", "WW_TEST_SANDBOX_DIR")}
+        for drv in (["decode.sh", "x"], ["warm_bracket.sh", "C"]):
+            with self.subTest(driver=drv[0]):
+                r = subprocess.run(["bash", str(HARNESS / drv[0])] + drv[1:],
+                                   env=env | {"WW_TEST_SANDBOX": "1", "STOP_PRODUCTION": "1"},
+                                   capture_output=True, text=True, timeout=120)
+                self.assert_untouched(r)
+                self.assertEqual(len([l for l in r.stderr.splitlines() if "WW_TEST_SANDBOX" in l]), 1, r.stderr)
+                self.assertNotIn("compose", self.calls())
+
+    def test_a_refused_ww_down_never_falls_back_to_docker(self):
+        # a sandbox directory exists (a leftover, or a test), so lib.sh lets the run start; tools/ww down refuses
+        live = _sandbox.SETTINGS["WW_TEST_SANDBOX_DIR"]
+        (self.d / "state" / "compose_fail").touch()
+        r = self.run_sh([HARNESS / "decode.sh", "x"], {"WW_TEST_SANDBOX": "1", "STOP_PRODUCTION": "1",
+                                                       "WW_TEST_SANDBOX_DIR": live})
+        self.assert_untouched(r)
+        self.assertIn("refused (exit 3)", self.restore_log())
 
 
 class TurnTtftEndOfStep(StubFixture):

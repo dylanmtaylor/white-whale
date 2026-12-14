@@ -338,13 +338,13 @@ fault() {
     release || true
     exit 1   # the EXIT trap (on_exit) applies the restore rule
 }
-# wait_gpu_lock: a released (or just finished) warm_bracket.sh session writes DONE just before it exits; its GPU lock
-# (fd 9, also inherited by its children) can outlive DONE by a moment, and the next warm_bracket.sh's `flock -n` would
-# then refuse to start (session J: a B boot and a 25k guard). Wait until the lock is free (<= 120 s).
-wait_gpu_lock() {
-    local lock=${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock} w
-    for w in $(seq 1 60); do flock -n "$lock" true 2>/dev/null && return 0; sleep 2; done
-    note "GPU lock $lock still held after 120 s"
+# take_gpu: before a step stops production: end the previous held boot, then hold the GPU job lock (lib.sh
+# gpu_lock_take) for this step; the held warm_bracket.sh inherits it and keeps it after this step exits. A released
+# hold's lock can outlive its DONE file for a moment (session J), hence the wait (<= 120 s). Held by another job: the
+# step is refused (exit 75) before it stops anything. A session script that holds the lock itself is never refused.
+take_gpu() {
+    release || fault "previous boot faulted"
+    gpu_lock_take 120 || exit 75
 }
 # boot_check NAME: refuse a boot before production is stopped (the callers run stop_production after it)
 boot_check() {
@@ -361,7 +361,6 @@ boot() {
     { echo "arm=$arm"; echo "env=$env"; echo "xid_before=$(xid_count)"; echo "boot_start=$(date -Is)"
       echo "mem_available_before=$(mem_available)"; } > "$d/meta"
     note "$name: boot $arm ($env)"
-    wait_gpu_lock
     local t0; t0=$(date +%s)
     # HOLD_MEASURE=0: the steps below mark their own timed windows (lib.sh measure_begin), so builds
     # (tools/ww_build.sh) may run between them
@@ -432,7 +431,7 @@ auth_header_file || die "cannot write the key header file" # tools/ww_env.sh (vi
 case $STEP in
 boot)
     boot_check "${BOOT:-$ARM}"
-    STOPPED=1; stop_production
+    take_gpu; STOPPED=1; stop_production
     boot "${BOOT:-$ARM}" "$ARM" ;;
 release)
     release || fault "release: fault on the held boot" ;;
@@ -468,7 +467,7 @@ cold|seed)
     fi
     arm_env "$ARM" >/dev/null || die "unknown arm $ARM"
     boot_check "$name"
-    STOPPED=1; stop_production
+    take_gpu; STOPPED=1; stop_production
     boot "$name" "$ARM"
     if [ "$STEP" = seed ]; then
         args=(--temperature 1 --seed "$SEED"); [ "$ARM" = B ] && args+=(--prime-prev) || args+=(--expect-cold)
@@ -478,12 +477,10 @@ cold|seed)
     fi
     release || fault "$name: fault" ;;
 guard)
-    release || fault "previous boot faulted"
-    STOPPED=1; stop_production
+    take_gpu; STOPPED=1; stop_production
     g="$OUT/guard-$ARM-$PHASE"; mkdir -p "$g"
     prime=warm; phases=$PHASE; [ "$PHASE" = prime ] && { prime=cold; phases=needle; }
     genv="$(arm_env "$ARM") ${EXTRA[*]}"; [ "${GUARD_TIMERS:-0}" = 1 ] && genv="$TIMERS $genv"
-    wait_gpu_lock
     xb=$(xid_count); note "guard-$ARM-$PHASE: warm_bracket.sh C (PRIME=$prime PHASES=$phases BOOT_ENV=$genv)"
     WW_BENCH_OUT="$g" PRIME=$prime PHASES=$phases BOOT_ENV="$genv" NO_RESTORE=1 STOP_PRODUCTION=1 \
         timeout "$STEP_TIMEOUT" env -u SHELLOPTS bash "$HERE/warm_bracket.sh" C > "$g/guard.out" 2>&1

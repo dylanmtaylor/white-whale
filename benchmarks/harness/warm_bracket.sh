@@ -48,7 +48,8 @@
 #   WW_BENCH_OUT     session directory (default benchmarks/results/agents/warm-<timestamp>; mock: /tmp/...)
 #   PREFIX_KEEP=3     per-image tiers kept under PREFIX_ROOT (current one included; the engine caps each tier at
 #                     64 GiB but not their sum, ~25 GB per image): older <16-hex> tier directories are deleted
-#   WW_GPU_LOCK      lock file for "one GPU job at a time" (default /tmp/ds4-gpu-job.lock)
+#   WW_GPU_LOCK      lock file for "one GPU job at a time" (default /tmp/ds4-gpu-job.lock; lib.sh gpu_lock_take:
+#                     held by another job: exit 75; a caller's inherited lock counts as held)
 #   WW_BASE          engine URL (default http://127.0.0.1:$WW_PORT, WW_PORT default 8001; tests point it at a
 #                     closed port)
 #   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose and the GPU-in-use check
@@ -171,8 +172,10 @@ docker image inspect "$WW_IMAGE" >/dev/null 2>&1 || die "image $WW_IMAGE not fou
 IMAGE_ID=$(docker image inspect "$WW_IMAGE" --format '{{.Id}}'); export IMAGE_ID
 OUT=${WW_BENCH_OUT:-$ROOT/benchmarks/results/agents/warm-$ts}
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot create $OUT"
-exec 9>"${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"
-flock -n 9 || die "another GPU job holds ${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}: one GPU job at a time"
+export WW_BENCH_OUT=$OUT
+# shellcheck source=lib.sh
+source "$HERE/lib.sh"
+gpu_lock_take || exit 75   # lib.sh: the GPU job lock (reentrant: a caller's inherited lock counts), before any check
 running() { docker ps -q -f "name=^$1\$" | grep -q .; }
 # one-time move of the pre-rename warm-tier root (rename note, stage 3), under the GPU lock so no harness engine
 # has a tier mounted; real runs only (dry/mock runs have no side effects)
@@ -196,9 +199,6 @@ if [ $prod_up = 0 ]; then
     [ -z "$apps" ] || die "inference GPUs ${WW_GPUS:-1,2} are in use by: $apps"
 fi
 printf '%s\n' "$plan_json" > "$OUT/plan.json"
-export WW_BENCH_OUT=$OUT
-# shellcheck source=lib.sh
-source "$HERE/lib.sh"
 require_ww_image "$WW_IMAGE" || exit 2
 load_key || exit 1
 

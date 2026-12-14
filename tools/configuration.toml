@@ -435,7 +435,15 @@ meaning = "Mounted at /cpuexp for WW_CPU_EXPERTS=1 experiments."
 
 [harness.WW_GPU_LOCK]
 default = "/tmp/ds4-gpu-job.lock"
-meaning = "warm_bracket.sh: lock file for one GPU job at a time."
+meaning = "The GPU job lock: one GPU job at a time. Every harness boot holds it (lib.sh gpu_lock_take: server_up, stop_production, warm_bracket.sh, the session drivers), and so does every GPU test target (tools/test_gpu.sh passes it as WW_BUILD_TEST_LOCK). Reentrant within a session (an inherited descriptor, or a recorded owner that is an ancestor); held by an unrelated process: exit 75, nothing stopped or restored (benchmarks/harness/README.md, GPU job lock; ops review pass 6, U1 / U2)."
+
+[harness.WW_GPU_LOCK_FD]
+default = "unset (exported by whoever takes the lock)"
+meaning = "The descriptor that holds WW_GPU_LOCK, inherited by children: a session script takes the lock once (exec 9>>\"$WW_GPU_LOCK\"; flock 9; export WW_GPU_LOCK_FD=9) and every driver and tools/test_gpu.sh it runs proceeds. tools/ww_measure.py run passes it down."
+
+[harness.WW_GPU_LOCK_RESTORE_WAIT_S]
+default = "120"
+meaning = "lib.sh restore_at_exit: seconds to wait for the GPU job lock before restoring production (a released hold can keep it for a moment); still held by another GPU job: production is not restored onto its cards."
 
 [harness.SERVER]
 default = "(unset)"
@@ -523,11 +531,11 @@ meaning = "tools/ww_build.sh: a shell command run after the test phase's wait fo
 
 [harness.WW_BUILD_TEST_LOCK]
 default = "unset (tools/test_gpu.sh: WW_GPU_LOCK, default /tmp/ds4-gpu-job.lock)"
-meaning = "tools/ww_build.sh: a lock file taken (flock -n, exclusive) after the test phase's wait and before WW_BUILD_TEST_GATE, held until the tests end (two-phase cargo test only); held by another process: exit 75, the tests never start. A caller that holds it already on an inherited descriptor (flock FILE tools/test_gpu.sh) passes it down. tools/test_gpu.sh passes the GPU job lock, so GPU tests never start while a session holds it (ops review pass 5, T3)."
+meaning = "tools/ww_build.sh: a lock file taken (flock -n, exclusive) after the test phase's wait and before WW_BUILD_TEST_GATE, held until the tests end (two-phase cargo test only); held by another process: exit 75, the tests never start. A caller that holds it already passes it down by the harness's reentrant rule (tools/ww_env.sh ww_gpu_lock: an inherited descriptor such as flock FILE tools/test_gpu.sh or WW_GPU_LOCK_FD, or a recorded ancestor owner). tools/test_gpu.sh passes the GPU job lock, so GPU tests never start while a harness engine runs or a session holds it (ops review pass 5, T3; pass 6, U2)."
 
 [harness.WW_TEST_SANDBOX]
 default = "unset (1 in the Python test suite: tests/_sandbox.py, tools/test_all.sh, CI)"
-meaning = "1: the test sandbox. tools/ww up, down, switch-image, unpin and rollback (not --dry-run) and deploy/build-image.sh (except DRY_RUN=1) refuse with exit 3. lib.sh production_env keeps the WW_TEST_SANDBOX* names. The deny stubs on PATH are the first guard (docs/testing.md, Test sandbox; ops review pass 5, I1)."
+meaning = "1: the test sandbox. tools/ww up, down, switch-image, unpin and rollback (not --dry-run) and deploy/build-image.sh (except DRY_RUN=1) refuse with exit 3. Their refusal says to unset WW_TEST_SANDBOX to run for real. lib.sh production_env keeps the WW_TEST_SANDBOX* names. Outside a live sandbox (no WW_TEST_SANDBOX_DIR with bin/ and blocked.log) every lib.sh driver refuses at its start with exit 3, before anything is stopped; a refused tools/ww down ends the run with exit 3 before any docker fallback (ops review pass 6, U3). The deny stubs on PATH are the first guard (docs/testing.md, Test sandbox; ops review pass 5, I1)."
 
 [harness.WW_TEST_SANDBOX_BASE]
 default = "unset (the test sandbox: its stub HTTP server)"

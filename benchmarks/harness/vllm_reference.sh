@@ -75,6 +75,7 @@ finish() {
     production_postcheck
     touch "$O/DONE"
 }
+gpu_lock_take || exit 75   # lib.sh: the GPU job lock, before the trap (a refused run touches nothing)
 trap finish EXIT; HARNESS_RESTORE_ARMED=1   # lib.sh server_up: this handler applies the restore rule
 auth_header_file || exit 2  # tools/ww_env.sh (via lib.sh): the key for ww_curl, never on a command line
 {
