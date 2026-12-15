@@ -811,7 +811,7 @@ The independent review returned MERGE-with-fixes, both findings on deployment or
 - **R1:** main's compose files pointed at the new pack path before any 1214 image was published, so for a new install
   main's compose could not boot any published image until `v0.2.0`. Mitigated by passing `--model-dir` explicitly in
   every compose command and by merging and releasing together; the 1017 route uses the `1017-pack` tag's compose file.
-- **R2:** rolling a 1214 image on this workstation needs the image pin and the outer model-cli template (mount, model
+- **R2:** rolling a 1214 image on this workstation needs the image pin and the outer workstation template (mount, model
   directory, drafter) changed in one step; either half alone leaves production down.
 
 #### J2. Validation and tuning (session pack-1214)
@@ -905,7 +905,7 @@ target, with recovered retries only (as on 1017). Session pack-1214-inv brackete
 | `v0.2.0` | `443c3ecc` (the session pack-1214 merge plus the final CHANGELOG) | The 1214 pack, the released drafter, `WW_SPEC_K_SOLO=6`, `cold-planning-1214.json`; workstation image `9a40c5e`; the release notes list the open items |
 | `v0.2.1` | `0f6b1b3b` | The first-forward fix, the stale tests fixed, `WW_MOE_HEADROOM_MIB=1536`, and the retirement of every 2026-12-09 rename alias |
 
-- Retired in `v0.2.1` ([names, rename history](docs/names.md#rename-history)): the `DS4_*` variables, the old binary
+- Retired in `v0.2.1` ([names, rename history](docs/names.md#rename-history)): the pre-rename variable prefix, the old binary
   symlink, the `x-ds4-*` headers, the alias image tag, the old container name as production, and the old prefix-tier
   default path. Only this workstation had used them.
 - Details per image: [CHANGELOG](CHANGELOG.md).

@@ -94,7 +94,7 @@ Ask a read-only reviewer for the engine changes and for these two questions in p
 
 - **Published images:** can main's compose files boot a published image at every point between the merge and the
   release? (1214: no, [R1](notes/pack-1214-2026-12-14-review.md#r1-medium-mains-deploycomposepublishedyml-no-longer-boots-any-published-image).)
-- **Workstation roll:** which files outside this repo must change in the same step as the image? (1214: the model-cli
+- **Workstation roll:** which files outside this repo must change in the same step as the image? (1214: the workstation's
   template, [R2](notes/pack-1214-2026-12-14-review.md#r2-medium-rolling-a-1214-image-on-this-workstation-needs-the-template-and-the-image-pin-changed-together).)
 
 ## 5. GPU validation session
@@ -128,13 +128,13 @@ expert plan has to be re-measured. Plan the session per [AGENTS.md](../AGENTS.md
 ## 6. Roll production
 
 **Why:** the image and every launcher's settings must change together, or production stays down. On this workstation
-that is the engine repo's compose files and the model-cli template ([workstation](workstation.md#model-cli-integration-this-workstation-only)).
+that is the engine repo's compose files and the workstation template ([workstation](workstation.md)).
 
 In one step:
 
 1. Promote the image the session tested: `LATEST=1 env -u SHELLOPTS bash deploy/build-image.sh promote white-whale:<sha>`
    ([Image selection](operate.md#image-selection)).
-2. Workstation template: mount and model directory, drafter, tuned widths, cold plan; then `model-cli sync`.
+2. Workstation template: mount and model directory, drafter, tuned widths, cold plan; then regenerate it ([workstation](workstation.md)).
 3. Restart from the production checkout on the merged branch: `tools/ww down && tools/ww up`.
 4. Unpin (`tools/ww unpin`) once `latest` is the tested image.
 
