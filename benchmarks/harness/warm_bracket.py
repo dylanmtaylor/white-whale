@@ -72,9 +72,10 @@ A1 = ["2aaec29c", "5bf2caa0", "ab034505", "ec7ea5ec", "5c853ab5", "ec8bcaed"]
 # session.json "refs"), so a recording session checks its own phases against its prime, not a frozen value.
 # Recorded in session M (2026-12-11, white-whale:a4421c3, production flags + WW_PREFIX_TURN_STEPS=1, both coding-prime
 # waves identical): agent 0 equals A1, agents 1-5 differ (each of their prompts has a clip, session L section 2).
-# 1214 pack (2026-12-14): None again (record mode); the 1017 set was
-# ["330a1176", "a11f7946", "8d7f5dee", "1ac08116", "3081156e", "a1b8808e"].
-A1_TURN1: list[str] | None = None
+# 1214 pack: recorded on boot F of session pack-1214 (2026-12-15, white-whale:9a40c5e, both coding-prime waves equal)
+# and equal on boot A1 of session pack-1214-inv (white-whale:3e745e5); agents 0 and 2-5 differ from A1. The 1017
+# set was ["330a1176", "a11f7946", "8d7f5dee", "1ac08116", "3081156e", "a1b8808e"].
+A1_TURN1: list[str] | None = ["5371c7ce", "5bf2caa0", "d966ca31", "fc4f4c6d", "f2bb6152", "95a0849b"]
 REF25_TURN1: Path | None = None  # None: the flag-off REF25 holds (session M: 2/2 with turn steps on; single-turn edits)
 # The reference set in effect (set per session from the boot flags in Session._run; "flag-off" outside a session).
 REFS: dict[str, Any] = dict(set="flag-off", a1=A1, ref25=None, recorded=[])

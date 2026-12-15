@@ -1,0 +1,42 @@
+
+running 1 test
+test model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session ... decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+prefix tier: disk off, ram 1024 MiB
+prefill tokens=3 reused=0 seconds=0.972
+prefill tokens=4 reused=0 seconds=0.369
+prefill tokens=3 reused=0 seconds=0.026
+prefill tokens=2 reused=0 seconds=0.234
+prefill tokens=4 reused=0 seconds=0.263
+
+thread 'model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session' (2925831) panicked at src/batch.rs:1248:9:
+assertion `left == right` failed
+  left: [223, 23]
+ right: [223, 18]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:452:17
+   3: core::panicking::assert_failed::<alloc::vec::Vec<u32>, alloc::vec::Vec<u32>>
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:407:5
+   4: white_whale::model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session
+   5: white_whale::model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session::{closure#0}
+             at ./src/batch.rs:1199:69
+   6: <white_whale::model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+FAILED
+
+failures:
+
+failures:
+    model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 5.38s
+

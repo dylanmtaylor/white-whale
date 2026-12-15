@@ -1,0 +1,329 @@
+sss.............s............................................/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/mock.py:2259: ResourceWarning: unclosed file <_io.FileIO name='/tmp/app-wb-srz_nlei/engine.log' mode='ab' closefd=True>
+  def __init__(self, name, parent):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+...............................F..../tmp/tmp8k713gg1/out.json: 80 cold experts over 40 layers
+...............s............................................................................/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:615: ResourceWarning: unclosed file <_io.TextIOWrapper name=4 encoding='UTF-8'>
+  result = method()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.........ssssssssssssssss.../home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:673: ResourceWarning: unclosed file <_io.TextIOWrapper name=4 encoding='UTF-8'>
+  self.doCleanups()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+......./home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory '/tmp/tmpllh45sea'>
+  _warnings.warn(warn_message, ResourceWarning)
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed file <_io.TextIOWrapper name=15 encoding='UTF-8'>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed file <_io.TextIOWrapper name=14 encoding='UTF-8'>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed file <_io.TextIOWrapper name=13 encoding='UTF-8'>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed file <_io.TextIOWrapper name=12 encoding='UTF-8'>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed file <_io.TextIOWrapper name=11 encoding='UTF-8'>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed file <_io.TextIOWrapper name=10 encoding='UTF-8'>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed file <_io.TextIOWrapper name=8 encoding='UTF-8'>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed file <_io.TextIOWrapper name=7 encoding='UTF-8'>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed file <_io.TextIOWrapper name=6 encoding='UTF-8'>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed file <_io.TextIOWrapper name=5 encoding='UTF-8'>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:673: ResourceWarning: unclosed file <_io.TextIOWrapper name=4 encoding='UTF-8'>
+  self.doCleanups()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+................./home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory '/tmp/tmp5p0g5b3h'>
+  _warnings.warn(warn_message, ResourceWarning)
+.................../home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory '/tmp/tmp3dpebsg4'>
+  _warnings.warn(warn_message, ResourceWarning)
+................../tmp/ww-inv/tools/make_balance_plan.py:89: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp3q0k38bk/cold.json' mode='r' encoding='UTF-8'>
+  cold = cold_set(json.load(open(a.cold)))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/tools/make_balance_plan.py:104: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp3q0k38bk/plan.json' mode='w' encoding='UTF-8'>
+  json.dump(plan_json(chosen, source, summary), open(a.out, "w"))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.................s...............s.................................../tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/C1/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/C1/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/C1/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/C1/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/C2/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/C2/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/C2/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/C2/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X1a/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X1a/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X1a/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X1a/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X1b/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X1b/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X1b/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X1b/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X2a/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X2a/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X2a/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X2a/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X2b/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X2b/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X2b/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-w-20261213/X2b/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+../tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/P1/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/P1/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/P1/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/P1/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/P2/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/P2/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/P2/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/P2/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/C1/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/C1/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/C1/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/C1/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/C2/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/C2/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/C2/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/C2/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R1/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R1/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R1/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R1/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R2/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R2/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R2/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R2/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R3/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R3/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R3/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/R3/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/Y1/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/Y1/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/Y1/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/Y1/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:233: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/Y2/runs/flags-boot.json' mode='r' encoding='UTF-8'>
+  flags = json.load(open(os.path.join(path, 'runs', 'flags-boot.json')))['flags']
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/Y2/runs/metrics-prime-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:253: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/Y2/runs/metrics-c6-after.json' mode='r' encoding='UTF-8'>
+  metrics = {ph: json.load(open(os.path.join(path, 'runs', f'metrics-{ph}-after.json'))) for ph in ('prime', 'c6')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-inv/benchmarks/harness/analysis/prefix_tier_replay.py:254: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/ww-inv/benchmarks/results/agents/session-x-20261213/Y2/prefix.ls' mode='r' encoding='UTF-8'>
+  sizes = {int(f.split()[4]) for f in open(os.path.join(path, 'prefix.ls')) if f.rstrip().endswith('.kv')}
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+............................................................................................................../home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 409: 'Conflict'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+../home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 401: 'Unauthorized'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 400: 'Bad Request'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+.../home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/argparse.py:1406: ResourceWarning: unclosed file <_io.FileIO name='/tmp/tmp6g33du3d/engine.log' mode='ab' closefd=True>
+  def __init__(self, **kwargs):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/argparse.py:1406: ResourceWarning: unclosed file <_io.FileIO name='/tmp/tmpcadvox27/engine.log' mode='ab' closefd=True>
+  def __init__(self, **kwargs):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/argparse.py:1406: ResourceWarning: unclosed file <_io.FileIO name='/tmp/tmpf3pzwkky/engine.log' mode='ab' closefd=True>
+  def __init__(self, **kwargs):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/argparse.py:1406: ResourceWarning: unclosed file <_io.FileIO name='/tmp/tmp_sg0nbip/engine.log' mode='ab' closefd=True>
+  def __init__(self, **kwargs):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/argparse.py:1406: ResourceWarning: unclosed file <_io.FileIO name='/tmp/tmp65m5e1h9/engine.log' mode='ab' closefd=True>
+  def __init__(self, **kwargs):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..............E/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/subprocess.py:1139: ResourceWarning: subprocess 3443388 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.....F/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/subprocess.py:832: ResourceWarning: unclosed file <_io.TextIOWrapper name=10 encoding='UTF-8'>
+  _cleanup()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/subprocess.py:832: ResourceWarning: unclosed file <_io.TextIOWrapper name=4 encoding='UTF-8'>
+  _cleanup()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.../home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:673: ResourceWarning: unclosed file <_io.TextIOWrapper name=4 encoding='UTF-8'>
+  self.doCleanups()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+........................................sF....../home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/case.py:673: ResourceWarning: unclosed <socket.socket fd=4, family=2, type=1, proto=0, laddr=('127.0.0.1', 41897)>
+  self.doCleanups()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+................................
+======================================================================
+ERROR: test_ctrl_c_during_boot_restores_production (test_warm_bracket.RealPathSafetyTests.test_ctrl_c_during_boot_restores_production)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/ww-inv/tests/test_warm_bracket.py", line 697, in test_ctrl_c_during_boot_restores_production
+    p.communicate(timeout=60)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/subprocess.py", line 1221, in communicate
+    stdout, stderr = self._communicate(input, endtime, timeout)
+                     ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/subprocess.py", line 2154, in _communicate
+    self._check_timeout(endtime, orig_timeout, stdout, stderr)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/subprocess.py", line 1268, in _check_timeout
+    raise TimeoutExpired(
+    ...<2 lines>...
+            stderr=b''.join(stderr_seq) if stderr_seq else None)
+subprocess.TimeoutExpired: Command '['bash', '/tmp/ww-inv/benchmarks/harness/warm_bracket.sh', 'C', 'X:WW_FAST_ATTN_V2=0', 'C']' timed out after 60 seconds
+
+======================================================================
+FAIL: test_configuration_md_is_current (test_configuration.Configuration.test_configuration_md_is_current)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/ww-inv/tests/test_configuration.py", line 19, in test_configuration_md_is_current
+    self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : CONFIGURATION.md stale: run python3 tools/gen_configuration.py
+
+
+======================================================================
+FAIL: test_old_per_image_tiers_are_pruned (test_warm_bracket.RealPathSafetyTests.test_old_per_image_tiers_are_pruned)
+----------------------------------------------------------------------
+_sandbox.SandboxViolation: blocked command(s) reached in the test sandbox (tests/_sandbox.py; stub them or use _sandbox.expect_blocked): ['journalctl -k -b', 'journalctl -k -b --no-pager']
+
+======================================================================
+FAIL: test_model_cli_is_mentioned_only_in_the_workstation_doc_and_records (test_ww.Packaging.test_model_cli_is_mentioned_only_in_the_workstation_doc_and_records)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/ww-inv/tests/test_ww.py", line 1183, in test_model_cli_is_mentioned_only_in_the_workstation_doc_and_records
+    self.assertEqual(live, [])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^
+AssertionError: Lists differ: ['benchmarks/harness/plans/pack-1214-inv.md'] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+'benchmarks/harness/plans/pack-1214-inv.md'
+
+- ['benchmarks/harness/plans/pack-1214-inv.md']
++ []
+
+----------------------------------------------------------------------
+Ran 568 tests in 228.984s
+
+FAILED (failures=3, errors=1, skipped=24)
+test sandbox: 2 blocked command(s) reached (log /tmp/ww-test-sandbox.zo3g_h0z/blocked.log):
+  test_warm_bracket.RealPathSafetyTests.test_old_per_image_tiers_are_pruned: journalctl -k -b
+  test_warm_bracket.RealPathSafetyTests.test_old_per_image_tiers_are_pruned: journalctl -k -b --no-pager

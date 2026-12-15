@@ -1,0 +1,40 @@
+
+running 1 test
+test model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session ... speculation width: WW_SPEC_K_SOLO=6 when one session verifies in a step, WW_SPEC_K=5 when two or more do (drafter width up to 6)
+confidence policy: fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 (solo steps: fixed:0.4+survival:0.2; multi-session steps: fixed:0.5+survival:0.2 (replaces WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA)); traced as policy=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2
+spec sampling: on for temperature > 0 (exact rule on learned drafts, draft temperature x1)
+spec sampling verification: split, 64 residual blocks per row (bit-identical), normaliser prefetch 8
+prefix grid: requested but inert: chunk <= 128 disables bounded replay and leaves no decoder tail per chunk (identity not argued)
+meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait
+split argmax: on (greedy and sampled rows select from per-half candidates)
+pdl: on (programmatic dependent launch on the decode step's same-stream chains)
+decode fuse: hop (exact launch-fusion groups on the decode step)
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)
+cuBLAS workspace: engine-owned, tracked, legacy 32 MiB / side 32 MiB per context; cuBLAS default pool CUBLAS_WORKSPACE_CONFIG=:64:1 (WW_CUBLAS_WORKSPACE_MIB)
+dense context: device=0 role=legacy cublasCreate took 4194304 bytes (4.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=legacy cublasCreate took 4194304 bytes (4.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+fused residual boundaries: hyper-connection projection and mix update on a side stream (WW_HC_SIDE_STREAM=1)
+dense context: device=0 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+hop fusion: staging,tp,collect (mode flag, rows <= 36, landing 8.3 MiB per GPU incl. collect 4.2 MiB, collect push, spin bound 10000 ms)
+upload stream: attn,route (ring 96 x 32 KiB pinned + device per GPU, non-blocking copy stream)
+embedding table pinned: 1.23 GiB in 0.3 s
+prefix tier: disk off, ram 1024 MiB
+prefix share: requested but inert: needs an active WW_PREFIX_GRID (restores only at chunk multiples, where cold prefill ends a step)
+prefix turn steps: requested (min gap 1024) but inert: needs an active WW_PREFIX_GRID
+own-output reuse: idle replay 1 but inert: needs WW_PREFIX_TURN_STEPS in effect; decode-KV snapshots off
+prompt rebalance: WW_PREFIX_STORE_ASYNC=1
+prompt buffer release: on, buffers above 128 MiB are freed after 1 step(s) with no prompt in progress
+prompt rebalance: WW_PROMPT_PEER_WORK=1
+prompt rebalance: WW_ENGRAM_RETURN_SLICED=1
+prefill tokens=3 reused=0 seconds=1.061
+decode MoE entry: route/x staging before the shared expert, on the link's stage stream (WW_EARLY_STAGING=1)
+prefill tokens=4 reused=0 seconds=0.375
+prefill tokens=3 reused=0 seconds=0.071
+prefill tokens=2 reused=0 seconds=0.278
+prefill tokens=4 reused=0 seconds=0.297
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 5.52s
+

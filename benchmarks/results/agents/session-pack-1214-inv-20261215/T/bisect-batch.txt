@@ -1,0 +1,14 @@
+163 production flags beyond T's exports
+bis-batch-01 batch |subset|=163 solo#1 [2808, 31] solo#2 [223, 18] kv false abc-a [223, 18] -> PASS  
+full set passes: True
+bis-batch-02 batch |subset|=81 solo#1 [223, 23] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  
+bis-batch-03 batch |subset|=40 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  
+bis-batch-04 batch |subset|=20 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] -> fail  
+bis-batch-05 batch |subset|=20 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  
+bis-batch-06 batch |subset|=10 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  
+bis-batch-07 batch |subset|=5 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] -> fail  WW_EXPERT_PARALLEL=1 WW_EXPERT_PARALLEL_DRAFT=0 WW_EXPERT_PREAD=1 WW_EXPERT_STAGED=1 WW_FAST_ATTN=1
+bis-batch-08 batch |subset|=5 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 WW_FAST_ATTN_V3_MIN_ROWS=16 WW_FAST_BUILD=1 WW_FAST_RMS=1
+bis-batch-09 batch |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] -> fail  WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1
+bis-batch-10 batch |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] -> fail  WW_FAST_ATTN_V3_MIN_ROWS=16 WW_FAST_BUILD=1
+bis-batch-11 batch |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  WW_FAST_RMS=1
+MINIMAL batch ['WW_FAST_RMS=1']

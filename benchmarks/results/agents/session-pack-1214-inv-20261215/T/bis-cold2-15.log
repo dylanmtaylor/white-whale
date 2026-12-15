@@ -1,0 +1,50 @@
+
+running 1 test
+test model::batch::tests::cuda_mixed_diag ... model pack: 1214 (/mnt/models/dsv41-flash-1214-exl3, base deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa, fingerprint 92ac54cdc13994af)
+decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+prefix tier: disk off, ram 1024 MiB
+prefill tokens=3 reused=0 seconds=1.033
+DIAGK n=1 final KV of session 0 at pos 4: 625041f0a7912f2c
+prefill tokens=4 reused=0 seconds=0.371
+DIAGK n=1 final KV of session 0 at pos 5: c23ec477b6bc33ba
+prefill tokens=3 reused=0 seconds=0.027
+DIAGK n=1 final KV of session 0 at pos 4: 625041f0a7912f2c
+DIAG solo a #1 [223, 18] c #1 [31, 18] a #2 [223, 18] (first-step KV a#1 == a#2: true)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=2 reused=0 seconds=0.237
+prefill tokens=4 reused=0 seconds=0.267
+DIAGK n=3 final KV of session 0 at pos 4: fed96f2914a9ed02
+DIAG batch abc: [[223, 23], [1492, 1492], [31, 18]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=4 reused=0 seconds=0.057
+DIAGK n=2 final KV of session 0 at pos 4: 572d3a4b8728a19c
+DIAG batch ac: [[223, 18], [31, 18]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=2 reused=0 seconds=0.054
+DIAGK n=2 final KV of session 0 at pos 4: 572d3a4b8728a19c
+DIAG batch ab: [[223, 18], [1492, 1492]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=4 reused=0 seconds=0.057
+prefill tokens=2 reused=0 seconds=0.083
+DIAGK n=3 final KV of session 0 at pos 4: fed96f2914a9ed02
+DIAG batch acb: [[223, 23], [31, 18], [1492, 1492]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=2 reused=0 seconds=0.054
+prefill tokens=4 reused=0 seconds=0.083
+DIAG batch abc-invalid-b: [[223, 23], [1492], [31, 18]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+DIAGK n=1 final KV of session 0 at pos 4: 625041f0a7912f2c
+DIAG solo a #3 [223, 18] (first-step KV == #1: true)
+prefill tokens=2 reused=0 seconds=0.027
+DIAGK n=1 final KV of session 0 at pos 3: aaf98e40f6139fdf
+prefill tokens=3 reused=0 seconds=0.027
+DIAGK n=1 final KV of session 0 at pos 4: 625041f0a7912f2c
+prefill tokens=3 reused=0 seconds=0.027
+DIAGK n=1 final KV of session 0 at pos 4: 625041f0a7912f2c
+DIAGH kv a#1 de515a6e2e34e6dc a#2 de515a6e2e34e6dc a#3 de515a6e2e34e6dc b 86450197b89b716c [1492, 1492] a#4(after b) de515a6e2e34e6dc [223, 18] a#5(after a) de515a6e2e34e6dc [223, 18]
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1036 filtered out; finished in 6.27s
+

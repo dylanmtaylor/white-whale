@@ -1,0 +1,35 @@
+
+running 1 test
+test model::batch::tests::cuda_mixed_diag ... model pack: 1214 (/mnt/models/dsv41-flash-1214-exl3, base deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa, fingerprint 92ac54cdc13994af)
+decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+prefix tier: disk off, ram 1024 MiB
+prefill tokens=3 reused=0 seconds=1.047
+prefill tokens=4 reused=0 seconds=0.382
+prefill tokens=3 reused=0 seconds=0.027
+DIAG solo a #1 [223, 18] c #1 [31, 18] a #2 [223, 18] (first-step KV a#1 == a#2: true)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=2 reused=0 seconds=0.245
+prefill tokens=4 reused=0 seconds=0.276
+DIAG batch abc: [[223, 23], [1492, 1492], [31, 18]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=4 reused=0 seconds=0.057
+DIAG batch ac: [[223, 18], [31, 18]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=2 reused=0 seconds=0.054
+DIAG batch ab: [[223, 18], [1492, 1492]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=4 reused=0 seconds=0.057
+prefill tokens=2 reused=0 seconds=0.084
+DIAG batch acb: [[223, 23], [31, 18], [1492, 1492]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=2 reused=0 seconds=0.054
+prefill tokens=4 reused=0 seconds=0.084
+DIAG batch abc-invalid-b: [[223, 23], [1492], [31, 18]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+DIAG solo a #3 [223, 18] (first-step KV == #1: true)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1036 filtered out; finished in 6.12s
+

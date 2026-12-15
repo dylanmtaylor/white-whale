@@ -1,0 +1,109 @@
+{
+ "probe": [
+  {
+   "tag": "probe-1",
+   "sha": "dbe7cb775c2e",
+   "prompt_tokens": 16,
+   "completion_tokens": 160,
+   "cached": 0,
+   "s": 0.73,
+   "text": "```python\ndef merge_sorted(a, b):\n    \"\"\"Merge two sorted lists into a single sorted list.\"\"\"\n    result = []\n    i = j = 0\n    while i < len(a) and j < len(b):\n        if a[i] <= b[j]:\n            result.append(a[i])\n            i += 1\n        else:\n            result.append(b[j])\n            j += 1\n    result.extend(a[i:])\n    result.extend(b[j:])\n    return result\n```\n\nExample usage:\n\n```python\n>>> merge_sorted([1, 3, 5], [2, 4, 6])\n[1, 2, 3, 4, 5, 6]\n```\n\nThe function runs in O(n + m) time"
+  },
+  {
+   "tag": "probe-2",
+   "sha": "dbe7cb775c2e",
+   "prompt_tokens": 16,
+   "completion_tokens": 160,
+   "cached": 0,
+   "s": 0.52,
+   "text": "```python\ndef merge_sorted(a, b):\n    \"\"\"Merge two sorted lists into a single sorted list.\"\"\"\n    result = []\n    i = j = 0\n    while i < len(a) and j < len(b):\n        if a[i] <= b[j]:\n            result.append(a[i])\n            i += 1\n        else:\n            result.append(b[j])\n            j += 1\n    result.extend(a[i:])\n    result.extend(b[j:])\n    return result\n```\n\nExample usage:\n\n```python\n>>> merge_sorted([1, 3, 5], [2, 4, 6])\n[1, 2, 3, 4, 5, 6]\n```\n\nThe function runs in O(n + m) time"
+  }
+ ],
+ "batch1": [
+  {
+   "tag": "batch1-0",
+   "sha": "dbe7cb775c2e",
+   "prompt_tokens": 16,
+   "completion_tokens": 160,
+   "cached": 0,
+   "s": 1.15,
+   "text": "```python\ndef merge_sorted(a, b):\n    \"\"\"Merge two sorted lists into a single sorted list.\"\"\"\n    result = []\n    i = j = 0\n    while i < len(a) and j < len(b):\n        if a[i] <= b[j]:\n            result.append(a[i])\n            i += 1\n        else:\n            result.append(b[j])\n            j += 1\n    result.extend(a[i:])\n    result.extend(b[j:])\n    return result\n```\n\nExample usage:\n\n```python\n>>> merge_sorted([1, 3, 5], [2, 4, 6])\n[1, 2, 3, 4, 5, 6]\n```\n\nThe function runs in O(n + m) time"
+  },
+  {
+   "tag": "batch1-1",
+   "sha": "5bbc915b8f84",
+   "prompt_tokens": 14,
+   "completion_tokens": 101,
+   "cached": 0,
+   "s": 1.61,
+   "text": "Sunlight contains all colors of visible light, and as it enters the atmosphere it scatters off gas molecules. Because shorter wavelengths (blue and violet) scatter much more strongly than longer ones (red and yellow)\u2014a phenomenon called Rayleigh scattering\u2014blue light is redirected across the sky in every direction. We see this scattered blue light rather than the direct sun, and although violet scatters even more, our eyes are less sensitive to it and the sun emits less of it, so the sky appears blue."
+  },
+  {
+   "tag": "batch1-2",
+   "sha": "d939e769514b",
+   "prompt_tokens": 18,
+   "completion_tokens": 160,
+   "cached": 0,
+   "s": 1.44,
+   "text": "Here are five prime numbers above 100:\n\n1. **101**\n2. **103**\n3. **107**\n4. **109**\n5. **113**\n\n**How I checked them:**\n\nA number is prime if it has no divisors other than 1 and itself. To test a number *n*, it's enough to check divisibility by every prime up to \u221an \u2014 if none divide it evenly, it's prime.\n\n- **101:** \u221a101 \u2248 10.05, so I checked primes 2, 3, 5, 7. Not divisible by 2 (odd), 3 (digit sum 2), 5 (doesn't end in 0/5), or 7 (7\u00d714=98, remainder 3). \u2192"
+  }
+ ],
+ "solo": [
+  {
+   "tag": "solo-0",
+   "sha": "dbe7cb775c2e",
+   "prompt_tokens": 16,
+   "completion_tokens": 160,
+   "cached": 0,
+   "s": 0.49,
+   "text": "```python\ndef merge_sorted(a, b):\n    \"\"\"Merge two sorted lists into a single sorted list.\"\"\"\n    result = []\n    i = j = 0\n    while i < len(a) and j < len(b):\n        if a[i] <= b[j]:\n            result.append(a[i])\n            i += 1\n        else:\n            result.append(b[j])\n            j += 1\n    result.extend(a[i:])\n    result.extend(b[j:])\n    return result\n```\n\nExample usage:\n\n```python\n>>> merge_sorted([1, 3, 5], [2, 4, 6])\n[1, 2, 3, 4, 5, 6]\n```\n\nThe function runs in O(n + m) time"
+  },
+  {
+   "tag": "solo-1",
+   "sha": "5bbc915b8f84",
+   "prompt_tokens": 14,
+   "completion_tokens": 101,
+   "cached": 0,
+   "s": 0.77,
+   "text": "Sunlight contains all colors of visible light, and as it enters the atmosphere it scatters off gas molecules. Because shorter wavelengths (blue and violet) scatter much more strongly than longer ones (red and yellow)\u2014a phenomenon called Rayleigh scattering\u2014blue light is redirected across the sky in every direction. We see this scattered blue light rather than the direct sun, and although violet scatters even more, our eyes are less sensitive to it and the sun emits less of it, so the sky appears blue."
+  },
+  {
+   "tag": "solo-2",
+   "sha": "d939e769514b",
+   "prompt_tokens": 18,
+   "completion_tokens": 160,
+   "cached": 0,
+   "s": 0.76,
+   "text": "Here are five prime numbers above 100:\n\n1. **101**\n2. **103**\n3. **107**\n4. **109**\n5. **113**\n\n**How I checked them:**\n\nA number is prime if it has no divisors other than 1 and itself. To test a number *n*, it's enough to check divisibility by every prime up to \u221an \u2014 if none divide it evenly, it's prime.\n\n- **101:** \u221a101 \u2248 10.05, so I checked primes 2, 3, 5, 7. Not divisible by 2 (odd), 3 (digit sum 2), 5 (doesn't end in 0/5), or 7 (7\u00d714=98, remainder 3). \u2192"
+  }
+ ],
+ "batch2": [
+  {
+   "tag": "batch2-0",
+   "sha": "dbe7cb775c2e",
+   "prompt_tokens": 16,
+   "completion_tokens": 160,
+   "cached": 0,
+   "s": 0.93,
+   "text": "```python\ndef merge_sorted(a, b):\n    \"\"\"Merge two sorted lists into a single sorted list.\"\"\"\n    result = []\n    i = j = 0\n    while i < len(a) and j < len(b):\n        if a[i] <= b[j]:\n            result.append(a[i])\n            i += 1\n        else:\n            result.append(b[j])\n            j += 1\n    result.extend(a[i:])\n    result.extend(b[j:])\n    return result\n```\n\nExample usage:\n\n```python\n>>> merge_sorted([1, 3, 5], [2, 4, 6])\n[1, 2, 3, 4, 5, 6]\n```\n\nThe function runs in O(n + m) time"
+  },
+  {
+   "tag": "batch2-1",
+   "sha": "5bbc915b8f84",
+   "prompt_tokens": 14,
+   "completion_tokens": 101,
+   "cached": 0,
+   "s": 1.34,
+   "text": "Sunlight contains all colors of visible light, and as it enters the atmosphere it scatters off gas molecules. Because shorter wavelengths (blue and violet) scatter much more strongly than longer ones (red and yellow)\u2014a phenomenon called Rayleigh scattering\u2014blue light is redirected across the sky in every direction. We see this scattered blue light rather than the direct sun, and although violet scatters even more, our eyes are less sensitive to it and the sun emits less of it, so the sky appears blue."
+  },
+  {
+   "tag": "batch2-2",
+   "sha": "d939e769514b",
+   "prompt_tokens": 18,
+   "completion_tokens": 160,
+   "cached": 0,
+   "s": 1.21,
+   "text": "Here are five prime numbers above 100:\n\n1. **101**\n2. **103**\n3. **107**\n4. **109**\n5. **113**\n\n**How I checked them:**\n\nA number is prime if it has no divisors other than 1 and itself. To test a number *n*, it's enough to check divisibility by every prime up to \u221an \u2014 if none divide it evenly, it's prime.\n\n- **101:** \u221a101 \u2248 10.05, so I checked primes 2, 3, 5, 7. Not divisible by 2 (odd), 3 (digit sum 2), 5 (doesn't end in 0/5), or 7 (7\u00d714=98, remainder 3). \u2192"
+  }
+ ]
+}

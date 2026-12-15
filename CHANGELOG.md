@@ -37,6 +37,11 @@ The 1214 pack: the first image for Diffbot's `DeepSeek-V4.1-Flash-1214-EXL3-3bpw
   every stored 1017 snapshot once (one cold prefill per cached conversation; nothing deleted). Give each pack its own
   `WW_HOST_PREFIX_DIR` to keep a 1017 tier.
 - **Greedy outputs change** (new weights); the benchmark harness's identity references are the 1214 set.
+- **First request after boot fixed** (`3e745e5a`, [session pack-1214-inv](benchmarks/reports/session-pack-1214-inv-20261215.md)):
+  with the production profile the first forward after the model opens read a projection weight before its first
+  upload landed, so it could vary from run to run. The boot warm-up (`WW_WARMUP=1`, the profile default) always took
+  that forward, so served outputs were not affected; deployments with `WW_WARMUP=0` were. Outputs after the warm-up
+  are unchanged (six boots). Not in `white-whale:9a40c5e`: build the release image from a commit that has it.
 - **Measured** on the benchmark workstation (two RTX PRO 6000; CPU socket cap 225 W, as set by the user), production
   settings with the harness's identity pins, session pack-1214:
 
@@ -52,7 +57,7 @@ The 1214 pack: the first image for Diffbot's `DeepSeek-V4.1-Flash-1214-EXL3-3bpw
 - **Upgrade:** pull the image and use this release's compose file and TP2 profile (they move `WW_SPEC_K_SOLO`,
   `WW_COLD_PLAN` and the model directory); mount the 1214 pack at `WW_MODEL_DIR`.
 
-*Draft (session pack-1214, 2026-12-15): finalise when `v0.2.0` is tagged.*
+*Draft (session pack-1214, 2026-12-15; first-forward fix added by session pack-1214-inv the same day): finalise when `v0.2.0` is tagged.*
 
 ## v0.1.1
 

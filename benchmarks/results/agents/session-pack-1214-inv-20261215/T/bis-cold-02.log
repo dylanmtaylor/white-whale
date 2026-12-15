@@ -1,0 +1,48 @@
+
+running 1 test
+test model::batch::tests::cuda_mixed_diag ... model pack: 1214 (/mnt/models/dsv41-flash-1214-exl3, base deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa, fingerprint 92ac54cdc13994af)
+speculation width: WW_SPEC_K_SOLO=6 when one session verifies in a step, WW_SPEC_K=5 when two or more do (drafter width up to 6)
+spec sampling: on for temperature > 0 (exact rule on learned drafts, draft temperature x1)
+spec sampling verification: split, 64 residual blocks per row (bit-identical), normaliser prefetch 8
+prefix grid: requested but inert: chunk <= 128 disables bounded replay and leaves no decoder tail per chunk (identity not argued)
+split argmax: on (greedy and sampled rows select from per-half candidates)
+pdl: on (programmatic dependent launch on the decode step's same-stream chains)
+decode fuse: hop (exact launch-fusion groups on the decode step)
+decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+upload stream: attn,route (ring 96 x 32 KiB pinned + device per GPU, non-blocking copy stream)
+prefix tier: disk off, ram 1024 MiB
+prefix share: requested but inert: needs an active WW_PREFIX_GRID (restores only at chunk multiples, where cold prefill ends a step)
+prefix turn steps: requested (min gap 1024) but inert: needs an active WW_PREFIX_GRID
+own-output reuse: idle replay 1 but inert: needs WW_PREFIX_TURN_STEPS in effect; decode-KV snapshots off
+prompt rebalance: WW_PREFIX_STORE_ASYNC=1
+prompt buffer release: WW_PROMPT_BUFFER_RELEASE=1 refused: WW_FREE_ALL_DEVICES="" (deferred frees must fence both GPUs' streams)
+prefill tokens=3 reused=0 seconds=1.120
+prefill tokens=4 reused=0 seconds=0.383
+prefill tokens=3 reused=0 seconds=0.026
+DIAG solo a #1 [223, 18] c #1 [31, 18] a #2 [223, 18] (first-step KV a#1 == a#2: true)
+prefill tokens=3 reused=0 seconds=0.026
+prefill tokens=2 reused=0 seconds=0.242
+prefill tokens=4 reused=0 seconds=0.271
+DIAG batch abc: [[223, 18], [1492, 1492], [31, 18]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.027
+prefill tokens=4 reused=0 seconds=0.055
+DIAG batch ac: [[223, 18], [31, 18]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.026
+prefill tokens=2 reused=0 seconds=0.052
+DIAG batch ab: [[223, 18], [1492, 1492]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.026
+prefill tokens=4 reused=0 seconds=0.055
+prefill tokens=2 reused=0 seconds=0.080
+DIAG batch acb: [[223, 18], [31, 18], [1492, 1492]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.026
+prefill tokens=2 reused=0 seconds=0.052
+prefill tokens=4 reused=0 seconds=0.080
+DIAG batch abc-invalid-b: [[223, 18], [1492], [31, 18]]; a's first-step KV == solo: true (139480 bytes)
+prefill tokens=3 reused=0 seconds=0.026
+DIAG solo a #3 [223, 18] (first-step KV == #1: true)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1036 filtered out; finished in 5.88s
+

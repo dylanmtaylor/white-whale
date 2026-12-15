@@ -1,0 +1,58 @@
+
+running 1 test
+test model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint ... decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+prefix tier: disk off, ram 1024 MiB
+prefill tokens=9607 reused=0 seconds=40.339
+prefill tokens=9607 reused=0 seconds=40.385
+prefix tier=ram tokens=9600
+prefix DSpark tokens=9600
+prefill tokens=9615 reused=0 seconds=57.737
+prefill tokens=9615 reused=9600 seconds=17.259
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 67108864 bytes (64.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 67108864 bytes (64.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+prefix tier: disk off, ram 1024 MiB
+prefill tokens=9607 reused=0 seconds=30.887
+prefill tokens=9607 reused=0 seconds=30.930
+prefix tier=ram tokens=9600
+prefix DSpark tokens=9600
+
+thread 'model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint' (2944887) panicked at src/model.rs:4724:13:
+assertion `left == right` failed
+  left: 9600
+ right: 9525
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:452:17
+   3: core::panicking::assert_failed::<usize, usize>
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:407:5
+   4: white_whale::model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint
+             at ./src/model.rs:4724:13
+   5: white_whale::model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint::{closure#0}
+             at ./src/model.rs:4658:73
+   6: <white_whale::model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+FAILED
+
+failures:
+
+failures:
+    model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 98.18s
+

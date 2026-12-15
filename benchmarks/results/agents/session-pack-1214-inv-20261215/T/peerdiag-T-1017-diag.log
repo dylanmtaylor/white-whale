@@ -1,0 +1,38 @@
+
+running 1 test
+test moe::tests::peer_staging_boundary_preserves_expert_outputs ... decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+DIAG peer_staging layer 0 batch 128 prefill true staged true: 17 of 655360 elements differ, rows [7, 15, 34, 38, 43, 58, 61, 65, 70, 72, 105, 107], max |diff| 7.8125e-3 (max |y| 1.975e1); first Some((39751, 3.2663345e-5, 3.2424927e-5))
+
+thread 'moe::tests::peer_staging_boundary_preserves_expert_outputs' (2931111) panicked at src/moe.rs:11566:25:
+assertion `left == right` failed
+  left: true
+ right: false
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:452:17
+   3: core::panicking::assert_failed::<bool, bool>
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:407:5
+   4: white_whale::moe::tests::peer_staging_boundary_preserves_expert_outputs
+             at ./src/moe.rs:11566:25
+   5: white_whale::moe::tests::peer_staging_boundary_preserves_expert_outputs::{closure#0}
+             at ./src/moe.rs:11534:60
+   6: <white_whale::moe::tests::peer_staging_boundary_preserves_expert_outputs::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+FAILED
+
+failures:
+
+failures:
+    moe::tests::peer_staging_boundary_preserves_expert_outputs
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1026 filtered out; finished in 2.90s
+
