@@ -41,7 +41,7 @@ class Notes(unittest.TestCase):
 
     def test_only_long_lived_docs_stay_at_the_top_of_docs(self):
         allowed = {"README.md", "engine.md", "serving.md", "testing.md", "dashboard.md", "requirements.md", "setup.md",
-                   "operate.md", "workstation.md", "names.md",
+                   "operate.md", "workstation.md", "names.md", "pack-migration.md",
                    "glossary.md", "documentation-guidelines.md"}
         for p in (REPO / "docs").glob("*.md"):
             if p.name in allowed:
