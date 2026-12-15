@@ -973,7 +973,7 @@ mod tests {
     /// `forward_logits` and `propose_many` with the flag forced off and on.
     /// The vocabulary logits (every word) and the proposals must be
     /// identical. Run (GPU agent):
-    /// WW_TEST_PACK=/mnt/models/dsv41-flash-1214-exl3 WW_DRAFTER=code \
+    /// WW_TEST_PACK=/mnt/models/dsv41-flash-1214-exl3 WW_DRAFTER=released \
     ///   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_draft_expert_group_matches -- --ignored --nocapture

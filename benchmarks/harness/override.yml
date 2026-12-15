@@ -28,7 +28,7 @@ services:
       WW_DECODE_DEVICE_PAIRS: "${WW_DECODE_DEVICE_PAIRS:-1}"
       WW_DECODE_FUSE: "${WW_DECODE_FUSE:-hop}"
       WW_DECODE_INDEX_MMA: "${WW_DECODE_INDEX_MMA:-3}"
-      WW_DRAFTER: "${WW_DRAFTER:-code}"
+      WW_DRAFTER: "${WW_DRAFTER:-released}"
       WW_EARLY_STAGE: "${WW_EARLY_STAGE:-1}"
       WW_EARLY_STAGING: "${WW_EARLY_STAGING:-1}"
       WW_ENGRAM_RANDOM_READ: "${WW_ENGRAM_RANDOM_READ:-0}"
@@ -353,6 +353,6 @@ services:
       WW_TREE_PROBE:
       WW_WHOLE_GROUPS:
     volumes:
-      - ${WW_CPUEXP_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}/recipe/cpuexp/build}:/cpuexp:ro
+      - ${WW_CPUEXP_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-1214-exl3}/recipe/cpuexp/build}:/cpuexp:ro
     healthcheck:
       start_period: 900s

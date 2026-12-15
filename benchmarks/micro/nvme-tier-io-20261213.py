@@ -15,7 +15,7 @@ Model-free and GPU-free. Three groups, each a few minutes:
 Run with production stopped (the disks are shared with the engine), e.g.:
   python3 -I benchmarks/micro/nvme-tier-io-20261213.py all | tee nvme-io.txt
 Options: --tier-dir (default ~/.cache/white-whale/pcie-audit-scratch, removed afterwards; needs ~7.5 GB free),
-         --model-dir (default /mnt/models/dsv41-flash-exl3), --threads (default 8), --size-mb (default 722.8).
+         --model-dir (default /mnt/models/dsv41-flash-1214-exl3), --threads (default 8), --size-mb (default 722.8).
 No root needed: cold reads use O_DIRECT or POSIX_FADV_DONTNEED on the test's own file.
 """
 import argparse
@@ -268,7 +268,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("group", choices=["tier", "seq", "random", "all"])
     ap.add_argument("--tier-dir", default="~/.cache/white-whale/pcie-audit-scratch")
-    ap.add_argument("--model-dir", default="/mnt/models/dsv41-flash-exl3")
+    ap.add_argument("--model-dir", default="/mnt/models/dsv41-flash-1214-exl3")
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--size-mb", type=float, default=722.8)
     args = ap.parse_args()

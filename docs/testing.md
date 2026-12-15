@@ -134,7 +134,7 @@ Counts per reason on 2026-12-09:
 | One inference GPU (`WW_TEST_DEVICE`, a CUDA device, an RTX PRO 6000) | 48 | kernel parity and timing fixtures |
 | Two peer-capable GPUs (`WW_TEST_DEVICE` + `WW_TEST_PEER`, both inference GPUs) | 16 | includes `tests/hop_fusion_stage0.rs` |
 | Checkpoint (`WW_TEST_PACK`/EXL3 pack) and one or two GPUs | 25 | real weights |
-| GPU plus an opt-in engine flag | 12 | `WW_PREFILL_LT=1`, `WW_PREFILL_BLAS=1`, `WW_GPU_SLOT_TABLE=1`, `WW_FREE_ALL_DEVICES=1`, `WW_ASYNC_TRANSIENTS=1`, `WW_PROMPT_LANES=2`, `WW_DRAFTER=code` with prefix tiers; export the flag and run the test by name |
+| GPU plus an opt-in engine flag | 12 | `WW_PREFILL_LT=1`, `WW_PREFILL_BLAS=1`, `WW_GPU_SLOT_TABLE=1`, `WW_FREE_ALL_DEVICES=1`, `WW_ASYNC_TRANSIENTS=1`, `WW_PROMPT_LANES=2`, `WW_DRAFTER=code` with prefix tiers (needs a `drafter-code-k7` head, which the 1214 pack does not ship); export the flag and run the test by name |
 | Offline helper (`render_requests_for_replay`: `WW_RENDER_IN`, `WW_RENDER_OUT`, `WW_TEST_PACK`) | 1 | not a test |
 
 No ignored test is slow-on-CPU or flaky. `moe::tests::acquire_host_bench` (host-side benchmark) runs in the default suite.

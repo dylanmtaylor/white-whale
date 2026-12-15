@@ -55,7 +55,7 @@ Results: [the context-restore note, section 10.1](../../docs/notes/context-resto
 CPU-only Rust crate for the [exact fast tokenisation note](../../docs/notes/tokenizer-fast-2026-12-13.md): where HF
 `tokenizers` spends its time, the candidates against it, and the exactness suite. It compiles the engine's
 `src/tokenizer_fast.rs` directly; no CUDA, no engine build, safe beside a GPU session. Needs the pack's
-`tokenizer.json` (`WW_PACK`, default `/mnt/models/dsv41-flash-exl3`).
+`tokenizer.json` (`WW_PACK`, default `/mnt/models/dsv41-flash-1214-exl3`).
 
 | Command (binary `ww-tokenizer-bench`) | What |
 |---|---|
