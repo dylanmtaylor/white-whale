@@ -106,7 +106,8 @@ class Rename(unittest.TestCase):
 
     # production values changed after the rename: (name, fixture value, production.env value)
     CHANGED_AFTER_RENAME = (("WW_COLD_PLAN", "/plans/cold-local.json", "/plans/cold-planning-1214.json"),
-                            ("WW_SPEC_K_SOLO", "9", "6"))   # the 1214 pack's released drafter (2026-12-15)
+                            ("WW_SPEC_K_SOLO", "9", "6"),   # the 1214 pack's released drafter (2026-12-15)
+                            ("WW_MOE_HEADROOM_MIB", "1024", "1536"))  # v0.2.1 (session transient-headroom found the drift)
 
     def test_production_env_round_trip(self):
         old, full = OLD_PROD.read_text(), NEW_PROD.read_text()
