@@ -11529,6 +11529,13 @@ mod tests {
         Ok(())
     }
 
+    /// Parallel (primary + peer) against serial expert passes at the peer staging boundary (128 / 129 rows, prompt
+    /// and decode), layers 0 and 20. Two defaults of 2026-11-29 postdate the test (session pack-1214-inv,
+    /// benchmarks/reports/session-pack-1214-inv-20261215.md): `WW_WIDE_STAGE` stages wide prompt batches of backbone
+    /// layers too, and `WW_PEER_REDUCE` has the peer sum its experts per token on staged prompt batches of >= 128
+    /// rows, a different K-way order than the serial finish (`reduce` in `forward_dev`): those passes are compared
+    /// within one bf16 rounding step per element, all others bit for bit. `WW_PEER_REDUCE=0 WW_WIDE_STAGE=0` gives the
+    /// original all-bitwise check.
     #[test]
     #[ignore = "requires WW_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES"]
     fn peer_staging_boundary_preserves_expert_outputs() -> Result<()> {
@@ -11541,9 +11548,10 @@ mod tests {
             .collect();
         for layer in [0, 20] {
             rt.layer(layer)?;
-            for (batch, prefill, expect_staged) in
-                [(128, true, true), (129, true, false), (129, false, true)]
-            {
+            for (batch, prefill) in [(128, true), (129, true), (129, false)] {
+                // Unstaged: only wide prompt batches with `WW_WIDE_STAGE=0` (direct peer reads and writes).
+                let expect_staged = !(prefill && batch > 128 && !wide_stage());
+                let reduced = prefill && batch >= 128 && expect_staged && peer_reduce();
                 rt.target_prefill = prefill;
                 let x = rt.to_device(&input[..batch * HIDDEN])?;
                 let mut expected = Vec::new();
@@ -11564,7 +11572,31 @@ mod tests {
                         let link = rt.moe_cache.device(primary)?.peer_link;
                         assert!(!link.is_null());
                         assert_eq!(unsafe { ds_moe_peer_capacity(link) } > 0, expect_staged);
-                        assert_eq!(actual, expected);
+                        if reduced {
+                            // A K-way fp32 sum in another order: within one bf16 step of the element, or of the
+                            // row's largest output / 32 (cancellation leaves small elements with the row's error).
+                            let step = |v: f32| f32::from_bits((((v.to_bits() >> 23) & 0xff).max(8) - 7) << 23);
+                            let mut differ = 0;
+                            for (i, (&a, &b)) in actual.iter().zip(&expected).enumerate() {
+                                if a != b {
+                                    let row = &expected[i / HIDDEN * HIDDEN..][..HIDDEN];
+                                    let scale = row.iter().map(|&v| f32::from_bits(v).abs()).fold(0f32, f32::max);
+                                    let (a, b) = (f32::from_bits(a), f32::from_bits(b));
+                                    assert!(
+                                        (a - b).abs() <= step(a.abs().max(b.abs()).max(scale / 32.)),
+                                        "layer {layer} batch {batch}: {a} vs serial {b} beyond one bf16 step"
+                                    );
+                                    differ += 1;
+                                }
+                            }
+                            assert!(
+                                differ * 1000 <= actual.len(),
+                                "layer {layer} batch {batch}: {differ} of {} elements differ",
+                                actual.len()
+                            );
+                        } else {
+                            assert_eq!(actual, expected);
+                        }
                     } else {
                         expected = actual;
                     }

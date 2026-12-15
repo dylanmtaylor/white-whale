@@ -1,0 +1,12 @@
+  C1         control      {}
+2026-12-15T10:17:57-08:00 session start: 1 warm arms, phases c6,c1, prime cold
+2026-12-15T10:17:57-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-15T10:20:58-08:00 prime prime: 181.0 s, hashes ok, prefix_reused_tokens=0
+2026-12-15T10:24:23-08:00 prime prime-coding: 204.7 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-15T10:24:24-08:00 arm C1: generation 1, set {}
+2026-12-15T10:24:57-08:00   c6: 32.5 s, hashes 18/18, step_ms=38.58, forward_ms=34.766, tokens_per_step=22.85, fills=7950
+2026-12-15T10:25:09-08:00   c1: 11.8 s, hashes 3/3, step_ms=17.33, tokens_per_step=5.49, fills=1089
+warm bracket C1: image white-whale:3e745e5 prime cold (385.7 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    17.33    34.77    38.58        -     5.49      6.9     7950      ok    0  control
+production: DOWN

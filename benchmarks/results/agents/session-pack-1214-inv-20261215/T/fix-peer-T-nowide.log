@@ -1,0 +1,30 @@
+
+running 1 test
+test moe::tests::peer_staging_boundary_preserves_expert_outputs ... decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+
+thread 'moe::tests::peer_staging_boundary_preserves_expert_outputs' (3037540) panicked at src/moe.rs:11582:37:
+layer 0 batch 128: -0.0000067949295 vs serial -0.000006854534 beyond one bf16 step
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:80:14
+   2: white_whale::moe::tests::peer_staging_boundary_preserves_expert_outputs
+   3: white_whale::moe::tests::peer_staging_boundary_preserves_expert_outputs::{closure#0}
+             at ./src/moe.rs:11541:60
+   4: <white_whale::moe::tests::peer_staging_boundary_preserves_expert_outputs::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+FAILED
+
+failures:
+
+failures:
+    moe::tests::peer_staging_boundary_preserves_expert_outputs
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 2.70s
+

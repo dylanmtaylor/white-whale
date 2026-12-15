@@ -162,7 +162,7 @@ services:
       WW_PREFIX_RAM_MIB: ${WW_PREFIX_RAM_MIB:-6144}  # prefix tier, RAM (6 GiB)
       WW_PREFIX_DIR: /prefix
       WW_MOE_CACHE_GIB: "${WW_MOE_CACHE_GIB:-80}"  # expert slot cache budget per GPU (GiB)
-      WW_MOE_HEADROOM_MIB: "${WW_MOE_HEADROOM_MIB:-1024}"  # free VRAM the expert cache leaves untouched
+      WW_MOE_HEADROOM_MIB: "${WW_MOE_HEADROOM_MIB:-1536}"  # free VRAM the expert cache leaves untouched
       WW_PREFILL_SHARD_SHARE: "${WW_PREFILL_SHARD_SHARE:-0.7}"  # cache share prompt shards may take while nothing decodes
       WW_PREFILL_GPU_POOL_PAIRS: "${WW_PREFILL_GPU_POOL_PAIRS:-1}"  # pool compressor KV pairs on the GPU during prompts
       WW_DECODE_DEVICE_PAIRS: "${WW_DECODE_DEVICE_PAIRS:-1}"  # keep the unpaired decode compressor row on the GPU

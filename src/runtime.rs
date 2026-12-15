@@ -2195,6 +2195,10 @@ impl Runtime {
     fn mkey(&self, name: &str) -> String {
         format!("{name}@{}", self.device)
     }
+    /// The dense weight `name` is uploaded on this device (`linear_dev` will not upload it).
+    pub(crate) fn has_matrix(&self, name: &str) -> bool {
+        self.matrices.contains_key(&self.mkey(name))
+    }
     /// `WW_HOP_FUSION_TP_INPUT=direct` (R4-9 §10.13): the peer's TP-input
     /// landing when the next `linear_dev(name, x, batch, 1)` on this device
     /// takes the fused TP path: the weight is uploaded, tensor-parallel, not

@@ -175,11 +175,12 @@ After arming (since 2026-12-13, [ops review pass 3, R2](../../docs/notes/code-re
   - To measure production's schedule, pass `WW_PREFIX_TURN_STEPS=1` (`turn_ttft.sh` arms B / K / I set it).
   - Turn-step references (`turn1`, since session M, 2026-12-11): a `warm_bracket.sh` boot with
     `BOOT_ENV=WW_PREFIX_TURN_STEPS=1` checks the coding rows against `A1_TURN1` instead of `A1` (`warm_bracket.py`;
-    `session.json` `ref_set`). Agent 0 is unchanged; agents 1–5 differ by design. The prime (six 404k), the 25k
-    signatures and the needle are the same as flag off.
+    `session.json` `ref_set`). Five of the six rows differ by design (1017: agents 1–5; 1214: agents 0 and 2–5). The
+    prime (six 404k), the 25k signatures and the needle are the same as flag off.
   - An image or flag change that moves the turn-step texts: set `A1_TURN1 = None` once. The session's
     `prime-coding` pass then becomes the reference (record mode, written to `session.json` `refs`). Copy it into
-    `A1_TURN1`. It is `None` again since the 1214 pack (2026-12-14).
+    `A1_TURN1`. The 1214 set was recorded in session pack-1214 (boot F) and frozen after a second boot (session
+    pack-1214-inv, 2026-12-15).
 - New checkpoint or intended output change (`WW_REF_RECORD=1` in the driver's environment, since 2026-12-14): the
   session's prime, `prime-coding` and `prime-25k` passes and its first `needle` phase become the references
   (`session.json` `refs`, `arms.jsonl`) instead of being checked. Copy them into `PRIME_REF`, `A1`, `REF25` and

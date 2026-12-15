@@ -207,8 +207,10 @@ class MetricsTests(unittest.TestCase):
         finally:
             wb.select_refs({})
         self.assertEqual(wb.REFS["set"], "flag-off")
-        if wb.A1_TURN1 is not None:   # None = record mode (the 1214 pack until a turn-step boot records it)
-            self.assertEqual(wb.A1_TURN1[0], wb.A1[0])   # agent 0 has no clip: unchanged by turn steps (session M)
+        if wb.A1_TURN1 is not None:   # None = record mode
+            # 5 of the 6 rows differ from A1 on both packs: on 1017 (session M) agents 1-5, on 1214 (sessions
+            # pack-1214 and pack-1214-inv) agents 0 and 2-5 (agent 1 is unchanged).
+            self.assertEqual(len(wb.A1_TURN1), 6)
             self.assertEqual(sum(a != b for a, b in zip(wb.A1_TURN1, wb.A1)), 5)
 
     def test_25k_signature_against_reference(self):

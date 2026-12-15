@@ -819,7 +819,19 @@ pub(crate) fn expand_prepare_to(
         crate::decode_graph::capturing() || crate::runtime::lanes::current() >= 0,
         rt.graph_cursor.is_some(),
     );
-    if tail != crate::prompt_rebalance::HcTail::Legacy {
+    // First uses upload synchronously on the legacy stream. Inside the side-stream region a kernel on that
+    // non-blocking stream could read the weight before its upload landed (the first forward after boot varied
+    // run to run; session pack-1214-inv), so the weights the tail reads are made resident before it: the BF16
+    // projection vector here; an FP32 projection matrix not yet uploaded takes the legacy tail this once (same
+    // kernels, same values).
+    let side = tail != crate::prompt_rebalance::HcTail::Legacy
+        && if b16 {
+            rt.vector_ptr(&format!("{stem}.hc_{branch}_fn"), CONTROLS * 4 * DIM)?;
+            true
+        } else {
+            rt.has_matrix(&format!("{stem}.hc_{branch}_fn"))
+        };
+    if side {
         hc_tail_on_side(rt, stem, branch, h, mix, h_inv, batch)?;
         if tail == crate::prompt_rebalance::HcTail::PromptSide {
             crate::prompt_rebalance::PROMPT_HC_SIDE_TAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

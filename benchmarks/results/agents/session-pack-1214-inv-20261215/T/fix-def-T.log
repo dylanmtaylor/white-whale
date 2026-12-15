@@ -1,0 +1,36 @@
+
+running 1 test
+test model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint ... model pack: 1214 (/mnt/models/dsv41-flash-1214-exl3, base deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa, fingerprint 92ac54cdc13994af)
+decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+prefix tier: disk off, ram 1024 MiB
+prefill tokens=9607 reused=0 seconds=40.760
+prefill tokens=9607 reused=0 seconds=40.806
+prefix tier=ram tokens=9600
+prefix DSpark tokens=9600
+prefill tokens=9615 reused=0 seconds=58.208
+prefill tokens=9615 reused=9600 seconds=17.347
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+model pack: 1214 (/mnt/models/dsv41-flash-1214-exl3, base deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa, fingerprint 92ac54cdc13994af)
+decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 67108864 bytes (64.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 67108864 bytes (64.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+prefix tier: disk off, ram 1024 MiB
+prefill tokens=9607 reused=0 seconds=30.870
+prefill tokens=9607 reused=0 seconds=30.913
+prefix tier=ram tokens=9600
+prefix DSpark tokens=9600
+prefill tokens=9615 reused=0 seconds=45.146
+prefill tokens=9615 reused=9600 seconds=14.106
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 112.90s
+

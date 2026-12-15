@@ -1,0 +1,7 @@
+2026-12-15T07:41:26-08:00 build start: HEAD 3e745e5a, dirty: 0 tracked changes
+2026-12-15T07:41:46-08:00 build rc=0 in 20 s: WW_ white-whale|build-image: tagged white-whale:3e745e5|build-image: white-whale:latest not moved (only LATEST=1 moves it). To run white-whale:3e745e5: either `LATEST=1 deploy/build-image.sh host` (production follows white-whale:latest), or `tools/ww switch-image white-whale:3e745e5` (pins it); then tools/ww down && tools/ww up (docs/operate.md, Image selection)|
+white-whale:3e745e5 2054e1623d7a 5 seconds ago
+white-whale:9a40c5e 8acd44271e6b 2 hours ago
+white-whale:latest 8acd44271e6b 2 hours ago
+white-whale:19d0c0f ec8301bfbae1 10 hours ago
+white-whale:1017 8ae2350742fa 37 hours ago

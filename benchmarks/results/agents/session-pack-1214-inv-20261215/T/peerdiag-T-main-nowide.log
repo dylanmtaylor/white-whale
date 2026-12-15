@@ -1,0 +1,15 @@
+
+running 1 test
+test moe::tests::peer_staging_boundary_preserves_expert_outputs ... decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+DIAG peer_staging layer 0 batch 128 prefill true staged true: 17 of 655360 elements differ, rows [7, 15, 34, 38, 43, 58, 61, 65, 70, 72, 105, 107], max |diff| 7.8125e-3 (max |y| 1.975e1); first Some((39751, 3.2663345e-5, 3.2424927e-5))
+DIAG peer_staging layer 0 batch 129 prefill true staged false: 0 of 660480 elements differ, rows [], max |diff| 0e0 (max |y| 1.975e1); first None
+DIAG peer_staging layer 0 batch 129 prefill false staged true: 0 of 660480 elements differ, rows [], max |diff| 0e0 (max |y| 1.975e1); first None
+DIAG peer_staging layer 20 batch 128 prefill true staged true: 16 of 655360 elements differ, rows [2, 5, 23, 37, 46, 48, 52, 54, 61, 71, 75, 83], max |diff| 3.90625e-3 (max |y| 2.734375e0); first Some((12909, 0.013366699, 0.013427734))
+DIAG peer_staging layer 20 batch 129 prefill true staged false: 0 of 660480 elements differ, rows [], max |diff| 0e0 (max |y| 2.734375e0); first None
+DIAG peer_staging layer 20 batch 129 prefill false staged true: 0 of 660480 elements differ, rows [], max |diff| 0e0 (max |y| 2.734375e0); first None
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1036 filtered out; finished in 2.78s
+

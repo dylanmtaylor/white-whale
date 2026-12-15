@@ -1,0 +1,9 @@
+
+running 1 test
+test moe::tests::peer_staging_boundary_preserves_expert_outputs ... decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1025 filtered out; finished in 2.86s
+

@@ -1,0 +1,15 @@
+163 production flags beyond T's exports
+bis-cold-01 cold |subset|=163 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] -> PASS  
+full set passes: True
+bis-cold-02 cold |subset|=81 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  
+bis-cold-03 cold |subset|=40 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  
+bis-cold-04 cold |subset|=20 solo#1 [223, 18] solo#2 [223, 18] kv false abc-a [223, 18] -> fail  
+bis-cold-05 cold |subset|=20 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  
+bis-cold-06 cold |subset|=10 solo#1 [2808, 200] solo#2 [223, 18] kv false abc-a [223, 18] -> fail  
+bis-cold-07 cold |subset|=10 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  
+bis-cold-08 cold |subset|=5 solo#1 [223, 18] solo#2 [223, 18] kv false abc-a [223, 18] -> fail  WW_FETCH_SPLIT=1 WW_FLASHINFER_PREFILL=1 WW_FLASH_ROT=1 WW_FREE_ALL_DEVICES=1 WW_FREE_BATCH=1
+bis-cold-09 cold |subset|=5 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  WW_FULL_TAIL_ROWS=524288 WW_FUSED_FINISH=1 WW_FUSE_RESIDUAL=1 WW_GPU_COMPRESS=1 WW_GPU_DISPATCH=1
+bis-cold-10 cold |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv false abc-a [223, 18] -> fail  WW_FULL_TAIL_ROWS=524288 WW_FUSED_FINISH=1
+bis-cold-11 cold |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  WW_FUSE_RESIDUAL=1 WW_GPU_COMPRESS=1
+bis-cold-12 cold |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] -> PASS  WW_FUSE_RESIDUAL=1
+MINIMAL cold ['WW_FUSE_RESIDUAL=1']

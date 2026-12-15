@@ -1,0 +1,3 @@
+2026-12-15T08:10:09-08:00 cpu cargo test rc=101: test result: FAILED. 905 passed; 1 failed; 131 ignored; 0 measured; 0 filtered out; finished in 10.25s 
+2026-12-15T08:13:59-08:00 python unittest rc=1:   test_warm_bracket.RealPathSafetyTests.test_old_per_image_tiers_are_pruned: journalctl -k -b --no-pager
+2026-12-15T08:14:05-08:00 docs checks rc=1: check_names: 0 live pre-rename names CONFIGURATION.md stale: run python3 tools/gen_configuration.py 

@@ -70,7 +70,7 @@ services:
       # ---- Production settings (deploy/profiles/tp2-prefill.yml; measurements: that file, CHANGELOG.md) ----
       WW_MIXED_PREFILL_TURNS: "${WW_MIXED_PREFILL_TURNS:-1}"  # retired name, read by nothing (as in the profile)
       WW_MOE_CACHE_GIB: "${WW_MOE_CACHE_GIB:-80}"  # expert slot cache budget per GPU (GiB)
-      WW_MOE_HEADROOM_MIB: "${WW_MOE_HEADROOM_MIB:-1024}"  # free VRAM the expert cache leaves untouched
+      WW_MOE_HEADROOM_MIB: "${WW_MOE_HEADROOM_MIB:-1536}"  # free VRAM the expert cache leaves untouched
       WW_MOE_INLINE_WIDE: "${WW_MOE_INLINE_WIDE:-1}"  # inline expert descriptors for groups up to 256 rows
       WW_EVICT_RANK_FIRST: "${WW_EVICT_RANK_FIRST:-1}"  # decode cache misses evict prompt rank shards first
       WW_PREFILL_SHARD_SHARE: "${WW_PREFILL_SHARD_SHARE:-0.7}"  # cache share prompt shards may take while nothing decodes

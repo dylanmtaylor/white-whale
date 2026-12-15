@@ -16,6 +16,20 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
+## v0.2.1
+
+Fixes on the 1214 pack: `ghcr.io/theogravity/white-whale:0.2.1` (also `latest`) ([session pack-1214-inv](benchmarks/reports/session-pack-1214-inv-20261215.md)).
+
+- **First request after boot fixed** (`3e745e5a`): with the production profile the first forward after the model opens
+  read a projection weight before its upload landed, so it could vary from run to run. The boot warm-up
+  (`WW_WARMUP=1`, the default) always took that forward, so served outputs were not affected; deployments with
+  `WW_WARMUP=0` were. Greedy outputs after the warm-up are unchanged (six boots).
+- **`WW_MOE_HEADROOM_MIB=1536`** (was 1024): free VRAM in decode phases 1.50–1.55 GiB (was ~1.0), tok/s within
+  −0.6 / +0.6 %, expert misses unchanged. Prompt phases still dip below 1.4 GiB, as on 1017, because transient prompt
+  buffers evict experts down to a fixed 64 MiB margin; no allocation failures.
+- **GPU tests:** the three failures listed in 0.2.0 were stale expectations (restore position, staging rule, batch
+  reference), not regressions; the batch-vs-solo greedy identity holds on 1214 end to end with production settings.
+
 ## v0.2.0
 
 The 1214 pack: the first image for Diffbot's `DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000` (base

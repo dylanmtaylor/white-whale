@@ -137,6 +137,12 @@
 #     WW_COLD_PLAN=$PWD/plans/cold-local.json \
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_resident_dispatch_identity -- --nocapture
 #
+# First forward after Model::open (session pack-1214-inv, benchmarks/reports/session-pack-1214-inv-20261215.md): the
+#   same 3-token request twice must give equal tokens and KV (the side-stream tail used to upload its projection weight
+#   inside the side-stream region on first use). Needs WW_FUSE_RESIDUAL=1 and WW_HC_SIDE_STREAM=1; production decode path:
+#     env $(grep -E '^WW_' benchmarks/harness/production.env | grep -vE '^WW_(COLD_PLAN|SWAP_DIR|PREFIX_DIR)=' | xargs) \
+#       env -u SHELLOPTS bash tools/test_gpu.sh cuda_first_forward_matches_the_warm_forward -- --nocapture
+#
 # Native code review fixes (docs/notes/code-review-native-2026-12-13.md, F1-F3):
 #   F1 hop abort word (two GPUs, no checkpoint): ten pollers on a number nobody publishes at the 10 s bound end in
 #   < 15 s (one timeout, nine aborts; ~100 s before), then in a new step one poller times out again and two

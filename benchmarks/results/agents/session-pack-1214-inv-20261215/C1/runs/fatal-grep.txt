@@ -1,0 +1,163 @@
+2:http: header timeout 30 s, idle timeout 600 s, write timeout 60 s, max connections 1024 (no header or idle timeout while a request is in flight)
+78:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=574554880 physical_free=3050569728 evicted_slots=0 recovery=retry
+79:scratch recovery: kernel-scratch device=0 needed 548 MiB, evicted 0 slots
+113:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1387008000 physical_free=2782134272 evicted_slots=0 recovery=retry
+114:scratch recovery: peer-staging device=1 needed 1323 MiB, evicted 0 slots
+115:MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=839601920 physical_free=3147038720 evicted_slots=0 recovery=retry
+116:scratch recovery: kernel-scratch device=1 needed 801 MiB, evicted 0 slots
+117:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=797945856 physical_free=2943614976 evicted_slots=0 recovery=retry
+118:scratch recovery: kernel-scratch device=0 needed 761 MiB, evicted 0 slots
+283:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+284:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+285:scratch recovery: pooled-scratch device=0 needed 60 MiB, evicted 0 slots
+286:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=794034176 evicted_slots=128 recovery=retry
+287:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 173 slots
+288:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+289:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=581011456 physical_free=4195614720 evicted_slots=0 recovery=retry
+290:scratch recovery: kernel-scratch device=0 needed 555 MiB, evicted 0 slots
+291:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+292:MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=692705536 physical_free=2727608320 evicted_slots=0 recovery=retry
+293:scratch recovery: kernel-scratch device=1 needed 661 MiB, evicted 0 slots
+301:MoE allocation OOM resource=peer-staging device=1 requested_bytes=680304640 physical_free=1251213312 evicted_slots=0 recovery=retry
+302:scratch recovery: peer-staging device=1 needed 649 MiB, evicted 0 slots
+303:scratch recovery: pooled-scratch device=0 needed 163 MiB, evicted 0 slots
+304:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=397025280 physical_free=2928934912 evicted_slots=0 recovery=retry
+305:scratch recovery: kernel-scratch device=0 needed 379 MiB, evicted 0 slots
+306:scratch recovery: pooled-scratch device=0 needed 163 MiB, evicted 0 slots
+313:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1013760000 physical_free=2129920000 evicted_slots=0 recovery=retry
+314:scratch recovery: peer-staging device=1 needed 967 MiB, evicted 0 slots
+315:scratch recovery: pooled-scratch device=0 needed 60 MiB, evicted 0 slots
+316:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=808714240 evicted_slots=94 recovery=retry
+317:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 141 slots
+318:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+319:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=577357312 physical_free=3803447296 evicted_slots=0 recovery=retry
+320:scratch recovery: kernel-scratch device=0 needed 551 MiB, evicted 0 slots
+328:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+329:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1043763200 physical_free=1442054144 evicted_slots=0 recovery=retry
+330:scratch recovery: peer-staging device=1 needed 996 MiB, evicted 0 slots
+331:scratch recovery: pooled-scratch device=0 needed 60 MiB, evicted 0 slots
+332:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=798228480 evicted_slots=149 recovery=retry
+333:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 192 slots
+334:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+335:scratch recovery: pooled-scratch device=0 needed 5 MiB, evicted 0 slots
+336:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=621267968 physical_free=3813933056 evicted_slots=0 recovery=retry
+337:scratch recovery: kernel-scratch device=0 needed 593 MiB, evicted 0 slots
+373:MoE allocation OOM resource=peer-staging device=1 requested_bytes=701952000 physical_free=1244921856 evicted_slots=0 recovery=retry
+374:scratch recovery: peer-staging device=1 needed 670 MiB, evicted 0 slots
+381:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+382:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1036103680 physical_free=2006188032 evicted_slots=0 recovery=retry
+383:scratch recovery: peer-staging device=1 needed 989 MiB, evicted 0 slots
+384:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+385:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=821297152 evicted_slots=47 recovery=retry
+386:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 93 slots
+387:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=585822720 physical_free=4157865984 evicted_slots=0 recovery=retry
+388:scratch recovery: kernel-scratch device=0 needed 559 MiB, evicted 0 slots
+389:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+447:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+448:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1046323200 physical_free=1622409216 evicted_slots=0 recovery=retry
+449:scratch recovery: peer-staging device=1 needed 998 MiB, evicted 0 slots
+450:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=812908544 evicted_slots=127 recovery=retry
+451:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 174 slots
+452:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+485:scratch recovery: pooled-scratch device=0 needed 180 MiB, evicted 0 slots
+486:MoE allocation OOM resource=peer-staging device=1 requested_bytes=758312960 physical_free=1198784512 evicted_slots=0 recovery=retry
+487:scratch recovery: peer-staging device=1 needed 724 MiB, evicted 0 slots
+488:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=457075200 physical_free=2698248192 evicted_slots=0 recovery=retry
+489:scratch recovery: kernel-scratch device=0 needed 436 MiB, evicted 0 slots
+502:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+503:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1018839040 physical_free=1788084224 evicted_slots=0 recovery=retry
+504:scratch recovery: peer-staging device=1 needed 972 MiB, evicted 0 slots
+505:scratch recovery: pooled-scratch device=0 needed 60 MiB, evicted 0 slots
+506:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=808714240 evicted_slots=87 recovery=retry
+507:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 134 slots
+508:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+509:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=606285568 physical_free=3897819136 evicted_slots=0 recovery=retry
+510:scratch recovery: kernel-scratch device=0 needed 579 MiB, evicted 0 slots
+531:MoE allocation OOM resource=peer-staging device=1 requested_bytes=675205120 physical_free=980680704 evicted_slots=0 recovery=retry
+532:scratch recovery: peer-staging device=1 needed 644 MiB, evicted 0 slots
+539:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+540:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1010872320 physical_free=1681129472 evicted_slots=0 recovery=retry
+541:scratch recovery: peer-staging device=1 needed 965 MiB, evicted 0 slots
+542:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+543:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=806617088 evicted_slots=89 recovery=retry
+544:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 136 slots
+545:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=593131008 physical_free=4529061888 evicted_slots=0 recovery=retry
+546:scratch recovery: kernel-scratch device=0 needed 566 MiB, evicted 0 slots
+590:scratch recovery: pooled-scratch device=0 needed 117 MiB, evicted 0 slots
+591:MoE allocation OOM resource=peer-staging device=1 requested_bytes=500367360 physical_free=810811392 evicted_slots=0 recovery=retry
+592:scratch recovery: peer-staging device=1 needed 478 MiB, evicted 0 slots
+593:scratch recovery: pooled-scratch device=0 needed 186 MiB, evicted 0 slots
+618:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+619:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1040404480 physical_free=1446248448 evicted_slots=0 recovery=retry
+620:scratch recovery: peer-staging device=1 needed 993 MiB, evicted 0 slots
+621:scratch recovery: pooled-scratch device=1 needed 192 MiB, evicted 0 slots
+622:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=823394304 evicted_slots=93 recovery=retry
+623:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 139 slots
+624:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+625:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=580645632 physical_free=3790864384 evicted_slots=0 recovery=retry
+626:scratch recovery: kernel-scratch device=0 needed 554 MiB, evicted 0 slots
+646:MoE allocation OOM resource=peer-staging device=1 requested_bytes=698327040 physical_free=1494482944 evicted_slots=0 recovery=retry
+647:scratch recovery: peer-staging device=1 needed 666 MiB, evicted 0 slots
+648:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=389168896 physical_free=2425618432 evicted_slots=0 recovery=retry
+649:scratch recovery: kernel-scratch device=0 needed 372 MiB, evicted 0 slots
+683:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+684:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1025290240 physical_free=1412694016 evicted_slots=0 recovery=retry
+685:scratch recovery: peer-staging device=1 needed 978 MiB, evicted 0 slots
+686:scratch recovery: pooled-scratch device=0 needed 24 MiB, evicted 0 slots
+687:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=812908544 evicted_slots=79 recovery=retry
+688:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 126 slots
+689:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+690:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=579671552 physical_free=3799252992 evicted_slots=0 recovery=retry
+691:scratch recovery: kernel-scratch device=0 needed 553 MiB, evicted 0 slots
+718:scratch recovery: pooled-scratch device=0 needed 11 MiB, evicted 0 slots
+742:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+743:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1024122880 physical_free=1706295296 evicted_slots=0 recovery=retry
+744:scratch recovery: peer-staging device=1 needed 977 MiB, evicted 0 slots
+745:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=815005696 evicted_slots=112 recovery=retry
+746:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 158 slots
+747:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=612193536 physical_free=4413718528 evicted_slots=0 recovery=retry
+748:scratch recovery: kernel-scratch device=0 needed 584 MiB, evicted 0 slots
+749:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+943:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=407622656 physical_free=2119434240 evicted_slots=0 recovery=retry
+944:scratch recovery: kernel-scratch device=0 needed 389 MiB, evicted 0 slots
+1003:MoE allocation OOM resource=peer-staging device=1 requested_bytes=709242880 physical_free=1221853184 evicted_slots=0 recovery=retry
+1004:scratch recovery: peer-staging device=1 needed 677 MiB, evicted 0 slots
+1005:scratch recovery: pooled-scratch device=0 needed 162 MiB, evicted 0 slots
+1006:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=364381696 physical_free=2069102592 evicted_slots=0 recovery=retry
+1007:scratch recovery: kernel-scratch device=0 needed 348 MiB, evicted 0 slots
+1014:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+1015:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1045729280 physical_free=1500774400 evicted_slots=0 recovery=retry
+1016:scratch recovery: peer-staging device=1 needed 998 MiB, evicted 0 slots
+1017:MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=581559552 physical_free=1834221568 evicted_slots=0 recovery=retry
+1018:scratch recovery: kernel-scratch device=1 needed 555 MiB, evicted 0 slots
+1019:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=831782912 evicted_slots=108 recovery=retry
+1020:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 153 slots
+1021:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+1022:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=583142656 physical_free=4245946368 evicted_slots=0 recovery=retry
+1023:scratch recovery: kernel-scratch device=0 needed 557 MiB, evicted 0 slots
+1055:scratch recovery: pooled-scratch device=0 needed 162 MiB, evicted 0 slots
+1056:scratch recovery: pooled-scratch device=0 needed 162 MiB, evicted 0 slots
+1057:MoE allocation OOM resource=peer-staging device=1 requested_bytes=703385600 physical_free=1104412672 evicted_slots=0 recovery=retry
+1058:scratch recovery: peer-staging device=1 needed 671 MiB, evicted 0 slots
+1065:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+1066:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1035018240 physical_free=1569980416 evicted_slots=0 recovery=retry
+1067:scratch recovery: peer-staging device=1 needed 988 MiB, evicted 0 slots
+1068:MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=580949760 physical_free=1746141184 evicted_slots=0 recovery=retry
+1069:scratch recovery: kernel-scratch device=1 needed 555 MiB, evicted 0 slots
+1070:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+1071:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=789839872 evicted_slots=148 recovery=retry
+1072:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 194 slots
+1073:MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=574312192 physical_free=4499701760 evicted_slots=0 recovery=retry
+1074:scratch recovery: kernel-scratch device=0 needed 548 MiB, evicted 0 slots
+1106:scratch recovery: pooled-scratch device=0 needed 196 MiB, evicted 0 slots
+1132:scratch recovery: pooled-scratch device=0 needed 170 MiB, evicted 0 slots
+1156:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+1157:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1028444160 physical_free=1517551616 evicted_slots=0 recovery=retry
+1158:scratch recovery: peer-staging device=1 needed 981 MiB, evicted 0 slots
+1159:MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=572302336 physical_free=1895038976 evicted_slots=0 recovery=retry
+1160:scratch recovery: kernel-scratch device=1 needed 546 MiB, evicted 0 slots
+1161:scratch recovery: pooled-scratch device=0 needed 24 MiB, evicted 0 slots
+1162:MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=791937024 evicted_slots=59 recovery=retry
+1163:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 105 slots
+1164:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+1165:scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots

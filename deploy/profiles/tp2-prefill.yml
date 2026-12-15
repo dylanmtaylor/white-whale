@@ -6,7 +6,7 @@ services:
       # Budget expert slots up to 80 GiB per GPU with 1 GiB headroom.
       # Allocation pressure can reclaim idle storage and evict eligible slots.
       WW_MOE_CACHE_GIB: "${WW_MOE_CACHE_GIB:-80}"
-      WW_MOE_HEADROOM_MIB: "${WW_MOE_HEADROOM_MIB:-1024}"
+      WW_MOE_HEADROOM_MIB: "${WW_MOE_HEADROOM_MIB:-1536}"
       WW_MOE_INLINE_WIDE: "${WW_MOE_INLINE_WIDE:-1}"
       WW_EVICT_RANK_FIRST: "${WW_EVICT_RANK_FIRST:-1}"
       # Prompt shards may displace decode slots up to this share of the cache in

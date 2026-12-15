@@ -1,0 +1,51 @@
+163 production flags beyond T's exports
+bis-cold2-01 cold2 |subset|=163 solo#1 [223, 204] solo#2 [223, 18] kv false abc-a [223, 18] final-KV #1/#2 2046b8cfae5a982d/90f8672b8fed032b -> PASS  
+full set passes: True
+bis-cold2-02 cold2 |subset|=81 solo#1 [223, 23] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 b6f9412aeee522ba/90f8672b8fed032b -> PASS  
+bis-cold2-03 cold2 |subset|=40 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c05b71fba59f3c53/c05b71fba59f3c53 -> fail  
+bis-cold2-04 cold2 |subset|=40 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 86a28347eface35c/9ef1cb4de4254927 -> PASS  
+bis-cold2-05 cold2 |subset|=20 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 4210ec6033542e86/c58620c4d667e17c -> PASS  
+bis-cold2-06 cold2 |subset|=10 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  
+bis-cold2-07 cold2 |subset|=10 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 0abc9a2ba1a46b90/c58620c4d667e17c -> PASS  
+bis-cold2-08 cold2 |subset|=5 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HALVES_CONCURRENT=1 WW_HC_SIDE_STREAM=1 WW_HOP_FUSION=staging,tp,collect WW_HOP_FUSION_MODE=flag WW_HOP_FUSION_TP_RETURN=direct
+bis-cold2-09 cold2 |subset|=5 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_H_BF16=1 WW_HEAD_PARALLEL_MIXED=1 WW_HEAD_PARALLEL_PREFILL=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-10 cold2 |subset|=5 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_H_BF16=1 WW_HEAD_PARALLEL_MIXED=1 WW_HEAD_PARALLEL_PREFILL=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-11 cold2 |subset|=5 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HALVES_CONCURRENT=1 WW_HC_SIDE_STREAM=1 WW_HOP_FUSION=staging,tp,collect WW_HOP_FUSION_MODE=flag WW_HOP_FUSION_TP_RETURN=direct
+bis-cold2-12 cold2 |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HALVES_CONCURRENT=1 WW_HC_SIDE_STREAM=1
+bis-cold2-13 cold2 |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HOP_FUSION=staging,tp,collect WW_HOP_FUSION_MODE=flag
+bis-cold2-14 cold2 |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_HOP_FUSION_TP_RETURN=direct WW_H_BF16=1
+bis-cold2-15 cold2 |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HEAD_PARALLEL_MIXED=1 WW_HEAD_PARALLEL_PREFILL=1
+bis-cold2-16 cold2 |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-17 cold2 |subset|=8 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_HOP_FUSION=staging,tp,collect WW_HOP_FUSION_MODE=flag WW_HOP_FUSION_TP_RETURN=direct WW_H_BF16=1 WW_HEAD_PARALLEL_MIXED=1 WW_HEAD_PARALLEL_PREFILL=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-18 cold2 |subset|=8 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 ec4dfb7c1e9823c9/c58620c4d667e17c -> PASS  WW_HALVES_CONCURRENT=1 WW_HC_SIDE_STREAM=1 WW_HOP_FUSION_TP_RETURN=direct WW_H_BF16=1 WW_HEAD_PARALLEL_MIXED=1 WW_HEAD_PARALLEL_PREFILL=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-19 cold2 |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HALVES_CONCURRENT=1 WW_HC_SIDE_STREAM=1
+bis-cold2-20 cold2 |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_HOP_FUSION_TP_RETURN=direct WW_H_BF16=1
+bis-cold2-21 cold2 |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HEAD_PARALLEL_MIXED=1 WW_HEAD_PARALLEL_PREFILL=1
+bis-cold2-22 cold2 |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-23 cold2 |subset|=6 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_HOP_FUSION_TP_RETURN=direct WW_H_BF16=1 WW_HEAD_PARALLEL_MIXED=1 WW_HEAD_PARALLEL_PREFILL=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-24 cold2 |subset|=6 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HALVES_CONCURRENT=1 WW_HC_SIDE_STREAM=1 WW_HEAD_PARALLEL_MIXED=1 WW_HEAD_PARALLEL_PREFILL=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-25 cold2 |subset|=6 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 ba0a1c3dc689e4d9/c58620c4d667e17c -> PASS  WW_HALVES_CONCURRENT=1 WW_HC_SIDE_STREAM=1 WW_HOP_FUSION_TP_RETURN=direct WW_H_BF16=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-26 cold2 |subset|=3 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HALVES_CONCURRENT=1 WW_HC_SIDE_STREAM=1 WW_HOP_FUSION_TP_RETURN=direct
+bis-cold2-27 cold2 |subset|=3 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_H_BF16=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-28 cold2 |subset|=3 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_H_BF16=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-29 cold2 |subset|=3 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HALVES_CONCURRENT=1 WW_HC_SIDE_STREAM=1 WW_HOP_FUSION_TP_RETURN=direct
+bis-cold2-30 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HALVES_CONCURRENT=1
+bis-cold2-31 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HC_SIDE_STREAM=1
+bis-cold2-32 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HOP_FUSION_TP_RETURN=direct
+bis-cold2-33 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_H_BF16=1
+bis-cold2-34 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HEAD_TOKEN_TILES=8
+bis-cold2-35 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HOST_PAGE_POLICY=cold
+bis-cold2-36 cold2 |subset|=5 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 59d026b707880a00/c58620c4d667e17c -> PASS  WW_HC_SIDE_STREAM=1 WW_HOP_FUSION_TP_RETURN=direct WW_H_BF16=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-37 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HC_SIDE_STREAM=1
+bis-cold2-38 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HOP_FUSION_TP_RETURN=direct
+bis-cold2-39 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_H_BF16=1
+bis-cold2-40 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HEAD_TOKEN_TILES=8
+bis-cold2-41 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HOST_PAGE_POLICY=cold
+bis-cold2-42 cold2 |subset|=4 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_HOP_FUSION_TP_RETURN=direct WW_H_BF16=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-43 cold2 |subset|=4 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 745e066d3b2f209a/c58620c4d667e17c -> PASS  WW_HC_SIDE_STREAM=1 WW_H_BF16=1 WW_HEAD_TOKEN_TILES=8 WW_HOST_PAGE_POLICY=cold
+bis-cold2-44 cold2 |subset|=2 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 378eaf1b0bc0ecc6/c58620c4d667e17c -> PASS  WW_HC_SIDE_STREAM=1 WW_H_BF16=1
+bis-cold2-45 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HC_SIDE_STREAM=1
+bis-cold2-46 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_H_BF16=1
+bis-cold2-47 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 18] final-KV #1/#2 c58620c4d667e17c/c58620c4d667e17c -> fail  WW_H_BF16=1
+bis-cold2-48 cold2 |subset|=1 solo#1 [223, 18] solo#2 [223, 18] kv true abc-a [223, 23] final-KV #1/#2 625041f0a7912f2c/625041f0a7912f2c -> fail  WW_HC_SIDE_STREAM=1
+MINIMAL cold2 ['WW_HC_SIDE_STREAM=1', 'WW_H_BF16=1']
