@@ -276,7 +276,6 @@ impl Staging {
             let status = unsafe { ds_alloc_f32(device, &mut ptr, len) };
             finish_transient_allocation(cache, device, len, &mut ptr, status, "tp-staging")
                 .with_context(|| format!("growing TP staging on device {device} ({bytes} bytes)"))?;
-            cache.top_up_floor(device, "tp-staging")?;
             Ok(ptr)
         })
     }

@@ -31,13 +31,16 @@ pub(crate) fn stats() -> Stats {
 }
 
 /// `WW_SCRATCH_RECOVERY_MARGIN_MIB` (default 64 MiB), as the transient
-/// scratch recovery reads it. `Runtime::open` already rejects a bad value.
+/// scratch recovery reads it, raised to the transient floor
+/// (`WW_TRANSIENT_FLOOR_MIB`, 0 = off) in effect. `Runtime::open` already
+/// rejects a bad value.
 pub(crate) fn margin() -> usize {
     static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *BYTES.get_or_init(|| {
+    let boot = *BYTES.get_or_init(|| {
         crate::runtime::scratch_recovery_margin(crate::env::var("WW_SCRATCH_RECOVERY_MARGIN_MIB"))
             .unwrap_or(crate::moe::TRANSIENT_MARGIN)
-    })
+    });
+    boot.max(crate::moe::transient_floor::bytes())
 }
 
 /// The one log line per recovery (kept in one place for the log test).

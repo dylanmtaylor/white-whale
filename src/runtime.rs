@@ -835,8 +835,7 @@ pub(crate) fn prepare_dense_scratch(
         growth,
         |target| cache.recover_scratch(device, target, "dense-scratch"),
     )?;
-    checked(status).with_context(|| format!("growing {buffer} on device {device} ({extra} bytes)"))?;
-    cache.top_up_floor(device, "dense-scratch")
+    checked(status).with_context(|| format!("growing {buffer} on device {device} ({extra} bytes)"))
 }
 /// Consume a pending cudaErrorMemoryAllocation on `device` (a refused
 /// cudaMalloc the caller recovers from); any other pending error stays for
@@ -1187,6 +1186,20 @@ const LARGE_SCRATCH_BYTES: usize = 256 << 20;
 
 fn needs_scratch_preflight(enabled: bool, bytes: usize, pooled: bool) -> bool {
     enabled && bytes >= LARGE_SCRATCH_BYTES && !pooled
+}
+
+/// Whether a new transient buffer reserves before its allocation: always
+/// without `WW_RESERVE_ON_FAIL`, and with it while a transient floor
+/// (`WW_TRANSIENT_FLOOR_MIB`) is set; never when the large-scratch preflight
+/// runs instead.
+fn reserve_first(optimistic: bool, preflight: bool, floor: usize) -> bool {
+    (!optimistic || floor > 0) && !preflight
+}
+
+/// The plain scratch recovery margin in effect: `WW_SCRATCH_RECOVERY_MARGIN_MIB`
+/// raised to the transient floor.
+fn scratch_margin_now(boot: usize, floor: usize) -> usize {
+    boot.max(floor)
 }
 
 fn scratch_recovery_target(bytes: usize, margin: usize) -> Result<usize> {
@@ -2351,7 +2364,7 @@ impl Runtime {
         };
         let (resident_slots, resident_bytes, evictable_slots, evictable_bytes) =
             self.moe_cache.scratch_expert_usage(device);
-        let margin_bytes = self.scratch_margin;
+        let margin_bytes = scratch_margin_now(self.scratch_margin, crate::moe::transient_floor::bytes());
         let requested_bytes = len * size_of::<f32>();
         eprintln!("scratch-trace device={device} requested_bytes={requested_bytes} buffer_bytes={bytes} margin_bytes={margin_bytes} attempt={attempt:?} phase={phase} status={status} physical_free={physical_free} idle_scratch_buffers={idle_buffers} idle_scratch_bytes={idle_bytes} resident_slots={resident_slots} resident_expert_bytes={resident_bytes} evictable_slots={evictable_slots} evictable_expert_bytes={evictable_bytes}");
     }
@@ -2359,13 +2372,14 @@ impl Runtime {
     fn new_plain_scratch(&mut self, len: usize, capacity: usize, bytes: usize, raw: &mut *mut f32, optimistic: bool, preflight: bool) -> Result<()> {
         // Resident expert slots before the first recovery (only on that path).
         let mut resident = None;
+        let margin = scratch_margin_now(self.scratch_margin, crate::moe::transient_floor::bytes());
         let result = allocate_plain_scratch(optimistic && !preflight, |attempt| {
             if attempt != ScratchAttempt::Initial && resident.is_none() {
                 resident = Some(self.moe_cache.resident_slots(self.device));
             }
             let trace = self.scratch_trace && (attempt != ScratchAttempt::Initial || bytes >= LARGE_SCRATCH_BYTES);
             if preflight {
-                let target = scratch_recovery_target(bytes, self.scratch_margin)?;
+                let target = scratch_recovery_target(bytes, margin)?;
                 self.moe_cache.preflight_plain_scratch(self.device, &self.pools[&self.device],
                     bytes, target, attempt, self.scratch_trace)?;
             }
@@ -2373,7 +2387,7 @@ impl Runtime {
                 if trace {
                     self.trace_plain_scratch(len, bytes, attempt, "before-recovery", "oom");
                 }
-                let target = scratch_recovery_target(bytes, self.scratch_margin)?;
+                let target = scratch_recovery_target(bytes, margin)?;
                 let recovered = match attempt {
                     ScratchAttempt::Reservation => self.moe_cache.reserve_plain_scratch(self.device, bytes, target),
                     ScratchAttempt::Physical => self.moe_cache.recover_plain_scratch(self.device, target),
@@ -2591,11 +2605,10 @@ impl Runtime {
         let bytes = capacity.checked_mul(size_of::<f32>()).context("scratch buffer size overflow")?;
         let optimistic = reserve_on_fail();
         let preflight = needs_scratch_preflight(self.scratch_preflight, bytes, false);
-        if !optimistic && !preflight {
+        if reserve_first(optimistic, preflight, crate::moe::transient_floor::bytes()) {
             self.moe_cache.reserve_transient(self.device, bytes)?;
         }
         self.new_plain_scratch(len, capacity, bytes, &mut raw, optimistic, preflight)?;
-        self.moe_cache.top_up_floor(self.device, "pooled-scratch")?;
         Ok(raw)
     }
 
@@ -2718,7 +2731,7 @@ impl Runtime {
             let optimistic = reserve_on_fail();
             let pooled = async_transients();
             let preflight = needs_scratch_preflight(self.scratch_preflight, bytes, pooled);
-            if !optimistic && !preflight {
+            if reserve_first(optimistic, preflight, crate::moe::transient_floor::bytes()) {
                 self.moe_cache.reserve_transient(self.device, bytes)?;
             }
             let mut recovered = None;
@@ -2747,9 +2760,6 @@ impl Runtime {
                 }
             } else {
                 self.new_plain_scratch(len, capacity, bytes, &mut raw, optimistic, preflight)?;
-            }
-            if recovered.is_none() {
-                self.moe_cache.top_up_floor(self.device, "pooled-scratch")?;
             }
             recovered.unwrap_or_else(|| Allocation { generation: 0, device: self.device, ptr: raw, capacity })
         };
@@ -5309,6 +5319,22 @@ mod tests {
         assert_eq!(pool.lock().unwrap().arena.idle_len(), 0);
         assert!(pool.lock().unwrap().arena.admit(arena_limit, arena_limit).0, "all arena bytes were returned");
         Ok(())
+    }
+
+    /// `WW_TRANSIENT_FLOOR_MIB`: optimistic (`WW_RESERVE_ON_FAIL=1`) buffers
+    /// reserve first while a floor is set, and the scratch recovery margin is
+    /// raised to it; off, both are today's rule.
+    #[test]
+    fn transient_floor_reserves_optimistic_buffers_and_raises_the_scratch_margin() {
+        let mib = 1 << 20;
+        assert!(reserve_first(false, false, 0));
+        assert!(!reserve_first(true, false, 0));
+        assert!(!reserve_first(false, true, 0));
+        assert!(reserve_first(true, false, 1536 * mib));
+        assert!(!reserve_first(true, true, 1536 * mib), "large scratch keeps its preflight");
+        assert_eq!(scratch_margin_now(512 * mib, 0), 512 * mib);
+        assert_eq!(scratch_margin_now(512 * mib, 1536 * mib), 1536 * mib);
+        assert_eq!(scratch_margin_now(2048 * mib, 1536 * mib), 2048 * mib);
     }
 
     #[test]
