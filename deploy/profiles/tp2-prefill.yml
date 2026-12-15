@@ -132,7 +132,7 @@ services:
       WW_DECODE_ARENA_MIB: "${WW_DECODE_ARENA_MIB:-128}"
       # R3-4a (2026-12-06): drafter width 9 in steps with one verifying session (WW_SPEC_K=7 otherwise);
       # C1 404k +3.2 %, C6 404k and 25k C6 at the controls, outputs identical.
-      WW_SPEC_K_SOLO: "${WW_SPEC_K_SOLO:-9}"
+      WW_SPEC_K_SOLO: "${WW_SPEC_K_SOLO:-6}"
       # Session C (2026-12-10): speculative sampling for temperature > 0 requests (exact rule, sampled learned drafts);
       # T = 1 planning +3.4/+6.7 %, default set +7.1/+10.8 %, C2 +1.6 %, C3 flat in the control spread; greedy byte-identical.
       WW_SPEC_SAMPLING: "${WW_SPEC_SAMPLING:-1}"
@@ -357,7 +357,7 @@ services:
       # each, 4,900 cold; was /plans/cold-local.json). Boot-only. Prompt path unchanged (prime, coding prime, plan1,
       # planning greedy hashes equal); planning C1 T = 1 expert misses per step -44 % / see the report, identical texts.
       # benchmarks/reports/session-ac-20261213.md, benchmarks/harness/plans/planning-cold-plan.md
-      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning.json}"
+      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning-1214.json}"
       WW_COLD_PROMPT: "${WW_COLD_PROMPT:-1}"
       WW_HOT_PIN: "${WW_HOT_PIN:-1}"
       # Pass-throughs, not production settings (engine defaults: no plan, off, bias 1, off): decode expert balance

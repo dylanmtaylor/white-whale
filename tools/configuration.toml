@@ -423,6 +423,10 @@ meaning = "1: never restore production at the end of the run (nested runs under 
 default = "this checkout"
 meaning = "Checkout production is stopped and restored from (its tools/ww, compose files, plans/ and deploy/.env). Default: this checkout when it has deploy/.env, else the main worktree when that one has deploy/.env and tools/ww (a harness run from a linked worktree, which has no deploy/.env), else this checkout."
 
+[harness.WW_REF_RECORD]
+default = "(unset)"
+meaning = "warm_bracket.py record mode: 1 makes the session's prime, prime-coding and prime-25k passes and its first needle phase the identity references (session.json refs, arms.jsonl) instead of checking them against the frozen PRIME_REF, A1, REF25 and NEEDLE_REF. For a new checkpoint or an intended output change; a second boot without it then checks the updated frozen values (first used for the 1214 pack, 2026-12-14)."
+
 [harness.WW_GPUS]
 default = "1,2"
 meaning = "The two inference GPUs: Compose, VRAM samplers and GPU-in-use checks."
@@ -731,7 +735,7 @@ default = "unset (no cold plan)"
 status = "active"
 source = "src/runtime.rs"
 doc = "JSON cold-expert plan; listed experts are copied once into pinned host memory at startup, then the hot set and CPU experts are initialised. The image (0.1.1 and later) bundles every plans/*.json at /plans, so WW_COLD_PLAN=/plans/<file> switches between them; a bind mount at /plans (WW_PLANS_DIR) replaces the bundled set."
-note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-planning.json since 2026-12-13 (session AC: the planning-weighted plan, coding stats x 1 + planning seeds 1000 / 20261210 x 0.5 each, 4,900 cold; planning C1 T = 1 expert misses per step -44.5 / -42.0 %, step -0.53 / -0.52 ms, identical texts and prompt hashes; C6 coding misses per step 98.4 -> 70.5 after planning; benchmarks/reports/session-ac-20261213.md); /plans/cold-local.json before (the Nov 29 coding stats). Boot-only: the listed experts are copied into pinned host memory and every other expert is loaded and pinned in VRAM (WW_HOT_PIN=1) at startup, so a different plan is a different boot; select it with WW_COLD_PLAN=/plans/<file> (the bundled plans, or the WW_PLANS_DIR mount over them; docs/setup.md, Bundled plans). Build plans with tools/make_plan.py from one or more WW_EXPERT_STATS files with weights; plans/cold-planning.json weights the coding stats and the planning stats equally (lever g1, docs/notes/planning-gap-round2-2026-12-13.md; tools/expert_cache_sim.py predicts the misses per step of a plan)."
+note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-planning-1214.json since 2026-12-15 (session pack-1214: the same recipe on 1214 expert statistics, coding x 1 + planning seeds 1000 / 20261210 x 0.5 each, 4,900 cold; benchmarks/reports/session-pack-1214-20261214.md); /plans/cold-planning.json from 2026-12-13 (session AC, 1017 statistics: the planning-weighted plan, coding stats x 1 + planning seeds 1000 / 20261210 x 0.5 each, 4,900 cold; planning C1 T = 1 expert misses per step -44.5 / -42.0 %, step -0.53 / -0.52 ms, identical texts and prompt hashes; C6 coding misses per step 98.4 -> 70.5 after planning; benchmarks/reports/session-ac-20261213.md); /plans/cold-local.json before (the Nov 29 coding stats). Boot-only: the listed experts are copied into pinned host memory and every other expert is loaded and pinned in VRAM (WW_HOT_PIN=1) at startup, so a different plan is a different boot; select it with WW_COLD_PLAN=/plans/<file> (the bundled plans, or the WW_PLANS_DIR mount over them; docs/setup.md, Bundled plans). Build plans with tools/make_plan.py from one or more WW_EXPERT_STATS files with weights; plans/cold-planning.json weights the coding stats and the planning stats equally (lever g1, docs/notes/planning-gap-round2-2026-12-13.md; tools/expert_cache_sim.py predicts the misses per step of a plan)."
 
 [flags.WW_COLD_PROMPT]
 group = "prefill"
@@ -3620,7 +3624,7 @@ default = "unset (off: WW_SPEC_K for every step)"
 status = "active"
 source = "src/spec_width.rs"
 doc = "Drafter width used in decode steps with exactly one verifying session; WW_SPEC_K applies when two or more verify."
-note = "0 = off; must be <= 16; inert without a learned drafter. Boot-only. Production profile sets 9."
+note = "0 = off; must be <= 16; inert without a learned drafter. Boot-only. Production profile sets 6 since 2026-12-15 (the 1214 pack's released drafter, session pack-1214: boot arms 5 / 6 / 7 / 9 / 12; 6 gave planning C1 T = 1 +21.8 / +13.3 % and C1 404k +8.8 % against 9, C6 flat; benchmarks/reports/session-pack-1214-20261214.md); 9 before (the 1017 code-tuned head)."
 
 [flags.WW_SPEC_PROBE]
 group = "draft"

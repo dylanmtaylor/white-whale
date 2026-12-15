@@ -23,10 +23,10 @@ import turn_ttft as tt  # noqa: E402
 import turn_ttft_report as rep  # noqa: E402
 import app_build as ab  # noqa: E402
 
-FULL = {"plan-configurator-state": "bd69ad3e189934fdbc065c61b7a2f33ef358963c0d107d4c1f3ec1bc3524ec43",
-        "plan-fastapi-review": "f2c88bd52bba3e11858cda0536b3a724d1e58f228250a5602c35672207df0bdf",
-        "plan-rust-async": "2c10e19dcca42da9520663e54e1c48281a5476a9aa4e539790798d80cd041864",
-        "plan-dashboard-spec": "276dd8351570634e2b56d48080d0f882ddfce80b6d6fb2be0be32675b66a75b0"}
+FULL = {"plan-configurator-state": "621a01bf3ed2614962fc0d78ecef24a45c66031b61f555c961a03a643bfb7f9f",
+        "plan-fastapi-review": "78ef2a22c41fc1e8b1523d89e3c843560ddb0852114043f97c4b553dfdf9de46",
+        "plan-rust-async": "b175f0f4a3e75903ee47d982c849d827325a2f66175708e1315b2a8d5f7de338",
+        "plan-dashboard-spec": "9ca4463c51f788647c4e2a6fe682c755820e510853cc2df1ef68977358653aa9"}  # the 1214 pack
 PROJECT = {t["id"]: t["project"] for t in ab.ALL_TASKS}
 
 
@@ -591,7 +591,7 @@ class Report(unittest.TestCase):
             build_session(Path(d))
             r = rep.collect(Path(d))
             self.assertTrue(r["gates"]["flag_off"]["ok"], r["gates"]["flag_off"])
-            self.assertEqual(r["gates"]["flag_off"]["sha"], "2bb91304ddcd")
+            self.assertEqual(r["gates"]["flag_off"]["sha"], "61da3309f2d4")
             self.assertTrue(r["gates"]["cold"]["ok"], r["gates"]["cold"])
             self.assertAlmostEqual(r["pair"]["a"]["gain_s"], 0.625, places=3)  # (0 + 1 + 1 + 0.5) / 4
             a = r["arms"]["B/t1"]
@@ -601,7 +601,7 @@ class Report(unittest.TestCase):
             self.assertEqual(r["verdict"]["verdict"], "promote candidate", r["verdict"])
             txt = rep.format_report(r)
             self.assertIn("**Verdict: promote candidate**", txt)
-            self.assertIn("2bb91304ddcd", txt)
+            self.assertIn("61da3309f2d4", txt)
             self.assertIn("K − KL cold TTFT: plan-rust-async/0.1 +0.100 s", txt)
 
     def test_kill_rule(self):

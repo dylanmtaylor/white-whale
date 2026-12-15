@@ -178,11 +178,13 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(ps["counters"]["fast_attn_v2_launches"], 4840)
         self.assertEqual(ps["counters"]["fast_attn_v3_launches"], 0)
 
-    def test_needle_hashes_against_the_r68c_reference(self):
-        ok = [dict(depth=0.3, content_sha="e3b0c44298fc", reasoning_sha="061524684184"),
-              dict(depth=0.95, content_sha="4a6fdf5d7a52", reasoning_sha="c7a81ed537b4")]
+    def test_needle_hashes_against_the_1214_reference(self):
+        # the 1214 pack's needle outputs (session pack-1214, 2026-12-14; the 1017 r68c class was
+        # e3b0c44298fc / 061524684184 and 4a6fdf5d7a52 / c7a81ed537b4)
+        ok = [dict(depth=0.3, content_sha="8cc7e58933b4", reasoning_sha="435d90451b4e"),
+              dict(depth=0.95, content_sha="4a6fdf5d7a52", reasoning_sha="99aebefcbe6c")]
         self.assertTrue(wb.phase_summary("needle", ok, {}, "", 0, 1)["hashes"]["ok"])
-        r77 = [dict(depth=0.3, content_sha="8cc7e58933b4", reasoning_sha="bad6440fb197"), ok[1]]   # 8 MiB workspace
+        r77 = [dict(depth=0.3, content_sha="8cc7e58933b4", reasoning_sha="bad6440fb197"), ok[1]]   # another output class
         h = wb.phase_summary("needle", r77, {}, "", 0, 1)["hashes"]
         self.assertEqual((h["ok"], h["good"], h["first_diff"]), (False, 1, 0.3))
         self.assertFalse(wb.phase_summary("needle", ok[:1], {}, "", 0, 1)["hashes"]["ok"])   # a missing depth fails
@@ -205,8 +207,9 @@ class MetricsTests(unittest.TestCase):
         finally:
             wb.select_refs({})
         self.assertEqual(wb.REFS["set"], "flag-off")
-        self.assertEqual(wb.A1_TURN1[0], wb.A1[0])   # agent 0 has no clip: unchanged by turn steps (session M)
-        self.assertEqual(sum(a != b for a, b in zip(wb.A1_TURN1, wb.A1)), 5)
+        if wb.A1_TURN1 is not None:   # None = record mode (the 1214 pack until a turn-step boot records it)
+            self.assertEqual(wb.A1_TURN1[0], wb.A1[0])   # agent 0 has no clip: unchanged by turn steps (session M)
+            self.assertEqual(sum(a != b for a, b in zip(wb.A1_TURN1, wb.A1)), 5)
 
     def test_25k_signature_against_reference(self):
         ref = {0: {"rows": [{"content_sha256": "a", "reasoning_sha256": "b"}]},

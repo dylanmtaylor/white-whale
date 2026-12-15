@@ -1,0 +1,73 @@
+== 1. harness arm C (warm_bracket)
+I1   C1  C6 step 38.99 fwd 36.419 tok/st 22.59 (~579 tok/s) | C1 step 17.99 tok/st 5.19 (~288.5 tok/s) | 25k 850.8 | plan1 164.24 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1), ('needle', 2, 2)]
+I2   C1  C6 step 38.96 fwd 35.699 tok/st 22.59 (~580 tok/s) | C1 step 17.97 tok/st 5.19 (~288.8 tok/s) | 25k 891.8 | plan1 165.97 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1), ('needle', 2, 2)]
+W    C1  C6 step 39.22 fwd 37.451 tok/st 22.81 (~582 tok/s) | C1 step 17.39 tok/st 4.27 (~245.5 tok/s) | 25k 871.7 | plan1 152.9 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1)]
+N7   C1  C6 step 37.02 fwd 33.243 tok/st 20.85 (~563 tok/s) | C1 step 18.04 tok/st 5.82 (~322.6 tok/s) | 25k 865.4 | plan1 186.98 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1)]
+N5   C1  C6 step 38.15 fwd 35.522 tok/st 22.26 (~584 tok/s) | C1 step 17.03 tok/st 5.09 (~298.9 tok/s) | 25k 866.0 | plan1 188.03 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1)]
+N6   C1  C6 step 38.61 fwd 35.567 tok/st 22.59 (~585 tok/s) | C1 step 17.48 tok/st 5.49 (~314.1 tok/s) | 25k 867.9 | plan1 190.08 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1)]
+P1   C1  C6 step 40.4 fwd 35.701 tok/st 22.51 (~557 tok/s) | C1 step 17.99 tok/st 5.19 (~288.5 tok/s) | 25k 887.6 | plan1 165.27 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1), ('needle', 2, 2)]
+P2   C1  C6 step 40.16 fwd 35.542 tok/st 22.48 (~560 tok/s) | C1 step 17.96 tok/st 5.19 (~289.0 tok/s) | 25k 887.2 | plan1 165.37 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1), ('needle', 2, 2)]
+
+== 2. planning C1 T = 1 (measured arm, halves A + B)
+I1   seed     1000  tok/s  154.59  step 15.439 ms  tok/step 2.387  misses/step 3.405  prop/acc per spec step 2.69/1.61  hashes 5d7d0ced/218ec60b/54c57db8/2a082b2b
+I1   seed 20261210  tok/s  156.02  step 15.605 ms  tok/step 2.435  misses/step 3.725  prop/acc per spec step 2.78/1.66  hashes a1a530f5/fcd7f7b1/c091dc1a/b466dd6a
+I2   seed     1000  tok/s  157.80  step 15.125 ms  tok/step 2.387  misses/step 3.405  prop/acc per spec step 2.69/1.61  hashes 5d7d0ced/218ec60b/54c57db8/2a082b2b
+I2   seed 20261210  tok/s  158.84  step 15.328 ms  tok/step 2.435  misses/step 3.775  prop/acc per spec step 2.78/1.66  hashes a1a530f5/fcd7f7b1/c091dc1a/b466dd6a
+W    seed     1000  tok/s  146.72  step 15.072 ms  tok/step 2.211  misses/step 3.865  prop/acc per spec step 2.46/1.47  hashes 9878b214/11918c0d/bb0b1ff6/2c8cad4d
+W    seed 20261210  tok/s  141.41  step 15.312 ms  tok/step 2.165  misses/step 3.204  prop/acc per spec step 2.44/1.47  hashes bdaa5df2/1d7c94a4/8b42db61/74ae56f0
+N7   seed     1000  tok/s  176.08  step 15.730 ms  tok/step 2.770  misses/step 4.315  prop/acc per spec step 2.96/1.82  hashes b0e26d9c/66e058c9/55160607/c78055fb
+N7   seed 20261210  tok/s  175.77  step 16.237 ms  tok/step 2.854  misses/step 3.931  prop/acc per spec step 3.02/1.90  hashes 7bf98d29/e4e4271c/63b44711/aa441393
+N5   seed     1000  tok/s  183.73  step 15.760 ms  tok/step 2.896  misses/step 4.447  prop/acc per spec step 3.01/1.92  hashes c470af07/7bb148b9/e36e062d/5b4cea4a
+N5   seed 20261210  tok/s  177.95  step 16.303 ms  tok/step 2.901  misses/step 4.851  prop/acc per spec step 3.00/1.95  hashes 5ba62d56/1f6a86d5/d250405f/d4477ecc
+N6   seed     1000  tok/s  192.17  step 15.790 ms  tok/step 3.034  misses/step 5.144  prop/acc per spec step 3.19/2.07  hashes d8cbf5d6/f069ee17/d3610e58/0a8ffc2c
+N6   seed 20261210  tok/s  179.90  step 16.217 ms  tok/step 2.917  misses/step 3.968  prop/acc per spec step 3.06/1.95  hashes 20ce9f84/8e9d7020/d33b2eab/a2bea9fd
+P1   seed     1000  tok/s  158.00  step 15.106 ms  tok/step 2.387  misses/step 3.221  prop/acc per spec step 2.69/1.61  hashes 5d7d0ced/218ec60b/54c57db8/2a082b2b
+P1   seed 20261210  tok/s  159.59  step 15.257 ms  tok/step 2.435  misses/step 3.624  prop/acc per spec step 2.78/1.66  hashes a1a530f5/fcd7f7b1/c091dc1a/b466dd6a
+P2   seed     1000  tok/s  158.14  step 15.093 ms  tok/step 2.387  misses/step 3.222  prop/acc per spec step 2.69/1.61  hashes 5d7d0ced/218ec60b/54c57db8/2a082b2b
+P2   seed 20261210  missing
+
+== 3. coding guard (C6 404k after planning)
+I1   median tok/s   559.6  step  40.25 ms  misses/step 37.32  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+I2   median tok/s   558.1  step  40.37 ms  misses/step 36.76  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+W    median tok/s   567.3  step  40.17 ms  misses/step 40.56  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+N7   median tok/s   545.5  step  38.18 ms  misses/step 34.09  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+N5   median tok/s   563.1  step  39.54 ms  misses/step 39.41  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+N6   median tok/s   565.6  step  39.80 ms  misses/step 37.77  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+P1   median tok/s   563.6  step  39.98 ms  misses/step 34.37  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+P2   missing
+
+== 4. tuning arms (I2, runtime flips)
+I2  0-C    T=1 seed     1000  tok/s  157.83  step 15.123 ms  tok/step 2.387  misses/step 3.406  prop/acc per spec step 2.69/1.61  hashes 5d7d0ced/218ec60b/54c57db8/2a082b2b
+I2  0-C    T=1 seed 20261210  tok/s  159.61  step 15.280 ms  tok/step 2.439  misses/step 3.929  prop/acc per spec step 2.78/1.66  hashes a1a530f5/fcd7f7b1/c091dc1a/b466dd6a
+I2  0-C    C1 404k  median tok/s   265.5  step  19.52 ms  misses/step 15.65  hashes same ['2aaec29c']
+I2  0-C    C6 404k  median tok/s   533.3  step  42.03 ms  misses/step 46.39  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+I2  1-L    T=1 seed     1000  tok/s  162.98  step 16.962 ms  tok/step 2.764  misses/step 5.037  prop/acc per spec step 3.56/1.80  hashes 3c7708ed/8e8edbdf/49482eb2/fb1bf3c7
+I2  1-L    T=1 seed 20261210  tok/s  161.43  step 16.790 ms  tok/step 2.710  misses/step 4.314  prop/acc per spec step 3.49/1.75  hashes 139d6de6/4ecc3db8/b5119919/3ffc6bbd
+I2  1-L    C1 404k  median tok/s   285.3  step  18.67 ms  misses/step 6.43  hashes same ['2aaec29c']
+I2  1-L    C6 404k  median tok/s   560.6  step  42.53 ms  misses/step 39.18  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+I2  2-T    T=1 seed     1000  tok/s  143.92  step 14.879 ms  tok/step 2.141  misses/step 3.058  prop/acc per spec step 2.43/1.68  hashes 97af1bdb/c3b23e75/937eb2b8/680dc2f6
+I2  2-T    T=1 seed 20261210  tok/s  142.77  step 14.750 ms  tok/step 2.106  misses/step 2.545  prop/acc per spec step 2.39/1.63  hashes a138be6f/54708787/b42bdb90/38ef7691
+I2  2-T    C1 404k  median tok/s   270.2  step  18.80 ms  misses/step 13.54  hashes same ['2aaec29c']
+I2  2-T    C6 404k  median tok/s   546.4  step  37.94 ms  misses/step 41.20  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+I2  3-C    T=1 seed     1000  tok/s  157.85  step 15.121 ms  tok/step 2.387  misses/step 3.410  prop/acc per spec step 2.69/1.61  hashes 5d7d0ced/218ec60b/54c57db8/2a082b2b
+I2  3-C    T=1 seed 20261210  tok/s  159.64  step 15.276 ms  tok/step 2.439  misses/step 3.853  prop/acc per spec step 2.78/1.66  hashes a1a530f5/fcd7f7b1/c091dc1a/b466dd6a
+I2  3-C    C1 404k  median tok/s   267.1  step  19.40 ms  misses/step 14.57  hashes same ['2aaec29c']
+I2  3-C    C6 404k  median tok/s   554.1  step  40.58 ms  misses/step 45.72  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+
+== 4. tuning arms (N5, runtime flips)
+N5  0-C    T=1 seed     1000  tok/s  184.06  step 15.732 ms  tok/step 2.896  misses/step 4.256  prop/acc per spec step 3.01/1.92  hashes c470af07/7bb148b9/e36e062d/5b4cea4a
+N5  0-C    T=1 seed 20261210  tok/s  184.07  step 15.791 ms  tok/step 2.907  misses/step 4.626  prop/acc per spec step 3.00/1.95  hashes 5ba62d56/1f6a86d5/d250405f/d4477ecc
+N5  0-C    C1 404k  median tok/s   279.1  step  18.20 ms  misses/step 11.47  hashes same ['2aaec29c']
+N5  0-C    C6 404k  median tok/s   558.8  step  39.66 ms  misses/step 41.13  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+N5  1-L    T=1 seed     1000  tok/s  185.10  step 16.902 ms  tok/step 3.129  misses/step 5.018  prop/acc per spec step 3.72/2.11  hashes 8d23613c/f8951d87/2a87c95f/4fd58b87
+N5  1-L    T=1 seed 20261210  tok/s  173.57  step 16.803 ms  tok/step 2.916  misses/step 4.196  prop/acc per spec step 3.55/1.92  hashes 22f2c47d/6c2858f4/9b6d1edf/45f0f586
+N5  1-L    C1 404k  median tok/s   280.8  step  18.33 ms  misses/step 11.46  hashes same ['2aaec29c']
+N5  1-L    C6 404k  median tok/s   559.3  step  41.98 ms  misses/step 45.11  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+N5  2-VL   T=1 seed     1000  tok/s  176.28  step 17.189 ms  tok/step 3.030  misses/step 5.962  prop/acc per spec step 4.09/2.02  hashes 72d4cf65/939cfb70/df7df025/bda3b747
+N5  2-VL   T=1 seed 20261210  tok/s  180.99  step 17.309 ms  tok/step 3.133  misses/step 5.166  prop/acc per spec step 4.15/2.13  hashes d47c34d8/22b04d1d/ac2c73ac/61195276
+N5  2-VL   C1 404k  median tok/s   303.3  step  16.97 ms  misses/step 4.22  hashes same ['2aaec29c']
+N5  2-VL   C6 404k  median tok/s   565.7  step  42.37 ms  misses/step 33.66  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+N5  3-C    T=1 seed     1000  tok/s  184.14  step 15.725 ms  tok/step 2.896  misses/step 4.099  prop/acc per spec step 3.01/1.92  hashes c470af07/7bb148b9/e36e062d/5b4cea4a
+N5  3-C    T=1 seed 20261210  tok/s  184.23  step 15.778 ms  tok/step 2.907  misses/step 4.543  prop/acc per spec step 3.00/1.95  hashes 5ba62d56/1f6a86d5/d250405f/d4477ecc
+N5  3-C    C1 404k  median tok/s   278.2  step  18.26 ms  misses/step 11.69  hashes same ['2aaec29c']
+N5  3-C    C6 404k  median tok/s   536.6  step  41.16 ms  misses/step 43.61  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']

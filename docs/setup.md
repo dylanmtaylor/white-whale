@@ -60,14 +60,15 @@ The image (`0.1.1` and later) bundles every `plans/*.json` of its release at `/p
 
 | File | Built for | Read by |
 |---|---|---|
-| `cold-planning.json` | **Default.** Coding statistics x 1 + two planning runs x 0.5 each, 4,900 cold experts; production since 2026-12-13 ([session AC](../benchmarks/reports/session-ac-20261213.md)) | `WW_COLD_PLAN` |
-| `cold-local.json` | Coding statistics (Nov 29), 4,900 cold experts; production before 2026-12-13 | `WW_COLD_PLAN` |
+| `cold-planning-1214.json` | **Default.** The 1214 pack's expert statistics: coding x 1 + two planning runs x 0.5 each, 4,900 cold experts; production since 2026-12-15 ([session pack-1214](../benchmarks/reports/session-pack-1214-20261214.md)) | `WW_COLD_PLAN` |
+| `cold-planning.json` | The same recipe on the 1017 pack's statistics, 4,900 cold experts; production 2026-12-13 to 12-15 ([session AC](../benchmarks/reports/session-ac-20261213.md)) | `WW_COLD_PLAN` |
+| `cold-local.json` | Coding statistics (Nov 29, 1017 pack), 4,900 cold experts; production before 2026-12-13 | `WW_COLD_PLAN` |
 | `cold-mixed.json` | Merged expert statistics of several workloads, 4,900 cold experts; not used in production | `WW_COLD_PLAN` |
-| `cold-agent30-1214.json` | The 1214 recipe's agent plan (`plan-1214-agent30-c512.json`), backbone layers 0–39, 5,296 cold experts (`tools/convert_recipe_plan.py`); the only plan ranked on 1214 routing; not used in production yet | `WW_COLD_PLAN` |
+| `cold-agent30-1214.json` | The 1214 recipe's agent plan (`plan-1214-agent30-c512.json`), backbone layers 0–39, 5,296 cold experts (`tools/convert_recipe_plan.py`); not used in production (more cold routings than `cold-planning-1214.json` on every 1214 workload) | `WW_COLD_PLAN` |
 | `cold-agent30.json` | The 1017 recipe's agent plan (`plan-1017-agent30-c512.json`), backbone layers 0–39; not used in production | `WW_COLD_PLAN` |
 | `balance-planning.json` | Decode expert balance: the most-routed experts of a planning run, 1.0 GiB per device (built against `cold-local.json`); off in production | `WW_BALANCE_PLAN` |
 
-- **Ranked on 1017:** every plan but `cold-agent30-1214.json` was ranked on the 1017 pack's routing. The default stays until a GPU session records 1214 expert statistics and rebuilds it ([1214 pack note](notes/pack-1214-2026-12-14.md#cold-plans)).
+- **Ranked on 1017:** every plan but `cold-planning-1214.json` and `cold-agent30-1214.json` was ranked on the 1017 pack's routing; they still load on 1214 ([1214 pack note](notes/pack-1214-2026-12-14.md#cold-plans)).
 - **Switch plans:** set `WW_COLD_PLAN=/plans/<file>` in `deploy/.env`, then `up -d`. The plan is read at boot only.
 - **Own plans:** a bind mount at `/plans` replaces the whole bundled set; uncomment the plans volume in `deploy/compose.published.yml` (`WW_PLANS_DIR`). `tools/make_plan.py` builds a plan.
 - **Image `0.1.0`** bundles none: pinned to it, fetch `https://raw.githubusercontent.com/theogravity/white-whale/v0.1.0/plans/cold-planning.json` into `plans/` and uncomment that volume.

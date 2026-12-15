@@ -206,7 +206,7 @@ class ReadmeCompose(unittest.TestCase):
         version = re.search(r"WW_VERSION:-(latest|[\d.]+)\}", self.svc["image"][0])[1]
         self.assertEqual(version, re.search(r"WW_VERSION:-(latest|[\d.]+)\}", self.pub["image"][0])[1])
         needed = {"plans/" + v.split("/plans/", 1)[1] for v in self.env.values() if v.startswith("/plans/")}
-        self.assertIn("plans/cold-planning.json", needed)
+        self.assertIn("plans/cold-planning-1214.json", needed)
         for path in needed:
             self.assertTrue((REPO / path).is_file(), path)
             self.assertTrue(path.endswith(".json"), path)

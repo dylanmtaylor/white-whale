@@ -4,8 +4,10 @@ the completion token count, so two images or settings can be compared beyond pas
 
 The reference (r68c = r71 = r74 = r75 = r77 with WW_CUBLAS_WORKSPACE_MIB=32 or unset, r78 / r79), seed 3901,
 32,000 words (~101k tokens), 400 tokens, greedy:
-  depth 0.3   content e3b0c44298fc (empty, finish length)  reasoning 061524684184
-  depth 0.95  content 4a6fdf5d7a52 (the passphrase)        reasoning c7a81ed537b4
+  depth 0.3   content 8cc7e58933b4                         reasoning 435d90451b4e
+  depth 0.95  content 4a6fdf5d7a52 (the passphrase)        reasoning 99aebefcbe6c
+  (the 1214 pack, session pack-1214 2026-12-14; the 1017 class was e3b0c44298fc (empty, finish length) /
+  061524684184 and 4a6fdf5d7a52 / c7a81ed537b4)
 r76 / r77 with the 8 MiB cuBLAS workspace gave bad6440fb197 / a225ed9fcac7 (depth 0.3 answered, 0.95 empty).
 
 usage: needle_hash.py [--seed 3901] [--words 32000] [--depths 0.3,0.95] [--max-tokens 400] [--base http://127.0.0.1:8001]"""
@@ -20,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.p
 import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 # (content, reasoning) per depth for seed 3901, 32,000 words, 400 tokens
-REFERENCE = {0.3: ("e3b0c44298fc", "061524684184"), 0.95: ("4a6fdf5d7a52", "c7a81ed537b4")}
+REFERENCE = {0.3: ("8cc7e58933b4", "435d90451b4e"), 0.95: ("4a6fdf5d7a52", "99aebefcbe6c")}  # 1214 pack (2026-12-14)
 
 
 def main():

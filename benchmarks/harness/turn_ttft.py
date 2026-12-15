@@ -69,9 +69,11 @@ OWN_EXACT, OWN_KV = "own-output-exact", "own-output-kv"
 TURN_KINDS = ("turn", OWN_EXACT)
 FIT_MIN_ROWS = 1000      # note 2.2: the linear branch of engine prefill seconds vs tail rows
 WIDE_ROWS = 1000         # plan section 6 co-criterion: `tool` recomputed rows median <= 1,000
-GREEDY_REF = "2bb91304ddcd"
-TASK_REFS = {"plan-configurator-state": "bd69ad3e1899", "plan-fastapi-review": "f2c88bd52bba",
-             "plan-rust-async": "2c10e19dcca4", "plan-dashboard-spec": "276dd8351570"}
+# Planning C1 greedy reference with the harness pins (flag off), the 1214 pack (session pack-1214, 2026-12-14, boots
+# I1 / I2); the 1017 reference was 2bb91304ddcd (bd69ad3e1899 / f2c88bd52bba / 2c10e19dcca4 / 276dd8351570).
+GREEDY_REF = "61da3309f2d4"
+TASK_REFS = {"plan-configurator-state": "621a01bf3ed2", "plan-fastapi-review": "78ef2a22c41f",
+             "plan-rust-async": "b175f0f4a3e7", "plan-dashboard-spec": "9ca4463c51f7"}
 
 
 # --------------------------------------------------------------------------------------------- inputs

@@ -235,7 +235,7 @@ services:
       WW_FREE_BATCH: "${WW_FREE_BATCH:-1}"  # idle-pool reclaim behind one fence per batch
       WW_DECODE_ARENA: "${WW_DECODE_ARENA:-2}"  # per-step decode bump arena
       WW_DECODE_ARENA_MIB: "${WW_DECODE_ARENA_MIB:-128}"  # decode arena cap per GPU (MiB)
-      WW_SPEC_K_SOLO: "${WW_SPEC_K_SOLO:-9}"  # drafter width with one verifying session
+      WW_SPEC_K_SOLO: "${WW_SPEC_K_SOLO:-6}"  # drafter width with one verifying session
       WW_SPEC_SAMPLING: "${WW_SPEC_SAMPLING:-1}"  # speculative sampling for temperature > 0
       WW_SPEC_VERIFY_SPLIT: "${WW_SPEC_VERIFY_SPLIT:-64}"  # sampled verification spread over 64 GPU blocks
       WW_SPEC_VERIFY_PREFETCH: "${WW_SPEC_VERIFY_PREFETCH:-8}"  # split-verify normaliser prefetch
@@ -283,7 +283,7 @@ services:
       WW_HEAD_TOKEN_TILES: "${WW_HEAD_TOKEN_TILES:-8}"  # token tiles per vocabulary-head CTA
       WW_STABLE_DOT_WS_R: "${WW_STABLE_DOT_WS_R:-8}"  # rows per stable_dot CTA
       WW_STABLE_DOT_WS_TB: "${WW_STABLE_DOT_WS_TB:-4}"  # tokens per stable_dot CTA
-      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning.json}"  # cold-expert plan, bundled at /plans (WW_HOT_PIN needs it)
+      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning-1214.json}"  # cold-expert plan, bundled at /plans (WW_HOT_PIN needs it)
       WW_COLD_PROMPT: "${WW_COLD_PROMPT:-1}"  # wide prompts run cold experts from host copies
       WW_HOT_PIN: "${WW_HOT_PIN:-1}"  # load and pin the hot set at startup
       WW_FULL_TAIL_ROWS: "${WW_FULL_TAIL_ROWS:-524288}"  # prompts below this run on full slots
