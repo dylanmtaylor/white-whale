@@ -298,6 +298,7 @@ The prompt-phase floor was this low on the 1017 pack too:
 | State at 10:58 | container `white-whale`, image `white-whale:latest` = `white-whale:9a40c5e` (`sha256:8acd44271e6b`), healthy; `/health` 200; chat direct (`finish: stop`) and through LiteLLM (`DeepSeek V4.1 Flash (Rust TP2)`, `finish: stop`); `model_pack` fingerprint `92ac54cdc13994af` |
 | Not changed | `white-whale:latest` not moved; `white-whale:3e745e5` built with `LATEST=0` and used only by this session's boots |
 | Xid | 0 at the start, 0 after every stage and at the end |
+| Leftover samplers | `stage_v.sh`'s `kill` stopped the sampler's subshell, not its `nvidia-smi`: the four samplers were stopped by PID after the session (11:05). Session pack-1214's `stage_f.sh` has the same flaw: its boot-F sampler still runs (writes `/tmp/ww-1214/.../F/vram.csv`), not stopped here |
 
 ## 4. Changes in this branch
 
