@@ -761,9 +761,22 @@ batch select and resident dispatch (§5).
 
 **Starting point.** Diffbot replaced the 1017 pack with the 1214 pack: the same 190,549 tensors with new weights,
 grounding markers as control tokens in assistant text and tool arguments, and no code-tuned drafter
-([pack note](docs/notes/pack-1214-2026-12-14.md)). The engine was changed on the CPU (pack check, encoding, prefix
-epoch 2, `WW_DRAFTER=released`); one GPU session validated and tuned it
-([session pack-1214](benchmarks/reports/session-pack-1214-20261214.md)).
+([pack note](docs/notes/pack-1214-2026-12-14.md)). Production ran `white-whale:4c1fe9e` on 1017, measured against
+vLLM in session V that day (§6).
+
+Done before the engine moved (operator side, not recorded in this repo):
+
+- the user downloaded the 1214 pack and moved the vLLM reference stack first (repository
+  `theogravity/deepseek-flash-v4.1-dual-rtx-6000`, its `docs/TUNING.md` §8). The recipe's `docker/build.sh` still names
+  the serving image after 1017, so that repository now passes `TAG=dsv41-flash-1214-exl3-3bpw-sm120`;
+- the 1017 release was preserved: git tag `1017-pack` (= `v0.1.1`), the GitHub releases retitled "(1017 pack)", and
+  registry tags `ghcr.io/theogravity/white-whale:1017` and `:1017-pack` (the digest of `0.1.1`);
+- no backward compatibility (a single-host engine): the engine serves 1214 only and refuses 1017 at boot, naming that
+  tag and image.
+
+The engine changes were CPU work; an independent review and two GPU sessions followed (pack-1214: validate, tune,
+roll; pack-1214-inv: the failing tests and the VRAM floor). The procedure for the next pack is the
+[pack migration guide](docs/pack-migration.md).
 
 | Step | Result |
 |---|---|
@@ -772,18 +785,184 @@ epoch 2, `WW_DRAFTER=released`); one GPU session validated and tuned it
 | Drafter width | The released head wants a narrower solo width: `WW_SPEC_K_SOLO` 9 → 6, planning C1 T = 1 +21.8 / +13.3 %, C1 404k +8.8 %; 12 lost 5–15 % |
 | Gate policy | A looser confidence gate gained at width 9 and lost at width 5: it was compensating for the too-wide chain |
 | Cold plan | The g1 recipe on 1214 statistics: planning misses −5.4 / −3.5 %, coding −7.8 %, speed flat; the recipe's own agent plan simulated worse |
+| GPU tests | Three failures were stale expectations; one of them exposed a real first-forward defect, fixed in `3e745e5a` ([J3](#j3-three-failing-tests-and-one-real-defect)) |
+| Batch invariance | Fresh planning C3 = solo 12/12 task hashes, short concurrent prompts = solo 3/3, at production settings |
+| VRAM | Decode at the cache headroom; prompt phases 4–978 MiB free with recovered retries only; `WW_MOE_HEADROOM_MIB` 1024 → 1536 in `v0.2.1` ([J4](#j4-vram)) |
 
-**Lesson.** Width and gate settings tuned for one drafter do not carry to another: the 1017 code head's K_SOLO = 9 cost
-the released head 12–18 % on planning. Re-tune them per drafter with boot arms (the widths are boot-only).
+#### J1. What changed in the pack, and what the engine did
 
-**Open:** the VRAM floor in prompt phases (0.2–0.9 GiB free), three GPU tests that fail on 1214, the policy at width
-6, and a vLLM comparison on 1214 ([report, open items](benchmarks/reports/session-pack-1214-20261214.md#10-open-items)).
+The pack diff ran on the CPU: small files byte for byte, both indexes and the JSON headers of all 48 shards of
+both packs, no tensor data ([pack note, diff](docs/notes/pack-1214-2026-12-14.md#diff-and-engine-action)).
+
+| Pack change | Engine change |
+|---|---|
+| New weights; `config.json` differs only in `quantization_config.source` (the base checkpoint) | Boot pack check `src/pack.rs`, first in `Model::open`: refuses any other base and names the `1017-pack` route; `/metrics` and `/v1/models` report `model_pack` and a fingerprint |
+| The reference encoder keeps control-token spans; grounding markers in assistant content, reasoning and tool-call arguments are control tokens | `Prompt::assistant` (`src/chat.rs`); five goldens from the pack's own `encoding.py` (`tools/gen_encoding_goldens.py`) |
+| Tiers written by 1017 hold 1017 KV | Pack fingerprint in the prefix key and `PROMPT_PATH_EPOCH` 1 → 2: the first boot starts cold |
+| No `drafter-code-k7` / `drafter-code-fp8` | Default `WW_DRAFTER=released`; `code` without the overlay fails the boot |
+| A re-ranked recipe host-expert plan (90.8 % of ids shared) | Converted to `plans/cold-agent30-1214.json`; default unchanged until 1214 statistics existed |
+| Recipe kernels the build reads: byte-identical | Build pins unchanged; model directory, recipe path and release-workflow pack revision moved to 1214 |
+
+Tokenizer files, the Engram tables and the drafter's tensor shapes were unchanged.
+
+The independent review returned MERGE-with-fixes, both findings on deployment order, none on engine code
+([review](docs/notes/pack-1214-2026-12-14-review.md)):
+
+- **R1:** main's compose files pointed at the new pack path before any 1214 image was published, so for a new install
+  main's compose could not boot any published image until `v0.2.0`. Mitigated by passing `--model-dir` explicitly in
+  every compose command and by merging and releasing together; the 1017 route uses the `1017-pack` tag's compose file.
+- **R2:** rolling a 1214 image on this workstation needs the image pin and the outer model-cli template (mount, model
+  directory, drafter) changed in one step; either half alone leaves production down.
+
+#### J2. Validation and tuning (session pack-1214)
+
+One GPU session on the branch head `white-whale:19d0c0f` validated, tuned and rolled
+([session pack-1214](benchmarks/reports/session-pack-1214-20261214.md)):
+
+- **Gates:** the boot pack line, `model_pack`, API conformance 9/9, the five grounding goldens on four wires plus
+  `count_tokens` (25/25), the prefix tier (0 / 51,840 / 51,840 of 51,856 tokens restored: cold, RAM, disk after a
+  restart; same text). Xid 0 → 0.
+- **References:** boot I1 recorded every greedy reference (`WW_REF_RECORD=1`, new), boot I2 matched, five more boots
+  matched. Only the prime kept its 1017 hashes (it copies receipts).
+- **Drafter width** (boot arms; the widths are boot-only):
+
+| `WW_SPEC_K` / `_SOLO` | Planning C1 T = 1, s1000 / s20261210 (tok/s) | Tokens per step (s1000) | C1 404k (tok/s) | C6 404k (tok/s) |
+|---|---:|---:|---:|---:|
+| 5 / 9 (controls I1, I2) | 154.6 / 156.0, 157.8 / 158.8 | 2.39 | 288.5, 288.8 | 579, 580 |
+| 6 / 12 | 146.7 / 141.4 | 2.21 | 245.5 | 582 |
+| 4 / 7 | 176.1 / 175.8 | 2.77 | 322.6 | 563 |
+| **5 / 6 (promoted)** | **192.2 / 179.9** | **3.03** | **314.1** | **585** |
+| 5 / 5 | 183.7 / 178.0 | 2.90 | 298.9 | 584 |
+
+- Width 6 against I2: planning +21.8 / +13.3 %, C1 404k +8.8 %, C6 flat. Width 7 won C1 by 2.7 % but lost planning,
+  and its `WW_SPEC_K=4` cost C6 3.8 %. Greedy outputs were identical at every width. The final boot F gave width 6 a
+  second C1 sample (308.8 tok/s).
+- **Gate policy** (runtime arms on held engines): the looser `L` gained +3.3 / +1.1 % at width 9 and lost
+  (+0.6 / −5.7 %) at width 5; the very loose `VL` lost −4.3 / −1.7 % at width 5. Policy kept; not measured at width 6.
+- **Cold plan:** boot ST recorded 1214 expert statistics on four workloads (`WW_EXPERT_STATS`, snapshots
+  subtracted). `tools/make_plan.py` built `cold-planning-1214.json` with the g1 weights (Phase I, I5).
+
+| Plan | Simulated planning misses per step, s1000 / s20261210 | Measured planning misses per step | Coding guard misses per step | Speed |
+|---|---|---|---|---|
+| `cold-planning.json` (1017-ranked, control) | 5.16 / 4.40 | 3.405 / 3.725–3.775 | 36.76–37.32 | — |
+| `cold-planning-1214.json` (promoted) | 4.60 / 3.96 | 3.221 / 3.614–3.624 (−5.4 / −3.5 %) | 33.91–34.37 (−7.8 %) | Flat to +0.5 % |
+| `cold-agent30-1214.json` (the recipe's plan) | 5.56 / 4.85 | Not booted | — | — |
+
+Production rolled to `white-whale:9a40c5e` (the promoted defaults) at 06:33 PST on 2026-12-15, pinned and started
+from the session worktree, because the production checkout's `compose.yml` still named the deleted 1017 path.
+
+#### J3. Three failing tests and one real defect
+
+Session pack-1214's full GPU suite left three failures it could not place: the 1017 pack was gone, so there was no
+1017 baseline. Session pack-1214-inv built the `1017-pack` tag's test binary and ran it on the 1214 pack beside
+main's. Both failed identically, so none was a 1214 regression
+([session pack-1214-inv §1](benchmarks/reports/session-pack-1214-inv-20261215.md#1-the-three-gpu-tests-that-failed-on-1214)):
+
+| Test | Verdict | Cause |
+|---|---|---|
+| `deferred_decoder_rebuilds_every_target_and_draft_checkpoint` | Stale | Since 2026-11-27 the store points include the prompt's last 64-token block (9,600), not only the last chunk multiple (9,525); its first run, as it had needed the code head |
+| `peer_staging_boundary_preserves_expert_outputs` | Stale | Two 2026-11-29 defaults: `WW_WIDE_STAGE` stages 129-row batches, and `WW_PEER_REDUCE` sums in another order (17 of 655,360 elements, one bf16 step) |
+| `cuda_mixed_requests_finish_around_an_invalid_kv_session` | Stale reference, and a real defect | Its solo reference was the process's first forward, and the test env's decode depends on batch size; now compared against the same batch |
+
+**The real defect.** The mixed-requests diagnostic showed that the first request after `Model::open` differed from
+later ones and from process to process. A flag bisect narrowed it to `WW_FUSE_RESIDUAL=1 WW_HC_SIDE_STREAM=1
+WW_H_BF16=1`:
+
+- the hyper-connection tail runs on a non-blocking side stream, opened before its projection weight was fetched;
+- that weight uploads on first use, on the legacy stream, so the side-stream kernel was not ordered after it;
+- with BF16 prompt streams, that first upload falls inside the first decode step.
+
+The fix makes the weight resident before the side region, failing test first (`3e745e5a`; new test
+`cuda_first_forward_matches_the_warm_forward`: fail before, pass after).
+
+**Why production never showed it.** Every production profile runs a boot warm-up (`WW_WARMUP=1`) whose output is
+discarded, so the first served request is never the first forward. Only code that opens a model without the warm-up
+reached it: GPU tests and `WW_WARMUP=0` deployments.
+
+#### J4. VRAM
+
+Session pack-1214's final boot read 0.23–0.89 GiB free in prompt phases and 1.01 GiB in decode, against a 1.4 GiB
+target, with recovered retries only (as on 1017). Session pack-1214-inv bracketed the two cache settings
+([§2](benchmarks/reports/session-pack-1214-inv-20261215.md#2-vram-headroom-bracket)):
+
+| Setting | Decode floor | Prompt-phase floor | Cost |
+|---|---|---|---|
+| Control (`WW_MOE_HEADROOM_MIB=1024`, cache 80 GiB) | 1,038 MiB | 4–978 MiB | — |
+| `WW_MOE_HEADROOM_MIB=1536` | 1,506–1,550 MiB | Unchanged | Speed −0.6 to +0.6 % |
+| `WW_MOE_CACHE_GIB=79` | Unchanged | Planning greedy up to 528 MiB | Expert misses +15–18 %: rejected |
+
+- **Decode** is cache-bound: the expert cache fills free VRAM down to the headroom, so 1536 lifts the floor at no
+  measured cost. It shipped in `v0.2.1`.
+- **Prompt phases** dip because transient buffers (TP staging up to 1.33 GB, peer staging up to 1.39 GB, scratch)
+  evict expert slots until free memory covers the request plus a fixed 64 MiB `TRANSIENT_MARGIN` (`src/moe.rs`). No
+  cache setting moves that floor; it ran this low on 1017 too (58–220 MiB in the December 1017 records).
+- A configurable transient margin, bracketed against expert misses, is the follow-up session's subject.
+
+#### J5. Releases
+
+| Release | Commit | What it shipped |
+|---|---|---|
+| `v0.2.0` | `443c3ecc` (the session pack-1214 merge plus the final CHANGELOG) | The 1214 pack, the released drafter, `WW_SPEC_K_SOLO=6`, `cold-planning-1214.json`; workstation image `9a40c5e`; the release notes list the open items |
+| `v0.2.1` | `0f6b1b3b` | The first-forward fix, the stale tests fixed, `WW_MOE_HEADROOM_MIB=1536`, and the retirement of every 2026-12-09 rename alias |
+
+- Retired in `v0.2.1` ([names, rename history](docs/names.md#rename-history)): the `DS4_*` variables, the old binary
+  symlink, the `x-ds4-*` headers, the alias image tag, the old container name as production, and the old prefix-tier
+  default path. Only this workstation had used them.
+- Details per image: [CHANGELOG](CHANGELOG.md).
+
+#### J6. 1214 against 1017
+
+No same-protocol pair exists: the 1017 pack was deleted before session pack-1214. The closest comparison uses the
+same clients (`tools/app_build.py`, `tools/long_decode.py`) on each pack's tuned settings:
+
+| Measure | 1214, session pack-1214 (width 6) | 1214, session pack-1214-inv controls A1, A2 | 1017, session V (mean of N1, N2) |
+|---|---:|---:|---:|
+| Planning C1, T = 1, s1000 / s20261210 (tok/s) | 192.2 / 179.9 | 190.5 / 178.8, 191.9 / 182.4 | 179.5 / 175.3 |
+| C1 404k coding decode (tok/s) | 314.1 (boot F: 308.8) | 317.9, 317.3 | 332.4 |
+| C1 404k tokens per step / step (ms) | 5.49 / 17.48 | — | 6.10 / 18.31 |
+| C6 404k coding decode (tok/s) | 585 | 595.7, 594.4 | 591.2 |
+
+- **Protocols differ:** session V ran fresh boots with production's turn steps and own-output reuse on; session
+  pack-1214 ran held boots with the harness pins; pack-1214-inv set turn steps on at boot.
+- **Planning** gained on 1214: +6 to +7 % at seed base 1000, +2 to +4 % at 20261210.
+- **C1 404k** lost 4–7 % at a faster step: the released head lands 5.49 tokens per step on code, the 1017 code-tuned
+  head 6.10.
+- **C6** is flat (inside the ±8 % band).
+- The vLLM comparison on 1214 is pending (§6).
+
+#### J7. Operational lessons
+
+- **Preserve the old release before changing anything.** The `1017-pack` tag, the retitled releases and the `1017`
+  registry tags gave the old pack a route that never moves, so the engine could drop backward compatibility.
+- **Keep the old pack until the new one is in production and released.** The 1017 pack (328 GB) and its prefix tiers
+  were deleted on 2026-12-14, before the 1214 roll was confirmed; the user had wanted them kept until then (operator
+  side). From the delete to the 1214 roll nothing could serve through White Whale: its production image was a 1017
+  build.
+- **A deferred large delete needs a fresh confirmation** when its dependency clears; an earlier "yes" does not carry.
+- **Pin the new image before any GPU work when the old image cannot boot.** The harness restore would have started
+  the 1017 image on a host without the 1017 pack; session pack-1214 pinned `white-whale:19d0c0f` first.
+- **Merge and release together.** Between a merge that moves the pack path and the release, main's compose cannot
+  boot any published image (R1). Pass `--model-dir` explicitly, so the container path never depends on a binary default.
+- **Roll the engine repo and the workstation template in one step** (R2): mount, model directory, drafter, tuned
+  widths and plan move together.
+- **Run the previous release's test binary on the new pack.** Identical failures mean stale tests or old defects, not
+  regressions; it turned three open failures into two test fixes and one engine fix in one session.
+- **A warm-up hides first-forward defects.** Only tests that open a model without the warm-up show them.
+
+**Open** ([ledger, open items](benchmarks/experiment-ledger.md#open-items-2026-12-09)):
+
+- the vLLM comparison on 1214 (pending);
+- the confidence policy at width 6, and `WW_SPEC_K` at `K_SOLO=6`;
+- the prompt-phase VRAM floor (a configurable transient margin);
+- `balance-planning.json`, `cold-mixed.json` and `cold-local.json` are still 1017-ranked (unused in production);
+- the unfiltered `tools/test_gpu.sh` rewrites API fixtures.
 
 ## 4. What made the difference, ranked
 
 Ranked by the size of the measured effect on the metric each change targeted. The large multiples came from
 structural changes in November; most December wins were 3–12 % each. Gains are against same-session controls unless
-the row says otherwise. Rows marked (H) and (I) are Phase H and Phase I changes for the coding-agent workload.
+the row says otherwise. Rows marked (H) and (I) are Phase H and Phase I changes for the coding-agent workload; (J)
+marks a Phase J re-tune on the 1214 pack.
 
 | Change | Metric | Effect | Why it worked | Source |
 |---|---|---|---|---|
@@ -811,6 +990,7 @@ the row says otherwise. Rows marked (H) and (I) are Phase H and Phase I changes 
 | Early staging and fetch hiding | C1 / C6 forward | +6.1 % / −6.1 ms | The peer starts earlier; misses no longer block resident experts | [r69](benchmarks/reports/r69-early-staging-fetch-split-20261206.md) |
 | Planning-weighted cold plan (I) | Planning C1 T = 1; C6 404k after planning | +3.5 / +3.4 % (step −0.53 / −0.52 ms, misses −44.5 / −42.0 %); 490.3 → 539.2 tok/s | The hot / cold expert split is planned on planning contexts as well as coding, so fewer planning routes miss | [session AC](benchmarks/reports/session-ac-20261213.md) |
 | Solo drafter width 9 | C1 404k | +3.2 % | Extra rows are cheap only while one session decodes | [R3-4a](benchmarks/reports/r3-spec-k-solo-20261206.md) |
+| Solo drafter width 9 → 6 for the released head (J) | Planning C1 T = 1 / C1 404k, 1214 pack | +21.8 / +13.3 % / +8.8 % | Width 9 was tuned for the 1017 code head; at width 6 the released head commits 3.03 tokens per planning step against 2.39 | [session pack-1214](benchmarks/reports/session-pack-1214-20261214.md) |
 | Split sampled verification (I) | Planning C1 T = 1 | +2.0 to +2.5 % (step −0.32 to −0.40 ms) | 64 blocks per verify row instead of one, same fold order | [session Q](benchmarks/reports/session-q-20261212.md) |
 | PDL on the decode chains (I) | Planning C1 T = 1 | +1.83 to +1.91 % (step −0.30 ms) | The next kernel on a stream launches before the previous one ends and waits only before its first global access | [session U](benchmarks/reports/session-u-20261213.md) |
 | Hop waits fused into their consumers (I) | Planning C1 T = 1 | +1.5 / +1.1 % (step −0.24 / −0.17 ms) | ~284 poller launches fewer per step | [session AB](benchmarks/reports/session-ab-20261213.md) |
@@ -879,6 +1059,15 @@ Phase I (planning decode and prompt side) additions:
 | Decode graphs at planning contexts | −0.31 to −0.60 ms | +1.49 / +1.54 ms per step | A replay costs more than the launches it replaces | A replay cheaper than its launches, traced first ([session Q](benchmarks/reports/session-q-20261212.md)) |
 | Decode expert balance (`WW_EXPERT_BALANCE`) | −0.20 / −0.34 ms (modelled) | Seed 1000: −0.13 / +0.03 and −0.14 / −0.08 ms (two variants, two neighbouring controls); gate −0.15 ms at both seeds | A 1 GiB plan covered 11.1 / 13.1 % of the expert jobs; the gain stayed short of the gate at seed 1000 | A 2 GiB plan, or a trace showing the owner wait falls ([note](docs/notes/expert-balance-2026-12-12.md)) |
 
+Phase J (the 1214 pack) additions:
+
+| Idea | Expected | Measured | Why | Reopen trigger |
+|---|---|---|---|---|
+| Looser confidence gate for the released head (`L`, `VL`) | Longer accepted chains | `L` +3.3 / +1.1 % at width 9, +0.6 / −5.7 % at width 5; `VL` −4.3 / −1.7 % at width 5 | The looser gate compensated for the too-wide chain; the narrower width takes that gain | A policy bracket at width 6 (not measured) ([session pack-1214](benchmarks/reports/session-pack-1214-20261214.md)) |
+| Solo widths 12, 7 and 5 on the released head | More tokens per step | 12: −5 to −15 %; 7: C1 +2.7 % over 6 but planning −8.4 / −2.3 %, C6 −3.8 % (`WW_SPEC_K=4`); 5: below 6 everywhere but C6 | Width 6 is the best trade on the released head | A new drafter ([session pack-1214](benchmarks/reports/session-pack-1214-20261214.md)) |
+| The recipe's 1214 agent plan (`cold-agent30-1214.json`) | Diffbot's own host-expert ranking | Simulated planning misses 5.56 / 4.85 per step against 4.60 / 3.96 for `cold-planning-1214.json`; not booted | More cold experts and a smaller hot set | None ([session pack-1214](benchmarks/reports/session-pack-1214-20261214.md)) |
+| Expert cache 80 → 79 GiB for a higher VRAM floor (`WW_MOE_CACHE_GIB=79`) | ~+1 GiB free in every phase | Planning greedy floor up to 528 MiB, other phases unchanged; expert misses +15–18 % | Prompt-phase dips come from transient buffers recovered to a fixed 64 MiB margin, not from the cache size | A configurable transient margin ([session pack-1214-inv](benchmarks/reports/session-pack-1214-inv-20261215.md)) |
+
 Not promoted for smaller effects: the device-resident draft ids (−0.04 / −0.02 ms), the q-fold hoist (−0.12 / −0.10 ms
 beside prefetch's −0.20 / −0.15) and the 128 MiB tokenizer text cache (~10 ms over the fast tokenizer)
 ([session Q](benchmarks/reports/session-q-20261212.md), [session AA](benchmarks/reports/session-aa-20261213.md),
@@ -899,7 +1088,8 @@ Split argmax followed the same path: not promoted in r73, kept in r75 under keep
 
 The published comparison is session V ([BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins),
 [report](benchmarks/reports/final-native-vs-vllm-20261214.md)), measured 2026-12-14 on `white-whale:4c1fe9e` with
-production's flags. It has **two fresh-boot runs per engine (N1 N2 / V1 V2), by the user's decision on 2026-12-14, not
+production's flags, on the 1017 pack. The comparison on the 1214 pack is pending; White Whale's own 1214 against 1017
+numbers are in Phase J ([J6](#j6-1214-against-1017)). It has **two fresh-boot runs per engine (N1 N2 / V1 V2), by the user's decision on 2026-12-14, not
 three**. The numbers below are the means of the two runs; they replace the provisional N1 / V1 numbers of the paused
 attempt ([RESUME](benchmarks/results/agents/final-vllm-20261213/RESUME.md)).
 
@@ -1056,6 +1246,13 @@ and its planning set:
 - **Review in passes, and fix the tooling, not only the code.** Runtime, native and prefix found nothing new at High
   or Medium by their second or third pass; ops still found four Medium findings in its eighth, each pass the next
   tier behind the last fix. The lasting output is the test sandbox, the build wrapper and the GPU lock (Phase I, I6).
+- **Re-tune drafter-specific settings per drafter.** The solo width tuned for the 1017 code head cost the released
+  head 12–18 % on planning, and the looser gate that seemed to help was compensating for that width (Phase J, J2).
+- **Run the previous release's test binary on the new model.** It separates stale tests and old defects from
+  regressions; on 1214 it found two stale tests and a first-forward defect that the boot warm-up had hidden (J3).
+- **Keep the old model until the new one serves and is released.** Preserve the old release first, release together
+  with the merge, and confirm a deferred delete again when its dependency clears (J7,
+  [pack migration guide](docs/pack-migration.md)).
 - **Tests must not be able to reach production.** One stub-free CPU test broke a GPU session; deny stubs on `PATH`
   are the one choke point every path reaches ([ops pass 5](docs/notes/code-review-ops-pass5-2026-12-13.md)).
 

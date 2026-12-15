@@ -130,6 +130,8 @@ Upgrade:
 3. `tools/ww down`;
 4. `tools/ww up`.
 
+A move to a new model pack is more than an upgrade: [Pack migration](pack-migration.md).
+
 Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback.
 
 - `tools/ww rollback` selects the previous image; `--dry-run` prints it. Its sources, in order: [`ww rollback`](#ww-rollback).

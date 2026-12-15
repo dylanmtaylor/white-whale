@@ -385,6 +385,7 @@ Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wi
 | Hardware, sizing, memory budget, platform | [Requirements](docs/requirements.md) |
 | Run the published image, or build it yourself | [Setup](docs/setup.md) |
 | Stop, logs, metrics, flags, upgrade, rollback, prefix tier | [Operate](docs/operate.md) |
+| Move the engine to a new model pack | [Pack migration](docs/pack-migration.md) |
 | What runs on the benchmark workstation | [Workstation](docs/workstation.md) |
 | Production images and what changed | [CHANGELOG.md](CHANGELOG.md) |
 | Container, image, binary and variable names (rename aliases) | [Names](docs/names.md) |

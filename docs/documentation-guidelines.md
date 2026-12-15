@@ -21,7 +21,7 @@ One place per fact. Every other place links to it.
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Conventions for code changes (runtime flags, production promotions) | Working rules (AGENTS.md) |
 | [CONFIGURATION.md](../CONFIGURATION.md) | Every flag and setup variable | Hand edits: it is generated from `tools/configuration.toml`; edit the toml |
 | [API.md](../API.md) | HTTP endpoints, request and response details | Flags |
-| `docs/*.md` | Deep dives: requirements, setup, operate, workstation, names, engine, dashboard, [glossary](glossary.md) | Dated records |
+| `docs/*.md` | Deep dives: requirements, setup, operate, workstation, names, engine, dashboard, [pack migration](pack-migration.md), [glossary](glossary.md) | Dated records |
 | `docs/notes/*.md` | Dated records. The status sits in the header comment; `tools/gen_notes_index.py` builds the index | Rewrites: append a dated correction instead |
 | `benchmarks/reports/*.md` | Session records | Current status |
 | [benchmarks/experiment-ledger.md](../benchmarks/experiment-ledger.md) | The experiment record and the open-items list | — (there is no TODO.md) |
