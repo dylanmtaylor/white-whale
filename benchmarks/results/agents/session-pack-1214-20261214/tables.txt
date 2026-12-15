@@ -7,6 +7,7 @@ N5   C1  C6 step 38.15 fwd 35.522 tok/st 22.26 (~584 tok/s) | C1 step 17.03 tok/
 N6   C1  C6 step 38.61 fwd 35.567 tok/st 22.59 (~585 tok/s) | C1 step 17.48 tok/st 5.49 (~314.1 tok/s) | 25k 867.9 | plan1 190.08 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1)]
 P1   C1  C6 step 40.4 fwd 35.701 tok/st 22.51 (~557 tok/s) | C1 step 17.99 tok/st 5.19 (~288.5 tok/s) | 25k 887.6 | plan1 165.27 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1), ('needle', 2, 2)]
 P2   C1  C6 step 40.16 fwd 35.542 tok/st 22.48 (~560 tok/s) | C1 step 17.96 tok/st 5.19 (~289.0 tok/s) | 25k 887.2 | plan1 165.37 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1), ('needle', 2, 2)]
+F    C1  C6 step 39.38 fwd 35.517 tok/st 22.85 (~580 tok/s) | C1 step 17.78 tok/st 5.49 (~308.8 tok/s) | 25k 862.8 | plan1 206.49 | hashes [('c6', 18, 18), ('c1', 3, 3), ('25k', 2, 2), ('plan1', 1, 1)]
 
 == 2. planning C1 T = 1 (measured arm, halves A + B)
 I1   seed     1000  tok/s  154.59  step 15.439 ms  tok/step 2.387  misses/step 3.405  prop/acc per spec step 2.69/1.61  hashes 5d7d0ced/218ec60b/54c57db8/2a082b2b
@@ -24,7 +25,7 @@ N6   seed 20261210  tok/s  179.90  step 16.217 ms  tok/step 2.917  misses/step 3
 P1   seed     1000  tok/s  158.00  step 15.106 ms  tok/step 2.387  misses/step 3.221  prop/acc per spec step 2.69/1.61  hashes 5d7d0ced/218ec60b/54c57db8/2a082b2b
 P1   seed 20261210  tok/s  159.59  step 15.257 ms  tok/step 2.435  misses/step 3.624  prop/acc per spec step 2.78/1.66  hashes a1a530f5/fcd7f7b1/c091dc1a/b466dd6a
 P2   seed     1000  tok/s  158.14  step 15.093 ms  tok/step 2.387  misses/step 3.222  prop/acc per spec step 2.69/1.61  hashes 5d7d0ced/218ec60b/54c57db8/2a082b2b
-P2   seed 20261210  missing
+P2   seed 20261210  tok/s  159.62  step 15.253 ms  tok/step 2.435  misses/step 3.614  prop/acc per spec step 2.78/1.66  hashes a1a530f5/fcd7f7b1/c091dc1a/b466dd6a
 
 == 3. coding guard (C6 404k after planning)
 I1   median tok/s   559.6  step  40.25 ms  misses/step 37.32  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
@@ -34,7 +35,8 @@ N7   median tok/s   545.5  step  38.18 ms  misses/step 34.09  hashes same ['2aae
 N5   median tok/s   563.1  step  39.54 ms  misses/step 39.41  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
 N6   median tok/s   565.6  step  39.80 ms  misses/step 37.77  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
 P1   median tok/s   563.6  step  39.98 ms  misses/step 34.37  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
-P2   missing
+P2   median tok/s   564.6  step  39.91 ms  misses/step 33.91  hashes same ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']
+F    median tok/s   575.6  step  40.34 ms  misses/step 34.47  hashes same ['5371c7ce', '5bf2caa0', 'd966ca31', 'fc4f4c6d', 'f2bb6152', '95a0849b']
 
 == 4. tuning arms (I2, runtime flips)
 I2  0-C    T=1 seed     1000  tok/s  157.83  step 15.123 ms  tok/step 2.387  misses/step 3.406  prop/acc per spec step 2.69/1.61  hashes 5d7d0ced/218ec60b/54c57db8/2a082b2b

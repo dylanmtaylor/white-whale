@@ -757,6 +757,28 @@ draft ids, arrival order with `burst` or `chain`, protect-last, O_DIRECT restore
 q-fold hoist, the `prep` and `entry` fusion groups, the adaptive cache cap, the device-side gate, the drafter split,
 batch select and resident dispatch (§5).
 
+### Phase J. The 1214 pack (2026-12-14 to 12-15)
+
+**Starting point.** Diffbot replaced the 1017 pack with the 1214 pack: the same 190,549 tensors with new weights,
+grounding markers as control tokens in assistant text and tool arguments, and no code-tuned drafter
+([pack note](docs/notes/pack-1214-2026-12-14.md)). The engine was changed on the CPU (pack check, encoding, prefix
+epoch 2, `WW_DRAFTER=released`); one GPU session validated and tuned it
+([session pack-1214](benchmarks/reports/session-pack-1214-20261214.md)).
+
+| Step | Result |
+|---|---|
+| Validation | Pack check, `model_pack`, API conformance, grounding encoding on all four wires (token counts = the reference encoder's), prefix tier cold / RAM / disk: pass |
+| References | Every greedy reference re-recorded on one boot (`WW_REF_RECORD=1`) and confirmed on a second; the six-stream prime is a copy task and kept its 1017 hashes |
+| Drafter width | The released head wants a narrower solo width: `WW_SPEC_K_SOLO` 9 → 6, planning C1 T = 1 +21.8 / +13.3 %, C1 404k +8.8 %; 12 lost 5–15 % |
+| Gate policy | A looser confidence gate gained at width 9 and lost at width 5: it was compensating for the too-wide chain |
+| Cold plan | The g1 recipe on 1214 statistics: planning misses −5.4 / −3.5 %, coding −7.8 %, speed flat; the recipe's own agent plan simulated worse |
+
+**Lesson.** Width and gate settings tuned for one drafter do not carry to another: the 1017 code head's K_SOLO = 9 cost
+the released head 12–18 % on planning. Re-tune them per drafter with boot arms (the widths are boot-only).
+
+**Open:** the VRAM floor in prompt phases (0.2–0.9 GiB free), three GPU tests that fail on 1214, the policy at width
+6, and a vLLM comparison on 1214 ([report, open items](benchmarks/reports/session-pack-1214-20261214.md#10-open-items)).
+
 ## 4. What made the difference, ranked
 
 Ranked by the size of the measured effect on the metric each change targeted. The large multiples came from

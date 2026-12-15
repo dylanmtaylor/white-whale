@@ -1,0 +1,13 @@
+2026-12-15T02:11:54-08:00 session start: 1 warm arms, phases c6,c1,25k,plan1, prime cold
+2026-12-15T02:14:57-08:00 prime prime: 182.8 s, hashes ok, prefix_reused_tokens=0
+2026-12-15T02:18:25-08:00 prime prime-coding: 208.0 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-15T02:18:49-08:00 prime prime-25k: 24.3 s, hashes ok, prefix_reused_tokens=281600
+2026-12-15T02:20:09-08:00 prime prime-plan1: 79.8 s, hashes ok, prefix_reused_tokens=307200
+2026-12-15T02:20:10-08:00 arm C1: generation 1, set {}
+2026-12-15T02:20:44-08:00   c6: 33.8 s, hashes 18/18, step_ms=37.02, forward_ms=33.243, tokens_per_step=20.85, fills=11220
+2026-12-15T02:20:55-08:00   c1: 11.8 s, hashes 3/3, step_ms=18.04, tokens_per_step=5.82, fills=1557
+2026-12-15T02:21:17-08:00   25k: 21.5 s, hashes 2/2, forward_ms=48.969, tok_s=865.4, tokens_per_step=46.27, fills=7006
+2026-12-15T02:22:24-08:00   plan1: 67.3 s, hashes 1/1, tok_s=186.98, tokens_per_step=2.982, fills=22732
+2026-12-15T02:22:24-08:00 holding the engine (touch /tmp/ww-1214/benchmarks/results/agents/session-pack-1214-20261214/N7/RELEASE to finish)
+2026-12-15T02:43:57-08:00 hold ended after 1290 s (released)
+2026-12-15T02:44:05-08:00 end of run: production down; restore rule in restore.log

@@ -1,0 +1,7 @@
+2026-12-15T06:10:23-08:00 build start: HEAD 9a40c5ef, dirty: 0 tracked changes
+2026-12-15T06:10:44-08:00 build rc=0 in 21 s: WW_ white-whale|build-image: tagged white-whale:9a40c5e|build-image: white-whale:latest not moved (only LATEST=1 moves it). To run white-whale:9a40c5e: either `LATEST=1 deploy/build-image.sh host` (production follows white-whale:latest; production is pinned to white-whale:19d0c0f (WW_TP2_IMAGE) and follows white-whale:latest only after `tools/ww switch-image latest`), or `tools/ww switch-image whi
+white-whale:9a40c5e 8acd44271e6b 3 seconds ago
+white-whale:19d0c0f ec8301bfbae1 8 hours ago
+white-whale:1017 8ae2350742fa 36 hours ago
+white-whale:4c1fe9e 8ae2350742fa 36 hours ago
+white-whale:latest 8ae2350742fa 36 hours ago

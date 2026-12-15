@@ -1,0 +1,26 @@
+2026-12-14T23:22:20-08:00 ST holding; /home free 1003G
+2026-12-14T23:22:20-08:00 start t1-A-s1000
+2026-12-14T23:24:33-08:00 end t1-A-s1000 rc=0
+2026-12-14T23:24:33-08:00 ST t1-A-s1000 tok/s 170.2 app_steps 7086 metric_steps 7086 hashes {'plan-configurator-state': '5d7d0ced4360', 'plan-rust-async': '2a082b2b87b0'} misses 24634 misses/step 3.476 fetch_split/step 2.836 spec {'steps': 6105, 'proposed': 18498, 'accepted': 11278} cap_free_mib 3676
+2026-12-14T23:24:33-08:00 start t1-B-s1000
+2026-12-14T23:28:53-08:00 end t1-B-s1000 rc=0
+2026-12-14T23:28:53-08:00 ST t1-B-s1000 tok/s 151.85 app_steps 15563 metric_steps 15563 hashes {'plan-fastapi-review': '54c57db8b668', 'plan-dashboard-spec': '218ec60b4042'} misses 44318 misses/step 2.848 fetch_split/step 2.361 spec {'steps': 13065, 'proposed': 33072, 'accepted': 19561} cap_free_mib 2774
+2026-12-14T23:30:03-08:00 stats snapshot 1-planning-s1000: 121605 bytes
+2026-12-14T23:30:03-08:00 start t1-A-s20261210
+2026-12-14T23:32:58-08:00 end t1-A-s20261210 rc=0
+2026-12-14T23:32:59-08:00 ST t1-A-s20261210 tok/s 172.91 app_steps 9197 metric_steps 9197 hashes {'plan-configurator-state': 'a1a530f5f0d5', 'plan-rust-async': 'b466dd6ad902'} misses 40701 misses/step 4.425 fetch_split/step 3.527 spec {'steps': 7826, 'proposed': 24689, 'accepted': 15159} cap_free_mib 2766
+2026-12-14T23:32:59-08:00 start t1-B-s20261210
+2026-12-14T23:36:32-08:00 end t1-B-s20261210 rc=0
+2026-12-14T23:36:32-08:00 ST t1-B-s20261210 tok/s 150.23 app_steps 12793 metric_steps 12793 hashes {'plan-fastapi-review': 'c091dc1aed3f', 'plan-dashboard-spec': 'fcd7f7b1936a'} misses 37165 misses/step 2.905 fetch_split/step 2.379 spec {'steps': 10763, 'proposed': 27022, 'accepted': 15734} cap_free_mib 3934
+2026-12-14T23:37:42-08:00 stats snapshot 1-planning-s20261210: 129526 bytes
+2026-12-14T23:37:42-08:00 start app
+2026-12-14T23:41:46-08:00 end app rc=0
+2026-12-14T23:41:46-08:00 ST app tok/s 472.34 app_steps 8631 metric_steps 8631 hashes {'threejs-configurator': '7b2851d12dea', 'fastapi-todo': '68bcccbf19a0', 'rust-cli': '736c856b56b1', 'nextjs-dashboard': '91ac3cd4ecb6', 'pandas-pipeline': 'f56f2c918c79'} misses 102626 misses/step 11.89 fetch_split/step 7.707 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 2066
+2026-12-14T23:42:56-08:00 stats snapshot 3-app: 137313 bytes
+2026-12-14T23:42:56-08:00 start coding
+2026-12-14T23:47:10-08:00 end coding rc=0
+2026-12-14T23:47:10-08:00 ST coding tok/s 563.3361705346267 app_steps None metric_steps 1463 hashes {} misses 51285 misses/step 35.055 fetch_split/step 19.459 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 5554
+2026-12-14T23:48:21-08:00 stats snapshot 4-coding: 141927 bytes
+2026-12-14T23:48:21-08:00 ST stats: planning-s1000.json decode 16002870 prompt 36437280|planning-s20261210.json decode 19682580 prompt 18823680|app.json decode 24198828 prompt 38910000|coding.json decode 9263952 prompt 292034640|
+2026-12-14T23:48:21-08:00 ST fatal-grep lines: 1; xid=0
+2026-12-14T23:48:21-08:00 release: all runs done

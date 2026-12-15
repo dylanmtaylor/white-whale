@@ -1,0 +1,80 @@
+ww_build: 22:16:45 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 22:16:47 starting after 2 s of waiting
+ww_build: 22:16:47 running in scope ww-build-3081806-1797315405.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.12s
+ww_build: 22:16:49 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 22:16:51 starting after 2 s of waiting
+ww_build: 22:16:51 test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress (WW_BUILD_NO_FREEZE_TESTS=1)
+ww_build: 22:16:51 running in scope ww-build-3082490-1797315409.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+warning: variable does not need to be mutable
+    --> src/chat.rs:1408:13
+     |
+1408 |         let mut feed = |events: Vec<Delta>, out: &mut Parsed| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `white-whale` (bin "white-whale" test) generated 1 warning (run `cargo fix --bin "white-whale" -p white-whale --tests` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+  Executable unittests src/main.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/e19cfc8a03f4a595/out/white_whale-e19cfc8a03f4a595)
+ww_build: 22:16:53 test lock /tmp/ds4-gpu-job.lock: held by the caller (ancestor)
+ww_build: 22:16:53 running in scope ww-build-3082490-1797315409-tests.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target, not frozen (test run)
+warning: variable does not need to be mutable
+    --> src/chat.rs:1408:13
+     |
+1408 |         let mut feed = |events: Vec<Delta>, out: &mut Parsed| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `white-whale` (bin "white-whale" test) generated 1 warning (run `cargo fix --bin "white-whale" -p white-whale --tests` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running unittests src/main.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/e19cfc8a03f4a595/out/white_whale-e19cfc8a03f4a595)
+
+running 1 test
+test model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint ... model pack: 1214 (/mnt/models/dsv41-flash-1214-exl3, base deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa, fingerprint 92ac54cdc13994af)
+decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 71303168 bytes (68.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+prefix tier: disk off, ram 1024 MiB
+prefill tokens=9607 reused=0 seconds=70.367
+prefill tokens=9607 reused=0 seconds=70.413
+prefix tier=ram tokens=9600
+prefix DSpark tokens=9600
+prefill tokens=9615 reused=0 seconds=87.703
+prefill tokens=9615 reused=9600 seconds=17.160
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+model pack: 1214 (/mnt/models/dsv41-flash-1214-exl3, base deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa, fingerprint 92ac54cdc13994af)
+decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)
+dense context: device=0 role=legacy cublasCreate took 67108864 bytes (64.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 67108864 bytes (64.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+prefix tier: disk off, ram 1024 MiB
+prefill tokens=9607 reused=0 seconds=62.179
+prefill tokens=9607 reused=0 seconds=62.227
+prefix tier=ram tokens=9600
+prefix DSpark tokens=9600
+
+thread 'model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint' (3083425) panicked at src/model.rs:4726:13:
+assertion `left == right` failed
+  left: 9600
+ right: 9525
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+speculative source=learned rounds=2 proposed=9 accepted=9
+speculative source=learned rounds=2 proposed=9 accepted=9
+FAILED
+
+failures:
+
+failures:
+    model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 160.22s
+
+error: test failed, to rerun pass `--bin white-whale`

@@ -1,0 +1,6 @@
+2026-12-14T21:59:49-08:00 build start: HEAD 19d0c0fd, dirty: 0 tracked changes
+2026-12-14T22:00:10-08:00 build rc=0 in 21 s: WW_ white-whale|build-image: tagged white-whale:19d0c0f|build-image: white-whale:latest not moved (only LATEST=1 moves it). To run white-whale:19d0c0f: either `LATEST=1 deploy/build-image.sh host` (production follows white-whale:latest), or `tools/ww switch-image white-whale:19d0c0f` (pins it); then tools/ww down && tools/ww up (docs/operate.md, Image selection)|
+white-whale:19d0c0f ec8301bfbae1 3 seconds ago
+white-whale:1017 8ae2350742fa 27 hours ago
+white-whale:4c1fe9e 8ae2350742fa 27 hours ago
+white-whale:latest 8ae2350742fa 27 hours ago

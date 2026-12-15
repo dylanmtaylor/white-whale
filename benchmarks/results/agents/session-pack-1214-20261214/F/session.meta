@@ -1,0 +1,5 @@
+start 2026-12-15T06:10:45-08:00 image=white-whale:9a40c5e image_id=sha256:8acd44271e6b0a65632bad7da1a7c353df07905a57b2ee8200e9d51895e37622 prime=cold prefix_dir=/tmp/ww-1214/benchmarks/results/agents/session-pack-1214-20261214/F/prefix-scratch (0 files, 0 bytes)
+phases=c6,c1,25k,plan1 session_env=WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none WW_FAULT_EXIT_SECONDS=0 WW_PREFIX_TURN_STEPS=1  wt=/tmp/ww-1214 prod_up=0 xid_before=0
+boot_start 2026-12-15T06:10:45-08:00
+serving 2026-12-15T06:12:04-08:00 boot_s=79
+xid_after=0 cores=0 rc=0 end 2026-12-15T06:33:28-08:00

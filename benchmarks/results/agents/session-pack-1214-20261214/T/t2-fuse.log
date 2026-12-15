@@ -1,0 +1,470 @@
+ww_build: 22:20:51 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 22:20:53 starting after 2 s of waiting
+ww_build: 22:20:53 running in scope ww-build-3117605-1797315651.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.06s
+ww_build: 22:20:55 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 22:20:57 starting after 2 s of waiting
+ww_build: 22:20:58 test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress (WW_BUILD_NO_FREEZE_TESTS=1)
+ww_build: 22:20:58 running in scope ww-build-3118315-1797315655.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+warning: variable does not need to be mutable
+    --> src/chat.rs:1408:13
+     |
+1408 |         let mut feed = |events: Vec<Delta>, out: &mut Parsed| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `white-whale` (bin "white-whale" test) generated 1 warning (run `cargo fix --bin "white-whale" -p white-whale --tests` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+  Executable unittests src/main.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/e19cfc8a03f4a595/out/white_whale-e19cfc8a03f4a595)
+ww_build: 22:21:00 test lock /tmp/ds4-gpu-job.lock: held by the caller (ancestor)
+ww_build: 22:21:00 running in scope ww-build-3118315-1797315655-tests.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target, not frozen (test run)
+warning: variable does not need to be mutable
+    --> src/chat.rs:1408:13
+     |
+1408 |         let mut feed = |events: Vec<Delta>, out: &mut Parsed| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `white-whale` (bin "white-whale" test) generated 1 warning (run `cargo fix --bin "white-whale" -p white-whale --tests` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running unittests src/main.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/e19cfc8a03f4a595/out/white_whale-e19cfc8a03f4a595)
+
+running 1 test
+test model::tests::cuda_decode_fuse_identity ... model pack: 1214 (/mnt/models/dsv41-flash-1214-exl3, base deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa, fingerprint 92ac54cdc13994af)
+speculation width: WW_SPEC_K_SOLO=9 when one session verifies in a step, WW_SPEC_K=5 when two or more do (drafter width up to 9)
+confidence policy: fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 (solo steps: fixed:0.4+survival:0.2; multi-session steps: fixed:0.5+survival:0.2 (replaces WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA)); traced as policy=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2
+spec sampling: on for temperature > 0 (exact rule on learned drafts, draft temperature x1)
+spec sampling verification: split, 64 residual blocks per row (bit-identical), normaliser prefetch 8
+prefix grid: on (restore at chunk multiples; idle tool prefill on the grid)
+meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait
+split argmax: on (greedy and sampled rows select from per-half candidates)
+pdl: on (programmatic dependent launch on the decode step's same-stream chains)
+decode fuse: hop (exact launch-fusion groups on the decode step)
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)
+cuBLAS workspace: engine-owned, tracked, legacy 32 MiB / side 32 MiB per context; cuBLAS default pool CUBLAS_WORKSPACE_CONFIG=:64:1 (WW_CUBLAS_WORKSPACE_MIB)
+dense context: device=0 role=legacy cublasCreate took 4194304 bytes (4.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=legacy cublasCreate took 4194304 bytes (4.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+fused residual boundaries: hyper-connection projection and mix update on a side stream (WW_HC_SIDE_STREAM=1)
+dense context: device=0 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+hop fusion: staging,tp,collect (mode flag, rows <= 36, landing 8.3 MiB per GPU incl. collect 4.2 MiB, collect push, spin bound 10000 ms)
+upload stream: attn,route (ring 96 x 32 KiB pinned + device per GPU, non-blocking copy stream)
+embedding table pinned: 1.23 GiB in 0.3 s
+prefix tier: disk off, ram 1024 MiB
+prefix share: on (followers wait up to 2000 ms per leader chunk; at least 2048 shared tokens; chunk 2048)
+prefix turn steps: on (cold prefill also ends a step at assistant starts in the last chunk, min gap 1024 rows; snapshots in the turn-step namespace)
+own-output replay: end clips on (cold prefill also ends a step at assistant ends; prompts store there; finished responses are prefilled at idle up to their end block; snapshots in the end-clip namespace)
+own-output reuse: idle replay 1 (max rows 24576); decode-KV snapshots off
+prompt rebalance: WW_PREFIX_STORE_ASYNC=1
+prompt buffer release: on, buffers above 128 MiB are freed after 1 step(s) with no prompt in progress
+prompt rebalance: WW_PROMPT_PEER_WORK=1
+prompt rebalance: WW_ENGRAM_RETURN_SLICED=1
+prompt index v2: score mode 8, 48 MiB per tile
+prefill tokens=3576 reused=0 seconds=44.817
+rank shards dropped: 69.5 GiB
+prompt buffers released: tp_staging=256 dense=411 rank_io=280 kernel_scratch=0 cold_scratch=0 peer_link=151 MiB (total 1.07 GiB)
+meminfo cache: device=1 new max underestimate 121634816 bytes (estimate below the driver at a resync)
+decode MoE entry: route/x staging before the shared expert, on the link's stage stream (WW_EARLY_STAGING=1)
+meminfo cache: device=0 new max cross-step underestimate 39845888 bytes (estimate below the driver at a resync)
+meminfo cache: device=0 new max underestimate 54525952 bytes (estimate below the driver at a resync)
+decode arena v2: device=1 step_high_water_bytes=37282048 step_live_peak_bytes=34609152 limit_bytes=134217728
+decode arena v2: device=0 step_high_water_bytes=34906368 step_live_peak_bytes=32269568 limit_bytes=134217728
+meminfo cache: device=1 new max cross-step underestimate 18874368 bytes (estimate below the driver at a resync)
+meminfo cache: device=0 new max underestimate 79691776 bytes (estimate below the driver at a resync)
+decode fuse arm  pdl On (3576 prompt tokens): 1200 tokens, 255 steps, pos 4775, saved prep 0 hop 0 entry 0 (0.0 / 0.0 / 0.0 per step)
+speculative source=learned rounds=243 proposed=676 accepted=389 solo_width=9 solo_rounds=243 solo_proposed=676 solo_accepted=389
+speculative source=lookup rounds=12 proposed=612 accepted=555
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.056
+meminfo cache: device=0 new max cross-step underestimate 83886080 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max cross-step underestimate 100663296 bytes (estimate below the driver at a resync)
+decode fuse arm  pdl On (3576 prompt tokens): 1200 tokens, 470 steps, pos 4775, saved prep 0 hop 0 entry 0 (0.0 / 0.0 / 0.0 per step)
+speculative source=learned rounds=466 proposed=1179 accepted=707 solo_width=9 solo_rounds=466 solo_proposed=1179 solo_accepted=707
+speculative source=lookup rounds=3 proposed=30 accepted=22
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.056
+decode fuse arm prep pdl On (3576 prompt tokens): 1200 tokens, 470 steps, pos 4775, saved prep 194580 hop 0 entry 0 (414.0 / 0.0 / 0.0 per step)
+speculative source=learned rounds=466 proposed=1179 accepted=707 solo_width=9 solo_rounds=466 solo_proposed=1179 solo_accepted=707
+speculative source=lookup rounds=3 proposed=30 accepted=22
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.057
+decode fuse arm hop pdl On (3576 prompt tokens): 1200 tokens, 470 steps, pos 4775, saved prep 0 hop 133176 entry 0 (0.0 / 283.4 / 0.0 per step)
+speculative source=learned rounds=466 proposed=1179 accepted=707 solo_width=9 solo_rounds=466 solo_proposed=1179 solo_accepted=707
+speculative source=lookup rounds=3 proposed=30 accepted=22
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.056
+decode fuse arm entry pdl On (3576 prompt tokens): 1200 tokens, 470 steps, pos 4775, saved prep 0 hop 0 entry 72560 (0.0 / 0.0 / 154.4 per step)
+speculative source=learned rounds=466 proposed=1179 accepted=707 solo_width=9 solo_rounds=466 solo_proposed=1179 solo_accepted=707
+speculative source=lookup rounds=3 proposed=30 accepted=22
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.056
+decode fuse arm prep,hop,entry pdl On (3576 prompt tokens): 1200 tokens, 470 steps, pos 4775, saved prep 194580 hop 133176 entry 72560 (414.0 / 283.4 / 154.4 per step)
+speculative source=learned rounds=466 proposed=1179 accepted=707 solo_width=9 solo_rounds=466 solo_proposed=1179 solo_accepted=707
+speculative source=lookup rounds=3 proposed=30 accepted=22
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.056
+decode fuse arm prep,hop,entry pdl Off (3576 prompt tokens): 1200 tokens, 470 steps, pos 4775, saved prep 194580 hop 133176 entry 72560 (414.0 / 283.4 / 154.4 per step)
+speculative source=learned rounds=466 proposed=1179 accepted=707 solo_width=9 solo_rounds=466 solo_proposed=1179 solo_accepted=707
+speculative source=lookup rounds=3 proposed=30 accepted=22
+prefix tier=ram tokens=3520
+prefix grid restore=last_prefix tokens=3520 prompt=3576 rows_saved=0
+prefix DSpark tokens=3520
+prefill tokens=3576 reused=3520 seconds=0.056
+decode fuse arm  pdl Off (3576 prompt tokens): 1200 tokens, 470 steps, pos 4775, saved prep 0 hop 0 entry 0 (0.0 / 0.0 / 0.0 per step)
+speculative source=learned rounds=466 proposed=1179 accepted=707 solo_width=9 solo_rounds=466 solo_proposed=1179 solo_accepted=707
+speculative source=lookup rounds=3 proposed=30 accepted=22
+prefix tier=ram tokens=2048
+prefix grid restore=pow2 tokens=2048 prompt=34706 rows_saved=0
+prefix DSpark tokens=2048
+TP2 prompt index active on owner 0 and peer 1
+prefill tokens=34706 reused=2048 seconds=5.722
+prompt buffers released: tp_staging=200 dense=411 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=212 MiB (total 0.80 GiB)
+decode fuse arm  pdl On (34706 prompt tokens): 1200 tokens, 425 steps, pos 35905, saved prep 0 hop 0 entry 0 (0.0 / 0.0 / 0.0 per step)
+speculative source=learned rounds=419 proposed=1223 accepted=745 solo_width=9 solo_rounds=419 solo_proposed=1223 solo_accepted=745
+speculative source=lookup rounds=5 proposed=61 accepted=29
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.038
+meminfo cache: device=0 new max cross-step underestimate 115343360 bytes (estimate below the driver at a resync)
+decode fuse arm  pdl On (34706 prompt tokens): 1200 tokens, 425 steps, pos 35905, saved prep 0 hop 0 entry 0 (0.0 / 0.0 / 0.0 per step)
+speculative source=learned rounds=419 proposed=1223 accepted=745 solo_width=9 solo_rounds=419 solo_proposed=1223 solo_accepted=745
+speculative source=lookup rounds=5 proposed=61 accepted=29
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.036
+decode fuse arm prep pdl On (34706 prompt tokens): 1200 tokens, 425 steps, pos 35905, saved prep 175950 hop 0 entry 0 (414.0 / 0.0 / 0.0 per step)
+speculative source=learned rounds=419 proposed=1223 accepted=745 solo_width=9 solo_rounds=419 solo_proposed=1223 solo_accepted=745
+speculative source=lookup rounds=5 proposed=61 accepted=29
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.036
+decode fuse arm hop pdl On (34706 prompt tokens): 1200 tokens, 425 steps, pos 35905, saved prep 0 hop 119614 entry 0 (0.0 / 281.4 / 0.0 per step)
+speculative source=learned rounds=419 proposed=1223 accepted=745 solo_width=9 solo_rounds=419 solo_proposed=1223 solo_accepted=745
+speculative source=lookup rounds=5 proposed=61 accepted=29
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.036
+decode fuse arm entry pdl On (34706 prompt tokens): 1200 tokens, 425 steps, pos 35905, saved prep 0 hop 0 entry 65184 (0.0 / 0.0 / 153.4 per step)
+speculative source=learned rounds=419 proposed=1223 accepted=745 solo_width=9 solo_rounds=419 solo_proposed=1223 solo_accepted=745
+speculative source=lookup rounds=5 proposed=61 accepted=29
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.036
+decode fuse arm prep,hop,entry pdl On (34706 prompt tokens): 1200 tokens, 425 steps, pos 35905, saved prep 175950 hop 119654 entry 65184 (414.0 / 281.5 / 153.4 per step)
+speculative source=learned rounds=419 proposed=1223 accepted=745 solo_width=9 solo_rounds=419 solo_proposed=1223 solo_accepted=745
+speculative source=lookup rounds=5 proposed=61 accepted=29
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.036
+decode fuse arm prep,hop,entry pdl Off (34706 prompt tokens): 1200 tokens, 425 steps, pos 35905, saved prep 175950 hop 119654 entry 65184 (414.0 / 281.5 / 153.4 per step)
+speculative source=learned rounds=419 proposed=1223 accepted=745 solo_width=9 solo_rounds=419 solo_proposed=1223 solo_accepted=745
+speculative source=lookup rounds=5 proposed=61 accepted=29
+prefix tier=ram tokens=34688
+prefix grid restore=last_prefix tokens=34688 prompt=34706 rows_saved=0
+prefix DSpark tokens=34688
+prefill tokens=34706 reused=34688 seconds=0.036
+decode fuse arm  pdl Off (34706 prompt tokens): 1200 tokens, 425 steps, pos 35905, saved prep 0 hop 0 entry 0 (0.0 / 0.0 / 0.0 per step)
+speculative source=learned rounds=419 proposed=1223 accepted=745 solo_width=9 solo_rounds=419 solo_proposed=1223 solo_accepted=745
+speculative source=lookup rounds=5 proposed=61 accepted=29
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 185.84s
+
+ww_build: 22:24:07 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 22:24:09 starting after 2 s of waiting
+ww_build: 22:24:10 test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress (WW_BUILD_NO_FREEZE_TESTS=1)
+ww_build: 22:24:10 running in scope ww-build-3144278-1797315847.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.13s
+  Executable tests/hop_fusion_stage0.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/ed45cfe792232730/out/hop_fusion_stage0-ed45cfe792232730)
+ww_build: 22:24:12 test lock /tmp/ds4-gpu-job.lock: held by the caller (ancestor)
+ww_build: 22:24:12 running in scope ww-build-3144278-1797315847-tests.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target, not frozen (test run)
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running tests/hop_fusion_stage0.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/ed45cfe792232730/out/hop_fusion_stage0-ed45cfe792232730)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+
+ww_build: 22:24:14 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 22:24:16 starting after 2 s of waiting
+ww_build: 22:24:16 test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress (WW_BUILD_NO_FREEZE_TESTS=1)
+ww_build: 22:24:16 running in scope ww-build-3145432-1797315854.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+  Executable tests/engine_top.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/dd9d756805cc1daf/out/engine_top-dd9d756805cc1daf)
+ww_build: 22:24:18 test lock /tmp/ds4-gpu-job.lock: held by the caller (ancestor)
+ww_build: 22:24:18 running in scope ww-build-3145432-1797315854-tests.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target, not frozen (test run)
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running tests/engine_top.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/dd9d756805cc1daf/out/engine_top-dd9d756805cc1daf)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+ww_build: 22:24:20 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 22:24:22 starting after 2 s of waiting
+ww_build: 22:24:22 test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress (WW_BUILD_NO_FREEZE_TESTS=1)
+ww_build: 22:24:22 running in scope ww-build-3146545-1797315860.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+  Executable tests/nvcc_cache.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/efa84d5e0bc9c750/out/nvcc_cache-efa84d5e0bc9c750)
+ww_build: 22:24:24 test lock /tmp/ds4-gpu-job.lock: held by the caller (ancestor)
+ww_build: 22:24:25 running in scope ww-build-3146545-1797315860-tests.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target, not frozen (test run)
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running tests/nvcc_cache.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/efa84d5e0bc9c750/out/nvcc_cache-efa84d5e0bc9c750)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+

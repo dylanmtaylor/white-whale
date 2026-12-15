@@ -1,0 +1,7 @@
+note: prompts start above the idle tool prefill cap (40000 >= 32768 tokens): idle prefill cannot fire; boot with WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072 (and pass --idle-cap) to exercise it
+repeat regime: 4 of 21 requests restored beyond the in-process prediction (prompts stored by an earlier pass); prefill share and TTFT are not the real-session regime
+temperature 1.0 (sampled: hashes are not an identity gate)
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+plan-configurator-state      176.1    3.082  0.938          ~1.91            -    2.10/4.12               -      -      -      -  -
+plan-rust-async              195.1    3.438  0.961          ~2.32            -    2.45/4.43               -      -      -      -  -
+all                          187.9    3.304  0.953          ~2.16            -    2.32/4.31               -      -      -      -  -

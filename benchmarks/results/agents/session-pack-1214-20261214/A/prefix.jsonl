@@ -1,0 +1,3 @@
+{"label": "P1-cold", "prompt_tokens": 51856, "cached_tokens": 0, "completion_tokens": 256, "wall_s": 7.37, "sha256": "ff1424d97748ddf5649d83b5cfb96c29759c19d74b68f16fdade2bc0b844291b", "finish": "length", "doc_sha": "4e995266ff6b"}
+{"label": "P2-repeat", "prompt_tokens": 51856, "cached_tokens": 51840, "completion_tokens": 256, "wall_s": 1.34, "sha256": "ff1424d97748ddf5649d83b5cfb96c29759c19d74b68f16fdade2bc0b844291b", "finish": "length", "doc_sha": "4e995266ff6b"}
+{"label": "P3-after-restart", "prompt_tokens": 51856, "cached_tokens": 51840, "completion_tokens": 256, "wall_s": 1.63, "sha256": "ff1424d97748ddf5649d83b5cfb96c29759c19d74b68f16fdade2bc0b844291b", "finish": "length", "doc_sha": "4e995266ff6b"}

@@ -1,0 +1,54 @@
+2026-12-14T22:06:04-08:00 GPU tests start; Xid 0
+2026-12-14T22:06:04-08:00 test_gpu.sh rc=1 in 0 s; Xid 0
+2026-12-14T22:06:34-08:00 GPU tests start; Xid 0
+2026-12-14T22:13:52-08:00 test_gpu.sh rc=101 in 438 s; Xid 0
+running 6 tests
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+running 9 tests
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.78s
+running 18 tests
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s
+running 1036 tests
+test attention::tests::cuda_upload_stream_matches_legacy ... FAILED
+test chat::tests::render_requests_for_replay ... FAILED
+test copy_hide::tests::cuda_prefill_copy_hide_copies_match ... FAILED
+test env_registry::tests::unknown_names_are_reported ... FAILED
+test model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session ... FAILED
+test model::batch::tests::cuda_prefill_copy_hide_matches ... FAILED
+test model::batch::tests::cuda_prompt_rebalance_matches ... FAILED
+test model::prompt_lanes_forward::tests::cuda_prompt_lanes_matches_serial ... FAILED
+test model::tests::cuda_decode_fuse_identity ... FAILED
+test model::tests::cuda_e2e_decode_graph_identity ... FAILED
+test model::tests::cuda_e2e_tree_lowconf_identity ... FAILED
+test model::tests::cuda_expert_balance_identity ... FAILED
+test model::tests::cuda_hop_late_timeout_fails_its_own_step ... FAILED
+test model::tests::cuda_pdl_decode_identity ... FAILED
+test model::tests::cuda_resident_dispatch_identity ... FAILED
+test model::tests::cuda_spec_sampling_verify_split_matches ... FAILED
+test model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint ... FAILED
+test model::tests::replay_prefix_matches_independent_physical_chunks ... FAILED
+test moe::tests::cold_resident_first_matches_ring ... FAILED
+test moe::tests::cuda_slot_table_batch_matches_host_map ... FAILED
+test moe::tests::peer_staging_boundary_preserves_expert_outputs ... FAILED
+test runtime::lanes::tests::cuda_prompt_lanes_streams_ordering ... FAILED
+test runtime::tests::cuda_batched_reclaim_waits_for_peer_side_stream ... FAILED
+test runtime::tests::cuda_decode_arena_does_not_reuse_while_peer_side_stream_reads ... FAILED
+test runtime::tests::cuda_plain_scratch_pool_does_not_reuse_while_peer_side_stream_reads ... FAILED
+test runtime::tests::cuda_scratch_oom_waits_for_peer_before_reusing_retired_buffer ... FAILED
+test runtime::tests::wide_blas_controls_match_grouped_dyadic_reference ... FAILED
+test runtime::tests::wide_mxfp8_checks_groups_scales_and_workspace_reuse ... FAILED
+thread 'env_registry::tests::unknown_names_are_reported' (3020298) panicked at src/env_registry/tests.rs:821:5:
+thread 'model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session' (3022941) panicked at src/batch.rs:1248:9:
+thread 'model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint' (3027859) panicked at src/model.rs:4726:13:
+thread 'model::tests::replay_prefix_matches_independent_physical_chunks' (3049145) panicked at src/model.rs:4613:9:
+thread 'moe::tests::peer_staging_boundary_preserves_expert_outputs' (3051015) panicked at src/moe.rs:11567:25:
+2026-12-14T22:16:45-08:00 T2 mixed (model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session) rc=101 in 73 s: test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 10.31s
+2026-12-14T22:19:35-08:00 T2 deferred (model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint) rc=101 in 170 s: test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 160.22s
+2026-12-14T22:19:54-08:00 T2 peerstage (moe::tests::peer_staging_boundary_preserves_expert_outputs) rc=101 in 19 s: test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 3.33s
+2026-12-14T22:20:24-08:00 T2 envreg (env_registry::tests::unknown_names_are_reported) rc=0 in 30 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 0.00s
+2026-12-14T22:20:51-08:00 T2 mixedprod (model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session) rc=101 in 27 s: test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 10.86s
+2026-12-14T22:24:27-08:00 T2 fuse (model::tests::cuda_decode_fuse_identity) rc=0 in 216 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 185.84s
+2026-12-14T22:27:17-08:00 T2 pdl (model::tests::cuda_pdl_decode_identity) rc=0 in 170 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 141.17s
+2026-12-14T22:31:03-08:00 T2 verifysplit (model::tests::cuda_spec_sampling_verify_split_matches) rc=0 in 226 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 195.01s
+2026-12-14T22:32:00-08:00 T2 latehop (model::tests::cuda_hop_late_timeout_fails_its_own_step) rc=0 in 57 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 27.67s
+2026-12-14T22:32:00-08:00 T2 done; Xid 0
