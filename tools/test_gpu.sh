@@ -12,7 +12,7 @@
 # timed windows); each test target then runs only while no compute process holds one of the cards: the check is taken
 # after the wrapper's wait for the end of any GPU session and right before every target (ops review pass 3, R5; pass 4,
 # S4), and a busy card stops the run (exit 1). GPUs: WW_GPUS (default physical cards 1,2) become CUDA_VISIBLE_DEVICES;
-# WW_TEST_DEVICE=0, WW_TEST_PEER=1; checkpoint tests read WW_TEST_PACK (default /mnt/models/dsv41-flash-exl3).
+# WW_TEST_DEVICE=0, WW_TEST_PEER=1; checkpoint tests read WW_TEST_PACK (default /mnt/models/dsv41-flash-1214-exl3).
 # Tests that need extra opt-in flags (WW_PREFILL_LT=1, WW_GPU_SLOT_TABLE=1, WW_FREE_ALL_DEVICES=1, ...) are
 # listed by reason in docs/testing.md; export the flag and pass the test name as TEST_FILTER.
 #
@@ -182,7 +182,7 @@ if [[ ${#features[@]} -gt 0 && -z ${WW_FLASHINFER_DIR:-} ]]; then
     exit 1
 fi
 export CUDA_VISIBLE_DEVICES=$uuids WW_TEST_DEVICE=${WW_TEST_DEVICE:-0} WW_TEST_PEER=${WW_TEST_PEER:-1} \
-    WW_TEST_CUDA_DEVICE=${WW_TEST_CUDA_DEVICE:-0} WW_TEST_PACK=${WW_TEST_PACK:-/mnt/models/dsv41-flash-exl3}
+    WW_TEST_CUDA_DEVICE=${WW_TEST_CUDA_DEVICE:-0} WW_TEST_PACK=${WW_TEST_PACK:-/mnt/models/dsv41-flash-1214-exl3}
 # The production engine flags the fixtures were validated with (same set as docs/testing.md).
 export WW_DRAFTER=code WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PREFIX_DIR= WW_PROMPT_LOOKUP=1 \
     WW_OUTPUT_LOOKUP=repeated WW_ADAPTIVE_LOOKUP=1 WW_LOOKUP_K=128 WW_C1_OUTPUT_CONSENSUS=1 WW_AGENT_TEXT_CACHE=1 \

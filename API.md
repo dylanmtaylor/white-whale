@@ -162,6 +162,8 @@ One body satisfies both SDKs (`tests/fixtures/api/models.json`, aliases trimmed)
 {"object":"list","data":[{"id":"DeepSeek V4.1 Flash","object":"model","created":0,"owned_by":"local","type":"model","created_at":"1970-01-01T00:00:00Z","display_name":"DeepSeek V4.1 Flash"}, ...],"has_more":false,"first_id":"DeepSeek V4.1 Flash","last_id":"deepseek-reasoner"}
 ```
 
+- Once the model is open, every entry (list and single) also carries `metadata.model_pack`: the object `/metrics` `model_pack` reports ([below](#metrics)). The ids do not change.
+
 ### `/metrics`
 
 One JSON object, read-only, no engine call.
@@ -191,6 +193,7 @@ One JSON object, read-only, no engine call.
 | `step_stall_s` | f64 | G | The gap the step watchdog counts now: 0 with no request pending or during a decode-graph recording |
 | `build` | object | | `engine`, `version` (crate), `revision` (`WW_BUILD_REVISION`, set by the images; else the build's `git rev-parse`; else `unknown`), `image_label` (`WW_IMAGE_TAG`, null when unset) |
 | `image` | object | | `label`, `revision`: the same values under the names `ww-top` reads |
+| `model_pack` | object | | The model pack the boot checked ([1214 pack note](docs/notes/pack-1214-2026-12-14.md#pack-check)): `pack` (`1214`), `repo`, `base`, `base_revision` (from `config.json`), `fingerprint` (SHA-256 hex of `config.json` and the safetensors index, also in the prefix-tier key). Absent before the model is open |
 
 Totals and the request rows are folded in at the scheduler's existing `record()` calls (around every step), so a sample can trail the stream by one step; a request's last step is folded in when it ends. A cancelled request's progress is folded in when the cancellation is noticed.
 
@@ -636,6 +639,7 @@ A request that thinks can get a short instruction in front of its system prompt 
   - `/metrics` `tool_call_parse_failures` counts such blocks (not `request_errors`), and the server logs one warning line per request.
 - A calls block cut by the output limit is dropped; the answer ends with the length reason.
 - Tool results are rendered in the order of the assistant's calls, matched by id.
+- Grounding markers (`<｜ref｜>`, `<｜box｜>`, `<｜point｜>`, `<｜polygon｜>` and their closing forms) in assistant content, reasoning and tool-call argument names and values are prompt control tokens, as the 1214 reference encoder renders them; in user text, system prompts and tool results they stay ordinary text ([1214 pack note](docs/notes/pack-1214-2026-12-14.md#prompt-encoding)).
 
 ## Streaming events
 

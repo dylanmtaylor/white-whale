@@ -20,7 +20,7 @@ import ww_env  # noqa: E402
 CORPUS_ENV = "WW_DRAFT_BLEND_CORPUS"
 CORPUS = Path(ww_env.get(CORPUS_ENV)).expanduser() if ww_env.get(CORPUS_ENV) else \
     ROOT / "benchmarks" / "results" / "agents" / "draft-blend-20261208" / "corpus.json.xz"
-TOKENIZER = Path("/mnt/models/dsv41-flash-exl3/tokenizer.json")
+TOKENIZER = Path("/mnt/models/dsv41-flash-1214-exl3/tokenizer.json")
 
 
 def cfg(adaptive, prior="disabled", consensus=None, single=False, extend=False, width=128):

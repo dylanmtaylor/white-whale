@@ -13,9 +13,20 @@ What a host needs to run White Whale, for anyone choosing or checking hardware b
 | Host RAM | 256 GB tested; less was not tested | Budget [below](#memory-and-storage-budget) |
 | Storage | NVMe: ~328 GiB model pack + ~192 GiB for the prefix (64 GiB) and live-swap (128 GiB) tiers | The Engram tables are read randomly from the pack |
 | CPU | x86-64; tested on a 24-core Threadripper PRO 9965WX | Set `RAYON_NUM_THREADS` to the physical core count (default 24, this host's; not derived) |
-| Model | [`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), revision `6110453b901e4b51da66f539f3802b5c7f18e8e8` | The workstation's weights carry revision `451f7dcb` (byte-identical weight and JSON files in `6110453b`, whose `recipe/` the engine build uses). Later revisions (the repo's `main` is at `df0e545f`) are untested |
-| Container paths | `/mnt/models/dsv41-flash-exl3`, `/prefix`, `/plans` | Container paths are fixed; only the host side is configurable |
+| Model | [`diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000), revision `aae4c05689a832b9e9c2ab682c4674a1537bd6a2` | The 1214 pack only: the engine refuses any other checkpoint at boot ([below](#model-pack)) |
+| Container paths | `/mnt/models/dsv41-flash-1214-exl3`, `/prefix`, `/plans` | Container paths are fixed; only the host side is configurable |
 | Build | Docker BuildKit only (`deploy/build-image.sh source`), or on the host: CUDA 13.5 toolkit, Rust 1.100, FlashInfer `946200de` (`deploy/build-image.sh host`) | [Build the image](setup.md#build-the-image) |
+
+## Model pack
+
+| Pack | Repository and revision | Served by |
+|---|---|---|
+| 1214 (recommended, the only one this version serves) | [`diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000) at `aae4c05689a832b9e9c2ab682c4674a1537bd6a2`; default directory `/mnt/models/dsv41-flash-1214-exl3` | This version (`src/pack.rs` checks `config.json` at boot) |
+| 1017 | [`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) at `6110453b901e4b51da66f539f3802b5c7f18e8e8` (the workstation's weights carry `451f7dcb`, byte-identical weight and JSON files) | The `1017-pack` tag, image `ghcr.io/theogravity/white-whale:0.1.1` |
+
+- Both revisions were read from each download's `.cache/huggingface` metadata. Later revisions of either repository are untested.
+- What differs between the packs and what the engine does about it: [1214 pack note](notes/pack-1214-2026-12-14.md).
+- The build reads the pack's `recipe/kernels/` (`WW_RECIPE_DIR`); those files are byte-identical in both packs.
 
 ## GPU check and fixed sizing
 

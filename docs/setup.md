@@ -31,8 +31,8 @@ The [requirements](requirements.md) apply unchanged:
 Download it with the `hf` CLI, at the pinned revision, into the compose default directory (`WW_MODEL_DIR` selects another):
 
 ```sh
-hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 \
-  --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /mnt/models/dsv41-flash-exl3
+hf download diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000 \
+  --revision aae4c05689a832b9e9c2ab682c4674a1537bd6a2 --local-dir /mnt/models/dsv41-flash-1214-exl3
 ```
 
 ### 3. Get the compose file
@@ -61,9 +61,11 @@ The image (`0.1.1` and later) bundles every `plans/*.json` of its release at `/p
 | `cold-planning.json` | **Default.** Coding statistics x 1 + two planning runs x 0.5 each, 4,900 cold experts; production since 2026-12-13 ([session AC](../benchmarks/reports/session-ac-20261213.md)) | `WW_COLD_PLAN` |
 | `cold-local.json` | Coding statistics (Nov 29), 4,900 cold experts; production before 2026-12-13 | `WW_COLD_PLAN` |
 | `cold-mixed.json` | Merged expert statistics of several workloads, 4,900 cold experts; not used in production | `WW_COLD_PLAN` |
-| `cold-agent30.json` | The Diffbot recipe's agent plan (`plan-1017-agent30-c512.json`), backbone layers 0–39; not used in production | `WW_COLD_PLAN` |
+| `cold-agent30-1214.json` | The 1214 recipe's agent plan (`plan-1214-agent30-c512.json`), backbone layers 0–39, 5,296 cold experts (`tools/convert_recipe_plan.py`); the only plan ranked on 1214 routing; not used in production yet | `WW_COLD_PLAN` |
+| `cold-agent30.json` | The 1017 recipe's agent plan (`plan-1017-agent30-c512.json`), backbone layers 0–39; not used in production | `WW_COLD_PLAN` |
 | `balance-planning.json` | Decode expert balance: the most-routed experts of a planning run, 1.0 GiB per device (built against `cold-local.json`); off in production | `WW_BALANCE_PLAN` |
 
+- **Ranked on 1017:** every plan but `cold-agent30-1214.json` was ranked on the 1017 pack's routing. The default stays until a GPU session records 1214 expert statistics and rebuilds it ([1214 pack note](notes/pack-1214-2026-12-14.md#cold-plans)).
 - **Switch plans:** set `WW_COLD_PLAN=/plans/<file>` in `deploy/.env`, then `up -d`. The plan is read at boot only.
 - **Own plans:** a bind mount at `/plans` replaces the whole bundled set; uncomment the plans volume in `deploy/compose.published.yml` (`WW_PLANS_DIR`). `tools/make_plan.py` builds a plan.
 - **Image `0.1.0`** bundles none: pinned to it, fetch `https://raw.githubusercontent.com/theogravity/white-whale/v0.1.0/plans/cold-planning.json` into `plans/` and uncomment that volume.
@@ -76,7 +78,7 @@ Compose reads `deploy/.env`, the `.env` beside the compose file; variables expor
 cat > deploy/.env <<EOF
 WW_API_KEY=$(openssl rand -hex 32)
 WW_GPUS=1,2
-WW_MODEL_DIR=/mnt/models/dsv41-flash-exl3
+WW_MODEL_DIR=/mnt/models/dsv41-flash-1214-exl3
 WW_DEFAULT_MAX_TOKENS=65536
 EOF
 chmod 600 deploy/.env
@@ -86,7 +88,7 @@ chmod 600 deploy/.env
 |---|---|---|
 | `WW_API_KEY` | empty | Any bearer token, e.g. `openssl rand -hex 32`; clients send it as `Authorization: Bearer` or `x-api-key` ([API.md, Auth](../API.md#auth)) |
 | `WW_GPUS` | `1,2` | The two RTX PRO 6000 cards, as host indices or UUIDs from `nvidia-smi -L` |
-| `WW_MODEL_DIR` | `/mnt/models/dsv41-flash-exl3` | The pack directory |
+| `WW_MODEL_DIR` | `/mnt/models/dsv41-flash-1214-exl3` | The pack directory |
 | `WW_DEFAULT_MAX_TOKENS` | empty | `65536` (recommended). Empty: an OpenAI-wire request without `max_tokens` may generate up to the whole window (~524k tokens) ([API.md, Limits](../API.md#limits)) |
 
 - Where they differ from the defaults: `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS` (the physical core count), `WW_VERSION`, `WW_COLD_PLAN` ([bundled plans](#bundled-plans)).
@@ -150,6 +152,7 @@ With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: 
 - `C up -d` recreates the container when the image changes; `C pull` first fetches a moved tag.
 - **Upgrade and the prefix tier:** the tier stays. Snapshots of other arithmetic are misses, not errors ([Operate](operate.md#prefix-tier-and-live-swap)).
 - **Rollback and the prefix tier:** every published version is newer than the prompt-path epoch (2026-12-13), so a rollback between published versions needs no wipe.
+- **The 1017 pack:** this version serves the 1214 pack only and refuses any other. For the 1017 pack, pin `WW_VERSION=0.1.1` (the `1017-pack` tag) and point `WW_MODEL_DIR` at that pack; give each pack its own `WW_HOST_PREFIX_DIR` to keep both tiers warm ([1214 pack note](notes/pack-1214-2026-12-14.md#prefix-tier)).
 - **Rollback and the settings:** an older image ignores `WW_*` names it does not know, with the boot warning `env: warning: unknown WW_* names, ignored`. For exactly the older release's settings, use the compose file from the commit that release was tagged at.
 
 ## Setup on another machine
@@ -157,7 +160,7 @@ With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: 
 Build the image from this checkout and run it with `tools/ww` (development, or a host that builds its own image). The published image needs none of this: [Run the published image](#run-the-published-image).
 
 1. Download the pack (any NVMe path; ~328 GiB):
-   `hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /data/dsv41-flash-exl3`
+   `hf download diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000 --revision aae4c05689a832b9e9c2ab682c4674a1537bd6a2 --local-dir /data/dsv41-flash-1214-exl3`
 2. `cp deploy/.env.example deploy/.env` (gitignored) and set (every variable: [CONFIGURATION.md](../CONFIGURATION.md#setup-variables)):
    - `WW_API_KEY`: any bearer token, e.g. `openssl rand -hex 32`. It is just the token clients send; no LiteLLM is needed. Left empty, the server is open: it binds `0.0.0.0` with host networking, so anyone who can reach the port can generate ([API.md, Auth](../API.md#auth)).
    - `WW_DEFAULT_MAX_TOKENS`: keep the example's `65536`. If it is empty, an OpenAI-wire request without `max_tokens` may generate up to the whole window (~524k tokens) and hold a GPU slot for hours ([API.md, Limits](../API.md#limits)).

@@ -23,6 +23,7 @@ mod hop;
 mod upload_stream;
 mod model;
 mod moe;
+mod pack;
 mod pdl;
 mod prefix;
 mod restore_timing;
@@ -54,7 +55,7 @@ use tokenizers::Tokenizer;
 #[derive(Parser)]
 #[command(about = "Standalone DeepSeek V4.1 Flash EXL3 text inference")]
 struct Args {
-    #[arg(long, global = true, default_value = "/mnt/models/dsv41-flash-exl3")]
+    #[arg(long, global = true, default_value = "/mnt/models/dsv41-flash-1214-exl3")]
     model_dir: PathBuf,
     #[arg(
         long,

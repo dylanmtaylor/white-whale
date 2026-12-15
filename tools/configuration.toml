@@ -44,9 +44,9 @@ notes = "Host indices or UUIDs (nvidia-smi -L); exactly two; the engine refuses 
 example = "The two inference GPUs: host indices or UUIDs (nvidia-smi -L), exactly two RTX PRO 6000 Blackwell."
 
 [setup.WW_MODEL_DIR]
-default = "/mnt/models/dsv41-flash-exl3"
-effect = "Host path of the model pack, mounted read-only at the fixed container path /mnt/models/dsv41-flash-exl3."
-notes = "Also the base of the WW_CPUEXP_DIR default and of WW_RECIPE_DIR in deploy/build-image.sh."
+default = "/mnt/models/dsv41-flash-1214-exl3"
+effect = "Host path of the model pack, mounted read-only at the fixed container path /mnt/models/dsv41-flash-1214-exl3."
+notes = "Also the base of the WW_CPUEXP_DIR default and of WW_RECIPE_DIR in deploy/build-image.sh. The engine serves the 1214 pack only (diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000): any other checkpoint fails the boot (src/pack.rs); the 1017 pack is served by the 1017-pack tag of this repository, image ghcr.io/theogravity/white-whale:0.1.1 (docs/notes/pack-1214-2026-12-14.md)."
 example = "Model pack directory (~328 GiB, NVMe)."
 
 [setup.WW_PLANS_DIR]
@@ -141,14 +141,14 @@ default = "${WW_MODEL_DIR}/recipe/cpuexp/build"
 effect = "Host directory mounted read-only at /cpuexp by benchmarks/harness/override.yml (CPU host-expert runtime for WW_CPU_EXPERTS=1 experiments)."
 notes = "Harness only; production compose does not mount it."
 example = "Harness only: CPU host-expert runtime mounted at /cpuexp."
-example_value = "/mnt/models/dsv41-flash-exl3/recipe/cpuexp/build"
+example_value = "/mnt/models/dsv41-flash-1214-exl3/recipe/cpuexp/build"
 
 [setup.WW_RECIPE_DIR]
 default = "${WW_MODEL_DIR}/recipe"
 effect = "Build only: the pack's recipe/ directory for deploy/build-image.sh and build.rs (recipe-prefill feature); the source build passes it as the named build context recipe."
 notes = "Also an engine build variable (see Build-time variables)."
 example = "Build only: the pack's recipe/ directory."
-example_value = "/mnt/models/dsv41-flash-exl3/recipe"
+example_value = "/mnt/models/dsv41-flash-1214-exl3/recipe"
 
 [setup.WW_FLASHINFER_DIR]
 default = "(empty)"
@@ -212,7 +212,7 @@ effect = "Build time: the CUDA toolkit build.rs compiles the native code with."
 # key = "<subcommand or global> <--flag or <POSITIONAL>>"; default = clap's default ("" = none).
 
 [cli."global --model-dir"]
-default = "/mnt/models/dsv41-flash-exl3"
+default = "/mnt/models/dsv41-flash-1214-exl3"
 effect = "Model pack directory (config.json, tokenizer.json, weights)."
 
 [cli."global --max-context"]
@@ -1163,7 +1163,7 @@ values = "none, released, code"
 default = "none (no drafter, spec-k 0)"
 status = "active"
 source = "src/model.rs"
-doc = "Speculative drafter: released uses the checkpoint drafter (default spec-k 5), code overlays the drafter-code-k7 weights (default spec-k 7), none disables drafting."
+doc = "Speculative drafter: released uses the checkpoint drafter (default spec-k 5), code overlays the drafter-code-k7 weights (default spec-k 7), none disables drafting. The 1214 pack ships no drafter-code-k7: code without that directory fails the boot (src/pack.rs) and names released."
 note = "Other values are a boot error (src/model.rs@@_ => bail!(\"WW_DRAFTER must be none, released or code\"),@@, src/runtime.rs@@Ok(name) => anyhow::bail!(\"unknown WW_DRAFTER {name}\"),@@). The --drafter CLI flag sets it (src/main.rs@@std::env::set_var(\"WW_DRAFTER\", name);@@). Also part of the prefix-cache key (src/prefix.rs@@let mode = crate::env::var(\"WW_DRAFTER\").unwrap_or_else(|_| \"none\".into());@@)."
 
 [flags.WW_DRAFT_BATCH_SELECT]
@@ -2598,7 +2598,7 @@ note = "Requires WW_FLASH_ROT; ignored otherwise. Production tp2-prefill profile
 [flags.WW_PACK]
 group = "test"
 kind = "path"
-default = "/mnt/models/dsv41-flash-exl3"
+default = "/mnt/models/dsv41-flash-1214-exl3"
 status = "test"
 source = "src/chat.rs"
 doc = "Checkpoint pack directory whose tokenizer.json the tokenizer golden tests load (src/chat.rs, src/tokenizer_mode.rs)."
@@ -3347,7 +3347,7 @@ note = "\"0\" disables; other values fail the boot (before 2026-12-13 any value 
 [flags.WW_RECIPE_DIR]
 group = "build"
 kind = "path"
-default = "/mnt/models/dsv41-flash-exl3/recipe"
+default = "/mnt/models/dsv41-flash-1214-exl3/recipe"
 status = "build"
 source = "build.rs"
 doc = "Root of the Diffbot recipe checkout whose kernels/xmoe_do_i8/dof_gemm.cu and kernels/xmoe are compiled in with the recipe-prefill cargo feature."
@@ -3611,7 +3611,7 @@ default = "unset (depends on WW_DRAFTER: none = 0, released = 5, code = 7)"
 status = "active"
 source = "src/model.rs"
 doc = "Draft width K (positions proposed per step) of the learned drafter; must be in 1..=16."
-note = "Ignored (0) when WW_DRAFTER is none/unset. The --spec-k CLI argument sets it (src/main.rs@@std::env::set_var(\"WW_SPEC_K\", k.to_string());@@). Boot-only. compose.yml passes it through from the host; production WW_DRAFTER=code gives 7."
+note = "Ignored (0) when WW_DRAFTER is none/unset. The --spec-k CLI argument sets it (src/main.rs@@std::env::set_var(\"WW_SPEC_K\", k.to_string());@@). Boot-only. compose.yml passes it through from the host; WW_DRAFTER=released (the compose default since the 1214 pack, 2026-12-14) gives 5, code gave 7."
 
 [flags.WW_SPEC_K_SOLO]
 group = "draft"
@@ -3860,11 +3860,11 @@ note = "Also read in src/attention_prompt_index.rs@@let devices: Vec<i32> = matc
 [flags.WW_TEST_PACK]
 group = "test"
 kind = "path"
-default = "unset (most tests error; one falls back to /mnt/models/dsv41-flash-exl3)"
+default = "unset (most tests error; one falls back to /mnt/models/dsv41-flash-1214-exl3)"
 status = "test"
 source = "src/runtime.rs"
 doc = "Path of the model checkpoint pack used by the ignored GPU/checkpoint tests."
-note = "src/moe.rs@@let root = crate::env::var(\"WW_TEST_PACK\")@@ falls back to /mnt/models/dsv41-flash-exl3; src/prefix_store.rs@@if crate::env::var_os(\"WW_TEST_PACK\").is_some() { ⏎ let mut ptr = std::ptr::null_mut();@@ uses its presence to switch test staging to pinned CUDA memory."
+note = "src/moe.rs@@let root = crate::env::var(\"WW_TEST_PACK\")@@ falls back to /mnt/models/dsv41-flash-1214-exl3; src/prefix_store.rs@@if crate::env::var_os(\"WW_TEST_PACK\").is_some() { ⏎ let mut ptr = std::ptr::null_mut();@@ uses its presence to switch test staging to pinned CUDA memory."
 ambiguous = true
 
 [flags.WW_TEST_PDL_RACECHECK]

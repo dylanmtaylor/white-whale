@@ -26,7 +26,7 @@ It prints a summary with the test counts and exits 1 if any step failed.
   - Their compile phase is frozen while a benchmark measures.
   - The tests themselves run unfrozen once no GPU session is in progress ([ops review pass 2, N8](notes/code-review-ops-pass2-2026-12-13.md#n8-frozen-test-runs-fail-on-their-own-timeouts); [pass 3, R5](notes/code-review-ops-pass3-2026-12-13.md#r5-the-unfrozen-test-phase-overlaps-later-windows)).
 - Steps 5 and 8 also wait until no timed window is open (`tools/ww_build.sh --wait-windows`). Run `tools/test_all.sh` directly, not through the wrapper: a wrapped run freezes every step, and a frozen test fails its wall-clock timeouts after the thaw.
-- The feature step needs `WW_FLASHINFER_DIR` (FlashInfer `946200de` checkout, on the workstation `/home/theo/.cache/flashinfer-946200de-handoff`; the wrapper finds it in `deploy/.env` or there when unset) and the model pack's `recipe/` (`WW_RECIPE_DIR`, default `/mnt/models/dsv41-flash-exl3/recipe`).
+- The feature step needs `WW_FLASHINFER_DIR` (FlashInfer `946200de` checkout, on the workstation `/home/theo/.cache/flashinfer-946200de-handoff`; the wrapper finds it in `deploy/.env` or there when unset) and the model pack's `recipe/` (`WW_RECIPE_DIR`, default `/mnt/models/dsv41-flash-1214-exl3/recipe`).
 - Without them the step is reported SKIP.
 
 Individual steps:
@@ -141,7 +141,7 @@ No ignored test is slow-on-CPU or flaky. `moe::tests::acquire_host_bench` (host-
 
 Pack-dependent CPU tests (since 2026-12-13, [ops review M13](notes/code-review-ops-2026-12-13.md#m13-no-test-ci-the-release-path-is-unverified)):
 
-- `chat::tests::checkpoint_goldens_and_plain_control_spelling` and `tokenizer_mode::tests::fast_and_parallel_ids_equal_hf` need the pack's `tokenizer.json` (`WW_PACK`, default `/mnt/models/dsv41-flash-exl3`).
+- `chat::tests::checkpoint_goldens_and_plain_control_spelling` and `tokenizer_mode::tests::fast_and_parallel_ids_equal_hf` need the pack's `tokenizer.json` (`WW_PACK`, default `/mnt/models/dsv41-flash-1214-exl3`).
 - They run in the default suite when the build script found the tokenizer (cfg `ww_pack`, `build.rs`). Without it they are compiled as ignored with the reason, so the run reports them as ignored, never as passed.
 - `-- --include-ignored` without the pack fails them with the missing path. A pack mounted after the last build-script run needs a rebuild (`WW_PACK` changes rerun it) or `--include-ignored`.
 - Python tests that need the pack or local data use `unittest` skips with the reason (`skipped '...'` in `-v` output).
@@ -242,7 +242,7 @@ CUDA_VISIBLE_DEVICES=<inference-gpu-uuid> WW_TEST_DEVICE=0 \
 
 ```bash
 export CUDA_VISIBLE_DEVICES="$(nvidia-smi --query-gpu=name,uuid --format=csv,noheader | awk -F', ' '/RTX PRO 6000/{print $2}' | paste -sd,)"
-WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_TEST_DEVICE=0 \
+WW_TEST_PACK=/mnt/models/dsv41-flash-1214-exl3 WW_TEST_DEVICE=0 \
   cargo test --release pool_pairs -- --ignored --test-threads=1 --nocapture
 ```
 
@@ -331,7 +331,7 @@ These are index-stage timings only; end-to-end request [TTFT](glossary.md#ttft) 
 
 ```bash
 export CUDA_VISIBLE_DEVICES="$(nvidia-smi -i "${WW_GPUS:-1,2}" --query-gpu=uuid --format=csv,noheader | paste -sd,)"
-WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_TP2_INDEX=1 WW_PREFILL_INDEX_FP8=1 WW_PREFILL_SAMPLED_TOPK=1 \
+WW_TEST_PACK=/mnt/models/dsv41-flash-1214-exl3 WW_TP2_INDEX=1 WW_PREFILL_INDEX_FP8=1 WW_PREFILL_SAMPLED_TOPK=1 \
   cargo test --release --locked cuda_peer_index -- --ignored --nocapture --test-threads=1
 ```
 

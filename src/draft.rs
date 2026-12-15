@@ -973,7 +973,7 @@ mod tests {
     /// `forward_logits` and `propose_many` with the flag forced off and on.
     /// The vocabulary logits (every word) and the proposals must be
     /// identical. Run (GPU agent):
-    /// WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_DRAFTER=code \
+    /// WW_TEST_PACK=/mnt/models/dsv41-flash-1214-exl3 WW_DRAFTER=code \
     ///   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_draft_expert_group_matches -- --ignored --nocapture
@@ -1042,7 +1042,7 @@ mod tests {
     /// `WW_SPEC_PROBE`: the probe's first-position row ranks the chain's
     /// first token first (same arithmetic as the Markov selection), so
     /// `top1_hit` means "the drafter's first draft was right". Run (GPU agent):
-    /// WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    /// WW_TEST_PACK=/mnt/models/dsv41-flash-1214-exl3 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_markov_row_top1_is_the_chain_head -- --ignored --nocapture
     #[test]

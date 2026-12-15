@@ -176,7 +176,8 @@ fn hex(key: &Key) -> String {
 /// | Epoch | Date | Change |
 /// |---|---|---|
 /// | 1 | 2026-12-13 | First epoch: the key covers the epoch and `PROMPT_NUMERICS_FLAGS` (docs/notes/code-review-prefix-2026-12-13.md, P1) |
-pub(crate) const PROMPT_PATH_EPOCH: u32 = 1;
+/// | 2 | 2026-12-14 | The 1214 pack: new weights, grounding markers as control tokens in assistant text, the pack fingerprint in the key (docs/notes/pack-1214-2026-12-14.md) |
+pub(crate) const PROMPT_PATH_EPOCH: u32 = 2;
 
 /// Every boot-read flag whose value can change the bytes a prompt chunk
 /// writes into the KV cache: kernel choice, precision, reduction order, row
@@ -321,9 +322,13 @@ fn namespace_with(root: &Path, chunk: usize, grid: bool) -> Result<Sha256> {
     h.update((chunk as u64).to_le_bytes());
     h.update(Sha256::digest(fs::read(root.join("tokenizer.json"))?));
     let config = fs::read(root.join("config.json"))?;
-    h.update(Sha256::digest(config));
+    h.update(Sha256::digest(&config));
     let index = fs::read(root.join("model.safetensors.index.json"))?;
     h.update(Sha256::digest(&index));
+    // The model pack fingerprint (src/pack.rs, also in /metrics `model_pack`): a snapshot written
+    // with one checkpoint never restores into another, whatever its directory or file times.
+    h.update(b"model pack fingerprint v1");
+    h.update(crate::pack::fingerprint(&config, &index));
     let index: Index = serde_json::from_slice(&index)?;
     for shard in index.weight_map.into_values().collect::<BTreeSet<_>>() {
         let path = Path::new(&shard);
@@ -3205,6 +3210,33 @@ mod tests {
         assert_ne!(original, namespace_with(d.path(), 32, false)?.finalize());
         fs::write(d.path().join("shard"), "changed")?;
         assert_ne!(original, namespace_with(d.path(), 64, false)?.finalize());
+        Ok(())
+    }
+
+    /// The 1214 pack (docs/notes/pack-1214-2026-12-14.md): the namespace holds the pack
+    /// fingerprint, so a tier written with one checkpoint misses on another even when the shard
+    /// files keep their size, inode and times; the epoch is 2 since the pack change.
+    #[test]
+    fn the_pack_fingerprint_partitions_the_tier() -> Result<()> {
+        assert_eq!(PROMPT_PATH_EPOCH, 2);
+        let d = tempfile::tempdir()?;
+        let files = |config: &str, index: &str| -> Result<()> {
+            fs::write(d.path().join("tokenizer.json"), "{}")?;
+            fs::write(d.path().join("config.json"), config)?;
+            fs::write(d.path().join("model.safetensors.index.json"), index)?;
+            Ok(())
+        };
+        fs::write(d.path().join("shard"), "1")?;
+        let pack = |v: &str| format!(r#"{{"weight_map":{{"x":"shard"}},"pack":"{v}"}}"#);
+        files(r#"{"v":1214}"#, &pack("1214"))?;
+        let a = namespace_with(d.path(), 64, false)?.finalize();
+        assert_eq!(a, namespace_with(d.path(), 64, false)?.finalize(), "stable for one pack");
+        files(r#"{"v":1017}"#, &pack("1214"))?;
+        assert_ne!(a, namespace_with(d.path(), 64, false)?.finalize(), "config");
+        files(r#"{"v":1214}"#, &pack("1017"))?;
+        assert_ne!(a, namespace_with(d.path(), 64, false)?.finalize(), "index");
+        files(r#"{"v":1214}"#, &pack("1214"))?;
+        assert_eq!(a, namespace_with(d.path(), 64, false)?.finalize(), "back to the first pack");
         Ok(())
     }
 

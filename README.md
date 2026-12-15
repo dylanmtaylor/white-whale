@@ -2,7 +2,7 @@
 
 ![white-whale top: the live dashboard's overview page, generation and prompt-processing rates, active requests, efficiency gauges and both GPUs](docs/images/dashboard-overview.png)
 
-White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs.
+White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash 1214, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs.
 
 - **APIs:** it serves the Anthropic Messages, OpenAI Chat Completions and OpenAI Responses APIs plus DeepSeek-compatible paths directly to harnesses ([API.md](API.md)).
 - **Features:** long contexts, concurrent sessions, prefix caching, and RAM/disk KV offload.
@@ -13,6 +13,7 @@ White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Fla
 
 The table compares production White Whale (`white-whale:4c1fe9e`) with the local vLLM recipe for the same checkpoint
 (session V, 2026-12-14). Per-run values, the method and the caveats are in [BENCHMARKS.md](BENCHMARKS.md).
+Both ran the 1017 pack; the engine now serves the 1214 pack, not yet measured ([1214 pack note](docs/notes/pack-1214-2026-12-14.md)).
 
 - Both engines ran on the same two GPUs with the same scripts and prompts, a fresh boot per run.
 - Each engine ran **two runs (the user's decision, not three)**; values are the mean of the two runs.
@@ -64,7 +65,7 @@ Earlier benchmark tables and reports are collected in [docs/notes/benchmark-hist
 | Docker + NVIDIA toolkit | Docker 29.10.1 + Compose v5.8.0, NVIDIA Container Toolkit 1.20.2 with the `nvidia` runtime registered (tested) |
 | Host RAM | 256 GB tested; less was not tested |
 | Storage | NVMe: ~328 GiB model pack + ~192 GiB prefix and live-swap tiers |
-| Model | [`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), revision `6110453b` |
+| Model | [`diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000), revision `aae4c056` (the 1214 pack only; 1017: [requirements](docs/requirements.md#model-pack)) |
 
 CPU, build toolchain, fixed sizing, the memory budget and platform caveats (PCIe lanes, x8 + x8 boards): [docs/requirements.md](docs/requirements.md).
 
@@ -77,8 +78,8 @@ Most installations run the published image `ghcr.io/theogravity/white-whale:<ver
 Requirements: the [table above](#requirements). Download the model pack (~328 GiB) at the pinned revision:
 
 ```sh
-hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 \
-  --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /mnt/models/dsv41-flash-exl3
+hf download diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000 \
+  --revision aae4c05689a832b9e9c2ab682c4674a1537bd6a2 --local-dir /mnt/models/dsv41-flash-1214-exl3
 ```
 
 In an empty directory, write `.env` (Compose reads the `.env` beside `compose.yml`):
@@ -90,7 +91,7 @@ WW_API_KEY=$(openssl rand -hex 32)
 # The two RTX PRO 6000 Blackwell cards: host indices or UUIDs (nvidia-smi -L)
 WW_GPUS=1,2
 # The model pack directory
-WW_MODEL_DIR=/mnt/models/dsv41-flash-exl3
+WW_MODEL_DIR=/mnt/models/dsv41-flash-1214-exl3
 # Prefix tier and live KV swap (~192 GiB, NVMe)
 WW_HOST_PREFIX_DIR=$HOME/.cache/ds4-flash-rs/prefix
 # Optional: pin a release (default latest), e.g. WW_VERSION=0.1.0; versions: CHANGELOG.md
@@ -146,7 +147,7 @@ services:
         bind:
           create_host_path: false
       # The model pack, at the fixed container path.
-      - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}:/mnt/models/dsv41-flash-exl3:ro
+      - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-1214-exl3}:/mnt/models/dsv41-flash-1214-exl3:ro
     environment:
       # ==== 1. Your settings, from .env: WW_API_KEY and WW_GPUS are required; the rest are optional overrides ====
       # Bearer token from WW_API_KEY in .env (empty = OPEN SERVER on 0.0.0.0); the engine reads it under this name.
@@ -286,7 +287,7 @@ services:
       WW_COLD_PROMPT: "${WW_COLD_PROMPT:-1}"  # wide prompts run cold experts from host copies
       WW_HOT_PIN: "${WW_HOT_PIN:-1}"  # load and pin the hot set at startup
       WW_FULL_TAIL_ROWS: "${WW_FULL_TAIL_ROWS:-524288}"  # prompts below this run on full slots
-      WW_DRAFTER: ${WW_DRAFTER:-code}
+      WW_DRAFTER: ${WW_DRAFTER:-released}
       WW_CONFIDENCE_THRESHOLD: ${WW_CONFIDENCE_THRESHOLD:-0.4}
       WW_PROMPT_LOOKUP: ${WW_PROMPT_LOOKUP:-1}
       WW_ADAPTIVE_LOOKUP: ${WW_ADAPTIVE_LOOKUP:-1}
@@ -336,15 +337,15 @@ A clone runs `deploy/compose.published.yml`, which lists every production settin
 ```sh
 # 1. Requirements: two RTX PRO 6000 Blackwell cards, NVIDIA Container Toolkit, ~520 GiB NVMe (table above)
 # 2. Model pack (~328 GiB) at the pinned revision, into the compose default directory
-hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 \
-  --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /mnt/models/dsv41-flash-exl3
+hf download diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000 \
+  --revision aae4c05689a832b9e9c2ab682c4674a1537bd6a2 --local-dir /mnt/models/dsv41-flash-1214-exl3
 # 3. The compose file: clone the repo (or fetch only the compose file, see Setup); the image bundles the plans
 git clone https://github.com/theogravity/white-whale.git && cd white-whale
 # 4. Three variables in deploy/.env, beside the compose file (an empty WW_API_KEY = open server on 0.0.0.0)
 cat > deploy/.env <<EOF
 WW_API_KEY=$(openssl rand -hex 32)
 WW_GPUS=1,2
-WW_MODEL_DIR=/mnt/models/dsv41-flash-exl3
+WW_MODEL_DIR=/mnt/models/dsv41-flash-1214-exl3
 EOF
 # 5. Prefix tier directory (~192 GiB on NVMe; the container runs as 1000:1000, see Setup), then start
 mkdir -p ~/.cache/ds4-flash-rs/prefix && chmod 700 ~/.cache/ds4-flash-rs/prefix
@@ -422,8 +423,8 @@ Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wi
 
 White Whale builds on work by others:
 
-- [DeepSeek](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017) for the DeepSeek V4.1 Flash model, its prompt format and the DSpark drafter, [FlashMLA](https://github.com/deepseek-ai/FlashMLA) and [DeepGEMM](https://github.com/deepseek-ai/DeepGEMM) (the index scorer ports DeepGEMM's SM120 MQA scheduling).
-- [Diffbot](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) for the calibrated EXL3 pack, the code-tuned drafter and the recipe kernels and CPU expert runtime.
+- [DeepSeek](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) for the DeepSeek V4.1 Flash model, its prompt format and the DSpark drafter, [FlashMLA](https://github.com/deepseek-ai/FlashMLA) and [DeepGEMM](https://github.com/deepseek-ai/DeepGEMM) (the index scorer ports DeepGEMM's SM120 MQA scheduling).
+- [Diffbot](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000) for the calibrated EXL3 packs (1214, and 1017 with its code-tuned drafter) and the recipe kernels and CPU expert runtime.
 - turboderp's [ExLlamaV3](https://github.com/turboderp-org/exllamav3) for the EXL3 format and kernels.
 - [FlashInfer](https://github.com/flashinfer-ai/flashinfer) for the SM120 sparse-MLA prefill kernel.
 - [vLLM](https://github.com/vllm-project/vllm), the reference implementation the engine is measured against, and [LMCache](https://github.com/LMCache/LMCache), its prefix-cache tiers.

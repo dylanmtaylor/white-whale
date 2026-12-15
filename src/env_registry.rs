@@ -184,7 +184,7 @@ pub(crate) static BOOL01: &[&str] = &[
 /// (benchmarks/harness/README.md, tools/ww_env.sh). Names ending in `_` are prefixes.
 pub(crate) static EXTERNAL: &[&str] = &[
     // [setup] names not in FLAGS / UNREAD.
-    "WW_ENV_FILE", "WW_EXTRA_COMPOSE", "WW_TARGET_CPU",
+    "WW_ENV_FILE", "WW_EXTRA_COMPOSE", "WW_TARGET_CPU", "WW_VERSION",
     // Harness and tools.
     "WW_BASE", "WW_BENCH_", "WW_BUILD_", "WW_GDB_IMAGE", "WW_GPU_LOCK", "WW_IMAGE", "WW_MEASURE_", "WW_MEASURING_", "WW_MOCK_", "WW_OMP_", "WW_PI_",
     "WW_PROD_CONTAINER", "WW_PROD_REPO", "WW_RESTORE_CMD", "WW_RESTORE_OWNER", "WW_SESSION_DIR",

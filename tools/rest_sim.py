@@ -591,7 +591,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("tokenize")
     t.add_argument("--root", default=str(REPO / "benchmarks" / "results" / "agents"))
-    t.add_argument("--tokenizer", default=os.path.join(ww_env.get("WW_MODEL_DIR", "/mnt/models/dsv41-flash-exl3"),
+    t.add_argument("--tokenizer", default=os.path.join(ww_env.get("WW_MODEL_DIR", "/mnt/models/dsv41-flash-1214-exl3"),
                                                        "tokenizer.json"))
     t.add_argument("--out", required=True)
     s = sub.add_parser("sim")

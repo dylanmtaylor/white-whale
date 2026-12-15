@@ -22,7 +22,7 @@ With no setup variables set, every default is this workstation's:
 | Setting | Default |
 |---|---|
 | GPUs | host GPUs 1 and 2 |
-| Model pack | `/mnt/models/dsv41-flash-exl3` |
+| Model pack | `/mnt/models/dsv41-flash-1214-exl3` (the 1214 pack; the 1017 pack stays at `/mnt/models/dsv41-flash-exl3` for the `1017-pack` tag) |
 | Port | 8001 |
 | CUDA toolkit | the host's `/usr/local/cuda` |
 

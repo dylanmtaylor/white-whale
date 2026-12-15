@@ -16,7 +16,7 @@ function present on both sides must be identical too. Exit status 1 when anythin
 counterpart.
 
 Needs the CUDA toolkit (CUDA_HOME, default /usr/local/cuda) and, for moe.cu's recipe flags, the pinned Diffbot kernel
-(WW_RECIPE_DIR, default /mnt/models/dsv41-flash-exl3/recipe); no GPU.
+(WW_RECIPE_DIR, default /mnt/models/dsv41-flash-1214-exl3/recipe); no GPU.
 """
 import argparse
 import collections
@@ -33,7 +33,7 @@ import ww_env  # noqa: E402  (WW_RECIPE_DIR with the legacy fallback)
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 CUDA = pathlib.Path(os.environ.get("CUDA_HOME", "/usr/local/cuda"))
-RECIPE = pathlib.Path(ww_env.get("WW_RECIPE_DIR", "/mnt/models/dsv41-flash-exl3/recipe"))
+RECIPE = pathlib.Path(ww_env.get("WW_RECIPE_DIR", "/mnt/models/dsv41-flash-1214-exl3/recipe"))
 UNITS = ["attention.cu", "dense.cu", "dense_grouped.cu", "hop.cu", "moe.cu", "residual.cu"]
 FUNC = re.compile(r"^\s*Function : (\S+)\s*$")
 

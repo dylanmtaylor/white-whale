@@ -98,7 +98,7 @@ fn main() {
     // (ops review M13). Decided when this script runs (WW_PACK changes rerun it; a pack mounted later needs a rebuild
     // or `-- --include-ignored`). Not rerun-if-changed on the file: a missing path would rerun nvcc on every build.
     println!("cargo:rustc-check-cfg=cfg(ww_pack)");
-    let pack = PathBuf::from(build_var("WW_PACK").unwrap_or("/mnt/models/dsv41-flash-exl3".into()));
+    let pack = PathBuf::from(build_var("WW_PACK").unwrap_or("/mnt/models/dsv41-flash-1214-exl3".into()));
     if pack.join("tokenizer.json").is_file() {
         println!("cargo:rustc-cfg=ww_pack");
     }
@@ -119,7 +119,7 @@ fn main() {
     let mut recipe_flags = Vec::new();
     if env::var_os("CARGO_FEATURE_RECIPE_PREFILL").is_some() {
         let root = PathBuf::from(
-            recipe_dir.unwrap_or("/mnt/models/dsv41-flash-exl3/recipe".into()),
+            recipe_dir.unwrap_or("/mnt/models/dsv41-flash-1214-exl3/recipe".into()),
         );
         let kernel = root.join("kernels/xmoe_do_i8/dof_gemm.cu");
         let includes = root.join("kernels/xmoe");

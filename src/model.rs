@@ -1469,6 +1469,8 @@ impl Model {
         chunk: usize,
     ) -> Result<Self> {
         let open_started = std::time::Instant::now();
+        // The 1214 pack only (src/pack.rs): refuse any other checkpoint before anything is loaded.
+        crate::pack::boot(pack)?;
         let tp2 = crate::moe::tp2_prefill_enabled()?;
         let preload =
             crate::moe::encoder_preload_layers(crate::env::var("WW_TP2_PRELOAD_LAYERS"), tp2)?;

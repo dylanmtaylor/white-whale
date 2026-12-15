@@ -30,8 +30,8 @@ permissions:
 env:
   IMAGE: ghcr.io/theogravity/white-whale
   # The model pack revision docs/requirements.md pins; only its recipe/kernels/ directory is needed (build.rs WW_RECIPE_DIR).
-  PACK_REPO: diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000
-  PACK_REVISION: 6110453b901e4b51da66f539f3802b5c7f18e8e8
+  PACK_REPO: diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000
+  PACK_REVISION: aae4c05689a832b9e9c2ab682c4674a1537bd6a2
 
 jobs:
   check:

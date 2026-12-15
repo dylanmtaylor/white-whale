@@ -956,10 +956,18 @@ async fn authenticate(State(state): State<Arc<ServerState>>, req: Request, next:
         ),
     }
 }
-/// One `/v1/models` entry, in a shape both the OpenAI and Anthropic SDKs parse.
+/// One `/v1/models` entry, in a shape both the OpenAI and Anthropic SDKs parse. Once a model is
+/// open, `metadata` names its pack (src/pack.rs); the id stays the served model id.
 fn model_entry(id: &str) -> Value {
-    json!({"id":id,"object":"model","created":0,"owned_by":"local","type":"model",
-        "created_at":"1970-01-01T00:00:00Z","display_name":id})
+    model_entry_with(id, crate::pack::current())
+}
+fn model_entry_with(id: &str, pack: Option<&crate::pack::Info>) -> Value {
+    let mut entry = json!({"id":id,"object":"model","created":0,"owned_by":"local","type":"model",
+        "created_at":"1970-01-01T00:00:00Z","display_name":id});
+    if let Some(pack) = pack {
+        entry["metadata"] = json!({"model_pack": pack});
+    }
+    entry
 }
 async fn models(State(s): State<Arc<ServerState>>) -> Json<Value> {
     let ids = s.config.listed();
@@ -1019,6 +1027,9 @@ async fn request_id(mut req: Request, next: Next) -> Response {
 struct Metrics {
     /// Engine name (`ENGINE_NAME`); the served model name is unchanged.
     engine: &'static str,
+    /// The model pack the boot checked (src/pack.rs); absent before a model is opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_pack: Option<crate::pack::Info>,
     max_seqs: usize,
     max_live_seqs: usize,
     swap_quantum_steps: usize,
@@ -1323,6 +1334,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.expert_cache = crate::moe::expert_cache_stats();
     sample.prefix_tier = crate::prefix::tier_stats::tier();
     sample.engine = ENGINE_NAME;
+    sample.model_pack = crate::pack::current().cloned();
     (sample.multi_target_passes, sample.peak_target_batch) =
         crate::model::batch::target_batch_stats();
     sample.six_target_passes = crate::model::batch::six_target_passes();

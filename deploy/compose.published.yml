@@ -4,7 +4,7 @@
 # Edit three variables, in deploy/.env (Compose reads the .env beside this file) or exported in the shell:
 #   WW_API_KEY    bearer token clients send; empty = OPEN SERVER on 0.0.0.0 (anyone who reaches the port can generate)
 #   WW_GPUS       the two RTX PRO 6000 Blackwell cards: host indices or UUIDs (nvidia-smi -L); default 1,2
-#   WW_MODEL_DIR  the model pack (~328 GiB, NVMe); default /mnt/models/dsv41-flash-exl3
+#   WW_MODEL_DIR  the model pack (~328 GiB, NVMe); default /mnt/models/dsv41-flash-1214-exl3
 # Before the first start, create the prefix tier (~192 GiB on NVMe) for the container user (WW_RUN_UID, default 1000):
 #   mkdir -p "$HOME/.cache/ds4-flash-rs/prefix" && chmod 700 "$HOME/.cache/ds4-flash-rs/prefix"
 # The image bundles the expert placement plans at /plans (image 0.1.1 and later; 0.1.0 needs the plans mount below).
@@ -251,7 +251,7 @@ services:
       WW_MOE_CACHE_MAX_GIB:
       WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB:
       # ---- Engine settings compose.yml sets that the production profile leaves alone (CONFIGURATION.md) ----
-      WW_DRAFTER: ${WW_DRAFTER:-code}
+      WW_DRAFTER: ${WW_DRAFTER:-released}
       WW_BATCH_DRAFT: ${WW_BATCH_DRAFT:-1}
       WW_SPEC_K:
       WW_CONFIDENCE_THRESHOLD: ${WW_CONFIDENCE_THRESHOLD:-0.4}
@@ -310,7 +310,7 @@ services:
       # CUDA bind production carries is an empty stand-in (deploy/no-host-cuda) mounted out of the way.
       - ${WW_CUDA_DIR:-./no-host-cuda}:${WW_HOST_CUDA_TARGET:-/opt/no-host-cuda}:ro
       # The model pack (diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), at the fixed container path.
-      - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}:/mnt/models/dsv41-flash-exl3:ro
+      - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-1214-exl3}:/mnt/models/dsv41-flash-1214-exl3:ro
     runtime: nvidia
     command: ["serve", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--max-model-len", "524288", "--chunk-size", "${WW_PREFILL_CHUNK:-12288}"]
     healthcheck:

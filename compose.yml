@@ -52,7 +52,7 @@ services:
       WW_SWAP_DISK_MIB: ${WW_SWAP_DISK_MIB:-131072}
       WW_SWAP_DIR: /prefix/live
       WW_TIMING_RESTORES: ${WW_TIMING_RESTORES:-0}
-      WW_DRAFTER: ${WW_DRAFTER:-code}
+      WW_DRAFTER: ${WW_DRAFTER:-released}
       WW_BATCH_DRAFT: ${WW_BATCH_DRAFT:-1}
       WW_SPEC_K:
       WW_EXPERT_EVICTION: ${WW_EXPERT_EVICTION:-lfu}
@@ -177,7 +177,7 @@ services:
       # this bind to an empty directory at WW_HOST_CUDA_TARGET=/opt/no-host-cuda; no other mount changes.
       - ${WW_CUDA_DIR:-/usr/local/cuda}:${WW_HOST_CUDA_TARGET:-/usr/local/cuda}:ro
       # The model pack (diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), at the fixed container path.
-      - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}:/mnt/models/dsv41-flash-exl3:ro
+      - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-1214-exl3}:/mnt/models/dsv41-flash-1214-exl3:ro
     runtime: nvidia
     command: ["serve", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--max-context", "524288", "--chunk-size", "8192"]
     healthcheck:

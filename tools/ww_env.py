@@ -81,7 +81,7 @@ def normalize(assignments: dict) -> dict:
 # --- Machine setup (docs/notes/portability-2026-12-09.md): one resolution for the key, the URL and the pack. ---
 REPO = __import__("pathlib").Path(__file__).resolve().parents[1]
 KEY_NAMES = ("WW_API_KEY", "LITELLM_MASTER_KEY", "DSV41_API_KEY")
-DEFAULT_MODEL_DIR = "/mnt/models/dsv41-flash-exl3"
+DEFAULT_MODEL_DIR = "/mnt/models/dsv41-flash-1214-exl3"
 
 
 def invoking_home(environ=None):
@@ -215,5 +215,5 @@ def base_url(environ=None):
 
 
 def model_file(name, environ=None):
-    """A file of the model pack: $WW_MODEL_DIR/<name> (default /mnt/models/dsv41-flash-exl3)."""
+    """A file of the model pack: $WW_MODEL_DIR/<name> (default /mnt/models/dsv41-flash-1214-exl3)."""
     return os.path.join(get("WW_MODEL_DIR", environ=environ) or DEFAULT_MODEL_DIR, name)

@@ -283,7 +283,7 @@ class Defaults(unittest.TestCase):
         self.assertEqual(ww_env.base_url(environ={"WW_PORT": "8123"}), "http://127.0.0.1:8123")
         self.assertEqual(ww_env.base_url(environ={"WW_BASE": "http://h:1", "WW_PORT": "9"}), "http://h:1")
         self.assertEqual(ww_env.model_file("tokenizer.json", environ={}),
-                         "/mnt/models/dsv41-flash-exl3/tokenizer.json")
+                         "/mnt/models/dsv41-flash-1214-exl3/tokenizer.json")
         self.assertEqual(ww_env.model_file("tokenizer.json", environ={"WW_MODEL_DIR": "/data/p"}),
                          "/data/p/tokenizer.json")
 
