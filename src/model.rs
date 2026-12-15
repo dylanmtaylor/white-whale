@@ -4656,7 +4656,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires WW_TEST_PACK, WW_DRAFTER=code, independent prefix tiers and both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK, a drafter (WW_DRAFTER=released), independent prefix tiers and both inference GPUs"]
     fn deferred_decoder_rebuilds_every_target_and_draft_checkpoint() -> Result<()> {
         let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
         let tok = Tokenizer::from_file(pack.join("tokenizer.json"))

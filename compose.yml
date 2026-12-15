@@ -176,10 +176,11 @@ services:
       # /usr/local/cuda/lib64: run it with `--env-file deploy/bundled-cuda.env` (after deploy/.env), which moves
       # this bind to an empty directory at WW_HOST_CUDA_TARGET=/opt/no-host-cuda; no other mount changes.
       - ${WW_CUDA_DIR:-/usr/local/cuda}:${WW_HOST_CUDA_TARGET:-/usr/local/cuda}:ro
-      # The model pack (diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), at the fixed container path.
+      # The model pack (diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000), at the fixed container path
+      # (passed as --model-dir in command, so it never depends on the binary default).
       - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-1214-exl3}:/mnt/models/dsv41-flash-1214-exl3:ro
     runtime: nvidia
-    command: ["serve", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--max-context", "524288", "--chunk-size", "8192"]
+    command: ["serve", "--model-dir", "/mnt/models/dsv41-flash-1214-exl3", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--max-context", "524288", "--chunk-size", "8192"]
     healthcheck:
       test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/${WW_PORT:-8001}; echo -en 'GET /health HTTP/1.0\r\n\r\n' >&3; read -r line <&3; [[ $$line == *' 200 '* ]]"]
       interval: 15s

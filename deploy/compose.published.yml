@@ -7,7 +7,8 @@
 #   WW_MODEL_DIR  the model pack (~328 GiB, NVMe); default /mnt/models/dsv41-flash-1214-exl3
 # Before the first start, create the prefix tier (~192 GiB on NVMe) for the container user (WW_RUN_UID, default 1000):
 #   mkdir -p "$HOME/.cache/ds4-flash-rs/prefix" && chmod 700 "$HOME/.cache/ds4-flash-rs/prefix"
-# The image bundles the expert placement plans at /plans (image 0.1.1 and later; 0.1.0 needs the plans mount below).
+# Needs image 0.2.0 or later (the first 1214 release); the 1017 pack: the 1017-pack tag's file (docs/setup.md).
+# The image bundles the expert placement plans at /plans.
 # Relative paths resolve from this file's directory (./no-host-cuda: the empty CUDA stand-in beside it).
 # Walk-through: docs/setup.md; every variable: CONFIGURATION.md. Development (local builds, pins): tools/ww.
 # Same project and container as tools/ww (models / white-whale): one engine per host.
@@ -15,7 +16,7 @@ name: models
 services:
   white-whale:
     # WW_VERSION defaults to latest (every non-prerelease release moves that tag; this file follows the current
-    # release's settings on main). Pin a release with WW_VERSION=0.1.0; upgrade or roll back: set WW_VERSION (or
+    # release's settings on main). Pin a release with WW_VERSION=0.2.0; upgrade or roll back: set WW_VERSION (or
     # `pull` for latest), then up -d (docs/operate.md, Without tools/ww).
     image: ghcr.io/theogravity/white-whale:${WW_VERSION:-latest}
     init: true
@@ -301,7 +302,7 @@ services:
         bind:
           create_host_path: false
       # Static expert placement plans: the image bundles the repo's plans/*.json at /plans (WW_COLD_PLAN reads
-      # /plans/cold-planning.json). To use your own plans (or run image 0.1.0, which has none), mount them over it:
+      # /plans/cold-planning.json). To use your own plans, mount them over it:
       # - type: bind
       #   source: ${WW_PLANS_DIR:-../plans}
       #   target: /plans
@@ -309,10 +310,11 @@ services:
       # deploy/bundled-cuda.env, inlined: the image bundles its CUDA libraries in /usr/local/cuda/lib64, so the one
       # CUDA bind production carries is an empty stand-in (deploy/no-host-cuda) mounted out of the way.
       - ${WW_CUDA_DIR:-./no-host-cuda}:${WW_HOST_CUDA_TARGET:-/opt/no-host-cuda}:ro
-      # The model pack (diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), at the fixed container path.
+      # The model pack (diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000), at the fixed container path
+      # (passed as --model-dir in command, so it never depends on the binary default).
       - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-1214-exl3}:/mnt/models/dsv41-flash-1214-exl3:ro
     runtime: nvidia
-    command: ["serve", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--max-model-len", "524288", "--chunk-size", "${WW_PREFILL_CHUNK:-12288}"]
+    command: ["serve", "--model-dir", "/mnt/models/dsv41-flash-1214-exl3", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--max-model-len", "524288", "--chunk-size", "${WW_PREFILL_CHUNK:-12288}"]
     healthcheck:
       test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/${WW_PORT:-8001}; echo -en 'GET /health HTTP/1.0\r\n\r\n' >&3; read -r line <&3; [[ $$line == *' 200 '* ]]"]
       interval: 15s

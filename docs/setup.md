@@ -50,6 +50,8 @@ mkdir -p white-whale/deploy/no-host-cuda && cd white-whale
 curl -fsSLo deploy/compose.published.yml https://raw.githubusercontent.com/theogravity/white-whale/main/deploy/compose.published.yml
 ```
 
+- **Image version:** the compose files on `main` need image `0.2.0` or later, the first 1214 release. Older images (`0.1.x`, `1017`) serve only the 1017 pack: [the 1017 pack](#the-1017-pack).
+
 Without the repository layout: [README, Run without cloning](../README.md#run-without-cloning) has a standalone `compose.yml` with only the settings that differ from the engine defaults, plus the `.env`, ready to copy and paste.
 
 #### Bundled plans
@@ -152,8 +154,22 @@ With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: 
 - `C up -d` recreates the container when the image changes; `C pull` first fetches a moved tag.
 - **Upgrade and the prefix tier:** the tier stays. Snapshots of other arithmetic are misses, not errors ([Operate](operate.md#prefix-tier-and-live-swap)).
 - **Rollback and the prefix tier:** every published version is newer than the prompt-path epoch (2026-12-13), so a rollback between published versions needs no wipe.
-- **The 1017 pack:** this version serves the 1214 pack only and refuses any other. For the 1017 pack, pin `WW_VERSION=0.1.1` (the `1017-pack` tag) and point `WW_MODEL_DIR` at that pack; give each pack its own `WW_HOST_PREFIX_DIR` to keep both tiers warm ([1214 pack note](notes/pack-1214-2026-12-14.md#prefix-tier)).
+- **The 1017 pack:** see [The 1017 pack](#the-1017-pack) below.
 - **Rollback and the settings:** an older image ignores `WW_*` names it does not know, with the boot warning `env: warning: unknown WW_* names, ignored`. For exactly the older release's settings, use the compose file from the commit that release was tagged at.
+
+### The 1017 pack
+
+This version serves the 1214 pack only and refuses any other. The 1017 pack (`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`) runs on the `1017-pack` git tag, with that tag's compose file and plans:
+
+| Item | 1017 route |
+|---|---|
+| Image | `ghcr.io/theogravity/white-whale:1017` (same digest as `0.1.1`): `WW_VERSION=1017` in `deploy/.env` |
+| Compose file | `https://raw.githubusercontent.com/theogravity/white-whale/1017-pack/deploy/compose.published.yml`, fetched into `deploy/` as in [step 3](#3-get-the-compose-file) |
+| Plans | Bundled in the image at `/plans` (the `1017-pack` tag's `plans/*.json`); own plans: `https://raw.githubusercontent.com/theogravity/white-whale/1017-pack/plans/<file>` |
+| Pack | `WW_MODEL_DIR` at the 1017 pack (that file's default: `/mnt/models/dsv41-flash-exl3`) |
+
+- Do not use `main`'s compose file with this image: it mounts the pack where the 1017 binary does not look, and its settings (`WW_DRAFTER=released`, cold plans) belong to the 1214 release.
+- Give each pack its own `WW_HOST_PREFIX_DIR` to keep both tiers warm ([1214 pack note](notes/pack-1214-2026-12-14.md#prefix-tier)).
 
 ## Setup on another machine
 

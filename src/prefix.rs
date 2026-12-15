@@ -325,8 +325,11 @@ fn namespace_with(root: &Path, chunk: usize, grid: bool) -> Result<Sha256> {
     h.update(Sha256::digest(&config));
     let index = fs::read(root.join("model.safetensors.index.json"))?;
     h.update(Sha256::digest(&index));
-    // The model pack fingerprint (src/pack.rs, also in /metrics `model_pack`): a snapshot written
-    // with one checkpoint never restores into another, whatever its directory or file times.
+    // The model pack fingerprint (src/pack.rs, also in /metrics `model_pack`): SHA-256 over the
+    // exact bytes of `config.json` and `model.safetensors.index.json` only, not the weights. It
+    // separates packs whose config or index differ, whatever their directory; a re-quantized
+    // revision with identical config and index has the same fingerprint, and the shard size,
+    // inode, mtime and ctime terms below keep such packs apart.
     h.update(b"model pack fingerprint v1");
     h.update(crate::pack::fingerprint(&config, &index));
     let index: Index = serde_json::from_slice(&index)?;

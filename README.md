@@ -75,7 +75,7 @@ Most installations run the published image `ghcr.io/theogravity/white-whale:<ver
 
 ### Run without cloning
 
-Requirements: the [table above](#requirements). Download the model pack (~328 GiB) at the pinned revision:
+Requirements: the [table above](#requirements). The compose file below (like every compose file on `main`) needs image `0.2.0` or later, the first 1214 release; the 1017 pack runs on image `1017` with the `1017-pack` tag's compose file ([Setup, The 1017 pack](docs/setup.md#the-1017-pack)). Download the model pack (~328 GiB) at the pinned revision:
 
 ```sh
 hf download diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000 \
@@ -94,7 +94,7 @@ WW_GPUS=1,2
 WW_MODEL_DIR=/mnt/models/dsv41-flash-1214-exl3
 # Prefix tier and live KV swap (~192 GiB, NVMe)
 WW_HOST_PREFIX_DIR=$HOME/.cache/ds4-flash-rs/prefix
-# Optional: pin a release (default latest), e.g. WW_VERSION=0.1.0; versions: CHANGELOG.md
+# Optional: pin a release (default latest), e.g. WW_VERSION=0.2.0 (0.2.0 or later); versions: CHANGELOG.md
 # Optional: another bundled plan, e.g. WW_COLD_PLAN=/plans/cold-agent30.json (list: docs/setup.md)
 EOF
 chmod 600 .env
@@ -107,7 +107,7 @@ Create the prefix tier directory. The container runs as `1000:1000`; if `id -u` 
 mkdir -p "$WW_HOST_PREFIX_DIR" && chmod 700 "$WW_HOST_PREFIX_DIR"
 ```
 
-The image bundles the expert placement plans the engine loads at boot (`/plans`, image `0.1.1` and later), so there is nothing to download. Only a pin to `WW_VERSION=0.1.0` needs them on the host: `mkdir plans && curl -fsSL -o plans/cold-planning.json https://raw.githubusercontent.com/theogravity/white-whale/v0.1.0/plans/cold-planning.json`, plus the volume `- ./plans:/plans:ro`.
+The image bundles the expert placement plans the engine loads at boot (`/plans`), so there is nothing to download.
 
 Save this as `compose.yml`. It sets only the production settings that differ from the engine defaults; `tests/test_readme_compose.py` checks that it runs the same engine settings as `deploy/compose.published.yml`.
 
@@ -131,7 +131,7 @@ services:
     runtime: nvidia
     # Serves on the host's port WW_PORT (default 8001) on every interface.
     network_mode: host
-    command: ["serve", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--max-model-len", "524288", "--chunk-size", "${WW_PREFILL_CHUNK:-12288}"]
+    command: ["serve", "--model-dir", "/mnt/models/dsv41-flash-1214-exl3", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--max-model-len", "524288", "--chunk-size", "${WW_PREFILL_CHUNK:-12288}"]
     healthcheck:
       test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/${WW_PORT:-8001}; echo -en 'GET /health HTTP/1.0\r\n\r\n' >&3; read -r line <&3; [[ $$line == *' 200 '* ]]"]
       interval: 15s

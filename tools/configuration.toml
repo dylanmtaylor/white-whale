@@ -46,7 +46,7 @@ example = "The two inference GPUs: host indices or UUIDs (nvidia-smi -L), exactl
 [setup.WW_MODEL_DIR]
 default = "/mnt/models/dsv41-flash-1214-exl3"
 effect = "Host path of the model pack, mounted read-only at the fixed container path /mnt/models/dsv41-flash-1214-exl3."
-notes = "Also the base of the WW_CPUEXP_DIR default and of WW_RECIPE_DIR in deploy/build-image.sh. The engine serves the 1214 pack only (diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000): any other checkpoint fails the boot (src/pack.rs); the 1017 pack is served by the 1017-pack tag of this repository, image ghcr.io/theogravity/white-whale:0.1.1 (docs/notes/pack-1214-2026-12-14.md)."
+notes = "Also the base of the WW_CPUEXP_DIR default and of WW_RECIPE_DIR in deploy/build-image.sh. The engine serves the 1214 pack only (diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000): any other checkpoint fails the boot (src/pack.rs); the 1017 pack is served by the 1017-pack tag of this repository, image ghcr.io/theogravity/white-whale:1017 (= 0.1.1) (docs/notes/pack-1214-2026-12-14.md)."
 example = "Model pack directory (~328 GiB, NVMe)."
 
 [setup.WW_PLANS_DIR]

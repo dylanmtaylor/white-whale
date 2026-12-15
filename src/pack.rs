@@ -2,7 +2,7 @@
 //! (`diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000`) and nothing else: the prompt
 //! encoding (src/chat.rs, grounding markers), the bundled cold plans and the drafter defaults
 //! follow that pack. The 1017 pack is served by the `1017-pack` git tag
-//! (image `ghcr.io/theogravity/white-whale:0.1.1`).
+//! (image `ghcr.io/theogravity/white-whale:1017`, the same image as `0.1.1`).
 //!
 //! The pack is identified by the base checkpoint its `config.json` names
 //! (`quantization_config.source`: `deepseek-ai/DeepSeek-V4.1-Flash-1214@<revision>`); any other
@@ -23,7 +23,7 @@ const BASE: &str = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
 const BASE_REVISION: &str = "1589ebaad349c28fa53ee02584ff0b48c1728522";
 /// Where to go for a checkpoint this build does not serve.
 const OTHER_PACKS: &str = "the 1017 pack (diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) is served by the \
-     `1017-pack` git tag, image ghcr.io/theogravity/white-whale:0.1.1";
+     `1017-pack` git tag, image ghcr.io/theogravity/white-whale:1017 (its compose file and plans come from that tag)";
 
 /// What the boot found (`/metrics` `model_pack`, `/v1/models` `metadata`).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -145,7 +145,7 @@ mod tests {
     fn the_1017_pack_is_refused_with_the_way_to_serve_it() {
         let err = identify(CONFIG_1017.as_bytes(), INDEX_1017.as_bytes()).unwrap_err().to_string();
         assert!(err.contains("deepseek-ai/DeepSeek-V4.1-Flash-1017@1bae0e1088993b9b82de08f59de5be5a34e42170"), "{err}");
-        assert!(err.contains("1017-pack") && err.contains("white-whale:0.1.1") && err.contains("--model-dir"), "{err}");
+        assert!(err.contains("1017-pack") && err.contains("white-whale:1017") && err.contains("--model-dir"), "{err}");
     }
 
     #[test]
