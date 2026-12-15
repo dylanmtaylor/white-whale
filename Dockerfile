@@ -11,9 +11,6 @@ ENV WW_BUILD_REVISION="${REVISION}"
 ARG TARGET_CPU=
 LABEL io.whitewhale.target-cpu="${TARGET_CPU}"
 COPY target/release/white-whale /usr/local/bin/white-whale
-# Deprecated pre-rename binary name for tooling that runs or copies it by path; removed after one release cycle
-# (docs/notes/rename-white-whale-2026-12-09.md, stage 3). Copy the binary out with `docker cp -L` or by the entrypoint path.
-RUN ln -s white-whale /usr/local/bin/ds4-flash-rs
 COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/white-whale/
 # Static expert placement plans (WW_COLD_PLAN, WW_BALANCE_PLAN): the repo's plans/*.json ship in the image at /plans.
 # A bind mount at /plans (compose.yml, WW_PLANS_DIR) overrides them.

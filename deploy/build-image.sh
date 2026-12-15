@@ -13,14 +13,14 @@
 #           shared target directory of tools/ww_build.sh, the way to build on the workstation), the binary built there
 #           is copied to target/release/white-whale first.
 #   TAG     the image name, never a moving tag or white-whale:previous (refused). Default: the release scheme
-#           white-whale:<short sha>. The moving tags are white-whale:latest (the tp2-prefill.yml and tools/ww default) and ds4-flash-rs:ww-env-latest (deprecated
-#           alias of white-whale:latest, kept for one release cycle; docs/notes/rename-white-whale-2026-12-09.md).
+#           white-whale:<short sha>. The moving tag is white-whale:latest (the tp2-prefill.yml and tools/ww default; its
+#           pre-rename alias ds4-flash-rs:ww-env-latest was retired on 2026-12-15, docs/names.md).
 #           Tag rule (since 2026-12-13, ops review pass 4, S1): the moving tags move ONLY with LATEST=1, whatever the
 #           checkout, its state or the production pin. Without it the build gets TAG (default white-whale:<short sha>)
 #           and nothing else, and prints the two ways to run it: `LATEST=1 deploy/build-image.sh host` (production
 #           follows white-whale:latest) or `tools/ww switch-image white-whale:<short sha>` (a pin). A checkout with
 #           uncommitted changes or untracked files only prints a warning that names them.
-#   promote the roll (since 2026-12-13, ops review pass 5, T2): moves white-whale:latest and the alias to IMAGE, an image
+#   promote the roll (since 2026-12-13, ops review pass 5, T2): moves white-whale:latest to IMAGE, an image
 #           that exists locally (the one a session tested, e.g. white-whale:<sha>); nothing is built. Needs LATEST=1
 #           (the tag rule). Prints the image's revision label; then tools/ww down && tools/ww up. DRY_RUN=1 prints the
 #           docker tag commands (the existence check still runs). Warns when a pin is active (production follows the
@@ -52,7 +52,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=../tools/ww_env.sh
-source tools/ww_env.sh; ww_env_import  # legacy-prefix exports -> WW_*
+source tools/ww_env.sh
 die() { echo "build-image: $*" >&2; exit 1; }
 # second belt of the test sandbox (tests/_sandbox.py; the fake docker is the first): no real build or tag from a test
 if [[ ${WW_TEST_SANDBOX:-} == 1 && ${DRY_RUN:-0} != 1 ]]; then
@@ -74,13 +74,13 @@ mode=${1:-source}
 rev=$(git rev-parse HEAD 2>/dev/null || echo unknown)
 here=$(pwd -P)
 # Primary name white-whale (stage 2 of the rename); the moving tags follow LATEST=1 only (header, "Tag rule").
-MOVING_TAGS=(white-whale:latest ds4-flash-rs:ww-env-latest)
+MOVING_TAGS=(white-whale:latest)
 PREVIOUS_TAG=white-whale:previous
 case ${LATEST:-} in ""|0|1) ;; *) die "LATEST=1 moves the moving tags; LATEST=$LATEST is not a value" ;; esac
 # production_image: the image production runs (header, "Previous image"): the pin when one is set, else white-whale:latest
 production_image() {
     case ${WW_TP2_IMAGE:-} in
-    ""|white-whale:latest|ds4-flash-rs:ww-env-latest) echo white-whale:latest ;;
+    ""|white-whale:latest) echo white-whale:latest ;;
     *) echo "$WW_TP2_IMAGE" ;;
     esac
 }
@@ -128,10 +128,10 @@ if [[ $mode == promote ]]; then
     if [[ ${DRY_RUN:-0} != 1 ]]; then
         [[ $(docker image inspect -f '{{.Id}}' "$id" "${MOVING_TAGS[@]}" | sort -u | wc -l) == 1 ]] \
             || die "tags disagree: $src ${MOVING_TAGS[*]}"
-        echo "build-image: white-whale:latest and ds4-flash-rs:ww-env-latest now name $src"
+        echo "build-image: white-whale:latest now names $src"
     fi
     pin=${WW_TP2_IMAGE:-}
-    if [[ -n $pin && $pin != white-whale:latest && $pin != ds4-flash-rs:ww-env-latest ]]; then
+    if [[ -n $pin && $pin != white-whale:latest ]]; then
         echo "build-image: warning: production is pinned to $pin (WW_TP2_IMAGE): production follows the pin, not" \
              "latest; it follows white-whale:latest only after \`tools/ww switch-image latest\`" >&2
     fi
@@ -211,7 +211,7 @@ fi
 # wins over white-whale:latest: name it. Information only; it changes no tag.
 switch_hint() {
     local pin=${WW_TP2_IMAGE:-}
-    [[ $pin == white-whale:latest || $pin == ds4-flash-rs:ww-env-latest ]] && pin=""
+    [[ $pin == white-whale:latest ]] && pin=""
     local unpin="${pin:+; production is pinned to $pin (WW_TP2_IMAGE) and follows white-whale:latest only after \`tools/ww switch-image latest\`}"
     if [[ ${LATEST:-0} == 1 ]]; then
         [[ -z $pin ]] || echo "build-image: white-whale:latest moved$unpin" >&2

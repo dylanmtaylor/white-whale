@@ -1,10 +1,9 @@
-//! The registry of engine environment flags (docs/notes/rename-white-whale-2026-12-09.md, "Stage 1b").
+//! The registry of engine environment flags.
 //!
 //! [`FLAGS`] lists every `WW_*` name the engine reads: the Rust readers ([`crate::env`]), the native
 //! readers (`ds_getenv_flag`), `build.rs` and the test hooks. The tests below fail when a source file
-//! names a flag that is not registered, reads the environment around the alias helpers, or still
-//! spells a flag with the legacy prefix; and they check that the old production env file and its
-//! `WW_*` rewrite give every registered flag the same effective value.
+//! names a flag that is not registered, reads the environment around the helpers, or spells a flag
+//! with the retired `DS4_` prefix.
 
 /// Every `WW_*` name read in `src/`, `native/`, `build.rs`, `tests/*.rs` and `tests/*.cu`, sorted.
 pub(crate) static FLAGS: &[&str] = &[
@@ -192,16 +191,22 @@ pub(crate) static EXTERNAL: &[&str] = &[
     "WW_TEST_SANDBOX_",
 ];
 
+/// A name with the engine's retired pre-rename prefix (`DS4_X`): reported as unknown, never read.
+pub(crate) fn is_retired(name: &str) -> bool {
+    name.len() > crate::env::RETIRED_PREFIX.len() && name.starts_with(crate::env::RETIRED_PREFIX)
+}
+
 fn is_external(name: &str) -> bool {
     EXTERNAL.iter().any(|e| if e.ends_with('_') { name.starts_with(e) } else { name == *e })
 }
 
 /// The `WW_*` names in `names` that no code reads and no deploy or harness file documents
-/// (misspellings such as `WW_DECODE_FUZE`), sorted and unique.
+/// (misspellings such as `WW_DECODE_FUZE`), and every name with the retired `DS4_` prefix (never
+/// read since 2026-12-15, docs/names.md), sorted and unique.
 pub(crate) fn unknown_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut out: Vec<String> = names
         .into_iter()
-        .filter(|n| n.starts_with(crate::env::PREFIX) && !is_known(n) && !is_external(n))
+        .filter(|n| is_retired(n) || (n.starts_with(crate::env::PREFIX) && !is_known(n) && !is_external(n)))
         .map(str::to_string)
         .collect();
     out.sort();
@@ -389,7 +394,15 @@ pub(crate) fn verdict(vars: &[(String, String)], native: &[String], strict: bool
     let unknown = unknown_names(vars.iter().map(|(k, _)| k.as_str()));
     let mut warnings = Vec::new();
     if !unknown.is_empty() {
-        let list = unknown.join(", ");
+        // A retired-prefix name also names the variable that replaced it.
+        let list = unknown
+            .iter()
+            .map(|n| match n.strip_prefix(crate::env::RETIRED_PREFIX) {
+                Some(rest) => format!("{n} (retired prefix, use {}{rest})", crate::env::PREFIX),
+                None => n.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         if strict {
             errors.push(format!("unknown WW_* names (WW_STRICT_ENV=1): {list}"));
         } else {
@@ -421,12 +434,13 @@ fn native_refusals() -> Vec<String> {
 }
 
 /// Boot step (src/main.rs, after the CLI flags are exported, before the model opens): validate every
-/// `WW_*` setting of the process environment. `Ok` carries warning lines to log; `Err` fails the boot.
+/// `WW_*` setting of the process environment and report every `DS4_*` name (the retired prefix) as
+/// unknown. `Ok` carries warning lines to log; `Err` fails the boot.
 pub(crate) fn check_boot(strict: bool) -> Result<Vec<String>, String> {
     let mut vars = Vec::new();
     for (k, v) in std::env::vars_os() {
         let Ok(k) = k.into_string() else { continue };
-        if !k.starts_with(crate::env::PREFIX) {
+        if !k.starts_with(crate::env::PREFIX) && !is_retired(&k) {
             continue;
         }
         match v.into_string() {

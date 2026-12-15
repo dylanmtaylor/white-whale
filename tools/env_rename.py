@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rename White Whale environment variables between the legacy `DS4_` prefix and `WW_`.
+"""Rename White Whale environment variables between the retired `DS4_` prefix and `WW_`.
 
     tools/env_rename.py FILE...              print FILE with every DS4_X env token rewritten to WW_X
     tools/env_rename.py -i FILE...           rewrite the files in place
@@ -14,9 +14,10 @@
 Only environment variable NAMES change. Untouched: C preprocessor macros that share the spelling
 (`#ifdef DS4_RECIPE_PREFILL`, `-DDS4_FLASHINFER_PREFILL`, the macro-only `DS4_MXFP8_TILES_ONLY` and
 `DS4_SELECTION_FIXTURE`), lower-case identifiers (`ds4_*`, `ds4-flash-rs`, `libds4.a`), file magics
-(`DS4KV004`). The engine accepts `DS4_X` as a deprecated alias of `WW_X` (one helper per language:
-src/env.rs, native/env_flag.cuh, tools/ww_env.py, tools/ww_env.sh), so converting is safe in both
-directions. See docs/notes/rename-white-whale-2026-12-09.md, "Stage 1b".
+(`DS4KV004`). Since 2026-12-15 the engine no longer reads `DS4_X` (docs/names.md): a historical file (recorded
+arm strings, the r3 / r75 session scripts the harness replays) must be converted before it runs against a current
+image, and `--reverse` converts back for an image from before 2026-12-09. `--check` keeps the retired names out of
+the live tree. See docs/notes/rename-white-whale-2026-12-09.md, "Stage 1b".
 """
 import argparse
 import re
@@ -31,16 +32,16 @@ C_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".cu", ".cuh", ".hpp"}
 # A leading /* ... */ comment is allowed (the SPDX headers sit on line 1, before `#ifdef DS4_RECIPE_PREFILL`).
 DIRECTIVE = re.compile(r"^\s*(?:/\*.*?\*/\s*)*#\s*(if|ifdef|ifndef|elif|define|undef|endif)\b")
 
-# --check scope. Historical records keep the names they were run with; the alias helpers and their
-# tests name the legacy spelling on purpose. docs/notes/benchmark-history.md is the pre-rename benchmark narrative
+# --check scope. Historical records keep the names they were run with; the env helpers and their tests name the
+# retired spelling on purpose (to refuse it or to show that it is not read). docs/notes/benchmark-history.md is the pre-rename benchmark narrative
 # (historical); BENCHMARKS.md was converted when the comparison work merged.
 HISTORICAL = ("benchmarks/reports/", "benchmarks/results/", "benchmarks/agent-followups/measurements/",
-              "benchmarks/micro/first-revision.patch", "docs/notes/benchmark-history.md")
+              "benchmarks/micro/first-revision.patch", "docs/notes/benchmark-history.md", "CHANGELOG.md")
 ALIAS_IMPL = ("src/env.rs", "src/env_registry", "native/env_flag.cu", "native/env_flag.cuh", "tools/ww_env.py",
               "tools/ww_env.sh", "tools/env_rename.py", "tests/test_ww_env.py", "tests/test_names.py", "tests/fixtures/",
-              "docs/notes/rename-white-whale-2026-12-09.md",
+              "docs/notes/rename-white-whale-2026-12-09.md", "docs/names.md",  # the rename history
               "docs/notes/code-review-ops-2026-12-13.md",  # a record that reviews the legacy alias (DS4_X, DS4_*)
-              "ww-top/src/config.rs")  # ww-top key/base resolution: WW_ first, legacy spelling as fallback
+              "ww-top/src/config.rs")  # ww-top key/base resolution: tests that the retired spelling is not read
 OWNED_ELSEWHERE = ()
 
 

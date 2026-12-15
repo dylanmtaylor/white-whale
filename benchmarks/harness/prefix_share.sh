@@ -22,13 +22,13 @@
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=../../tools/ww_env.sh
-source "$ROOT/tools/ww_env.sh"; ww_env_import
+source "$ROOT/tools/ww_env.sh"
 die() { echo "prefix_share: $*" >&2; exit 2; }
 MODE=real
 case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,22p' "$0"; exit 0 ;; esac
 EXTRA=()
 for a in "$@"; do
-    case $a in *=*) EXTRA+=("$(ww_env_kv "$a")") ;; *) die "unknown argument $a (ENV=VAL only)" ;; esac
+    case $a in *=*) EXTRA+=("$a") ;; *) die "unknown argument $a (ENV=VAL only)" ;; esac
 done
 ARMS=${ARMS-L1 S1 S2 L2}; APP_ARMS=${APP_ARMS-AS AL}; GUARD=${GUARD:-1}; PLANNING=${PLANNING:-1}
 GUARD_PHASES=${GUARD_PHASES:-c6,c1,25k,needle}; SHARED404=${SHARED404:-1}; SHARED_SEED=${SHARED_SEED:-20261211}

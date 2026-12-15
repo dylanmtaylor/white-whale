@@ -13,8 +13,8 @@
 #       cudacore for every core.* in <dir> (GPU cores from CUDA_COREDUMP_FILE=/prefix/core.%h.%p).
 #
 # Env: WW_GDB_IMAGE (ds4-gdb:local; built from gdb-sidecar.Dockerfile if missing), SAMPLES (2), GAP (5 s),
-# ENGINE_EXE (default: the image's entrypoint when it is the engine, else /usr/local/bin/white-whale, falling back to the
-# pre-rename /usr/local/bin/ds4-flash-rs), ENGINE_CRATE (regex, white_whale|ds4_flash_rs; frames counted as engine frames), CUDA_GDB (/usr/local/cuda/bin/cuda-gdb), DRY_RUN=1 prints commands only.
+# ENGINE_EXE (default: the image's entrypoint when it is the engine, else /usr/local/bin/white-whale), ENGINE_CRATE
+# (regex, white_whale; frames counted as engine frames), CUDA_GDB (/usr/local/cuda/bin/cuda-gdb), DRY_RUN=1 prints commands only.
 #
 # Root cause of the unsymbolised GX3 stacks (r3-kernels, 2026-12-06): the sidecar ran plain `gdb -p <pid>` with the
 # default sysroot "target:". The engine lives in another mount namespace, so gdb tried to setns() into it to read
@@ -24,11 +24,11 @@
 set -o pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../../tools/ww_env.sh
-source "$HERE/../../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
+source "$HERE/../../../tools/ww_env.sh"
 IMG=${WW_GDB_IMAGE:-ds4-gdb:local}
 SAMPLES=${SAMPLES:-2}; GAP=${GAP:-5}
 EXE=${ENGINE_EXE:-}   # empty: per target, see engine_exe
-CRATE_RE=${ENGINE_CRATE:-white_whale|ds4_flash_rs}   # crate idents after / before the rename's stage 3
+CRATE_RE=${ENGINE_CRATE:-white_whale}   # the engine crate ident
 CUDA_GDB=${CUDA_GDB:-/usr/local/cuda/bin/cuda-gdb}
 run() { if [ "${DRY_RUN:-0}" = 1 ]; then printf '+'; printf ' %q' "$@"; echo; else "$@"; fi; }
 
@@ -37,12 +37,12 @@ ensure_image() {
     run docker build -q -t "$IMG" -f "$HERE/gdb-sidecar.Dockerfile" "$HERE" >/dev/null
 }
 
-# engine_exe <container|image>: ENGINE_EXE, else the entrypoint when it names the engine (white-whale, or ds4-flash-rs
-# on pre-rename images), else empty (sidecar_dump.sh then tries both install paths).
+# engine_exe <container|image>: ENGINE_EXE, else the entrypoint when it names the engine (white-whale), else empty
+# (sidecar_dump.sh then uses the install path).
 engine_exe() {
     [ -n "$EXE" ] && { echo "$EXE"; return; }
     local e; e=$(docker inspect -f '{{index .Config.Entrypoint 0}}' "$1" 2>/dev/null)
-    case ${e##*/} in white-whale|ds4-flash-rs) echo "$e" ;; esac
+    case ${e##*/} in white-whale) echo "$e" ;; esac
 }
 
 sidecar() { # sidecar <container> <mode>
@@ -75,7 +75,7 @@ engine_binary() { # engine_binary <binary|container|image> <dest-dir>: prints th
     local src=$1 d=$2 c e
     if [ -f "$src" ]; then echo "$src"; return 0; fi
     e=$(engine_exe "$src"); e=${e:-/usr/local/bin/white-whale}
-    # -L: follow the deprecated ds4-flash-rs -> white-whale symlink
+    # -L: follow a symlink entrypoint
     if docker container inspect "$src" >/dev/null 2>&1; then
         docker cp -L "$src:$e" "$d/${e##*/}" >/dev/null || return 1
     else

@@ -613,19 +613,14 @@ class RealPathSafetyTests(unittest.TestCase):
         self.assertNotIn("compose", self.calls())
         self.assertFalse(self.state("restored"))
 
-    def test_the_pre_rename_production_container_counts_and_is_stopped(self):
-        # rename note, stage 2: until the host switched, production still runs as dsv41-flash-rust
+    def test_the_retired_pre_rename_container_is_not_production(self):
+        # retired 2026-12-15 (docs/names.md): a container named dsv41-flash-rust neither blocks a run nor is stopped
         (self.d / "state" / "run.dsv41-flash-rust").touch()
-        r = self.run_sh()
-        self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertIn("STOP_PRODUCTION=1", r.stderr)
         (self.d / "state" / "compose_fail").touch()
-        r = self.run_sh({"STOP_PRODUCTION": "1"})
-        self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertIn("docker stop -t 240 dsv41-flash-rust", self.calls())
-        self.assertRegex(self.calls(), r"docker compose -p models .* down --timeout 240\n")  # tools/ww down
-        self.assertNotIn("docker stop -t 240 white-whale-bench", self.calls())
-        self.assertTrue(self.state("restored"))
+        r = self.run_sh()
+        self.assertNotIn("STOP_PRODUCTION=1", r.stderr)
+        self.assertNotIn("dsv41-flash-rust", self.calls())
+        self.assertTrue(self.state("run.dsv41-flash-rust"))
 
     def test_refuses_an_image_from_before_the_ww_env_prefix(self):
         (self.d / "state" / "legacy_image").touch()

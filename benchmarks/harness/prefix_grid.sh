@@ -33,13 +33,13 @@
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=../../tools/ww_env.sh
-source "$ROOT/tools/ww_env.sh"; ww_env_import
+source "$ROOT/tools/ww_env.sh"
 die() { echo "prefix_grid: $*" >&2; exit 2; }
 MODE=real
 case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,36p' "$0"; exit 0 ;; esac
 EXTRA=()
 for a in "$@"; do
-    case $a in *=*) EXTRA+=("$(ww_env_kv "$a")") ;; *) die "unknown argument $a (ENV=VAL only)" ;; esac
+    case $a in *=*) EXTRA+=("$a") ;; *) die "unknown argument $a (ENV=VAL only)" ;; esac
 done
 ARMS=${ARMS:-L1 G1 G2 L2}
 IDLE=${IDLE:-1}; SHORT=${SHORT:-0}; COLD_TURNS=${COLD_TURNS:-3}; COLD_MODES=${COLD_MODES:-alternate}

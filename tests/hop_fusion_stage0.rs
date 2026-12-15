@@ -49,7 +49,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr;
-// The engine's `WW_*` env helper with the legacy-prefix alias.
+// The engine's `WW_*` env helper.
 #[path = "../src/env.rs"]
 mod ww_env;
 

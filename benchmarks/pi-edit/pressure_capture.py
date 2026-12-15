@@ -12,7 +12,7 @@ from urllib.request import urlopen
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-import ww_env  # noqa: E402  (WW_* names, legacy-prefix alias)
+import ww_env  # noqa: E402  (WW_* names)
 
 
 _roots = {}

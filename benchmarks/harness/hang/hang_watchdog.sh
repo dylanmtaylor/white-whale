@@ -28,7 +28,7 @@ O=$1; label=$2
 [ -d "$O" ] && [ -n "$label" ] || { echo "usage: hang_watchdog.sh <out-dir> <label>" >&2; exit 64; }
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../../tools/ww_env.sh
-source "$HERE/../../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
+source "$HERE/../../../tools/ww_env.sh"
 ww_close_inherited_fds   # the driver's descriptors (the GPU job lock among them) stay with the driver (pass 7, V3)
 SVC=${SVC:-white-whale-bench}; URL=${METRICS_URL:-http://127.0.0.1:${WW_PORT:-8001}/metrics}
 HEALTH_URL=${HEALTH_URL:-${URL%/metrics}/health}

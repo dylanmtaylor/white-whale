@@ -3,12 +3,11 @@
 The engine reference for **White Whale**, the native Rust + CUDA TP2 engine for DeepSeek V4.1 Flash: how the target and the [drafter](glossary.md#drafter) run, and what each documented flag does and measured. Read it before you change a flag or a kernel path; [CONFIGURATION.md](../CONFIGURATION.md) lists every flag with its default.
 
 - **Naming:** the crate, binary (`/usr/local/bin/white-whale`), native library (`libwhitewhale.a`), image (`white-whale:*`) and compose service/container are `white-whale`. The served model name stays `DeepSeek V4.1 Flash` ([rename note](notes/rename-white-whale-2026-12-09.md)).
-  - Deprecated for one release cycle: the `ds4-flash-rs` binary symlink in the image, the `ds4-flash-rs:ww-env-latest` image alias and the old prefix-tier default `~/.cache/ds4-flash-rs/prefix`.
+  - The pre-rename aliases (binary symlink, image alias tag, response headers, prefix-tier default, env prefix) were retired on 2026-12-15 ([names](names.md)).
   - Intentionally unchanged: the native `ds_*`/`ds4_*` C symbols and the `DS4KV004` snapshot magic, for binary compatibility of stored [prefix tiers](glossary.md#prefix-tier).
-- **Flags:** every flag below is a `WW_*` environment variable. The pre-2026-12-09 spelling with the legacy `DS4` prefix is still read as a deprecated alias ("Stage 1b" in the rename plan):
-  - each such variable logs one `env: ... is deprecated` boot line;
-  - the `WW_` value wins when both are set;
-  - `tools/env_rename.py` converts env files.
+- **Flags:** every flag below is a `WW_*` environment variable. The pre-2026-12-09 `DS4` prefix is not read:
+  - the boot reports such a variable as an unknown name (fatal with `WW_STRICT_ENV=1`);
+  - `tools/env_rename.py` converts historical env files and arm strings.
 - **Identification:** `/metrics` reports `"engine": "White Whale"` and the boot line ends with `(engine: White Whale)`.
 
 The 40-layer target runs in two consecutive stages.
@@ -247,7 +246,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_IDLE_TOOL_PREFILL_MAX_TOKENS` | 32768 | Maximum tool-call history length eligible for prefill while the engine is idle. [Tool-return benchmark](../benchmarks/reports/tool-return.md) |
 | `WW_IDLE_OWN_OUTPUT` | 0 | `1` / `solo` (needs turn steps): each finished response is prefilled at idle, so the next turn restores there (exact; session N). [Details](#ww_idle_own_output) |
 | `WW_PREFIX_OWN_OUTPUT_KV` | 0 | `1`: store the decode-written state of each finished response; the next turn restores it (a new output class, quality-gated). Untested on a GPU. [Design and build](notes/turn-ttft-floor-and-own-output-2026-12-11.md#25-built-branch-featureown-output-prefix-2026-12-11-cpu-only-not-yet-on-a-gpu) |
-| `WW_HOST_PREFIX_DIR` | `~/.cache/ds4-flash-rs/prefix` | Private host bind mount for restart-persistent KV and drafter windows |
+| `WW_HOST_PREFIX_DIR` | `~/.cache/white-whale/prefix` | Private host bind mount for restart-persistent KV and drafter windows |
 
 From the repository root on the workstation, select the released drafter with the following command. Omit the environment overrides to return to the deployed profile.
 

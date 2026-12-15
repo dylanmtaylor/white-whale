@@ -93,7 +93,7 @@ WW_GPUS=1,2
 # The model pack directory
 WW_MODEL_DIR=/mnt/models/dsv41-flash-1214-exl3
 # Prefix tier and live KV swap (~192 GiB, NVMe)
-WW_HOST_PREFIX_DIR=$HOME/.cache/ds4-flash-rs/prefix
+WW_HOST_PREFIX_DIR=$HOME/.cache/white-whale/prefix
 # Optional: pin a release (default latest), e.g. WW_VERSION=0.2.0 (0.2.0 or later); versions: CHANGELOG.md
 # Optional: another bundled plan, e.g. WW_COLD_PLAN=/plans/cold-agent30.json (list: docs/setup.md)
 EOF
@@ -142,7 +142,7 @@ services:
     volumes:
       # Prefix tier + live KV swap (~192 GiB, NVMe): must exist, mode 700, owned by WW_RUN_UID:WW_RUN_GID.
       - type: bind
-        source: ${WW_HOST_PREFIX_DIR:-${HOME}/.cache/ds4-flash-rs/prefix}
+        source: ${WW_HOST_PREFIX_DIR:-${HOME}/.cache/white-whale/prefix}
         target: /prefix
         bind:
           create_host_path: false
@@ -348,7 +348,7 @@ WW_GPUS=1,2
 WW_MODEL_DIR=/mnt/models/dsv41-flash-1214-exl3
 EOF
 # 5. Prefix tier directory (~192 GiB on NVMe; the container runs as 1000:1000, see Setup), then start
-mkdir -p ~/.cache/ds4-flash-rs/prefix && chmod 700 ~/.cache/ds4-flash-rs/prefix
+mkdir -p ~/.cache/white-whale/prefix && chmod 700 ~/.cache/white-whale/prefix
 docker compose -f deploy/compose.published.yml up -d
 # 6. Check: health (no key), the model list (bearer token), the live dashboard
 curl -s http://127.0.0.1:8001/health

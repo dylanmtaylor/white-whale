@@ -2,8 +2,8 @@
 """usage: nsys_callchains.py <sqlite> <api,api,...>: total time per CUDA API call grouped by the
 native frames of its backtrace (needs --cudabacktrace in the capture, see nsys.yml)."""
 import sqlite3, collections, re, sys
-# engine crate idents: white_whale since the rename's stage 3, ds4_flash_rs in older captures
-CRATES=('white_whale::', 'ds4_flash_rs::')
+# the engine crate ident
+CRATES=('white_whale::',)
 db=sqlite3.connect(sys.argv[1])
 names=dict(db.execute("select id,value from StringIds"))
 cols=[r[1] for r in db.execute("pragma table_info(CUDA_CALLCHAINS)")]

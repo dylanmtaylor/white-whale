@@ -144,7 +144,7 @@ class Up(WwTestCase):
                               str(repo / "deploy/profiles/tp2-prefill.yml"), "up", "--no-build", "-d", "--wait",
                               "--wait-timeout", "900"])
         self.assertEqual([c[-1] for c in self.calls() if c[:2] == ["image", "inspect"]], ["white-whale:test"])
-        prefix = self.t / "home/.cache/ds4-flash-rs/prefix"
+        prefix = self.t / "home/.cache/white-whale/prefix"
         self.assertTrue(prefix.is_dir())
         self.assertEqual(prefix.stat().st_mode & 0o777, 0o700)
         # no extra setting reaches compose outside sudo (compose's own default is the same directory)
@@ -172,7 +172,7 @@ class Up(WwTestCase):
         sudo = {"HOME": str(self.t / "root-home"), "SUDO_USER": me.pw_name}
         doc = json.loads(self.ww("env", "--json", env=sudo).stdout)
         self.assertEqual(doc["WW_ENV_FILE"], f"{me.pw_dir}/{name}")
-        self.assertEqual(doc["settings"]["WW_HOST_PREFIX_DIR"]["value"], f"{me.pw_dir}/.cache/ds4-flash-rs/prefix")
+        self.assertEqual(doc["settings"]["WW_HOST_PREFIX_DIR"]["value"], f"{me.pw_dir}/.cache/white-whale/prefix")
         r = self.ww("up", "--no-wait", env=sudo, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"env file {me.pw_dir}/{name} not found", r.stderr)
@@ -249,10 +249,10 @@ class Up(WwTestCase):
         self.ww("up", "--no-wait", "--no-env-file", "--host-cuda", env={"BUNDLED_IMAGES": "white-whale:latest"})
         self.assertNotIn(str(self.repo / "deploy/bundled-cuda.env"), self.compose_calls()[1])
 
-    def test_the_pre_rename_container_is_replaced(self):
+    def test_the_retired_pre_rename_container_is_not_production(self):
+        # retired 2026-12-15 (docs/names.md): `ww up` neither looks for nor stops dsv41-flash-rust
         self.ww("up", "--no-wait", "--no-env-file", env={"RUNNING": "dsv41-flash-rust"})
-        self.assertIn(["stop", "-t", "240", "dsv41-flash-rust"], self.calls())
-        self.assertIn(["rm", "dsv41-flash-rust"], self.calls())
+        self.assertFalse([c for c in self.calls() if any("dsv41-flash-rust" in a for a in c)], self.calls())
 
     def test_compose_failure_is_reported(self):
         r = self.ww("up", "--no-env-file", env={"COMPOSE_RC": "3"}, check=False)
@@ -397,7 +397,7 @@ class Env(WwTestCase):
         self.assertEqual(s["WW_GPUS"], {"value": "3,4", "source": str(self.repo / "deploy/.env")})
         self.assertEqual(s["WW_MODEL_DIR"]["source"], "default")                            # empty = default
         self.assertEqual(s["WW_TP2_IMAGE"], {"value": "img:shell", "source": "environment"})
-        self.assertEqual(s["WW_HOST_PREFIX_DIR"]["value"], str(self.t / "home/.cache/ds4-flash-rs/prefix"))
+        self.assertEqual(s["WW_HOST_PREFIX_DIR"]["value"], str(self.t / "home/.cache/white-whale/prefix"))
         self.assertEqual(doc["key"], {"set": True, "source": f"LITELLM_MASTER_KEY in {bridge}"})
         self.assertEqual(doc["WW_ENV_FILE"], str(bridge))
         self.assertEqual(doc["base"], "http://127.0.0.1:9001")
@@ -767,7 +767,7 @@ class BuildImage(unittest.TestCase):
         kernel.parent.mkdir(parents=True)
         kernel.write_text("")
         # a private fake docker first on PATH (tests/_sandbox.py deny stubs behind it): `image inspect` only, honouring
-        # the format. white-whale:latest names sha256:aaa111 (tags: the two moving ones and white-whale:aaa) unless
+        # the format. white-whale:latest names sha256:aaa111 (tags: the moving one and white-whale:aaa) unless
         # NO_LATEST; LATEST_ID overrides its id; MISSING fails every inspect; every other image is sha256:0123abcd with
         # revision 89abcdef0123
         bin_ = t / "bbin"
@@ -777,7 +777,7 @@ class BuildImage(unittest.TestCase):
                           'case "$1 $2" in "image inspect") [ -n "$MISSING" ] && exit 1\n'
                           '  fmt=$4; name=${@: -1}\n'
                           '  case $name in white-whale:latest) [ -n "$NO_LATEST" ] && exit 1\n'
-                          '    id=${LATEST_ID:-sha256:aaa111}; tags="white-whale:latest,ds4-flash-rs:ww-env-latest,white-whale:aaa"; rev="" ;;\n'
+                          '    id=${LATEST_ID:-sha256:aaa111}; tags="white-whale:latest,white-whale:aaa"; rev="" ;;\n'
                           '  *) id=sha256:0123abcd; tags=$name; rev=89abcdef0123 ;; esac\n'
                           '  case $fmt in *RepoTags*) echo "$id $tags" ;; *revision*) echo "$id $rev" ;; *) echo "$id" ;; esac\n'
                           '  exit 0 ;; esac\nexit 0\n')
@@ -806,9 +806,9 @@ class BuildImage(unittest.TestCase):
         return out + [l.split()[-1] for l in r.stdout.splitlines()
                       if l.startswith("+ docker tag ") and l.split()[-1] in self.MOVING]
 
-    # Tag rule (ops review pass 4, S1): white-whale:latest and its alias move ONLY with LATEST=1. No clean-checkout,
+    # Tag rule (ops review pass 4, S1): white-whale:latest moves ONLY with LATEST=1. No clean-checkout,
     # production-checkout or FORCE condition; a dirty checkout only warns; a pin is named, never a reason.
-    MOVING = ["white-whale:latest", "ds4-flash-rs:ww-env-latest"]
+    MOVING = ["white-whale:latest"]
 
     def test_without_latest_1_the_build_gets_its_sha_only(self):
         only = [f"white-whale:{self.sha}"]
@@ -861,15 +861,14 @@ class BuildImage(unittest.TestCase):
                 lines = self.docker_lines(r)
                 self.assertTrue(lines[0].startswith("+ docker build"), lines)
                 self.assertEqual(lines[1:], ["+ docker tag sha256:aaa111 white-whale:previous",   # by id
-                                             f"+ docker tag white-whale:{self.sha} white-whale:latest",
-                                             f"+ docker tag white-whale:{self.sha} ds4-flash-rs:ww-env-latest"])
+                                             f"+ docker tag white-whale:{self.sha} white-whale:latest"])
                 self.assertIn("white-whale:previous now names the image production runs (white-whale:latest, id aaa111)",
                               r.stderr)
                 self.assertIn("`tools/ww rollback` goes back to it", r.stderr)
-        # no white-whale:latest yet: nothing to keep, the build still runs and moves the moving tags
+        # no white-whale:latest yet: nothing to keep, the build still runs and moves the moving tag
         r = self.build(env={"LATEST": "1", "NO_LATEST": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(len(self.docker_lines(r)), 3, r.stdout)
+        self.assertEqual(len(self.docker_lines(r)), 2, r.stdout)
         self.assertNotIn("white-whale:previous", r.stdout)
         self.assertIn("white-whale:latest (the image production runs) is not present locally: white-whale:previous "
                       "unchanged", r.stderr)
@@ -939,8 +938,7 @@ class BuildImage(unittest.TestCase):
         tags = [l for l in r.stdout.splitlines() if l.startswith("+ docker")]
         # by image id (pass 8, W1): the image production runs first, then the tested image resolved once
         self.assertEqual(tags, ["+ docker tag sha256:aaa111 white-whale:previous",
-                                "+ docker tag sha256:0123abcd white-whale:latest",
-                                "+ docker tag sha256:0123abcd ds4-flash-rs:ww-env-latest"])
+                                "+ docker tag sha256:0123abcd white-whale:latest"])
         self.assertIn("revision 89abcdef0123", r.stdout)
         self.assertNotIn("docker build", r.stdout + r.stderr)
         self.assertNotIn("cargo", r.stdout)
@@ -997,7 +995,6 @@ class BuildImage(unittest.TestCase):
                 ("white-whale:abc1234", {"LATEST": ""}, 1, "run it with LATEST=1"),
                 ("white-whale:gone", {"MISSING": "1"}, 1, "image white-whale:gone is not present locally"),
                 ("white-whale:latest", {}, 1, "is a moving tag"),
-                ("ds4-flash-rs:ww-env-latest", {}, 1, "is a moving tag"),
                 ("white-whale:previous", {}, 1, "is the rollback record, not a tested image"),
                 ("", {}, 1, "name the tested image"),
                 ("white-whale:abc1234", {"DRY_RUN": "0"}, 3, "refused under WW_TEST_SANDBOX=1")):
@@ -1042,8 +1039,7 @@ elif a[:1] == ["tag"]:
     json.dump(state, open(os.environ["DOCKER_STATE"], "w"))
 """
 BASE_IMAGES = {"white-whale:aaa": "sha256:A", "white-whale:bbb": "sha256:B", "white-whale:ccc": "sha256:C"}
-LATEST_B_PREVIOUS_A = {"white-whale:latest": "sha256:B", "ds4-flash-rs:ww-env-latest": "sha256:B",
-                       "white-whale:previous": "sha256:A"}
+LATEST_B_PREVIOUS_A = {"white-whale:latest": "sha256:B", "white-whale:previous": "sha256:A"}
 
 
 class PreviousTag(WwTestCase):
@@ -1126,8 +1122,7 @@ class PreviousTag(WwTestCase):
         lines = [l for l in r.stdout.splitlines() if l.startswith("+ docker")]
         self.assertTrue(lines[0].startswith("+ docker build"), lines)
         self.assertEqual(lines[1:], ["+ docker tag sha256:B white-whale:previous",
-                                     "+ docker tag white-whale:new white-whale:latest",
-                                     "+ docker tag white-whale:new ds4-flash-rs:ww-env-latest"])
+                                     "+ docker tag white-whale:new white-whale:latest"])
         # TAG may not be a moving tag or the rollback record (it would move one outside the ordered step)
         for tag in ("white-whale:latest", "white-whale:previous"):
             r = self.build_image("source", tag, LATEST="0")

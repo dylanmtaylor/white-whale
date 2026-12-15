@@ -48,8 +48,6 @@ CHANGELOG = REPO / "CHANGELOG.md"
 # tags it, by id, right before the moving tags move: the pinned image when a pin was set, else latest; ops review pass 8,
 # W2): what `ww rollback` reads first while production follows latest. A host-wide docker tag, no file record
 PREVIOUS = "white-whale:previous"
-# Container name of the pre-rename deployment (rename note, stage 2): stopped by `ww up`, one release cycle.
-LEGACY_CONTAINERS = ("dsv41-flash-rust",)
 # The harness engine (benchmarks/harness/lib.sh SERVICE): `ww up` never starts production beside it (ops review pass 8,
 # W4); both bind the engine port on the host network and load onto the same cards
 HARNESS_CONTAINER = "white-whale-bench"
@@ -76,7 +74,7 @@ DEFAULTS = {
     "WW_PORT": "8001",
     "WW_GPUS": "1,2",
     "WW_MODEL_DIR": "/mnt/models/dsv41-flash-1214-exl3",
-    "WW_HOST_PREFIX_DIR": "$HOME/.cache/ds4-flash-rs/prefix",
+    "WW_HOST_PREFIX_DIR": "$HOME/.cache/white-whale/prefix",
     "WW_PLANS_DIR": "./plans",
     "WW_CUDA_DIR": "/usr/local/cuda",
     "WW_TP2_IMAGE": "white-whale:latest",
@@ -288,11 +286,6 @@ def cmd_up(a):
             f"{HARNESS_CONTAINER} down`), then `ww up`; --force starts beside it", EX_TEMPFAIL)
     prefix = Path(ww_env.expand_home(setting("WW_HOST_PREFIX_DIR")))
     prepare_prefix_dir(prefix)
-    for c in LEGACY_CONTAINERS:
-        if docker_out("ps", "-aq", "-f", f"name=^{c}$"):
-            note(f"stopping and removing the pre-rename container {c}")
-            run(["docker", "stop", "-t", "240", c], capture_output=True)
-            run(["docker", "rm", c], capture_output=True)
     cmd = compose_cmd(a.profile, bundled, a.file) + ["up", "--no-build", "-d"]
     if not a.no_wait:
         cmd += ["--wait", "--wait-timeout", str(a.timeout)]
@@ -331,9 +324,6 @@ def status_doc():
     else:
         state, image, health, image_id = (out.split("|") + ["", "", "", ""])[:4]
         doc.update(state=state, image=image, health=health or None, image_id=image_id)
-    legacy = [c for c in LEGACY_CONTAINERS if docker_out("ps", "-q", "-f", f"name=^{c}$")]
-    if legacy:
-        doc["legacy_containers"] = legacy
     status, body = http_get(doc["base"] + "/health")
     doc["health_endpoint"] = status or "unreachable"
     doc["health_state"], doc["health_detail"] = health_state(status, body)
@@ -393,8 +383,6 @@ def cmd_status(a):
         print(f"container  {doc['container']}: {doc['state']}"
               + (f", image {doc['image']}" if doc.get("image") else "")
               + (f", health {doc['health']}" if doc.get("health") else ""))
-        for c in doc.get("legacy_containers", []):
-            print(f"legacy     {c}: running (pre-rename container; `ww up` replaces it)")
         state = doc["health_state"] if doc["health_state"] in ("starting", "down") else None
         detail = f" ({state}: {doc['health_detail']})" if state else ""
         print(f"/health    {doc['base']}/health: {doc['health_endpoint']}{detail}")
@@ -720,7 +708,7 @@ def previous_image():
     now = docker_out("image", "inspect", "-f", "{{.Id}}", LATEST)
     if now is not None and now == prev_id:
         return None, f"{PREVIOUS} names the same image as {LATEST} (a rebuild that changed nothing): ignored"
-    skip = (PREVIOUS, LATEST, "ds4-flash-rs:ww-env-latest")
+    skip = (PREVIOUS, LATEST)
     stable = [t for t in tags.split(",") if t and t not in skip]
     stable.sort(key=lambda t: (not t.startswith("white-whale:"), t))
     if not stable:

@@ -15,7 +15,7 @@ At import, once per test run (child processes inherit the settings through the e
    WW_RESTORE_CMD (a deny stub), WW_BUILD_SCOPE=0, WW_TEST_SANDBOX=1 (tools/ww up / down / switch-image / rollback
    and deploy/build-image.sh refuse with exit 3) and WW_TEST_SANDBOX_BASE (a stub HTTP server on a free loopback
    port: engine URLs that default to 127.0.0.1:8001 point there).
-3. env(**extra): the one environment helper. It strips SHELLOPTS and every WW_* / legacy-prefix name, then re-applies
+3. env(**extra): the one environment helper. It strips SHELLOPTS and every WW_* / retired-prefix name, then re-applies
    the sandbox settings, then extra.
 4. A test whose run adds a line to blocked.log fails, unless it is decorated with expect_blocked(NAME, ...) for every
    blocked command it reached. A blocked call outside any test (module import, a leftover process) fails the run at
@@ -38,7 +38,7 @@ BLOCKED = ("docker", "nvidia-smi", "systemctl", "systemd-run", "journalctl")
 REAL_SCOPES = os.environ.get("WW_TEST_REAL_SCOPES") == "1"
 DENY_RC = 97
 REPO = Path(__file__).resolve().parents[1]
-LEGACY = "DS4_"  # ww-env: legacy (tools/ww_env.py LEGACY_PREFIX; stripped like WW_*)
+LEGACY = "DS4_"  # the engine's retired prefix (tools/ww_env.py RETIRED_PREFIX), stripped like WW_*
 
 STUB = """#!/bin/sh
 # test sandbox deny stub (tests/_sandbox.py): log the call, refuse it
@@ -139,7 +139,7 @@ def real_path(path=None):
 
 
 def env(*, drop=(), ww=False, base=None, **extra):
-    """os.environ without SHELLOPTS, the names in drop and every WW_* / legacy-prefix name, plus the sandbox settings,
+    """os.environ without SHELLOPTS, the names in drop and every WW_* / retired-prefix name, plus the sandbox settings,
     plus extra. ww=True leaves WW_TEST_SANDBOX out: the test drives tools/ww up / down / switch-image / rollback on
     purpose, against its own fake docker first on PATH (the deny stubs stay behind it)."""
     e = {k: v for k, v in (os.environ if base is None else base).items()

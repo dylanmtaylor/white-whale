@@ -89,12 +89,8 @@ def call(base, key, wire, proxy, messages, budget, stream, timeout):
         row = dict(http_status=response.status, content_type=mime,
                    limit_headers={k.lower(): v for k, v in response.headers.items()
                                   if k.lower().startswith("x-ww-") and k.lower() != "x-ww-dropped-tools"})
-        # the deprecated pre-rename x-ds4-* names must mirror x-ww-* (one release cycle)
-        legacy = {k.lower().replace("x-ds4-", "x-ww-", 1): v for k, v in response.headers.items()
-                  if k.lower().startswith("x-ds4-")}
-        if not row["limit_headers"]:  # an image from before the rename's stage 3 sends only x-ds4-*
-            row["limit_headers"] = legacy
-        row["legacy_headers_match"] = legacy == row["limit_headers"]
+        # the pre-rename x-ds4-* twins were retired on 2026-12-15 (docs/names.md): none may be sent
+        row["retired_headers"] = sorted(k.lower() for k in response.headers.keys() if k.lower().startswith("x-ds4-"))
         if mime == "text/event-stream":
             completion = Completion()
             for frame in frames(response):
@@ -182,7 +178,7 @@ def validate(row, window):
                             ("x-ww-default-max-tokens" if requested is None else "x-ww-requested-max-tokens"):
                                 str(4096 if requested is None else requested)}
             require(row["limit_headers"] == expected, "incorrect cap disclosure headers")
-            require(row["legacy_headers_match"], "x-ds4-* headers do not mirror x-ww-*")
+            require(not row["retired_headers"], "retired x-ds4-* headers sent")
 
 
 def main():

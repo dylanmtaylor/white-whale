@@ -32,7 +32,7 @@
 set -o pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../tools/ww_env.sh
-source "$HERE/../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
+source "$HERE/../../tools/ww_env.sh"
 MAIN=${MAIN:-$(cd "$HERE/../.." && pwd)}   # the checkout holding r3-kernels-20261206 (histories, tools); MAIN= overrides
 SRC=$MAIN/benchmarks/results/agents/r3-kernels-20261206
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
@@ -118,7 +118,7 @@ trap 'exit 130' INT TERM HUP
 rm -f "$O/RUN-DONE"
 echo "$(date -Is) clear_mode3_hang start xid=$(journalctl -k -b | grep -ci xid) user_core=$USER_CORE arms=${arms[*]}" >> "$O/runner.log"
 env -u SHELLOPTS bash "$O/session.sh" "${arms[@]}"
-echo "$(date -Is) clear_mode3_hang done; xid=$(journalctl -k -b | grep -ci xid) $(docker ps --format '{{.Names}} {{.Image}}' | grep -E '^(white-whale|dsv41-flash-rust) ')" >> "$O/runner.log"
+echo "$(date -Is) clear_mode3_hang done; xid=$(journalctl -k -b | grep -ci xid) $(docker ps --format '{{.Names}} {{.Image}}' | grep -E '^white-whale ')" >> "$O/runner.log"
 python3 -I "$O/summarize.py" "$O" $(for a in "${arms[@]}"; do echo "${a%%:*}"; done) > "$O/summary.jsonl" 2> "$O/summarize.err" || true
 touch "$O/RUN-DONE"
 tail -n 20 "$O/runner.log"

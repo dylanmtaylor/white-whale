@@ -29,6 +29,14 @@ Fixes on the 1214 pack: `ghcr.io/theogravity/white-whale:0.2.1` (also `latest`) 
   buffers evict experts down to a fixed 64 MiB margin; no allocation failures.
 - **GPU tests:** the three failures listed in 0.2.0 were stale expectations (restore position, staging rule, batch
   reference), not regressions; the batch-vs-solo greedy identity holds on 1214 end to end with production settings.
+- **Removed** the deprecated aliases of the 2026-12-09 rename ([names, Rename history](docs/names.md#rename-history)):
+  - `DS4_*` environment variables are no longer read: the boot reports them as unknown names (fatal with
+    `WW_STRICT_ENV=1`), and `POST /admin/flags`, harness arms and `apply_env` refuse them;
+  - the `/usr/local/bin/ds4-flash-rs` symlink in both Dockerfiles;
+  - the `x-ds4-*-max-tokens` response headers;
+  - the `ds4-flash-rs:ww-env-latest` image tag (`deploy/build-image.sh` no longer moves it; `deploy/tag-alias.sh` removed);
+  - `dsv41-flash-rust` as a production container in `tools/ww` and the harness;
+  - the prefix-tier default `~/.cache/ds4-flash-rs/prefix`: now `~/.cache/white-whale/prefix`.
 
 ## v0.2.0
 

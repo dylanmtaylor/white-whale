@@ -76,7 +76,7 @@
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=../../tools/ww_env.sh
-source "$ROOT/tools/ww_env.sh"; ww_env_import
+source "$ROOT/tools/ww_env.sh"
 die() { echo "turn_ttft: $*" >&2; exit 2; }   # exit 2 = refused (on_exit)
 # refuse MSG: an argument error found before the EXIT trap exists; the first one is reported (die) once the trap is in
 REFUSE=""
@@ -91,7 +91,7 @@ for a in "$@"; do
     case $a in
     STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*|KIND=*|TSET=*|MIN_GAP=*|RESEND=*|USER_DELAY=*|HISTORY=*|MAX_TOKENS=*|CHAIN=*)
         declare "$a" ;;
-    *=*) EXTRA+=("$(ww_env_kv "$a")") ;;
+    *=*) EXTRA+=("$a") ;;
     *) refuse "unknown argument $a (NAME=VAL only)" ;;
     esac
 done

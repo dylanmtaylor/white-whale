@@ -181,7 +181,7 @@ fn top(rest: &[OsString]) -> ExitCode {
 /// `docker run <image> white-whale top` (or `... white-whale serve ...`) both work.
 fn strip_own_name(mut argv: Vec<OsString>) -> Vec<OsString> {
     let own = argv.get(1).and_then(|a| a.to_str()).is_some_and(|a| {
-        matches!(a.rsplit('/').next(), Some("white-whale" | "ds4-flash-rs"))
+        a.rsplit('/').next() == Some("white-whale")
     });
     if own {
         argv.remove(1);
@@ -195,8 +195,6 @@ fn main() -> ExitCode {
     }
     // `/metrics` `boot_time_s` counts from here.
     api::mark_process_start();
-    // First, while single-threaded: legacy-prefix flag names become `WW_*` (one line each).
-    env::normalize_process_env();
     let args = Args::parse_from(argv);
     if let Action::Top { args: rest } = &args.command {
         // Global engine flags before `top` (`white-whale --model-dir X top`) are accepted and ignored.
@@ -398,7 +396,6 @@ mod cli_tests {
             s(&["white-whale", "/usr/local/bin/white-whale", "serve"]),
             os(&["white-whale", "serve"])
         );
-        assert_eq!(s(&["white-whale", "ds4-flash-rs", "verify"]), os(&["white-whale", "verify"]));
         assert_eq!(
             s(&["white-whale", "serve", "--port", "8001"]),
             os(&["white-whale", "serve", "--port", "8001"])

@@ -29,8 +29,7 @@ Besides the Compose call, `ww up`:
 
 - refuses when the image is missing;
 - creates the prefix directory for `WW_RUN_UID`/`WW_RUN_GID`: a chown when run as root, else a warning when they cannot write it;
-- adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override);
-- stops and removes a container still running under the pre-rename name ([names](names.md)).
+- adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override).
 
 `--profile base` runs `compose.yml` alone.
 
@@ -71,7 +70,7 @@ What `ww up` does beyond the Compose call ([`ww up`](#ww-up)), and the plain-Com
 - **Missing image:** `ww up` refuses; Compose pulls the published image.
 - **Prefix directory:** `ww up` creates it (mode 700); with plain Compose it is the one-line pre-step above.
 - **`deploy/bundled-cuda.env`:** its two values are the defaults in the published file.
-- **Pre-rename container, harness engine, GPU job lock:** these checks protect the benchmark workstation and its harness; a host without them needs no counterpart.
+- **Harness engine, GPU job lock:** these checks protect the benchmark workstation and its harness; a host without them needs no counterpart.
 
 ### Further operations
 
@@ -91,7 +90,7 @@ Two rules, one condition each (since 2026-12-13, [ops review pass 4, S1 and S2](
 
 | Rule | What it says |
 |---|---|
-| Tag | `deploy/build-image.sh` moves `white-whale:latest` (and the deprecated alias `ds4-flash-rs:ww-env-latest`) only with `LATEST=1`. Otherwise the build gets `white-whale:<short sha>` (or its TAG argument) and nothing else. Uncommitted changes or untracked files only print a warning that names them |
+| Tag | `deploy/build-image.sh` moves `white-whale:latest` only with `LATEST=1`. Otherwise the build gets `white-whale:<short sha>` (or its TAG argument) and nothing else. Uncommitted changes or untracked files only print a warning that names them |
 | Pin | `WW_TP2_IMAGE` lives in one file, the pin file: the env file `deploy/.env` bridges (`WW_ENV_FILE`) when there is one, else `deploy/.env`. No pin: production runs `white-whale:latest` |
 
 | Goal | Command |

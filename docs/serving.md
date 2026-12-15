@@ -81,7 +81,7 @@ The server tokenizes the fully rendered request, including role markers, tool de
 
 For a valid prompt, the native service caps an otherwise valid output budget at the remaining room, preserving the original serving recipe's behaviour.
 
-- When it caps the budget, it sends `x-ww-effective-max-tokens` and either `x-ww-requested-max-tokens` or `x-ww-default-max-tokens` (plus the deprecated `x-ds4-*` twins for one release cycle; [API.md](../API.md#response-headers)).
+- When it caps the budget, it sends `x-ww-effective-max-tokens` and either `x-ww-requested-max-tokens` or `x-ww-default-max-tokens` ([API.md](../API.md#response-headers)).
 - LiteLLM delivered the capped output and usage but omitted those custom response headers in the tested routes.
 
 | API | Over-limit error |

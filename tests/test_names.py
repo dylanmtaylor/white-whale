@@ -1,5 +1,6 @@
 """White Whale rename, stages 2 and 3 (docs/notes/rename-white-whale-2026-12-09.md): image tags, compose service and
-container names, the historical-copy service conversion."""
+container names, the historical-copy service conversion, and the retirement of every pre-rename alias on 2026-12-15
+(docs/names.md): no alias tag, binary symlink or legacy production container is left."""
 import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import json
 import os
@@ -57,19 +58,20 @@ class ComposeNames(unittest.TestCase):
         lib = (REPO / "benchmarks/harness/lib.sh").read_text()
         self.assertIn("SERVICE=white-whale-bench", lib)
         self.assertIn('PROD_CONTAINERS=("${WW_PROD_CONTAINER:-$PROD_DEFAULT}")', lib)
-        self.assertIn("PROD_CONTAINERS+=(dsv41-flash-rust)", lib)
+        self.assertNotIn("dsv41-flash-rust", lib)  # the retired pre-rename container is not production
         self.assertIn('local cmd="${WW_RESTORE_CMD:-$PROD_REPO/tools/ww up}"', lib)
         self.assertIn('production_env "$PROD_REPO/tools/ww" down', lib)
         self.assertIn('service = "white-whale-bench"', (REPO / "benchmarks/harness/warm_bracket.py").read_text())
 
-    def test_production_containers_include_the_pre_rename_name_once(self):
+    def test_production_containers_are_only_the_configured_one(self):
         def prods(**env):
             r = subprocess.run(["bash", "-c", f'source {REPO}/benchmarks/harness/lib.sh; echo "${{PROD_CONTAINERS[*]}}"'],
                                env=clean_env(WW_BENCH_OUT=tempfile.mkdtemp(), **env), capture_output=True, text=True)
             return r.stdout.split()
-        self.assertEqual(prods(), ["white-whale", "dsv41-flash-rust"])
-        self.assertEqual(prods(WW_PROD_CONTAINER="dsv41-flash-rust"), ["dsv41-flash-rust"])
-        self.assertEqual(prods(WW_PROD_CONTAINER="other"), ["other", "dsv41-flash-rust"])
+        self.assertEqual(prods(), ["white-whale"])
+        self.assertEqual(prods(WW_PROD_CONTAINER="other"), ["other"])
+        for f in ("tools/ww", "benchmarks/harness/warm_bracket.sh"):
+            self.assertNotIn("dsv41-flash-rust", (REPO / f).read_text(), f)
 
 
 class HarnessProject(unittest.TestCase):
@@ -138,22 +140,20 @@ class ImageTags(unittest.TestCase):
                              text=True).stdout.strip()
         # the tag rule (ops review pass 4, S1): only LATEST=1 moves the moving tags, from any checkout
         self.assertEqual(self.dry("source"), [f"white-whale:{sha}"])
-        moving = [f"white-whale:{sha}", "white-whale:latest", "ds4-flash-rs:ww-env-latest"]
-        self.assertEqual(self.dry("source", LATEST="1"), moving)
+        # the pre-rename alias ds4-flash-rs:ww-env-latest is retired (2026-12-15): white-whale:latest moves alone
+        self.assertEqual(self.dry("source", LATEST="1"), [f"white-whale:{sha}", "white-whale:latest"])
 
     def test_explicit_tag_is_the_only_tag_unless_latest(self):
         self.assertEqual(self.dry("source", "white-whale:cand"), ["white-whale:cand"])
-        self.assertEqual(self.dry("host", "white-whale:cand", LATEST="1"),
-                         ["white-whale:cand", "white-whale:latest", "ds4-flash-rs:ww-env-latest"])
+        self.assertEqual(self.dry("host", "white-whale:cand", LATEST="1"), ["white-whale:cand", "white-whale:latest"])
         # WW_TP2_IMAGE is the production selection, never retagged by a default build (ops review M10)
         sha = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=7", "HEAD"], capture_output=True,
                              text=True).stdout.strip()
         self.assertEqual(self.dry("source", WW_TP2_IMAGE="mine:x"), [f"white-whale:{sha}"])
 
-    def test_alias_script_tags_the_pre_rename_alias_from_white_whale(self):
-        r = subprocess.run(["bash", str(REPO / "deploy/tag-alias.sh")], env=clean_env(DRY_RUN="1"),
-                           capture_output=True, text=True, check=True)
-        self.assertEqual(r.stdout.strip(), "+ docker tag white-whale:latest ds4-flash-rs:ww-env-latest")
+    def test_the_pre_rename_alias_tag_is_retired(self):
+        self.assertFalse((REPO / "deploy/tag-alias.sh").exists())
+        self.assertNotIn("ww-env-latest", (REPO / "deploy/build-image.sh").read_text().split("set -euo pipefail")[1])
 
     def test_dockerfiles_label_the_image_name(self):
         for f in ("Dockerfile", "deploy/Dockerfile.source"):
@@ -170,8 +170,9 @@ class NameChecker(unittest.TestCase):
         h = check_names.hits
         self.assertEqual(h("cargo build --bin ds4-flash-rs"), [(1, "ds4-flash-rs")])
         self.assertEqual(h("image: ds4-flash-rs:tp2-r82-20261208"), [])  # historical image tags stay valid
-        self.assertEqual(h("source: ${HOME}/.cache/ds4-flash-rs/prefix"), [])  # deprecated default, one cycle
-        self.assertEqual(h("ln -s white-whale /usr/local/bin/ds4-flash-rs"), [])
+        # the former deprecated sites are live pre-rename names since the aliases were retired (2026-12-15)
+        self.assertEqual(h("source: ${HOME}/.cache/ds4-flash-rs/prefix"), [(1, "ds4-flash-rs")])
+        self.assertEqual(h("ln -s white-whale /usr/local/bin/ds4-flash-rs"), [(1, "ds4-flash-rs")])
         self.assertEqual(h("a libds4.a\nb ds4_flash_rs::x\nc dsv41-flash-rust"),
                          [(1, "libds4"), (2, "ds4_flash_rs"), (3, "dsv41-flash-rust")])
         self.assertEqual(h("ds4_flash_launch ds_getenv_flag DS4KV004 /mnt/models/dsv41-flash-exl3"), [])
@@ -182,6 +183,7 @@ class NameChecker(unittest.TestCase):
             subprocess.run(["git", "init", "-q", str(t)], check=True)
             (t / "docs/notes").mkdir(parents=True)
             (t / "docs/notes/old.md").write_text("ran ds4-flash-rs\n")
+            (t / "CHANGELOG.md").write_text("| img | removed the ds4-flash-rs symlink |\n")
             (t / "docs/names.md").write_text("ok dsv41-flash-rust\n")
             (t / "run.sh").write_text("docker logs dsv41-flash-rust\n")
             self.assertEqual(check_names.check(t), ["run.sh:1: dsv41-flash-rust"])
@@ -206,21 +208,20 @@ class Stage3(unittest.TestCase):
         for f in ("Dockerfile", "deploy/Dockerfile.source"):
             text = (REPO / f).read_text()
             self.assertIn('ENTRYPOINT ["/usr/local/bin/white-whale"]', text, f)
-            self.assertIn("ln -s white-whale /usr/local/bin/ds4-flash-rs", text, f)
+            # the pre-rename binary symlink is retired (2026-12-15): no symlink in the final stage
+            final = text.rsplit("\nFROM ", 1)[-1]
+            self.assertNotIn("ln -s", final, f)
+            self.assertNotIn("ds4-flash-rs", text.replace("ds4-flash-rs:", ""), f)
         self.assertIn('concat!(env!("CARGO_CRATE_NAME"), "::")', (REPO / "src/runtime.rs").read_text())
 
-    def test_nsys_entrypoint_picks_the_installed_binary(self):
-        with tempfile.TemporaryDirectory() as t:
-            # the wrapper's logic with the paths swapped for a temp dir: new binary first, else the pre-rename one
-            script = (f'b={t}/white-whale; [ -x $b ] || b={t}/ds4-flash-rs; echo "$b" "$@"')
-            old = Path(t) / "ds4-flash-rs"
-            old.touch()
-            old.chmod(0o755)
-            r = subprocess.run(["sh", "-c", script, "white-whale", "serve", "--port", "1"], capture_output=True,
-                               text=True, check=True)
-            self.assertEqual(r.stdout.split(), [str(old), "serve", "--port", "1"])
-        self.assertIn("b=/usr/local/bin/white-whale; [ -x $$b ] || b=/usr/local/bin/ds4-flash-rs;",
-                      (REPO / "benchmarks/harness/nsys.yml").read_text())
+    def test_tools_name_only_the_current_binary(self):
+        self.assertIn('b=/usr/local/bin/white-whale; exec', (REPO / "benchmarks/harness/nsys.yml").read_text())
+        for f in ("benchmarks/harness/nsys.yml", "benchmarks/harness/perf_capture.sh",
+                  "benchmarks/harness/hang/hang_stacks.sh", "benchmarks/harness/hang/sidecar_dump.sh",
+                  "benchmarks/harness/analysis/nsys_callchains.py", "src/main.rs", "ww-top/src/config.rs"):
+            text = (REPO / f).read_text()
+            self.assertNotIn("ds4-flash-rs", text, f)
+            self.assertNotIn("ds4_flash_rs", text, f)
 
 
 if __name__ == "__main__":

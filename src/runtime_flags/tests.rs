@@ -863,24 +863,16 @@ fn a_disabled_store_never_arms() {
     assert!(Store::new(&TEST_FLAGS, test_env, no_guard, no_audit).enabled());
 }
 
+/// The retired pre-rename prefix (2026-12-15, docs/names.md) is no alias: a POST naming a flag with
+/// it is refused as an unknown flag, alone or beside the `WW_` name.
 #[test]
-fn legacy_names_in_a_post_are_normalised_aliases() {
+fn retired_prefix_names_in_a_post_are_unknown_flags() {
     let (s, _g) = store();
-    let legacy = crate::env::legacy_name("WW_TEST_N").unwrap();
-    let want = Change::Set(vec![(1, Some("128".into()))]);
-    assert_eq!(s.parse(&set(&[(legacy.as_str(), "128")])).unwrap(), want);
-    // Both spellings in one body: the WW_ entry wins, in either order.
-    assert_eq!(s.parse(&set(&[(legacy.as_str(), "7"), ("WW_TEST_N", "128")])).unwrap(), want);
-    assert_eq!(s.parse(&set(&[("WW_TEST_N", "128"), (legacy.as_str(), "7")])).unwrap(), want);
-    // A legacy boot-only name is reported under its WW_ name.
-    let boot_only = crate::env::legacy_name("WW_MOE_CACHE_GIB").unwrap();
-    let e = s.parse(&set(&[(boot_only.as_str(), "70")])).unwrap_err();
-    assert!(e.starts_with("WW_MOE_CACHE_GIB is not switchable"), "{e}");
-    // The answer names the canonical flag.
-    let rx = s.submit(s.parse(&set(&[(legacy.as_str(), "128")])).unwrap());
-    s.service(false);
-    let Outcome::Applied { applied: a, generation } = applied(rx) else { panic!("not applied") };
-    assert_eq!(s.applied_json(&a, generation)["applied"], json!({"WW_TEST_N": "128"}));
+    let old = [crate::env::RETIRED_PREFIX, "TEST_N"].concat();
+    let e = s.parse(&set(&[(old.as_str(), "128")])).unwrap_err();
+    assert!(e.starts_with(&format!("unknown flag {old:?}")), "{e}");
+    assert!(s.parse(&set(&[(old.as_str(), "7"), ("WW_TEST_N", "128")])).is_err());
+    assert_eq!(s.parse(&set(&[("WW_TEST_N", "128")])).unwrap(), Change::Set(vec![(1, Some("128".into()))]));
 }
 
 // ---- docs/notes/runtime-flags-2026-12-11.md -------------------------------

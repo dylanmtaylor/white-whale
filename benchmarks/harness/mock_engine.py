@@ -130,7 +130,6 @@ class State:
     def set_flags(self, s):
         if not isinstance(s, dict):
             return 400, {"error": "body must be {\"set\": {...}}"}
-        s = wb.ww_env.normalize(s)  # legacy-prefix names are aliases, as in the engine
         for k, v in s.items():
             if k in BOOT_ONLY:
                 return 400, {"error": f"{k} is not switchable (boot-time)"}

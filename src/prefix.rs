@@ -1096,8 +1096,8 @@ impl PrefixCache {
         self.derived = derived;
     }
     /// One boot-log line naming the disk tier's directory (the container path; the host side is the bind mount,
-    /// `WW_HOST_PREFIX_DIR` in compose) and what it holds, so a tier left behind by a path change (rename note,
-    /// stage 3: `~/.cache/ds4-flash-rs/prefix` -> `~/.cache/white-whale/prefix`) shows up as an empty tier at boot.
+    /// `WW_HOST_PREFIX_DIR` in compose) and what it holds, so a tier left behind by a path change shows up as an
+    /// empty tier at boot.
     pub fn boot_line(&self) -> String {
         let ram = self.ram_limit >> 20;
         let Some(dir) = &self.dir else {

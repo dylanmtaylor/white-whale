@@ -79,8 +79,6 @@ ENV WW_BUILD_REVISION="${REVISION}"
 # over it, as compose.yml does by default, takes precedence).
 COPY --from=builder /out/lib/ /usr/local/cuda/lib64/
 COPY --from=builder /out/bin/white-whale /usr/local/bin/white-whale
-# Deprecated pre-rename binary name (symlink), removed after one release cycle (docs/notes/rename-white-whale-2026-12-09.md).
-RUN ln -s white-whale /usr/local/bin/ds4-flash-rs
 COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/white-whale/
 # Static expert placement plans (WW_COLD_PLAN, WW_BALANCE_PLAN): the repo's plans/*.json ship in the image at /plans,
 # so the published image needs no plan download. A bind mount at /plans (compose.yml, WW_PLANS_DIR) overrides them.

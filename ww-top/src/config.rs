@@ -1,17 +1,13 @@
 //! Base URL, API key and GPU list resolution. Mirrors `tools/ww_env.py` (`base_url`, `api_key`): `WW_*`
-//! names with the legacy `DS4_*` spelling as a fallback, the first non-empty key wins.
+//! names, the first non-empty key wins.
 use std::path::{Path, PathBuf};
 
 /// Key variable names in the order `tools/ww_env.py` `KEY_NAMES` uses.
 pub const KEY_NAMES: [&str; 3] = ["WW_API_KEY", "LITELLM_MASTER_KEY", "DSV41_API_KEY"];
 
-/// A `WW_X` lookup with the deprecated `DS4_X` fallback; empty values count as unset.
+/// A `WW_X` lookup; empty values count as unset. The retired `DS4_X` spelling is not read.
 pub fn ww_get(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
-    let nonempty = |v: Option<String>| v.filter(|s| !s.is_empty());
-    nonempty(env(name)).or_else(|| {
-        name.strip_prefix("WW_")
-            .and_then(|rest| nonempty(env(&format!("DS4_{rest}"))))
-    })
+    env(name).filter(|s| !s.is_empty())
 }
 
 /// `--base`, else `WW_BASE`, else `http://127.0.0.1:<port>` with `WW_PORT`, else the port of the engine
@@ -45,8 +41,7 @@ pub fn serve_port(cmdline: &[u8]) -> Option<String> {
         .map(|a| String::from_utf8_lossy(a).into_owned())
         .collect();
     let exe = args.first()?.rsplit('/').next()?.to_string();
-    if !matches!(exe.as_str(), "white-whale" | "ds4-flash-rs") || !args.iter().any(|a| a == "serve")
-    {
+    if exe != "white-whale" || !args.iter().any(|a| a == "serve") {
         return None;
     }
     let port = args
@@ -212,9 +207,10 @@ mod tests {
             resolve_base(None, &env_of(&[("WW_PORT", "9000")]), Some("7000".into())),
             "http://127.0.0.1:9000"
         );
+        // The retired DS4_ prefix is not read.
         assert_eq!(
             resolve_base(None, &env_of(&[("DS4_PORT", "9001")]), None),
-            "http://127.0.0.1:9001"
+            "http://127.0.0.1:8001"
         );
         let e = env_of(&[("WW_BASE", "http://h:1/"), ("WW_PORT", "9000")]);
         assert_eq!(resolve_base(None, &e, None), "http://h:1");
@@ -225,7 +221,7 @@ mod tests {
                 &env_of(&[("WW_BASE", ""), ("DS4_BASE", "http://old:3")]),
                 None
             ),
-            "http://old:3"
+            "http://127.0.0.1:8001"
         );
         // Inside the engine container: the server's own --port when WW_PORT is not set.
         assert_eq!(
@@ -252,10 +248,7 @@ mod tests {
             serve_port(&c(&["white-whale", "serve", "--port=9001"])),
             Some("9001".into())
         );
-        assert_eq!(
-            serve_port(&c(&["ds4-flash-rs", "serve"])),
-            Some("8001".into())
-        );
+        assert_eq!(serve_port(&c(&["white-whale", "serve"])), Some("8001".into()));
         assert_eq!(
             serve_port(&c(&["/sbin/docker-init", "--", "white-whale", "serve"])),
             None
@@ -338,9 +331,10 @@ mod tests {
                 KeySource::Env("LITELLM_MASTER_KEY".into())
             )
         );
+        // The retired DS4_ prefix is not read: the same answer as an empty environment.
         assert_eq!(
-            resolve_key(None, &env_of(&[("DS4_API_KEY", "legacy")]), &files, &read).1,
-            KeySource::Env("WW_API_KEY".into())
+            resolve_key(None, &env_of(&[("DS4_API_KEY", "legacy")]), &files, &read),
+            resolve_key(None, &env_of(&[]), &files, &read)
         );
         // Then files in turn: /a has only an empty key, /b has WW_API_KEY ahead of DSV41_API_KEY by name order.
         assert_eq!(

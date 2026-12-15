@@ -47,7 +47,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "tools"))  # runs under python3 -I
-import ww_env  # noqa: E402  (WW_* names, legacy-prefix alias)
+import ww_env  # noqa: E402  (WW_* names)
 import app_build  # noqa: E402  (the `app` phase: tools/app_build.py, its log parser and summary)
 import ww_measure  # noqa: E402  (timed-window markers read by tools/ww_build.sh)
 AGENTS = REPO / "benchmarks" / "results" / "agents"
@@ -216,9 +216,9 @@ def parse_arm(spec):
             k, v = tok.split("=", 1)
             if not FLAG_RE.match(k):
                 raise PlanError(f"{spec!r}: bad flag name {k!r}")
-            if (ww := ww_env.canonical_name(k)) != k:  # legacy prefix: the engine reports WW_* names
-                ww_env.report(ww, "legacy")
-                k = ww
+            if k.startswith(ww_env.RETIRED_PREFIX):  # retired 2026-12-15 (docs/names.md): the engine ignores it
+                raise PlanError(f"{spec!r}: {k} uses the retired {ww_env.RETIRED_PREFIX} prefix "
+                                f"(use {ww_env.PREFIX}{k[len(ww_env.RETIRED_PREFIX):]})")
             if k in flags:
                 raise PlanError(f"{spec!r}: {k} given twice")
             flags[k], last = v, k
