@@ -4089,6 +4089,15 @@ source = "src/parallel_dense.rs"
 doc = "Tensor-parallel dense exchanges send packed BF16 halves over the link for mode-4 projections with more than 128 rows."
 note = "One site gates additionally on prefill (src/parallel_dense.rs@@let packed = link.packed_wire && w.mode == 4 && batch > 128 && prefill;@@), another does not (:696)."
 
+[flags.WW_TRANSIENT_FLOOR_MIB]
+group = "memory"
+kind = "int"
+default = "0 (off)"
+status = "experimental"
+source = "src/moe/transient_floor.rs"
+doc = "Free VRAM (MiB, 0..=65536) every transient allocation leaves on its GPU. WW_MOE_HEADROOM_MIB only bounds the expert cache's own growth; transient prompt buffers (TP staging, peer staging, kernel and pooled scratch) are allocated into it. With a floor F every transient reservation, OOM recovery and scratch preflight targets the request plus max(its own margin, F), allocations that reserve nothing (WW_RESERVE_ON_FAIL=1 scratch, kernel scratch) check first, peer buffers after native growth, and each prompt chunk tops every GPU up to F. A shortfall runs the existing pressure pass (idle pooled buffers, then LFU expert slots). 0 keeps every path's own margin. Residency only, so outputs are unchanged."
+note = "The boot and /admin/flags run the same validator (src/moe/transient_floor.rs@@pub(crate) fn valid_mib(v: &str) -> bool {@@): an invalid value fails the boot and is refused by /admin/flags (400). Read at each transient allocation and prompt chunk (src/moe.rs@@pub(crate) fn keep_transient_floor(&mut self) -> Result<()> {@@); runtime-switchable via /admin/flags with sessions resident. Not a prompt-numerics flag: it moves memory only. Design and measurements: docs/notes/transient-headroom-2026-12-15.md."
+
 [flags.WW_TRANSIENT_POOL_MIB]
 group = "memory"
 kind = "int"

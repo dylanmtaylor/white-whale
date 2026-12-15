@@ -3821,6 +3821,9 @@ impl Model {
     /// `prefill_step` after `prefill_prepare`: one chunk alone.
     fn prefill_run(&mut self, session: &mut Session, plan: ChunkPlan) -> Result<Step> {
         self.prefill_apply(session, &plan);
+        // `WW_TRANSIENT_FLOOR_MIB`: native growth of the previous chunk may
+        // have left less than the floor free (no-op with the floor off).
+        self.rt.moe_cache.keep_transient_floor()?;
         crate::runtime::phase::reset();
         crate::runtime::phase::mark_chunk_start();
         let chunk_timer = crate::runtime::phase::start();
