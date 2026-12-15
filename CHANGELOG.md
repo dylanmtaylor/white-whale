@@ -19,7 +19,7 @@ Each row of the table leads with the promoted flag or the change; the lines afte
 ## v0.2.0
 
 The 1214 pack: the first image for Diffbot's `DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000` (base
-`deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa`); `ghcr.io/theogravity/white-whale:0.2.0` once tagged. Workstation image
+`deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa`); `ghcr.io/theogravity/white-whale:0.2.0` (also `latest`). Workstation image
 `white-whale:9a40c5e` ([session pack-1214](benchmarks/reports/session-pack-1214-20261214.md)).
 
 - **Serves the 1214 pack only.** The boot checks the pack's base checkpoint and refuses the 1017 pack, naming the
@@ -52,7 +52,7 @@ The 1214 pack: the first image for Diffbot's `DeepSeek-V4.1-Flash-1214-EXL3-3bpw
 - **Upgrade:** pull the image and use this release's compose file and TP2 profile (they move `WW_SPEC_K_SOLO`,
   `WW_COLD_PLAN` and the model directory); mount the 1214 pack at `WW_MODEL_DIR`.
 
-*Draft (session pack-1214, 2026-12-15): finalise when `v0.2.0` is tagged.*
+- **Known open items** (under investigation, fixes ship in a patch release): three GPU tests fail on the 1214 pack (batched vs solo greedy text in one mixed-request test, a deferred-decoder restore position, a parallel vs serial expert-pass comparison); minimum free VRAM during long prompts is 0.23–1.01 GiB against the 1.4 GiB target, with no allocation failures (recovered scratch retries only, as on 1017).
 
 ## v0.1.1
 
