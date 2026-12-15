@@ -11416,7 +11416,7 @@ mod tests {
             "cannot select test device"
         );
         let root = crate::env::var("WW_TEST_PACK")
-            .unwrap_or_else(|_| "/mnt/models/dsv41-flash-exl3".into());
+            .unwrap_or_else(|_| "/mnt/models/dsv41-flash-1214-exl3".into());
         let weights = Weights::open(std::path::Path::new(&root))?;
         let x = (0..HIDDEN)
             .map(|i| (i as f32 * 0.3).sin())

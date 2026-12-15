@@ -6,7 +6,7 @@
 # SPDX-License-Identifier: MIT. The EXL3 codebook reference follows ExLlamaV3 (https://github.com/turboderp-org/exllamav3, MIT, Copyright (c) 2025 Turboderp); see THIRD_PARTY_NOTICES.md.
 """Compare the routed CUDA FFN to independently reconstructed checkpoint matrices.
 
-    uv run tools/check_moe.py /mnt/models/dsv41-flash-exl3 --device 2
+    uv run tools/check_moe.py /mnt/models/dsv41-flash-1214-exl3 --device 2
 
 The device argument uses CUDA's visible ordinals. The CUDA toolkit is required.
 """

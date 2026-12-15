@@ -169,8 +169,9 @@ After arming (since 2026-12-13, [ops review pass 3, R2](../../docs/notes/code-re
 - Identity pin: every harness boot also runs with `WW_PREFIX_TURN_STEPS=0` (`HARNESS_PINS`, since session L,
   2026-12-11).
   - Why: production runs turn-boundary tail steps, which give a prompt with an assistant start in its last chunk a new
-    cold schedule. The planning digest becomes `c72046787758` (flag off `2bb91304ddcd`), and 5 of the 6 coding-prime
-    texts change, which would fail `A1` and the C1 / C6 references.
+    cold schedule. The planning digest becomes `04b240a7b7a0` (flag off `61da3309f2d4`; the 1214 pack, 2026-12-14; on
+    the 1017 pack `c72046787758` / `2bb91304ddcd`), and 5 of the 6 coding-prime texts change, which would fail `A1` and
+    the C1 / C6 references.
   - To measure production's schedule, pass `WW_PREFIX_TURN_STEPS=1` (`turn_ttft.sh` arms B / K / I set it).
   - Turn-step references (`turn1`, since session M, 2026-12-11): a `warm_bracket.sh` boot with
     `BOOT_ENV=WW_PREFIX_TURN_STEPS=1` checks the coding rows against `A1_TURN1` instead of `A1` (`warm_bracket.py`;
@@ -178,7 +179,13 @@ After arming (since 2026-12-13, [ops review pass 3, R2](../../docs/notes/code-re
     signatures and the needle are the same as flag off.
   - An image or flag change that moves the turn-step texts: set `A1_TURN1 = None` once. The session's
     `prime-coding` pass then becomes the reference (record mode, written to `session.json` `refs`). Copy it into
-    `A1_TURN1`.
+    `A1_TURN1`. It is `None` again since the 1214 pack (2026-12-14).
+- New checkpoint or intended output change (`WW_REF_RECORD=1` in the driver's environment, since 2026-12-14): the
+  session's prime, `prime-coding` and `prime-25k` passes and its first `needle` phase become the references
+  (`session.json` `refs`, `arms.jsonl`) instead of being checked. Copy them into `PRIME_REF`, `A1`, `REF25` and
+  `NEEDLE_REF` (and `tools/needle_hash.py`), then confirm them on a second boot without the variable. The 1214 values
+  came from session pack-1214's boot I1 and were confirmed on boot I2
+  ([report](../reports/session-pack-1214-20261214.md)).
   - Runtime arms that flip `WW_PREFIX_TURN_STEPS` are not covered: the set follows the boot value.
 - Benchmark containers use `restart: "no"` so a host reboot leaves the two inference GPUs available for the production
   service. Discard any incomplete benchmark arm after a restart and begin again with its private prefix tier empty.
@@ -723,9 +730,9 @@ PHASES=c1,25k,app WW_IMAGE=... STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmark
 ```
 
 - **Multi-client greedy references need `WW_HEAD_PARALLEL_MIXED=1`** (production since 2026-12-11).
-  - With it every client of a fresh `--clients N` run writes its solo text (planning C3 `6f0b8546ab3a` = C1
-    `2bb91304ddcd` for client 0, `--solo-client 1` `0be79b2cd3c5`, `--solo-client 2` `0869ebd52269`, 12/12 task
-    hashes).
+  - With it every client of a fresh `--clients N` run writes its solo text (1017 pack: planning C3 `6f0b8546ab3a` =
+    C1 `2bb91304ddcd` for client 0, `--solo-client 1` `0be79b2cd3c5`, `--solo-client 2` `0869ebd52269`, 12/12 task
+    hashes; not re-recorded on the 1214 pack).
   - Without it a prompt chunk that runs beside a decoder takes the gathered attention path, which is not
     bit-identical, so the text depends on timing (fresh C3 `8fc8cd67219c`); references made that way (session F's
     C2/C3) are only valid with the flag off.
@@ -829,7 +836,7 @@ with `WW_STEP_TIMING=1` and gets a 64-token warm-up request.
 
 - **Arm syntax:** `ARMS="NAME=SPEC@MODE ..."`. `SPEC` is `prod` (no solo override) or a policy side passed as
   `WW_CONFIDENCE_POLICY_SOLO`. The boot's `confidence policy:` line must show that solo side, or the arm stops.
-- **Mode `g`:** greedy planning C1. The hash must start with `GREEDY_REF` (default `2bb91304ddcd`), or the session
+- **Mode `g`:** greedy planning C1. The hash must start with `GREEDY_REF` (default `61da3309f2d4`, the 1214 pack), or the session
   stops. A 5 s `/metrics` poller records the `step_time_ms` ring, including `forward_ms_p50`.
 - **Mode `f`:** mode `g`, then planning C1 T = 1 with seed bases 1000 and 20261210, the default set C1 T = 1 with
   seed 20261210, and planning C3 T = 1 with seed 1000. `SKIP_DEFAULT=1` and `SKIP_C3=1` drop those runs.
@@ -914,7 +921,7 @@ The session runs one step per invocation, so every command stays under 10 min an
 - **Report** (`turn_ttft_report.py`, also run by `STEP=end`, which restores production and runs the LiteLLM smoke):
   - per-class tables per boot, step, arm and seed base;
   - the paired B − L;
-  - gates 1-6, including the flag-off check `2bb91304ddcd`;
+  - gates 1-6, including the flag-off check `turn_ttft.py` `GREEDY_REF` (`61da3309f2d4` on the 1214 pack);
   - the co-criteria and the kill rule;
   - verdict: `stop`, `incomplete`, `reject` or `promote candidate`.
 

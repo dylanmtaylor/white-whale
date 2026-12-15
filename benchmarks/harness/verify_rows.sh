@@ -5,7 +5,7 @@
 #
 #   ARMS="NAME=SPEC@MODE ..."  SPEC: `prod` (no solo override: production policy) or a policy side (cap:5,
 #     fixed:0.4+survival:0.2+cap:5, ...) passed as WW_CONFIDENCE_POLICY_SOLO. MODE:
-#       g  greedy planning C1 (identity gate: sha must start with GREEDY_REF, default 2bb91304ddcd), with a /metrics
+#       g  greedy planning C1 (identity gate: sha must start with GREEDY_REF, default 61da3309f2d4 (1214)), with a /metrics
 #          poller (every 5 s: step_time_ms ring, totals)
 #       f  g, then planning C1 T 1 --seed-base 1000 and 20261210, default C1 T 1 --seed-base 20261210, planning C3 T 1
 #          --seed-base 1000 (SKIP_C3=1 / SKIP_DEFAULT=1 drop those)
@@ -25,7 +25,7 @@ die() { echo "verify_rows: $*" >&2; exit 2; }
 MODE=real
 case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,19p' "$0"; exit 0 ;; esac
 ARMS=${ARMS:-P=prod@f K5=cap:5@f}
-GREEDY_REF=${GREEDY_REF:-2bb91304ddcd}
+GREEDY_REF=${GREEDY_REF:-61da3309f2d4}  # the 1214 pack (2026-12-14); 1017: 2bb91304ddcd
 ts=$(date +%Y%m%d-%H%M%S)
 OUT=${WW_BENCH_OUT:-$ROOT/benchmarks/results/agents/verify-rows-$ts}
 if [ $MODE = dry ]; then

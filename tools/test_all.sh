@@ -15,7 +15,7 @@
 # after the thaw; ops review pass 2, N8). The Python and harness-mock steps, which have timeouts of their own, start
 # only when no window is open either (tools/ww_build.sh --wait-windows). Run this script directly, not through the
 # wrapper: a wrapped run would freeze every step. The feature build needs WW_FLASHINFER_DIR (FlashInfer
-# 946200de checkout) and the model pack's recipe/ (WW_RECIPE_DIR, default /mnt/models/dsv41-flash-exl3/recipe);
+# 946200de checkout) and the model pack's recipe/ (WW_RECIPE_DIR, default /mnt/models/dsv41-flash-1214-exl3/recipe);
 # without them that step is reported SKIP, not FAIL. Prints a summary; exits 1 if any step failed.
 # The Python suite runs in the test sandbox (tests/_sandbox.py, docs/testing.md "Test sandbox"): no test reaches docker,
 # nvidia-smi, systemd, production or the real markers and locks.
@@ -83,7 +83,7 @@ step configuration-md python3 tools/gen_configuration.py --check
 wait_windows || exit 2
 step python-unittest env WW_TEST_SANDBOX=1 python3 -m unittest discover -s tests -p 'test_*.py'
 step cargo-release "${BUILD[@]}" cargo test --release --locked
-recipe=${WW_RECIPE_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}/recipe}
+recipe=${WW_RECIPE_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-1214-exl3}/recipe}
 # the wrapper's default when unset (deploy/.env, else the workstation's checkout)
 if [[ -z ${WW_FLASHINFER_DIR:-} ]]; then
     WW_FLASHINFER_DIR=$("${BUILD[@]}" --dry-run true | sed -n 's/^flashinfer: //p' | grep -v '^<unset>$')

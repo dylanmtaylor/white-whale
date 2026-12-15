@@ -1,0 +1,6 @@
+{"case": "reference_grounding_case", "golden_tokens": 107, "openai": [200, 107, null], "deepseek": [200, 107, null], "anthropic": [200, 107, null], "anthropic_count_tokens": [200, 107, null], "responses": [200, 107, null], "pass": true}
+{"case": "thinking_tools_all_markers", "golden_tokens": 762, "openai": [200, 762, null], "deepseek": [200, 762, null], "anthropic": [200, 762, null], "anthropic_count_tokens": [200, 762, null], "responses": [200, 762, null], "pass": true}
+{"case": "grounding_marker_as_argument_name", "golden_tokens": 334, "openai": [200, 334, null], "deepseek": [200, 334, null], "anthropic": [200, 334, null], "anthropic_count_tokens": [200, 334, null], "responses": [200, 334, null], "pass": true}
+{"case": "other_specials_in_arguments_stay_text", "golden_tokens": 356, "openai": [200, 356, null], "deepseek": [200, 356, null], "anthropic": [200, 356, null], "anthropic_count_tokens": [200, 356, null], "responses": [200, 356, null], "pass": true}
+{"case": "plain_conversation_without_markers", "golden_tokens": 367, "openai": [200, 367, null], "deepseek": [200, 367, null], "anthropic": [200, 367, null], "anthropic_count_tokens": [200, 367, null], "responses": [200, 367, null], "pass": true}
+grounding live: PASS

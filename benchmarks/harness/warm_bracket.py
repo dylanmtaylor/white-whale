@@ -54,12 +54,17 @@ AGENTS = REPO / "benchmarks" / "results" / "agents"
 
 
 HIST = AGENTS / "vllm-gap-coding-20261205" / "histories.json"
-REF25 = AGENTS / "e0-e2-20261205" / "C2-c6-25k-c6.jsonl"
+# 1214 pack (2026-12-14): the 25k reference is session pack-1214's boot I1 prime-25k pass (record mode), checked on
+# boot I2; the 1017 file was AGENTS / "e0-e2-20261205" / "C2-c6-25k-c6.jsonl".
+REF25 = AGENTS / "session-pack-1214-20261214" / "ref25-1214-I1-prime-25k.jsonl"
 GATE_TEMPLATE = AGENTS / "r75-20261207"
 # Reference hashes (first 8 hex digits), as benchmarks/results/agents/r73-20261207/check.py:
 # six-stream 404k prime replies; coding rows per client (C1 = agent 0).
+# 1214 pack (session pack-1214, 2026-12-14: recorded on boot I1 with WW_REF_RECORD=1, identical on boot I2). The prime
+# is a receipt-copying task: its six replies are the same text on the 1017 and the 1214 weights. The 1017 coding rows
+# were A1 = ["330a1176", "61e41661", "206acbcb", "c9d782ad", "5030dfb0", "185f7089"].
 PRIME_REF = ["1aaacc0f", "8f09b580", "5d7f1662", "88a83d2a", "5ce94bd7", "a104425f"]
-A1 = ["330a1176", "61e41661", "206acbcb", "c9d782ad", "5030dfb0", "185f7089"]
+A1 = ["2aaec29c", "5bf2caa0", "ab034505", "ec7ea5ec", "5c853ab5", "ec8bcaed"]
 # Turn-step reference set ("turn1"): production runs WW_PREFIX_TURN_STEPS=1 (session L), which gives every coding prompt
 # with an assistant start in its last chunk a new cold schedule, so 5 of the 6 coding rows differ from A1 by design.
 # A boot with WW_PREFIX_TURN_STEPS=1 (BOOT_ENV; the harness pins it to 0 otherwise) is checked against A1_TURN1 and
@@ -67,13 +72,22 @@ A1 = ["330a1176", "61e41661", "206acbcb", "c9d782ad", "5030dfb0", "185f7089"]
 # session.json "refs"), so a recording session checks its own phases against its prime, not a frozen value.
 # Recorded in session M (2026-12-11, white-whale:a4421c3, production flags + WW_PREFIX_TURN_STEPS=1, both coding-prime
 # waves identical): agent 0 equals A1, agents 1-5 differ (each of their prompts has a clip, session L section 2).
-A1_TURN1: list[str] | None = ["330a1176", "a11f7946", "8d7f5dee", "1ac08116", "3081156e", "a1b8808e"]
+# 1214 pack (2026-12-14): None again (record mode); the 1017 set was
+# ["330a1176", "a11f7946", "8d7f5dee", "1ac08116", "3081156e", "a1b8808e"].
+A1_TURN1: list[str] | None = None
 REF25_TURN1: Path | None = None  # None: the flag-off REF25 holds (session M: 2/2 with turn steps on; single-turn edits)
 # The reference set in effect (set per session from the boot flags in Session._run; "flag-off" outside a session).
 REFS: dict[str, Any] = dict(set="flag-off", a1=A1, ref25=None, recorded=[])
+# Record mode for a new checkpoint or an intended output change (WW_REF_RECORD=1 in the driver's environment; the
+# 1214 pack, 2026-12-14): the session's own prime, prime-coding and prime-25k passes and its first needle phase
+# become the references (written to session.json "refs" and arms.jsonl) instead of being checked against the frozen
+# values above. A second boot without it then checks the frozen values once they are updated from the first.
+RECORD_ENV = "WW_REF_RECORD"
 # r79: 100k needle probe (tools/needle_hash.py, seed 3901, 32,000 words, 400 tokens): (content, reasoning) hash per depth,
 # the r68c output class (r78: the 8 MiB cuBLAS workspace of r76 / r77 changed both; 32 MiB or unset restores them).
-NEEDLE_REF = {0.3: ("e3b0c44298fc", "061524684184"), 0.95: ("4a6fdf5d7a52", "c7a81ed537b4")}
+# 1214 pack (session pack-1214, 2026-12-14, boots I1 / I2); the 1017 values were
+# {0.3: ("e3b0c44298fc", "061524684184"), 0.95: ("4a6fdf5d7a52", "c7a81ed537b4")}.
+NEEDLE_REF = {0.3: ("8cc7e58933b4", "435d90451b4e"), 0.95: ("4a6fdf5d7a52", "99aebefcbe6c")}
 PRIME_SEED = 26611502719397
 PRIME_INPUT = 404000
 OUTPUT = 768
@@ -526,6 +540,10 @@ def select_refs(boot_flags):
     else:
         REFS.update(set="turn1", a1=A1_TURN1, recorded=[],
                     ref25=({r["wave"]: r for r in jsonl(REF25_TURN1)} if REF25_TURN1 else None))
+    record = os.environ.get(RECORD_ENV) == "1"
+    REFS.update(record=record, prime=None, needle=None)
+    if record:
+        REFS.update(a1=None, ref25=None)
     return REFS["set"]
 
 
@@ -545,9 +563,14 @@ def coding_hashes(records, clients):
 
 def needle_hashes(records):
     rows = [r for r in records if "depth" in r]
-    bad = [r["depth"] for r in rows if NEEDLE_REF.get(r["depth"]) != (r.get("content_sha"), r.get("reasoning_sha"))]
-    return dict(ok={r["depth"] for r in rows} == set(NEEDLE_REF) and not bad, good=len(rows) - len(bad),
-                total=len(NEEDLE_REF), first_diff=bad[0] if bad else None,
+    if REFS.get("record") and REFS.get("needle") is None and {r["depth"] for r in rows} == set(NEEDLE_REF):
+        # record mode: the session's first needle phase is the reference for its later ones
+        REFS["needle"] = {r["depth"]: (r.get("content_sha"), r.get("reasoning_sha")) for r in rows}
+        REFS["recorded"].append("needle")
+    ref = REFS.get("needle") or NEEDLE_REF
+    bad = [r["depth"] for r in rows if ref.get(r["depth"]) != (r.get("content_sha"), r.get("reasoning_sha"))]
+    return dict(ok={r["depth"] for r in rows} == set(ref) and not bad, good=len(rows) - len(bad),
+                total=len(ref), first_diff=bad[0] if bad else None, recorded=bool(REFS.get("needle")),
                 rows=[[r["depth"], r.get("content_sha"), r.get("reasoning_sha")] for r in rows])
 
 
@@ -978,7 +1001,12 @@ class Session:
             if s == "prime":
                 rows = recs[0]["rows"] if recs and "rows" in recs[0] else []
                 r["hashes"] = [x["sha256"][:8] for x in rows]
-                r["hashes_ok"] = r["hashes"] == PRIME_REF
+                if REFS.get("record"):  # record mode: this pass is the reference
+                    REFS["prime"] = r["hashes"]
+                    REFS["recorded"].append("prime")
+                    r["hashes_ok"] = len(r["hashes"]) == 6
+                else:
+                    r["hashes_ok"] = r["hashes"] == PRIME_REF
                 r["restored"] = bool(r["prefix_reused_tokens"]) and r["prefix_reused_tokens"] >= 0.9 * 6 * (PRIME_INPUT - 64)
             elif s == "prime-coding":
                 if REFS["a1"] is None:  # turn1 record mode: this pass is the reference (every wave must agree)
@@ -1003,7 +1031,7 @@ class Session:
                 good = sum(1 for x in recs if "shared_tok_s" in x and x["wave"] in ref and sig25(x) == sig25(ref[x["wave"]]))
                 n = sum(1 for x in recs if "shared_tok_s" in x)
                 r["hashes_ok"], r["hashes"] = bool(n) and good == n, f"{good}/{n}"
-                if REFS["set"] == "turn1" and REF25_TURN1 is None and n and good != n:
+                if (REFS.get("record") or (REFS["set"] == "turn1" and REF25_TURN1 is None)) and n and good != n:
                     # turn1 record mode: the flag-off 25k reference does not hold; this pass becomes the reference
                     REFS["ref25"] = {x["wave"]: x for x in recs if "shared_tok_s" in x}
                     REFS["recorded"].append("25k")
@@ -1106,7 +1134,8 @@ class Session:
             self.note(f"reference set {meta['ref_set']} (WW_PREFIX_TURN_STEPS on)"
                       + ("; A1 record mode: the prime-coding pass becomes the reference" if REFS["a1"] is None else ""))
         meta["prime_result"] = self.prime(boot, xid0)
-        meta["refs"] = dict(set=REFS["set"], a1=REFS["a1"], recorded=REFS["recorded"],
+        meta["refs"] = dict(set=REFS["set"], a1=REFS["a1"], recorded=REFS["recorded"], record=REFS.get("record"),
+                            prime=REFS.get("prime"),
                             ref25=None if REFS["ref25"] is None else
                             {str(w): sig25(x) for w, x in REFS["ref25"].items()})
         (self.out / "session.json").write_text(json.dumps(meta, indent=1))

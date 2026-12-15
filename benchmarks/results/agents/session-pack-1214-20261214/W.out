@@ -1,0 +1,15 @@
+  C1         control      {}
+2026-12-14T23:50:01-08:00 session start: 1 warm arms, phases c6,c1,25k,plan1, prime cold
+2026-12-14T23:53:04-08:00 prime prime: 182.9 s, hashes ok, prefix_reused_tokens=0
+2026-12-14T23:56:31-08:00 prime prime-coding: 207.1 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-14T23:56:56-08:00 prime prime-25k: 24.7 s, hashes ok, prefix_reused_tokens=281600
+2026-12-14T23:58:32-08:00 prime prime-plan1: 95.4 s, hashes ok, prefix_reused_tokens=307200
+2026-12-14T23:58:33-08:00 arm C1: generation 1, set {}
+2026-12-14T23:59:06-08:00   c6: 33.3 s, hashes 18/18, step_ms=39.22, forward_ms=37.451, tokens_per_step=22.81, fills=11825
+2026-12-14T23:59:20-08:00   c1: 14.0 s, hashes 3/3, step_ms=17.39, tokens_per_step=4.27, fills=1812
+2026-12-14T23:59:41-08:00   25k: 21.4 s, hashes 2/2, forward_ms=50.462, tok_s=871.7, tokens_per_step=48.39, fills=7108
+2026-12-15T00:01:02-08:00   plan1: 80.9 s, hashes 1/1, tok_s=152.9, tokens_per_step=2.312, fills=23291
+warm bracket W: image white-whale:19d0c0f prime cold (510.1 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    17.39    37.45    39.22    871.7     4.27      7.1    11825      ok    0     152.9  control
+production: DOWN

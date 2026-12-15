@@ -1,0 +1,1 @@
+WW_TP2_IMAGE=white-whale:9a40c5e in /home/theo/llm/models/.env (was white-whale:19d0c0f): production is pinned to it. Apply: `ww down`, then `ww up` (docs/operate.md, Image selection)

@@ -65,7 +65,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_BATCH_TOPK` | 1 | Selects exact attention candidates in tiles for the qualified multirow shapes. [Benchmark](../benchmarks/reports/attention-topk.md) |
 | `WW_EXPERT_EVICTION` | lfu | Keeps frequently used experts on each card. Counts span the process lifetime. Ties use least-recent access. [Tested image and launch command](../benchmarks/reports/expert-cache.md#running-the-candidate-on-this-workstation) |
 | `WW_SPEC_K` | automatic | Defaults to 7 for code weights and 5 for released weights |
-| `WW_SPEC_K_SOLO` | 9 in Compose (0 = off if unset) | Learned drafter width (1–16) for decode steps in which exactly one session verifies; steps with two or more verifying sessions keep `WW_SPEC_K`. Prompt lookup and the confidence gate are unchanged, greedy outputs are identical. `0` turns it off. [Details](#ww_spec_k_solo) |
+| `WW_SPEC_K_SOLO` | 6 in Compose (0 = off if unset; 9 with the 1017 code head) | Learned drafter width (1–16) for decode steps in which exactly one session verifies; steps with two or more verifying sessions keep `WW_SPEC_K`. Prompt lookup and the confidence gate are unchanged, greedy outputs are identical. `0` turns it off. [Details](#ww_spec_k_solo) |
 | `WW_CONFIDENCE_THRESHOLD` | 0.4 | Use 0 to evaluate the whole learned draft |
 | `WW_CONFIDENCE_BATCH_DELTA` | 0.1 | Adds to the confidence threshold only when more than one request is decoding; this batch-aware setting is retained by default |
 | `WW_CONFIDENCE_POLICY` | `fixed:0.4+survival:0.2/fixed:0.5+survival:0.2` in Compose (unset if not set) | Lossless (unset = the threshold rule of `WW_CONFIDENCE_THRESHOLD`). When set, the policy **replaces** `WW_CONFIDENCE_THRESHOLD` + `WW_CONFIDENCE_BATCH_DELTA` on both sides. [Details](#ww_confidence_policy) |
@@ -180,7 +180,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_HOP_FUSION` | `staging,tp,collect` in Compose (off if unset) | R4-9 hop fusion, comma list of `staging`, `tp`, `collect` (stage 2: the MoE peer collect, needs `staging`; without it `collect` boots inert with a line). [Details](#ww_hop_fusion) |
 | `WW_HOP_FUSION_MODE` | `flag` (set explicitly in Compose) | `event`: the same P2P stores, but the consumer waits one cross-device event recorded after the producer instead of polling (stage 0's "R4-9-lite" fallback; no timeout machinery). |
 | `WW_HOP_FUSION_TIMEOUT_MS` | `10000` | The pollers' spin bound: a deadlock detector, not a latency knob. What a timeout does is listed under [`WW_HOP_FUSION`](#ww_hop_fusion). |
-| `WW_HOP_FUSION_ROWS` | derived | Landing row bound (1..=128); default max over n = 1..`WW_MAX_SEQS` of n x (width(n) + 1), width(1) = `WW_SPEC_K_SOLO`, else `WW_SPEC_K` (production 48). [Details](#ww_hop_fusion_rows) |
+| `WW_HOP_FUSION_ROWS` | derived | Landing row bound (1..=128); default max over n = 1..`WW_MAX_SEQS` of n x (width(n) + 1), width(1) = `WW_SPEC_K_SOLO`, else `WW_SPEC_K` (production 36 with the released drafter, K = 5: boot line `rows <= 36`; 48 with the 1017 code head, K = 7). [Details](#ww_hop_fusion_rows) |
 | `WW_SPLIT_ARGMAX` | `1` in Compose (0 if unset) | Target token selection from per-half candidates: each GPU reduces its half of the vocabulary head and only the peer's winners cross the link. `1`: greedy and sampled rows split; `greedy`: sampled sessions gather the full rows first. [Details](#ww_split_argmax) |
 | `WW_HOP_FUSION_TP_RETURN` | `direct` in Compose (`push` if unset) | `direct`: the fused TP return of modes 3/4/7 is stored into the owner's landing by the projection's last kernel and published by a separate one-thread signal kernel, instead of projected into the peer's own buffer and pushed (mode 2 always pushes). [Details](#ww_hop_fusion_tp_return) |
 | `WW_HOP_FUSION_COLLECT` | `push` | `direct`: the peer's expert passes store the fused collect's rows straight into the owner's landing. Do not use. [Details](#ww_hop_fusion_collect) |
@@ -309,7 +309,8 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 ### `WW_SPEC_K_SOLO`
 
 - When set: a boot line, `/metrics` `spec_k_solo_steps` (steps with one verifying session) / `spec_k_multi_steps`, and `solo_*` fields on the per-request `speculative source=learned` line.
-- Deployed 9 on 2026-12-06 (R3-4a, image `tp2-r68d-20261206`). [Report](../benchmarks/reports/r3-spec-k-solo-20261206.md) [Design](notes/spec-k-by-sessions-2026-12-06.md)
+- 6 since 2026-12-15 with the 1214 pack's released drafter (session pack-1214, boot arms at widths 5, 6, 7, 9 and 12; [report](../benchmarks/reports/session-pack-1214-20261214.md)): against 9, planning C1 T = 1 +21.8 / +13.3 % at seed bases 1000 / 20261210, C1 404k +8.8 % (5.49 against 5.19 tokens per step), C6 404k flat; 12 lost 5–15 %.
+- Deployed 9 on 2026-12-06 (R3-4a, image `tp2-r68d-20261206`), with the 1017 code-tuned head. [Report](../benchmarks/reports/r3-spec-k-solo-20261206.md) [Design](notes/spec-k-by-sessions-2026-12-06.md)
   - [C1](glossary.md#c1-c6) 404k +3.2 %: 227.5 against 220.2 / 220.5 tok/s, 6.35 tokens per step against 5.86.
   - C6 404k and 25k C6 at the controls (`draft_width` unchanged); outputs identical.
   - C1 expert fills per committed token ×1.07.
@@ -823,7 +824,7 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_HOP_FUSION_ROWS`
 
-- Landing row bound (1..=128); default max over n = 1..`WW_MAX_SEQS` of n x (width(n) + 1), width(1) = `WW_SPEC_K_SOLO`, else `WW_SPEC_K` (production 48).
+- Landing row bound (1..=128); default max over n = 1..`WW_MAX_SEQS` of n x (width(n) + 1), width(1) = `WW_SPEC_K_SOLO`, else `WW_SPEC_K` (production 36 with the released drafter, K = 5: boot line `rows <= 36`; 48 with the 1017 code head, K = 7).
 - r71 (2026-12-06) measured `128`, not deployed:
   - row fallbacks at C6 coding 1.5 → 0 %, at 25k 26 → 8 % (staging) and 19 → 6 % (TP);
   - but C1, C6 `forward_ms` and 25k flat (23.72 vs 23.75 / 23.74 ms; 54.76 vs 54.97 / 54.89; 569.8 vs 565.9 / 563.0);

@@ -1,0 +1,92 @@
+ww_build: 06:10:24 running in scope ww-build-2454702-1797343823.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+build-image: warning: uncommitted changes or untracked files (the image is labelled revision 9a40c5effc8a9a66d0819a0e01adc44e4f25e7a8): benchmarks/results/agents/session-pack-1214-20261214/A/ benchmarks/results/agents/session-pack-1214-20261214/I1.hold.out benchmarks/results/agents/session-pack-1214-20261214/I1.out benchmarks/results/agents/session-pack-1214-20261214/I1/ benchmarks/results/agents/session-pack-1214-20261214/I2.hold.out benchmarks/results/agents/session-pack-1214-20261214/I2.out benchmarks/results/agents/session-pack-1214-20261214/I2.tune.out benchmarks/results/agents/session-pack-1214-20261214/I2/ benchmarks/results/agents/session-pack-1214-20261214/N5.hold.out benchmarks/results/agents/session-pack-1214-20261214/N5.out benchmarks/results/agents/session-pack-1214-20261214/N5.tune.out benchmarks/results/agents/session-pack-1214-20261214/N5/ benchmarks/results/agents/session-pack-1214-20261214/N6.hold.out benchmarks/results/agents/session-pack-1214-20261214/N6.out benchmarks/results/agents/session-pack-1214-20261214/N6/ benchmarks/results/agents/session-pack-1214-20261214/N7.hold.out benchmarks/results/agents/session-pack-1214-20261214/N7.out benchmarks/results/agents/session-pack-1214-20261214/N7/ benchmarks/results/agents/session-pack-1214-20261214/P1.hold.out benchmarks/results/agents/session-pack-1214-20261214/P1.out
+   Compiling white-whale v0.1.0 (/tmp/ww-1214)
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 16.26s
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.44kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 261B done
+#3 DONE 0.0s
+
+#4 [1/5] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#4 resolve docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 116.39MB 0.2s done
+#5 DONE 0.2s
+
+#4 [1/5] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#4 CACHED
+
+#6 [2/5] COPY target/release/white-whale /usr/local/bin/white-whale
+#6 DONE 0.1s
+
+#7 [3/5] RUN ln -s white-whale /usr/local/bin/ds4-flash-rs
+#7 DONE 0.1s
+
+#8 [4/5] COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/white-whale/
+#8 DONE 0.0s
+
+#9 [5/5] COPY plans/*.json /plans/
+#9 DONE 0.0s
+
+#10 exporting to image
+#10 exporting layers
+#10 exporting layers 2.2s done
+#10 exporting manifest sha256:081b187b1f2bf04778ff1c4249ccb2a0bcccba14b2284562a3ee88eea681f5cc done
+#10 exporting config sha256:787f755364fc8dc0340dcc9637f53545bbab7949c666a08f4e67d418ba6eb0a9 done
+#10 exporting attestation manifest sha256:8ef833480ad9aa850fe05973f7bffb5d46e15d7d4f3e316c3902130eb96e4691 0.0s done
+#10 exporting manifest list sha256:8acd44271e6b0a65632bad7da1a7c353df07905a57b2ee8200e9d51895e37622 done
+#10 naming to docker.io/library/white-whale:9a40c5e done
+#10 unpacking to docker.io/library/white-whale:9a40c5e
+#10 unpacking to docker.io/library/white-whale:9a40c5e 0.3s done
+#10 DONE 2.5s
+WW_ white-whale
+build-image: tagged white-whale:9a40c5e
+build-image: white-whale:latest not moved (only LATEST=1 moves it). To run white-whale:9a40c5e: either `LATEST=1 deploy/build-image.sh host` (production follows white-whale:latest; production is pinned to white-whale:19d0c0f (WW_TP2_IMAGE) and follows white-whale:latest only after `tools/ww switch-image latest`), or `tools/ww switch-image white-whale:9a40c5e` (pins it); then tools/ww down && tools/ww up (docs/operate.md, Image selection)

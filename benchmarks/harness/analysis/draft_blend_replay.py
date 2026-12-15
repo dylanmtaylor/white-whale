@@ -640,7 +640,7 @@ def corpus_requests(a) -> int:
     (out / "requests.json").write_text(json.dumps(reqs))
     (out / "index.json").write_text(json.dumps(index))
     print(f"{len(reqs)} requests -> {out}/requests.json; render with:\n"
-          f"  CUDA_VISIBLE_DEVICES= WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_RENDER_IN={out}/requests.json "
+          f"  CUDA_VISIBLE_DEVICES= WW_TEST_PACK=/mnt/models/dsv41-flash-1214-exl3 WW_RENDER_IN={out}/requests.json "
           f"WW_RENDER_OUT={out}/ids.json cargo test --release --locked --features recipe-prefill,flashinfer-prefill "
           f"--bin white-whale render_requests_for_replay -- --ignored")
     return 0
@@ -744,7 +744,7 @@ def main(argv=None) -> int:
     asm.add_argument("--dir", required=True, help="directory with requests.json, index.json and rendered ids.json")
     asm.add_argument("--trace", help="WW_CONFIDENCE_TRACE=1 server log (.gz)")
     asm.add_argument("--phases", help="the trace boot's .meta")
-    asm.add_argument("--tokenizer", default="/mnt/models/dsv41-flash-exl3/tokenizer.json")
+    asm.add_argument("--tokenizer", default="/mnt/models/dsv41-flash-1214-exl3/tokenizer.json")
     asm.add_argument("--include-404k", action="store_true", help="keep the C6/C1 sessions (large; not committed)")
     asm.add_argument("--out", required=True)
     rp = sub.add_parser("replay")
@@ -754,7 +754,7 @@ def main(argv=None) -> int:
     rp.add_argument("--pi-model", default="25k", help="trace fixture whose learned rounds model the Pi sessions")
     rp.add_argument("--policy", default=PRODUCTION_POLICY)
     rp.add_argument("--cost", action="append", default=[], metavar="NAME=S:ROW:DRAFT:SESSIONS")
-    rp.add_argument("--tokenizer", default="/mnt/models/dsv41-flash-exl3/tokenizer.json")
+    rp.add_argument("--tokenizer", default="/mnt/models/dsv41-flash-1214-exl3/tokenizer.json")
     rp.add_argument("--fixtures", help="comma list to keep")
     rp.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)

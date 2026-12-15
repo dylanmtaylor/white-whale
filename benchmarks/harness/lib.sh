@@ -251,13 +251,14 @@ compose() {
 # the stored references. Pass WW_THINK_STYLE=terse as an ENV=VAL argument (or BOOT_ENV / an arm flag) to measure it.
 # Identity pin: WW_PREFIX_TURN_STEPS=0. Production runs turn-boundary tail steps since session L (2026-12-11), which
 # give multi-turn prompts with an assistant start in their last chunk a new cold schedule: the planning digest becomes
-# c72046787758 (flag off 2bb91304ddcd) and 5 of the 6 coding-prime texts change (A1 in warm_bracket.py is flag off).
+# 04b240a7b7a0 (flag off 61da3309f2d4; the 1214 pack, 1017: c72046787758 / 2bb91304ddcd) and 5 of the 6 coding-prime
+# texts change (A1 in warm_bracket.py is flag off).
 # Pass WW_PREFIX_TURN_STEPS=1 (turn_ttft.sh arms B / K / I do) to measure production's schedule.
 # WW_DEFAULT_MAX_TOKENS= (engine default: the remaining window): harness boots read deploy/.env too, which on the
 # workstation caps OpenAI-wire requests without max_tokens at 65536 for its shared clients (docs/workstation.md).
 # Identity pin: WW_IDLE_OWN_OUTPUT=0. Production replays its own output since session S (2026-12-12); its end clips give
 # multi-turn prompts another cold schedule under turn steps, so BOOT_ENV=WW_PREFIX_TURN_STEPS=1 runs would miss the
-# turn1 references (A1_TURN1, planning c72046787758). turn_ttft.sh arms E / KE / Es pass it explicitly.
+# turn1 references (A1_TURN1, planning 04b240a7b7a0). turn_ttft.sh arms E / KE / Es pass it explicitly.
 HARNESS_PINS=(WW_THINK_STYLE=none WW_PREFIX_TURN_STEPS=0 WW_IDLE_OWN_OUTPUT=0 WW_DEFAULT_MAX_TOKENS=)
 # Hang-capture boots (code review API pass 4, P1): a boot that runs hang/hang_watchdog.sh or arms GPU cores passes
 # these. With WW_FAULT_EXIT_SECONDS=0 the engine still marks itself down on a step hang (WW_STEP_HANG_S) or a fault,

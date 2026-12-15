@@ -75,7 +75,7 @@ exec "$@"
 DEFAULTS = {
     "WW_PORT": "8001",
     "WW_GPUS": "1,2",
-    "WW_MODEL_DIR": "/mnt/models/dsv41-flash-exl3",
+    "WW_MODEL_DIR": "/mnt/models/dsv41-flash-1214-exl3",
     "WW_HOST_PREFIX_DIR": "$HOME/.cache/ds4-flash-rs/prefix",
     "WW_PLANS_DIR": "./plans",
     "WW_CUDA_DIR": "/usr/local/cuda",

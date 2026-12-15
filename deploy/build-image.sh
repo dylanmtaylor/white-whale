@@ -39,7 +39,7 @@
 #
 # Test sandbox: with WW_TEST_SANDBOX=1 (tests/_sandbox.py) every mode except DRY_RUN=1 refuses with exit 3.
 #
-# Environment: WW_MODEL_DIR (default /mnt/models/dsv41-flash-exl3), WW_RECIPE_DIR (default
+# Environment: WW_MODEL_DIR (default /mnt/models/dsv41-flash-1214-exl3), WW_RECIPE_DIR (default
 # $WW_MODEL_DIR/recipe), WW_FLASHINFER_DIR (host: required; source: optional offline copy, else fetched),
 # WW_CUDA_DIR (host: toolkit, default /usr/local/cuda), CARGO_BUILD_JOBS, CARGO_TARGET_DIR (host), LATEST=1,
 # DRY_RUN=1 (print the commands),
@@ -162,7 +162,7 @@ tags=(-t "$tag")
 dirty=$(git status --porcelain 2>/dev/null | cut -c4- | awk 'NR <= 20' | paste -sd' ' -) || dirty=""
 [[ -z $dirty ]] || echo "build-image: warning: uncommitted changes or untracked files (the image is labelled" \
     "revision $rev): $dirty" >&2
-recipe=${WW_RECIPE_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}/recipe}
+recipe=${WW_RECIPE_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-1214-exl3}/recipe}
 [[ -f $recipe/kernels/xmoe_do_i8/dof_gemm.cu ]] \
     || die "$recipe/kernels/xmoe_do_i8/dof_gemm.cu not found: set WW_MODEL_DIR (model pack) or WW_RECIPE_DIR"
 

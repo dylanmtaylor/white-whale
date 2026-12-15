@@ -168,8 +168,10 @@ The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespac
 - the prompt-path epoch `PROMPT_PATH_EPOCH`, bumped in every change that alters the arithmetic of a prompt chunk ([CONTRIBUTING.md](../CONTRIBUTING.md#prefix-tier-epoch));
 - the boot values of every prompt-numerics flag (`PROMPT_NUMERICS_FLAGS`: for example `WW_H_BF16`, `WW_Q_BF16`, `WW_PROMPT_INDEX_V2`, `WW_GPU_ROUTER`; the list and the reasons: [review P1](notes/code-review-prefix-2026-12-13.md#p1-the-namespace-misses-the-engine-build-and-most-prompt-path-flags-high));
 - the chunk size and `WW_PREFIX_GRID`;
-- the contents of `tokenizer.json`, `config.json` and the safetensors index;
+- the contents of `tokenizer.json`, `config.json` and the safetensors index, and the model pack fingerprint over the last two (since 2026-12-14, `/metrics` `model_pack`);
 - each checkpoint shard's size, inode, mtime and ctime (not its contents).
+
+A snapshot written with one checkpoint therefore never restores into another. Epoch 2 (2026-12-14) came with the 1214 pack, so the first boot on it starts cold; to keep a 1017 tier warm for the `1017-pack` image, give each pack its own `WW_HOST_PREFIX_DIR`. Live KV swap images are anonymous files of one process and never cross a restart ([1214 pack note](notes/pack-1214-2026-12-14.md#prefix-tier)).
 
 A snapshot stored under another epoch or other flag values is a miss, not an error: the next boot starts cold for those prompts, and the old files age out of the LRU. The key does not cover the engine build: an image that keeps the epoch keeps the tier (a docs-only roll stays warm).
 

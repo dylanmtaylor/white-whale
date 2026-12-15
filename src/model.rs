@@ -1469,6 +1469,8 @@ impl Model {
         chunk: usize,
     ) -> Result<Self> {
         let open_started = std::time::Instant::now();
+        // The 1214 pack only (src/pack.rs): refuse any other checkpoint before anything is loaded.
+        crate::pack::boot(pack)?;
         let tp2 = crate::moe::tp2_prefill_enabled()?;
         let preload =
             crate::moe::encoder_preload_layers(crate::env::var("WW_TP2_PRELOAD_LAYERS"), tp2)?;
@@ -4654,7 +4656,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires WW_TEST_PACK, WW_DRAFTER=code, independent prefix tiers and both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK, a drafter (WW_DRAFTER=released), independent prefix tiers and both inference GPUs"]
     fn deferred_decoder_rebuilds_every_target_and_draft_checkpoint() -> Result<()> {
         let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
         let tok = Tokenizer::from_file(pack.join("tokenizer.json"))

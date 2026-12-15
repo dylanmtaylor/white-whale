@@ -6,7 +6,7 @@ use tokenizers::{AddedVocabulary, Tokenizer};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let pack = std::env::var("WW_PACK").unwrap_or_else(|_| "/mnt/models/dsv41-flash-exl3".into());
+    let pack = std::env::var("WW_PACK").unwrap_or_else(|_| "/mnt/models/dsv41-flash-1214-exl3".into());
     let mut t = Tokenizer::from_file(format!("{pack}/tokenizer.json")).map_err(|e| anyhow!("{e}"))?;
     t.with_added_vocabulary(AddedVocabulary::new());
     let mut all = serde_json::Map::new();

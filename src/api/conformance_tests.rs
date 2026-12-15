@@ -486,6 +486,26 @@ async fn deepseek_style_paths_serve_the_same_wires() {
     assert_eq!(reply.json()["object"], "list");
 }
 
+/// Once a model is open, every `/v1/models` entry names its pack under `metadata.model_pack`;
+/// the id and the SDK fields stay as they are (no pack: no `metadata`, the shape before).
+#[test]
+fn model_entries_carry_the_pack_without_changing_the_id() {
+    let info = crate::pack::identify(
+        include_bytes!("../../tests/fixtures/pack/1214/config.json"),
+        include_bytes!("../../tests/fixtures/pack/1214/model.safetensors.index.json"),
+    )
+    .unwrap();
+    let plain = model_entry_with(DEFAULT_MODEL_ID, None);
+    assert!(plain.get("metadata").is_none());
+    let entry = model_entry_with(DEFAULT_MODEL_ID, Some(&info));
+    assert_eq!((entry["id"].as_str(), entry["display_name"].as_str()), (Some(DEFAULT_MODEL_ID), Some(DEFAULT_MODEL_ID)));
+    assert_eq!(entry["metadata"]["model_pack"]["pack"], "1214");
+    assert_eq!(entry["metadata"]["model_pack"]["fingerprint"], info.fingerprint.as_str());
+    let mut without = entry.clone();
+    without.as_object_mut().unwrap().remove("metadata");
+    assert_eq!(without, plain);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn models_list_satisfies_openai_and_anthropic_clients() {
     let v = call(Engine::default(), "GET", "/v1/models", None, true).await.json();

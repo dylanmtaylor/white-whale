@@ -1,0 +1,4 @@
+C
+L:WW_CONFIDENCE_POLICY=fixed:0.3+survival:0.1/fixed:0.4+survival:0.1
+VL:WW_CONFIDENCE_POLICY=fixed:0.2+survival:0.05/fixed:0.3+survival:0.05
+C

@@ -18,7 +18,7 @@ mod alternatives;
 
 fn pack() -> std::path::PathBuf {
     std::env::var_os("WW_PACK")
-        .unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into())
+        .unwrap_or_else(|| "/mnt/models/dsv41-flash-1214-exl3".into())
         .into()
 }
 

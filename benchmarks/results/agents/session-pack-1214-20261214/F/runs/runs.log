@@ -1,0 +1,9 @@
+2026-12-15T06:24:55-08:00 F holding; /home free 1003G
+2026-12-15T06:24:55-08:00 start gf
+2026-12-15T06:32:25-08:00 end gf rc=0
+2026-12-15T06:32:25-08:00 F planning greedy, turn steps on at boot: 04b240a7b7a0 plan-configurator-state=f8a4e6e89adc plan-dashboard-spec=8b0c2c4a84fa plan-fastapi-review=39f1ac41155e plan-rust-async=43040ccb28b9 :: tok/s 198.94 app_steps 26597 metric_steps 26597 hashes {'plan-configurator-state': 'f8a4e6e89adc', 'plan-fastapi-review': '39f1ac41155e', 'plan-rust-async': '43040ccb28b9', 'plan-dashboard-spec': '8b0c2c4a84fa'} misses 129994 misses/step 4.888 fetch_split/step 4.145 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3074
+2026-12-15T06:32:25-08:00 start cg
+2026-12-15T06:33:16-08:00 end cg rc=0
+2026-12-15T06:33:16-08:00 F cg tok/s 575.5712622528157 app_steps None metric_steps 1010 hashes {} misses 34818 misses/step 34.473 fetch_split/step 19.463 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 5576
+2026-12-15T06:33:16-08:00 F fatal-grep lines: 40; xid=0
+2026-12-15T06:33:16-08:00 release: all runs done

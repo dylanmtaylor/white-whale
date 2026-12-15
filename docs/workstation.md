@@ -2,7 +2,13 @@
 
 What runs on the [benchmark workstation](../README.md#benchmark-workstation): the TP2 profile, its defaults, how production starts and the model-rotation integration. It is for the operator of that host; other hosts start from [setup](setup.md). Back to the [README](../README.md).
 
-- Current image: **`white-whale:4c1fe9e`** (= `latest`, since 2026-12-13, session AD; rollback `white-whale:a6c6072`).
+- Current image: **`white-whale:9a40c5e`** on the 1214 pack (pinned in `~/llm/models/.env` with `tools/ww switch-image`
+  since 2026-12-15, [session pack-1214](../benchmarks/reports/session-pack-1214-20261214.md)). `latest` is still
+  `4c1fe9e` (1017 pack, which this host no longer has) until the merge promotes `9a40c5e`.
+- Until `feature/pack-1214` is merged, production runs from the session worktree `/tmp/ww-1214` (its `compose.yml`,
+  profile and `plans/`; a `deploy/.env` there bridges to `~/llm/models/.env`), because the production checkout's
+  `compose.yml` still mounts the deleted 1017 path. After the merge: update the production checkout, then
+  `tools/ww down && tools/ww up` from it.
 - Container `white-whale`, settings in `deploy/profiles/tp2-prefill.yml`.
 - Every production image, what it changed and its rollback: [CHANGELOG.md](../CHANGELOG.md).
 - The benchmark tables were measured on `tp2-r82-20261208`; every promotion since is listed in the [ledger](../benchmarks/experiment-ledger.md).
@@ -22,7 +28,7 @@ With no setup variables set, every default is this workstation's:
 | Setting | Default |
 |---|---|
 | GPUs | host GPUs 1 and 2 |
-| Model pack | `/mnt/models/dsv41-flash-exl3` |
+| Model pack | `/mnt/models/dsv41-flash-1214-exl3` (the 1214 pack; the 1017 pack was deleted from this host on 2026-12-14, while the image `ghcr.io/theogravity/white-whale:1017` and the `1017-pack` tag remain) |
 | Port | 8001 |
 | CUDA toolkit | the host's `/usr/local/cuda` |
 

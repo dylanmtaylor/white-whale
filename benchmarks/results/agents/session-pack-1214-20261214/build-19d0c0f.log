@@ -1,0 +1,94 @@
+ww_build: 21:59:50 shared target /home/theo/.cache/white-whale-target: clean (last build from /home/theo/llm/.claude/worktrees/agent-a2e795094ec64f983/white-whale); cleaning this workspace's own packages (dependencies stay)
+ww_build: 21:59:50 running in scope ww-build-2940488-1797314389.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+build-image: warning: uncommitted changes or untracked files (the image is labelled revision 19d0c0fd53d0dc8e24dfd6245361122a17ca224f): benchmarks/results/agents/session-pack-1214-20261214/
+   Compiling white-whale v0.1.0 (/tmp/ww-1214)
+   Compiling ww-top v0.1.0 (/tmp/ww-1214/ww-top)
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 16.81s
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.44kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 261B done
+#3 DONE 0.0s
+
+#4 [1/5] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#4 resolve docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 116.53MB 0.2s done
+#5 DONE 0.2s
+
+#4 [1/5] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#4 CACHED
+
+#6 [2/5] COPY target/release/white-whale /usr/local/bin/white-whale
+#6 DONE 0.1s
+
+#7 [3/5] RUN ln -s white-whale /usr/local/bin/ds4-flash-rs
+#7 DONE 0.2s
+
+#8 [4/5] COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/white-whale/
+#8 DONE 0.0s
+
+#9 [5/5] COPY plans/*.json /plans/
+#9 DONE 0.0s
+
+#10 exporting to image
+#10 exporting layers
+#10 exporting layers 2.2s done
+#10 exporting manifest sha256:5d13ba0e3688f105f043249697f8f067c70b28e1c883df2d4ea66735880e5f7b done
+#10 exporting config sha256:c2e86183c80cb4f2232cd762a51380454c7463792af6aff49c084d28082cfb75 done
+#10 exporting attestation manifest sha256:3ed77c5bb632cbe67cb30e27e2c6acb38b8753872abbed3c055d05d64c6cabf8 0.0s done
+#10 exporting manifest list sha256:ec8301bfbae19dd2c1abb3d788e21b3d7afc4a4d7de1d580830373abfbbd81be done
+#10 naming to docker.io/library/white-whale:19d0c0f done
+#10 unpacking to docker.io/library/white-whale:19d0c0f
+#10 unpacking to docker.io/library/white-whale:19d0c0f 0.3s done
+#10 DONE 2.5s
+WW_ white-whale
+build-image: tagged white-whale:19d0c0f
+build-image: white-whale:latest not moved (only LATEST=1 moves it). To run white-whale:19d0c0f: either `LATEST=1 deploy/build-image.sh host` (production follows white-whale:latest), or `tools/ww switch-image white-whale:19d0c0f` (pins it); then tools/ww down && tools/ww up (docs/operate.md, Image selection)

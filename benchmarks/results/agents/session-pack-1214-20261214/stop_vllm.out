@@ -1,0 +1,7 @@
+2026-12-14T21:59:44-08:00 vLLM before: dsv41-flash-exl3 dsv41-flash-1017-exl3-3bpw-sm120-lmcache Up 3 hours (healthy)
+2026-12-14T21:59:49-08:00 docker compose down rc=0 in 5 s
+2026-12-14T21:59:49-08:00 GPUs 1,2: no compute apps after 5 s
+index, name, memory.used [MiB]
+0, NVIDIA GeForce RTX 5080, 10421 MiB
+1, NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 20 MiB
+2, NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 20 MiB

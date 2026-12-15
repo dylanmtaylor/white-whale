@@ -1,0 +1,32 @@
+2026-12-15T04:46:40-08:00 P1 holding; /home free 1003G
+2026-12-15T04:46:40-08:00 start g0
+2026-12-15T04:53:36-08:00 end g0 rc=0
+2026-12-15T04:53:36-08:00 P1 planning greedy flag-off: 61da3309f2d4 plan-configurator-state=621a01bf3ed2 plan-dashboard-spec=9ca4463c51f7 plan-fastapi-review=78ef2a22c41f plan-rust-async=b175f0f4a3e7 :: tok/s 175.2 app_steps 24560 metric_steps 24560 hashes {'plan-configurator-state': '621a01bf3ed2', 'plan-fastapi-review': '78ef2a22c41f', 'plan-rust-async': 'b175f0f4a3e7', 'plan-dashboard-spec': '9ca4463c51f7'} misses 108714 misses/step 4.426 fetch_split/step 3.693 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 4978
+2026-12-15T04:53:37-08:00 flip turn1 ok (try 1)
+2026-12-15T04:53:37-08:00 start gt
+2026-12-15T05:02:06-08:00 end gt rc=0
+2026-12-15T05:02:06-08:00 P1 planning greedy turn steps on: 04b240a7b7a0 plan-configurator-state=f8a4e6e89adc plan-dashboard-spec=8b0c2c4a84fa plan-fastapi-review=39f1ac41155e plan-rust-async=43040ccb28b9 :: tok/s 177.7 app_steps 31128 metric_steps 31128 hashes {'plan-configurator-state': 'f8a4e6e89adc', 'plan-fastapi-review': '39f1ac41155e', 'plan-rust-async': '43040ccb28b9', 'plan-dashboard-spec': '8b0c2c4a84fa'} misses 114855 misses/step 3.69 fetch_split/step 3.165 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 2158
+2026-12-15T05:02:07-08:00 flip back ok (try 1)
+2026-12-15T05:02:07-08:00 start t1-A-s1000-0-W
+2026-12-15T05:04:16-08:00 end t1-A-s1000-0-W rc=0
+2026-12-15T05:04:16-08:00 P1 t1-A-s1000-0-W tok/s 169.82 app_steps 7081 metric_steps 7081 hashes {'plan-configurator-state': '5d7d0ced4360', 'plan-rust-async': '2a082b2b87b0'} misses 28898 misses/step 4.081 fetch_split/step 3.387 spec {'steps': 6105, 'proposed': 18498, 'accepted': 11278} cap_free_mib 3662
+2026-12-15T05:04:16-08:00 start t1-B-s1000-0-W
+2026-12-15T05:08:36-08:00 end t1-B-s1000-0-W rc=0
+2026-12-15T05:08:36-08:00 P1 t1-B-s1000-0-W tok/s 152.16 app_steps 15561 metric_steps 15561 hashes {'plan-fastapi-review': '54c57db8b668', 'plan-dashboard-spec': '218ec60b4042'} misses 41275 misses/step 2.652 fetch_split/step 2.272 spec {'steps': 13065, 'proposed': 33072, 'accepted': 19561} cap_free_mib 7134
+2026-12-15T05:08:36-08:00 start t1-A-s1000-1-M
+2026-12-15T05:10:36-08:00 end t1-A-s1000-1-M rc=0
+2026-12-15T05:10:36-08:00 P1 t1-A-s1000-1-M tok/s 170.43 app_steps 7064 metric_steps 7064 hashes {'plan-configurator-state': '5d7d0ced4360', 'plan-rust-async': '2a082b2b87b0'} misses 27923 misses/step 3.953 fetch_split/step 3.3 spec {'steps': 6105, 'proposed': 18498, 'accepted': 11278} cap_free_mib 5964
+2026-12-15T05:10:36-08:00 start t1-B-s1000-1-M
+2026-12-15T05:14:40-08:00 end t1-B-s1000-1-M rc=0
+2026-12-15T05:14:40-08:00 P1 t1-B-s1000-1-M tok/s 152.11 app_steps 15544 metric_steps 15544 hashes {'plan-fastapi-review': '54c57db8b668', 'plan-dashboard-spec': '218ec60b4042'} misses 44891 misses/step 2.888 fetch_split/step 2.552 spec {'steps': 13065, 'proposed': 33072, 'accepted': 19561} cap_free_mib 5370
+2026-12-15T05:14:40-08:00 start t1-A-s20261210-2-M
+2026-12-15T05:17:35-08:00 end t1-A-s20261210-2-M rc=0
+2026-12-15T05:17:35-08:00 P1 t1-A-s20261210-2-M tok/s 172.51 app_steps 9197 metric_steps 9197 hashes {'plan-configurator-state': 'a1a530f5f0d5', 'plan-rust-async': 'b466dd6ad902'} misses 41595 misses/step 4.523 fetch_split/step 3.56 spec {'steps': 7826, 'proposed': 24689, 'accepted': 15159} cap_free_mib 2710
+2026-12-15T05:17:35-08:00 start t1-B-s20261210-2-M
+2026-12-15T05:21:09-08:00 end t1-B-s20261210-2-M rc=0
+2026-12-15T05:21:09-08:00 P1 t1-B-s20261210-2-M tok/s 149.8 app_steps 12793 metric_steps 12793 hashes {'plan-fastapi-review': 'c091dc1aed3f', 'plan-dashboard-spec': 'fcd7f7b1936a'} misses 38097 misses/step 2.978 fetch_split/step 2.459 spec {'steps': 10763, 'proposed': 27022, 'accepted': 15734} cap_free_mib 4332
+2026-12-15T05:21:09-08:00 start cg
+2026-12-15T05:22:01-08:00 end cg rc=0
+2026-12-15T05:22:01-08:00 P1 cg tok/s 563.5614295204002 app_steps None metric_steps 1022 hashes {} misses 35129 misses/step 34.373 fetch_split/step 19.211 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 5516
+2026-12-15T05:22:01-08:00 P1 fatal-grep lines: 1; xid=0
+2026-12-15T05:22:01-08:00 release: all runs done

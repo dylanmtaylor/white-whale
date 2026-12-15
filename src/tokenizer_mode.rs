@@ -179,7 +179,7 @@ mod tests {
     /// pack (the tests that call it are ignored when the pack was absent at build time: build.rs `ww_pack`).
     fn pack() -> (tokenizers::Tokenizer, FastTokenizer) {
         let dir = std::path::PathBuf::from(
-            crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into()),
+            crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-1214-exl3".into()),
         );
         let mut t = tokenizers::Tokenizer::from_file(dir.join("tokenizer.json")).unwrap_or_else(|e| {
             panic!("no tokenizer.json under {} (WW_PACK): this test needs the model pack: {e}", dir.display())
@@ -241,7 +241,7 @@ mod tests {
         // Through the prompt renderer: control tokens, the text cache and every encoder agree.
         let full = tokenizers::Tokenizer::from_file(
             std::path::PathBuf::from(
-                crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into()),
+                crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-1214-exl3".into()),
             )
             .join("tokenizer.json"),
         )

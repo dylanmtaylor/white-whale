@@ -12,7 +12,7 @@
 # timed windows); each test target then runs only while no compute process holds one of the cards: the check is taken
 # after the wrapper's wait for the end of any GPU session and right before every target (ops review pass 3, R5; pass 4,
 # S4), and a busy card stops the run (exit 1). GPUs: WW_GPUS (default physical cards 1,2) become CUDA_VISIBLE_DEVICES;
-# WW_TEST_DEVICE=0, WW_TEST_PEER=1; checkpoint tests read WW_TEST_PACK (default /mnt/models/dsv41-flash-exl3).
+# WW_TEST_DEVICE=0, WW_TEST_PEER=1; checkpoint tests read WW_TEST_PACK (default /mnt/models/dsv41-flash-1214-exl3).
 # Tests that need extra opt-in flags (WW_PREFILL_LT=1, WW_GPU_SLOT_TABLE=1, WW_FREE_ALL_DEVICES=1, ...) are
 # listed by reason in docs/testing.md; export the flag and pass the test name as TEST_FILTER.
 #
@@ -25,7 +25,7 @@
 #     WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1 WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 \
 #     WW_FAST_ATTN_V3_MIN_ROWS=16 WW_GPU_INDEX=1 WW_GPU_COMPRESS=1 WW_DECODE_DEVICE_PAIRS=1 WW_PREFILL_GPU_POOL_PAIRS=1 \
 #     WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_DECODE_INDEX_MMA=3 WW_QKV_PREP_FUSE=1 WW_SPLIT_ARGMAX=1 \
-#     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=9 \
+#     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=6 \
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_e2e_tree_lowconf -- --nocapture
 #
 # Decode expert balance (WW_BALANCE_PLAN + WW_EXPERT_BALANCE, docs/notes/expert-balance-2026-12-12.md): end-to-end
@@ -69,7 +69,7 @@
 #     WW_GPU_EMBED=1 WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1 WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 \
 #     WW_FAST_ATTN_V3_MIN_ROWS=16 WW_GPU_INDEX=1 WW_GPU_COMPRESS=1 WW_DECODE_DEVICE_PAIRS=1 WW_PREFILL_GPU_POOL_PAIRS=1 \
 #     WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_DECODE_INDEX_MMA=3 WW_QKV_PREP_FUSE=1 WW_SPLIT_ARGMAX=1 \
-#     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=9 \
+#     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=6 \
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_spec_sampling_verify_split_matches -- --nocapture
 #   (review F2: session Q ran it with production.env exported instead, as for the decode-graph test above: passed)
 #
@@ -182,9 +182,10 @@ if [[ ${#features[@]} -gt 0 && -z ${WW_FLASHINFER_DIR:-} ]]; then
     exit 1
 fi
 export CUDA_VISIBLE_DEVICES=$uuids WW_TEST_DEVICE=${WW_TEST_DEVICE:-0} WW_TEST_PEER=${WW_TEST_PEER:-1} \
-    WW_TEST_CUDA_DEVICE=${WW_TEST_CUDA_DEVICE:-0} WW_TEST_PACK=${WW_TEST_PACK:-/mnt/models/dsv41-flash-exl3}
-# The production engine flags the fixtures were validated with (same set as docs/testing.md).
-export WW_DRAFTER=code WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PREFIX_DIR= WW_PROMPT_LOOKUP=1 \
+    WW_TEST_CUDA_DEVICE=${WW_TEST_CUDA_DEVICE:-0} WW_TEST_PACK=${WW_TEST_PACK:-/mnt/models/dsv41-flash-1214-exl3}
+# The production engine flags the fixtures were validated with (same set as docs/testing.md); WW_DRAFTER=released
+# since the 1214 pack (no code-tuned head; docs/notes/pack-1214-2026-12-14.md).
+export WW_DRAFTER=released WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PREFIX_DIR= WW_PROMPT_LOOKUP=1 \
     WW_OUTPUT_LOOKUP=repeated WW_ADAPTIVE_LOOKUP=1 WW_LOOKUP_K=128 WW_C1_OUTPUT_CONSENSUS=1 WW_AGENT_TEXT_CACHE=1 \
     WW_IDLE_TOOL_PREFILL_MAX_TOKENS=32768 WW_BATCH_TOPK=1 WW_EXTEND_REPETITION=1 WW_HEAD_ROW_TILES=1 \
     WW_EXPERT_EVICTION=lfu

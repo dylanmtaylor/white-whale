@@ -1,0 +1,77 @@
+2026-12-15T03:14:14-08:00 flip 0-C: {'WW_CONFIDENCE_POLICY': 'fixed:0.4+survival:0.2/fixed:0.5+survival:0.2', 'WW_CONFIDENCE_POLICY_SOLO': '', 'WW_PREFIX_TURN_STEPS': '0', 'WW_SPEC_K': None, 'WW_SPEC_K_SOLO': None}
+2026-12-15T03:14:14-08:00 start 0-C-t1-A-s1000
+2026-12-15T03:16:23-08:00 end 0-C-t1-A-s1000 rc=0
+2026-12-15T03:16:23-08:00 tune 0-C-t1-A-s1000 tok/s 197.58 app_steps 7051 metric_steps 7051 hashes {'plan-configurator-state': 'c470af0706ba', 'plan-rust-async': '5b4cea4aa526'} misses 34045 misses/step 4.828 fetch_split/step 4.082 spec {'steps': 6815, 'proposed': 22174, 'accepted': 14950} cap_free_mib 4954
+2026-12-15T03:16:23-08:00 start 0-C-t1-B-s1000
+2026-12-15T03:19:19-08:00 end 0-C-t1-B-s1000 rc=0
+2026-12-15T03:19:19-08:00 tune 0-C-t1-B-s1000 tok/s 174.46 app_steps 10277 metric_steps 10277 hashes {'plan-fastapi-review': 'e36e062d45ed', 'plan-dashboard-spec': '7bb148b96537'} misses 39705 misses/step 3.863 fetch_split/step 3.36 spec {'steps': 9962, 'proposed': 28255, 'accepted': 17241} cap_free_mib 4320
+2026-12-15T03:19:19-08:00 start 0-C-t1-A-s20261210
+2026-12-15T03:21:25-08:00 end 0-C-t1-A-s20261210 rc=0
+2026-12-15T03:21:25-08:00 tune 0-C-t1-A-s20261210 tok/s 194.69 app_steps 6966 metric_steps 6966 hashes {'plan-configurator-state': '5ba62d563b5e', 'plan-rust-async': 'd4477eccee9f'} misses 41069 misses/step 5.896 fetch_split/step 4.912 spec {'steps': 6709, 'proposed': 21831, 'accepted': 14756} cap_free_mib 3828
+2026-12-15T03:21:25-08:00 start 0-C-t1-B-s20261210
+2026-12-15T03:25:04-08:00 end 0-C-t1-B-s20261210 rc=0
+2026-12-15T03:25:04-08:00 tune 0-C-t1-B-s20261210 tok/s 178.25 app_steps 13229 metric_steps 13229 hashes {'plan-fastapi-review': 'd250405f4e1a', 'plan-dashboard-spec': '1f6a86d5d118'} misses 52362 misses/step 3.958 fetch_split/step 3.453 spec {'steps': 12807, 'proposed': 36814, 'accepted': 23223} cap_free_mib 3534
+2026-12-15T03:25:04-08:00 start 0-C-c1
+2026-12-15T03:25:17-08:00 end 0-C-c1 rc=0
+2026-12-15T03:25:17-08:00 tune 0-C-c1 tok/s 279.07093257570716 app_steps None metric_steps 453 hashes {} misses 5194 misses/step 11.466 fetch_split/step 8.241 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 2990
+2026-12-15T03:25:17-08:00 start 0-C-c6
+2026-12-15T03:25:51-08:00 end 0-C-c6 rc=0
+2026-12-15T03:25:51-08:00 tune 0-C-c6 tok/s 558.8097916718209 app_steps None metric_steps 623 hashes {} misses 25625 misses/step 41.132 fetch_split/step 21.496 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 5528
+2026-12-15T03:25:51-08:00 flip 1-L: {'WW_CONFIDENCE_POLICY': 'fixed:0.3+survival:0.1/fixed:0.4+survival:0.1', 'WW_CONFIDENCE_POLICY_SOLO': '', 'WW_PREFIX_TURN_STEPS': '0', 'WW_SPEC_K': None, 'WW_SPEC_K_SOLO': None}
+2026-12-15T03:25:51-08:00 start 1-L-t1-A-s1000
+2026-12-15T03:29:16-08:00 end 1-L-t1-A-s1000 rc=0
+2026-12-15T03:29:16-08:00 tune 1-L-t1-A-s1000 tok/s 193.61 app_steps 10522 metric_steps 10522 hashes {'plan-configurator-state': '8d23613c3a91', 'plan-rust-async': '4fd58b87ff60'} misses 61391 misses/step 5.835 fetch_split/step 4.813 spec {'steps': 10385, 'proposed': 39428, 'accepted': 23456} cap_free_mib 2380
+2026-12-15T03:29:16-08:00 start 1-L-t1-B-s1000
+2026-12-15T03:32:03-08:00 end 1-L-t1-B-s1000 rc=0
+2026-12-15T03:32:03-08:00 tune 1-L-t1-B-s1000 tok/s 174.32 app_steps 8393 metric_steps 8393 hashes {'plan-fastapi-review': '2a87c95f2d55', 'plan-dashboard-spec': 'f8951d87c98d'} misses 33524 misses/step 3.994 fetch_split/step 3.409 spec {'steps': 8297, 'proposed': 29992, 'accepted': 16009} cap_free_mib 7456
+2026-12-15T03:32:03-08:00 start 1-L-t1-A-s20261210
+2026-12-15T03:33:42-08:00 end 1-L-t1-A-s20261210 rc=0
+2026-12-15T03:33:42-08:00 tune 1-L-t1-A-s20261210 tok/s 190.4 app_steps 4411 metric_steps 4411 hashes {'plan-configurator-state': '22f2c47db6cf', 'plan-rust-async': '45f0f586888a'} misses 20568 misses/step 4.663 fetch_split/step 3.792 spec {'steps': 4292, 'proposed': 16034, 'accepted': 9592} cap_free_mib 3548
+2026-12-15T03:33:42-08:00 start 1-L-t1-B-s20261210
+2026-12-15T03:38:14-08:00 end 1-L-t1-B-s20261210 rc=0
+2026-12-15T03:38:14-08:00 tune 1-L-t1-B-s20261210 tok/s 168.7 app_steps 15514 metric_steps 15514 hashes {'plan-fastapi-review': '9b6d1edf38bd', 'plan-dashboard-spec': '6c2858f42972'} misses 63031 misses/step 4.063 fetch_split/step 3.545 spec {'steps': 15395, 'proposed': 53810, 'accepted': 28227} cap_free_mib 2388
+2026-12-15T03:38:14-08:00 start 1-L-c1
+2026-12-15T03:38:27-08:00 end 1-L-c1 rc=0
+2026-12-15T03:38:27-08:00 tune 1-L-c1 tok/s 280.8154162891369 app_steps None metric_steps 447 hashes {} misses 5123 misses/step 11.461 fetch_split/step 8.271 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 2094
+2026-12-15T03:38:27-08:00 start 1-L-c6
+2026-12-15T03:39:02-08:00 end 1-L-c6 rc=0
+2026-12-15T03:39:02-08:00 tune 1-L-c6 tok/s 559.2760944652177 app_steps None metric_steps 588 hashes {} misses 26527 misses/step 45.114 fetch_split/step 23.124 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 5578
+2026-12-15T03:39:02-08:00 flip 2-VL: {'WW_CONFIDENCE_POLICY': 'fixed:0.2+survival:0.05/fixed:0.3+survival:0.05', 'WW_CONFIDENCE_POLICY_SOLO': '', 'WW_PREFIX_TURN_STEPS': '0', 'WW_SPEC_K': None, 'WW_SPEC_K_SOLO': None}
+2026-12-15T03:39:02-08:00 start 2-VL-t1-A-s1000
+2026-12-15T03:41:17-08:00 end 2-VL-t1-A-s1000 rc=0
+2026-12-15T03:41:17-08:00 tune 2-VL-t1-A-s1000 tok/s 190.77 app_steps 5949 metric_steps 5949 hashes {'plan-configurator-state': '72d4cf658902', 'plan-rust-async': 'bda3b7476961'} misses 42779 misses/step 7.191 fetch_split/step 5.625 spec {'steps': 5867, 'proposed': 24802, 'accepted': 13171} cap_free_mib 8532
+2026-12-15T03:41:17-08:00 start 2-VL-t1-B-s1000
+2026-12-15T03:43:59-08:00 end 2-VL-t1-B-s1000 rc=0
+2026-12-15T03:43:59-08:00 tune 2-VL-t1-B-s1000 tok/s 165.05 app_steps 7618 metric_steps 7618 hashes {'plan-fastapi-review': 'df7df0258c82', 'plan-dashboard-spec': '939cfb70adea'} misses 38110 misses/step 5.003 fetch_split/step 4.007 spec {'steps': 7549, 'proposed': 30096, 'accepted': 13931} cap_free_mib 8472
+2026-12-15T03:43:59-08:00 start 2-VL-t1-A-s20261210
+2026-12-15T03:47:02-08:00 end 2-VL-t1-A-s20261210 rc=0
+2026-12-15T03:47:03-08:00 tune 2-VL-t1-A-s20261210 tok/s 187.95 app_steps 8592 metric_steps 8592 hashes {'plan-configurator-state': 'd47c34d8ce74', 'plan-rust-async': '61195276092e'} misses 46932 misses/step 5.462 fetch_split/step 4.534 spec {'steps': 8500, 'proposed': 35916, 'accepted': 19531} cap_free_mib 3708
+2026-12-15T03:47:03-08:00 start 2-VL-t1-B-s20261210
+2026-12-15T03:50:53-08:00 end 2-VL-t1-B-s20261210 rc=0
+2026-12-15T03:50:53-08:00 tune 2-VL-t1-B-s20261210 tok/s 175.64 app_steps 11483 metric_steps 11483 hashes {'plan-fastapi-review': 'ac2c73aca05e', 'plan-dashboard-spec': '22b04d1d2288'} misses 56776 misses/step 4.944 fetch_split/step 4.125 spec {'steps': 11385, 'proposed': 46530, 'accepted': 22759} cap_free_mib 4458
+2026-12-15T03:50:53-08:00 start 2-VL-c1
+2026-12-15T03:51:05-08:00 end 2-VL-c1 rc=0
+2026-12-15T03:51:05-08:00 tune 2-VL-c1 tok/s 303.3489558185048 app_steps None metric_steps 447 hashes {} misses 1885 misses/step 4.217 fetch_split/step 2.781 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 2188
+2026-12-15T03:51:05-08:00 start 2-VL-c6
+2026-12-15T03:51:39-08:00 end 2-VL-c6 rc=0
+2026-12-15T03:51:39-08:00 tune 2-VL-c6 tok/s 565.7299066596846 app_steps None metric_steps 576 hashes {} misses 19390 misses/step 33.663 fetch_split/step 19.479 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 5524
+2026-12-15T03:51:40-08:00 flip 3-C: {'WW_CONFIDENCE_POLICY': 'fixed:0.4+survival:0.2/fixed:0.5+survival:0.2', 'WW_CONFIDENCE_POLICY_SOLO': '', 'WW_PREFIX_TURN_STEPS': '0', 'WW_SPEC_K': None, 'WW_SPEC_K_SOLO': None}
+2026-12-15T03:51:40-08:00 start 3-C-t1-A-s1000
+2026-12-15T03:53:49-08:00 end 3-C-t1-A-s1000 rc=0
+2026-12-15T03:53:49-08:00 tune 3-C-t1-A-s1000 tok/s 197.27 app_steps 7051 metric_steps 7051 hashes {'plan-configurator-state': 'c470af0706ba', 'plan-rust-async': '5b4cea4aa526'} misses 34109 misses/step 4.837 fetch_split/step 4.071 spec {'steps': 6815, 'proposed': 22174, 'accepted': 14950} cap_free_mib 4822
+2026-12-15T03:53:49-08:00 start 3-C-t1-B-s1000
+2026-12-15T03:56:44-08:00 end 3-C-t1-B-s1000 rc=0
+2026-12-15T03:56:44-08:00 tune 3-C-t1-B-s1000 tok/s 174.79 app_steps 10277 metric_steps 10277 hashes {'plan-fastapi-review': 'e36e062d45ed', 'plan-dashboard-spec': '7bb148b96537'} misses 36911 misses/step 3.592 fetch_split/step 3.123 spec {'steps': 9962, 'proposed': 28255, 'accepted': 17241} cap_free_mib 4192
+2026-12-15T03:56:44-08:00 start 3-C-t1-A-s20261210
+2026-12-15T03:58:51-08:00 end 3-C-t1-A-s20261210 rc=0
+2026-12-15T03:58:51-08:00 tune 3-C-t1-A-s20261210 tok/s 194.15 app_steps 6966 metric_steps 6966 hashes {'plan-configurator-state': '5ba62d563b5e', 'plan-rust-async': 'd4477eccee9f'} misses 42485 misses/step 6.099 fetch_split/step 5.037 spec {'steps': 6709, 'proposed': 21831, 'accepted': 14756} cap_free_mib 3714
+2026-12-15T03:58:51-08:00 start 3-C-t1-B-s20261210
+2026-12-15T04:02:29-08:00 end 3-C-t1-B-s20261210 rc=0
+2026-12-15T04:02:29-08:00 tune 3-C-t1-B-s20261210 tok/s 178.76 app_steps 13229 metric_steps 13229 hashes {'plan-fastapi-review': 'd250405f4e1a', 'plan-dashboard-spec': '1f6a86d5d118'} misses 49269 misses/step 3.724 fetch_split/step 3.249 spec {'steps': 12807, 'proposed': 36814, 'accepted': 23223} cap_free_mib 3454
+2026-12-15T04:02:29-08:00 start 3-C-c1
+2026-12-15T04:02:42-08:00 end 3-C-c1 rc=0
+2026-12-15T04:02:42-08:00 tune 3-C-c1 tok/s 278.2234218970735 app_steps None metric_steps 453 hashes {} misses 5294 misses/step 11.687 fetch_split/step 8.336 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3046
+2026-12-15T04:02:42-08:00 start 3-C-c6
+2026-12-15T04:03:17-08:00 end 3-C-c6 rc=0
+2026-12-15T04:03:17-08:00 tune 3-C-c6 tok/s 536.5712296949913 app_steps None metric_steps 626 hashes {} misses 27298 misses/step 43.607 fetch_split/step 22.323 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 5530
+2026-12-15T04:03:17-08:00 flip end: {'WW_CONFIDENCE_POLICY': 'fixed:0.4+survival:0.2/fixed:0.5+survival:0.2', 'WW_CONFIDENCE_POLICY_SOLO': '', 'WW_PREFIX_TURN_STEPS': '0', 'WW_SPEC_K': None, 'WW_SPEC_K_SOLO': None}

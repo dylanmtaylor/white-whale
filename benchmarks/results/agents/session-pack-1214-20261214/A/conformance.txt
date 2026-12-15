@@ -1,0 +1,10 @@
+ok    openai chat
+ok    openai chat stream
+ok    responses
+ok    responses stream
+ok    anthropic messages
+ok    anthropic messages stream
+ok    anthropic count_tokens
+ok    models (both SDKs)
+ok    unknown model 404 (both SDKs)
+9 passed, 0 failed (live http://127.0.0.1:8001)

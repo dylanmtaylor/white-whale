@@ -15,7 +15,7 @@ services:
       WW_BATCH_DRAFT: "${WW_BATCH_DRAFT:-1}"
       WW_BATCH_TOPK: "${WW_BATCH_TOPK:-1}"
       WW_C1_OUTPUT_CONSENSUS: "${WW_C1_OUTPUT_CONSENSUS:-1}"
-      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning.json}"
+      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-planning-1214.json}"
       WW_COLD_PROMPT: "${WW_COLD_PROMPT:-1}"
       WW_COLD_RESIDENT_FIRST: "${WW_COLD_RESIDENT_FIRST:-1}"
       WW_COLLECT_SLICES: "${WW_COLLECT_SLICES:-4}"
@@ -28,7 +28,7 @@ services:
       WW_DECODE_DEVICE_PAIRS: "${WW_DECODE_DEVICE_PAIRS:-1}"
       WW_DECODE_FUSE: "${WW_DECODE_FUSE:-hop}"
       WW_DECODE_INDEX_MMA: "${WW_DECODE_INDEX_MMA:-3}"
-      WW_DRAFTER: "${WW_DRAFTER:-code}"
+      WW_DRAFTER: "${WW_DRAFTER:-released}"
       WW_EARLY_STAGE: "${WW_EARLY_STAGE:-1}"
       WW_EARLY_STAGING: "${WW_EARLY_STAGING:-1}"
       WW_ENGRAM_RANDOM_READ: "${WW_ENGRAM_RANDOM_READ:-0}"
@@ -149,7 +149,7 @@ services:
       WW_SCRATCH_PREFLIGHT_MIN_MIB: "${WW_SCRATCH_PREFLIGHT_MIN_MIB:-64}"
       WW_SCRATCH_RECOVERY_MARGIN_MIB: "${WW_SCRATCH_RECOVERY_MARGIN_MIB:-512}"
       WW_SLOT_ASYNC_ALLOC: "${WW_SLOT_ASYNC_ALLOC:-1}"
-      WW_SPEC_K_SOLO: "${WW_SPEC_K_SOLO:-9}"
+      WW_SPEC_K_SOLO: "${WW_SPEC_K_SOLO:-6}"
       WW_SPEC_SAMPLING: "${WW_SPEC_SAMPLING:-1}"
       WW_SPEC_VERIFY_PREFETCH: "${WW_SPEC_VERIFY_PREFETCH:-8}"
       WW_SPEC_VERIFY_SPLIT: "${WW_SPEC_VERIFY_SPLIT:-64}"
@@ -353,6 +353,6 @@ services:
       WW_TREE_PROBE:
       WW_WHOLE_GROUPS:
     volumes:
-      - ${WW_CPUEXP_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}/recipe/cpuexp/build}:/cpuexp:ro
+      - ${WW_CPUEXP_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-1214-exl3}/recipe/cpuexp/build}:/cpuexp:ro
     healthcheck:
       start_period: 900s

@@ -59,7 +59,7 @@ def ignored(path, patterns):
 
 class BundledPlans(unittest.TestCase):
     def test_plans_exist_and_parse(self):
-        self.assertIn(REPO / "plans" / "cold-planning.json", PLANS)
+        self.assertIn(REPO / "plans" / "cold-planning-1214.json", PLANS)   # the production default since 2026-12-15
         for plan in PLANS:
             json.loads(plan.read_text())
         # Small enough to ship in every image (112 KiB on 2026-12-14).

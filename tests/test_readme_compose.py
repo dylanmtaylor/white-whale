@@ -206,7 +206,7 @@ class ReadmeCompose(unittest.TestCase):
         version = re.search(r"WW_VERSION:-(latest|[\d.]+)\}", self.svc["image"][0])[1]
         self.assertEqual(version, re.search(r"WW_VERSION:-(latest|[\d.]+)\}", self.pub["image"][0])[1])
         needed = {"plans/" + v.split("/plans/", 1)[1] for v in self.env.values() if v.startswith("/plans/")}
-        self.assertIn("plans/cold-planning.json", needed)
+        self.assertIn("plans/cold-planning-1214.json", needed)
         for path in needed:
             self.assertTrue((REPO / path).is_file(), path)
             self.assertTrue(path.endswith(".json"), path)
@@ -219,7 +219,7 @@ class ReadmeCompose(unittest.TestCase):
         shell = "\n".join(blocks("sh"))
         names = set(re.findall(r"^(WW_[A-Z_]+)=", shell, re.M))
         self.assertEqual(names, {"WW_API_KEY", "WW_GPUS", "WW_MODEL_DIR", "WW_HOST_PREFIX_DIR"})
-        self.assertRegex(shell, r"(?m)^# Optional: pin a release \(default latest\), e\.g\. WW_VERSION=0\.1\.0")
+        self.assertRegex(shell, r"(?m)^# Optional: pin a release \(default latest\), e\.g\. WW_VERSION=0\.2\.0")
         self.assertIn("WW_API_KEY=$(openssl rand -hex 32)", shell)
 
     def test_default_rules(self):

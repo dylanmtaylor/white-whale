@@ -16,6 +16,44 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
+## v0.2.0
+
+The 1214 pack: the first image for Diffbot's `DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000` (base
+`deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaa`); `ghcr.io/theogravity/white-whale:0.2.0` once tagged. Workstation image
+`white-whale:9a40c5e` ([session pack-1214](benchmarks/reports/session-pack-1214-20261214.md)).
+
+- **Serves the 1214 pack only.** The boot checks the pack's base checkpoint and refuses the 1017 pack, naming the
+  route for it: the `1017-pack` tag with its compose file and image `ghcr.io/theogravity/white-whale:1017` (= `0.1.1`)
+  ([setup, The 1017 pack](docs/setup.md#the-1017-pack)).
+  - Default model directory `/mnt/models/dsv41-flash-1214-exl3`; every compose file passes `--model-dir`.
+  - `/metrics` `model_pack` and `/v1/models` `metadata.model_pack` name the pack and its fingerprint.
+- **Grounding markers** (`<｜ref｜>`, `<｜box｜>`, `<｜point｜>`, `<｜polygon｜>` and their closing forms) in assistant
+  content, reasoning and tool-call argument names and values are prompt control tokens, as the 1214 reference encoder
+  renders them. Verified on all four wires: prompt token counts equal the reference encoder's on five golden cases.
+- **Drafter:** the pack's released DSpark head (`WW_DRAFTER=released`, `WW_SPEC_K` 5); the 1017 code-tuned head is not
+  shipped. `WW_SPEC_K_SOLO=6` (was 9).
+- **Cold-expert plan:** `WW_COLD_PLAN=/plans/cold-planning-1214.json`, ranked on 1214 expert statistics (bundled).
+- **Prefix tier:** the snapshot key carries the pack fingerprint and prompt-path epoch 2, so the first boot misses
+  every stored 1017 snapshot once (one cold prefill per cached conversation; nothing deleted). Give each pack its own
+  `WW_HOST_PREFIX_DIR` to keep a 1017 tier.
+- **Greedy outputs change** (new weights); the benchmark harness's identity references are the 1214 set.
+- **Measured** on the benchmark workstation (two RTX PRO 6000; CPU socket cap 225 W, as set by the user), production
+  settings with the harness's identity pins, session pack-1214:
+
+  | Workload | Result |
+  |---|---:|
+  | Planning C1 T = 1, seed bases 1000 / 20261210, tok/s (`WW_SPEC_K_SOLO` 9 → 6) | 157.8 / 158.8 → 192.2 / 179.9 |
+  | C1 404k coding decode, tok/s | 288.7 → 314.1 (308.8 on the final image) |
+  | Six concurrent 404k coding sessions (C6), tok/s | 580 |
+  | 25k six-edit wave, tok/s | ~870 |
+  | Six concurrent cold ~404k prompts (prime), s | 180.6–183.5 |
+
+  No vLLM comparison on the 1214 pack yet.
+- **Upgrade:** pull the image and use this release's compose file and TP2 profile (they move `WW_SPEC_K_SOLO`,
+  `WW_COLD_PLAN` and the model directory); mount the 1214 pack at `WW_MODEL_DIR`.
+
+*Draft (session pack-1214, 2026-12-15): finalise when `v0.2.0` is tagged.*
+
 ## v0.1.1
 
 Plans bundled in the image: `ghcr.io/theogravity/white-whale:0.1.1`.
@@ -35,6 +73,7 @@ First published image: `ghcr.io/theogravity/white-whale:0.1.0` (also `:0.1`, `:l
 
 | Image | Since | Change | Record |
 |---|---|---|---|
+| `white-whale:9a40c5e` (pinned; `latest` not moved yet) | 2026-12-15 | **The 1214 pack** (branch `feature/pack-1214` + the session pack-1214 defaults).<br>**`WW_SPEC_K_SOLO=6`** (was 9; the released drafter): planning C1 T = 1 **+21.8 / +13.3 %** at seed bases 1000 / 20261210, C1 404k **+8.8 %**, C6 flat (boot arms 5 / 6 / 7 / 9 / 12).<br>**`WW_COLD_PLAN=/plans/cold-planning-1214.json`:** planning expert misses per step −5.4 / −3.5 %, coding −7.8 %, identical texts, speed flat to +0.5 %.<br>**Outputs:** new weights, new greedy texts; harness references re-recorded (the prime is unchanged: a copy task).<br>**Prefix tier:** epoch 2 + pack fingerprint, the first boot starts cold.<br>**Validated:** pack check, `model_pack`, API conformance 9/9, grounding goldens on four wires, prefix tier cold / RAM / disk, production-flag GPU identity tests; Xid 0 → 0. VRAM floor below 1.4 GiB in prompt phases (no failed allocation; open item).<br>**Rollback:** none to the 1017 pack on this host (deleted); `white-whale:19d0c0f` is the branch head under the old defaults | [session pack-1214](benchmarks/reports/session-pack-1214-20261214.md) |
 | `white-whale:4c1fe9e` (= `latest`) | 2026-12-13 | The 2026-12-13 code-review fixes; settings unchanged (seventeen flags), outputs bit-identical.<br>**Identity:** G-0 (prime, coding prime, C1, `plan1`, planning `c72046787758` / `2bb91304ddcd`, r82 digests); planning C1 T = 1 against `a6c6072`: identical texts, step −0.094 / +0.007 ms at seeds 1000 / 20261210.<br>**The snapshot key now carries the prompt-path epoch and more prompt-numerics flags: the first boot misses every stored snapshot once (one cold prefill per cached conversation; nothing deleted).**<br>**Client-visible:**<br>• the port is bound first; `GET /health` answers 503 `starting` (phase `loading` / `warming`) until the engine serves;<br>• 503 `down` after a worker panic, sticky CUDA error or step hang (`WW_STEP_HANG_S` 300 s); the process then exits after `WW_FAULT_EXIT_SECONDS` (30 s) for a restart;<br>• a client that disconnects or stops reading ends its request (phase `cancelled`, `requests_cancelled`);<br>• stop sequences end only the visible answer (reasoning complete, never inside tool calls or streamed text);<br>• malformed tool calls answer 200 with the raw text (`tool_call_parse_failures`);<br>• the Responses wire validates `seed`, `stop`, `n`, `chat_template_kwargs`, `reasoning_effort`, `thinking`, `response_format` (400 on bad values);<br>• HTTP limits 30 s header / 600 s idle / 60 s write / 1,024 connections; graceful stop drains up to `WW_SHUTDOWN_DRAIN_S` (120 s);<br>• temperatures below 1e-6 are greedy;<br>• a bad `WW_*` value fails the boot (`invalid environment`); unknown names are reported (fatal with `WW_STRICT_ENV=1`).<br>**Native fixes without output change:** hop-fusion abort word, non-finite normaliser fallback, slow-builder route-count race.<br>**Rejected:** `WW_RESIDENT_DISPATCH`, built and measured (+3.9 / +4.1 ms per planning step: host-served experts cost ~1 ms each over PCIe).<br>**Validated** end to end in session AD: API conformance 9/9, stop / tool-call / slow-reader checks, native GPU tests, 400k restore fixture pass 2 0.85 s, SIGKILL restore, Xid 519 → 519.<br>**Rollback:** `white-whale:a6c6072` (= `white-whale:previous`) | [session AD](benchmarks/reports/session-ad-20261213.md) |
 | `white-whale:a6c6072` | 2026-12-13 | Two flags: a planning-weighted cold-expert plan and queue-time pins of RAM prefix hits.<br>**`WW_COLD_PLAN=/plans/cold-planning.json`:** the cold-expert plan weighted for planning contexts as well as coding (coding stats x 1 + planning seeds x 0.5 each, 4,900 cold; boot-only).<br>• planning C1 T = 1 at seed bases 1000 / 20261210 against the previous plan: expert misses per step **−44.5 / −42.0 %**, step **−0.53 / −0.52 ms** (+3.5 / +3.4 % tok/s), identical texts;<br>• prompt path unchanged (prime, coding prime, C1, `plan1` and planning greedy hashes);<br>• C6 404k after planning: 98.4 → 70.5 misses per step, +10 % tok/s.<br>**`WW_PREFIX_QUEUE_PIN=1`:** a queued request's RAM prefix hit is pinned until admission, so it is never lost to a disk read. The essays' one synchronous fallback per affected boot is gone; pass 2 0.80 s against 0.81 s, flat.<br>**Also brings:** `WW_DRAFT_BATCH_SELECT` runtime-switchable (measured: −0.009 ms per step, not promoted).<br>**Rollback:** `WW_PREFIX_QUEUE_PIN=` through `/admin/flags`; `WW_COLD_PLAN=/plans/cold-local.json` and a restart; or `white-whale:bccab1e8` with both profile lines reverted | [session AC](benchmarks/reports/session-ac-20261213.md) |
 | `white-whale:bccab1e8` | 2026-12-13 | **`WW_DECODE_FUSE=hop`:** on the decode step the TP-input, TP-return and MoE-collect waits spin inside the kernels that consume them instead of in separate poller launches (and the direct TP return publishes from its split sum).<br>**Effect:** ~284 launches fewer per planning step, bit-identical.<br>• planning C1 T = 1 step **−0.24 / −0.17 ms** against the control average at seed bases 1000 / 20261210 (+1.5 / +1.1 % tok/s); identical texts and `spec_sampling` counters;<br>• C6 404k +0.25 %; 25k six-edit +1.0 %; code-edit fixture flat or better.<br>**Not promoted:** the other two groups stay off (`prep` +0.9 ms, `entry` flat).<br>**Also brings**, off (direct reads measured much slower, not promoted): `WW_PREFIX_RESTORE_DIRECT`, `WW_PREFIX_RESTORE_CHUNK_MIB`, `WW_PREFIX_RESTORE_HASH_THREADS` and `WW_PREFIX_QUEUE_PIN`.<br>**Identity:** flags-off identity on the image (prime, coding `A1`, C1, `plan1`).<br>**Rollback:** `WW_DECODE_FUSE=` through `/admin/flags`, or `white-whale:3e03ef8` with the profile line reverted | [session AB](benchmarks/reports/session-ab-20261213.md) |

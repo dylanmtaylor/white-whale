@@ -1,0 +1,314 @@
+{
+ "start": "2026-12-14T22:33:19-08:00",
+ "image": "white-whale:19d0c0f",
+ "image_id": "sha256:ec8301bfbae19dd2c1abb3d788e21b3d7afc4a4d7de1d580830373abfbbd81be",
+ "boot_s": "79",
+ "prime": "cold",
+ "prefix_dir": "/tmp/ww-1214/benchmarks/results/agents/session-pack-1214-20261214/I1/prefix-scratch",
+ "prefix_kv_before": "0 files, 0 bytes",
+ "phases": [
+  "c6",
+  "c1",
+  "25k",
+  "plan1",
+  "needle"
+ ],
+ "boot_flags": {
+  "WW_FAST_ATTN_V2": "1",
+  "WW_FAST_ATTN_V3": "1",
+  "WW_FAST_ATTN_V3_MIN_ROWS": "16",
+  "WW_EXPAND_PREPARE_V2": "1",
+  "WW_STABLE_DOT_WS": "1",
+  "WW_STABLE_DOT_WS_R": "8",
+  "WW_STABLE_DOT_WS_TB": "4",
+  "WW_ROUTE_TOPK_V2": "1",
+  "WW_DECODE_INDEX_MMA": "3",
+  "WW_INDEX_SCORE_EPILOGUE": "2",
+  "WW_INDEX_SELECT_BATCH": "1",
+  "WW_INDEX_SELECT_RADIX": "1",
+  "WW_QKV_PREP_FUSE": "1",
+  "WW_EXPERT_GRID_FIT": "1",
+  "WW_HEAD_TOKEN_TILES": "8",
+  "WW_HEAD_ROW_TILES": "1",
+  "WW_VERIFY_MX_TILES": "4",
+  "WW_VERIFY_MX_TILES_UPTO": "48",
+  "WW_SPLIT_ARGMAX": "1",
+  "WW_CONFIDENCE_THRESHOLD": "0.4",
+  "WW_CONFIDENCE_BATCH_DELTA": "0.1",
+  "WW_SPEC_SAMPLING": "1",
+  "WW_SPEC_VERIFY_SPLIT": "64",
+  "WW_SPEC_VERIFY_PREFETCH": "8",
+  "WW_THINK_STYLE": "none",
+  "WW_TOKENIZER": "fast",
+  "WW_PREFIX_TURN_STEPS": "0",
+  "WW_IDLE_OWN_OUTPUT": "0",
+  "WW_STEP_TIMING": "1",
+  "WW_CONFIDENCE_POLICY": "fixed:0.4+survival:0.2/fixed:0.5+survival:0.2",
+  "WW_IDLE_TOOL_PREFILL_MAX_TOKENS": "32768",
+  "WW_PROMPT_LOOKUP": "1",
+  "WW_LOOKUP_K": "128",
+  "WW_ADAPTIVE_LOOKUP": "1",
+  "WW_OUTPUT_LOOKUP": "repeated",
+  "WW_C1_OUTPUT_CONSENSUS": "1",
+  "WW_EXTEND_REPETITION": "1",
+  "WW_HEAD_PARALLEL_PREFILL": "1",
+  "WW_HEAD_PARALLEL_MIXED": "1",
+  "WW_PREFIX_SHARE": "1",
+  "WW_PREFIX_SHARE_EXTENT": "step",
+  "WW_PREFIX_EVICT": "chain",
+  "WW_PREFIX_RESTORE_ASYNC": "1",
+  "WW_PREFIX_QUEUE_PIN": "1",
+  "WW_COLD_RESIDENT_FIRST": "1",
+  "WW_PDL": "1",
+  "WW_DECODE_FUSE": "hop"
+ },
+ "switchable": [
+  "WW_ADAPTIVE_LOOKUP",
+  "WW_AGENT_TEXT_CACHE_MIB",
+  "WW_C1_OUTPUT_CONSENSUS",
+  "WW_COLD_RESIDENT_FIRST",
+  "WW_CONFIDENCE_BATCH_DELTA",
+  "WW_CONFIDENCE_POLICY",
+  "WW_CONFIDENCE_POLICY_SOLO",
+  "WW_CONFIDENCE_THRESHOLD",
+  "WW_CONFIDENCE_TRACE",
+  "WW_DECODE_FUSE",
+  "WW_DECODE_GRAPH",
+  "WW_DECODE_INDEX_MMA",
+  "WW_DENSE_GROUPED",
+  "WW_DRAFT_BATCH_SELECT",
+  "WW_DRAFT_EXPERT_GROUP",
+  "WW_DRAFT_SKIP",
+  "WW_DRAFT_SKIP_AFTER",
+  "WW_DRAFT_SKIP_PROBE_EVERY",
+  "WW_EXPAND_PREPARE_V2",
+  "WW_EXPERT_BALANCE",
+  "WW_EXPERT_BALANCE_BIAS",
+  "WW_EXPERT_BALANCE_TIMING",
+  "WW_EXPERT_EPILOGUE_FUSE",
+  "WW_EXPERT_FLAT",
+  "WW_EXPERT_GRID_FIT",
+  "WW_EXTEND_REPETITION",
+  "WW_FAST_ATTN_V2",
+  "WW_FAST_ATTN_V3",
+  "WW_FAST_ATTN_V3_MIN_ROWS",
+  "WW_FETCH_EARLY",
+  "WW_FETCH_LATE_ONE",
+  "WW_GATE_MIN_CHAIN",
+  "WW_HEAD_PARALLEL_MIXED",
+  "WW_HEAD_PARALLEL_PREFILL",
+  "WW_HEAD_ROW_TILES",
+  "WW_HEAD_TOKEN_TILES",
+  "WW_IDLE_OWN_OUTPUT",
+  "WW_IDLE_OWN_OUTPUT_FIRST",
+  "WW_IDLE_OWN_OUTPUT_MAX_ROWS",
+  "WW_IDLE_OWN_OUTPUT_RAM_WATERMARK",
+  "WW_IDLE_OWN_OUTPUT_STEP_ROWS",
+  "WW_IDLE_TOOL_PREFILL_MAX_TOKENS",
+  "WW_INDEX_SCORE_EPILOGUE",
+  "WW_INDEX_SELECT_BATCH",
+  "WW_INDEX_SELECT_BATCH_MIB",
+  "WW_INDEX_SELECT_RADIX",
+  "WW_LOOKUP_K",
+  "WW_MOE_CACHE_ADAPTIVE",
+  "WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB",
+  "WW_MOE_CACHE_MAX_GIB",
+  "WW_OUTPUT_LOOKUP",
+  "WW_PDL",
+  "WW_PREFIX_CHECKSUM",
+  "WW_PREFIX_DISK_TOUCH_S",
+  "WW_PREFIX_EVICT",
+  "WW_PREFIX_EVICT_BURST_S",
+  "WW_PREFIX_OWN_OUTPUT_KV",
+  "WW_PREFIX_PERSIST_MIB",
+  "WW_PREFIX_PERSIST_QUEUE",
+  "WW_PREFIX_PERSIST_THREADS",
+  "WW_PREFIX_PROTECT_LAST",
+  "WW_PREFIX_QUEUE_PIN",
+  "WW_PREFIX_RESTORE_ASYNC",
+  "WW_PREFIX_RESTORE_CHUNK_MIB",
+  "WW_PREFIX_RESTORE_DIRECT",
+  "WW_PREFIX_RESTORE_HASH_THREADS",
+  "WW_PREFIX_RESTORE_READERS",
+  "WW_PREFIX_SHARE",
+  "WW_PREFIX_SHARE_EXTENT",
+  "WW_PREFIX_SHARE_MIN_TOKENS",
+  "WW_PREFIX_SHARE_WINDOW_MS",
+  "WW_PREFIX_TURN_MIN_GAP",
+  "WW_PREFIX_TURN_STEPS",
+  "WW_PROMPT_LOOKUP",
+  "WW_PROMPT_ORDER",
+  "WW_QKV_PREP_FUSE",
+  "WW_RESIDENT_DISPATCH",
+  "WW_ROUTE_TOPK_V2",
+  "WW_SPEC_ACCEPT",
+  "WW_SPEC_ACCEPT_DELTA",
+  "WW_SPEC_ACCEPT_EPS",
+  "WW_SPEC_SAMPLING",
+  "WW_SPEC_SAMPLING_ADAPTIVE_TAU",
+  "WW_SPEC_SAMPLING_DEVICE",
+  "WW_SPEC_SAMPLING_DRAFT_TEMP",
+  "WW_SPEC_VERIFY_HOIST_Q",
+  "WW_SPEC_VERIFY_PREFETCH",
+  "WW_SPEC_VERIFY_SPLIT",
+  "WW_SPLIT_ARGMAX",
+  "WW_STABLE_DOT_WS",
+  "WW_STABLE_DOT_WS_R",
+  "WW_STABLE_DOT_WS_TB",
+  "WW_STEP_TIMING",
+  "WW_THINKING_TEMPERATURE",
+  "WW_THINK_STYLE",
+  "WW_TOKENIZER",
+  "WW_TREE_LOWCONF",
+  "WW_TREE_LOWCONF_DEPTH",
+  "WW_TREE_LOWCONF_MAX_CONF",
+  "WW_TREE_LOWCONF_WIDTH",
+  "WW_VERIFY_MX_TILES",
+  "WW_VERIFY_MX_TILES_UPTO"
+ ],
+ "boot_generation": 0,
+ "backend": "docker",
+ "base": "http://127.0.0.1:8001",
+ "session_env": "WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none WW_FAULT_EXIT_SECONDS=0",
+ "ref_set": "flag-off",
+ "prime_result": {
+  "prime": {
+   "wall_s": 183.5,
+   "prefix_reused_tokens": 0,
+   "requests_started": 6,
+   "hashes": [
+    "1aaacc0f",
+    "8f09b580",
+    "5d7f1662",
+    "88a83d2a",
+    "5ce94bd7",
+    "a104425f"
+   ],
+   "hashes_ok": true,
+   "restored": false
+  },
+  "prime-coding": {
+   "wall_s": 206.6,
+   "prefix_reused_tokens": 2424704,
+   "requests_started": 12,
+   "recorded_a1": [
+    "2aaec29c",
+    "5bf2caa0",
+    "ab034505",
+    "ec7ea5ec",
+    "5c853ab5",
+    "ec8bcaed"
+   ],
+   "equal_flag_off": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "hashes_ok": true,
+   "hashes": "recorded ['2aaec29c', '5bf2caa0', 'ab034505', 'ec7ea5ec', '5c853ab5', 'ec8bcaed']"
+  },
+  "prime-25k": {
+   "wall_s": 24.1,
+   "prefix_reused_tokens": 281600,
+   "requests_started": 12,
+   "hashes_ok": true,
+   "hashes": "recorded (0/2 equal to C2-c6-25k-c6.jsonl)"
+  },
+  "prime-plan1": {
+   "wall_s": 88.5,
+   "prefix_reused_tokens": 307200,
+   "requests_started": 9,
+   "hashes_ok": true,
+   "hashes": {
+    "plan-configurator-state": "621a01bf3ed2614962fc0d78ecef24a45c66031b61f555c961a03a643bfb7f9f"
+   }
+  },
+  "total_s": 502.7,
+  "kind": "cold",
+  "restored": false
+ },
+ "refs": {
+  "set": "flag-off",
+  "a1": [
+   "2aaec29c",
+   "5bf2caa0",
+   "ab034505",
+   "ec7ea5ec",
+   "5c853ab5",
+   "ec8bcaed"
+  ],
+  "recorded": [
+   "prime",
+   "a1",
+   "25k",
+   "needle"
+  ],
+  "record": true,
+  "prime": [
+   "1aaacc0f",
+   "8f09b580",
+   "5d7f1662",
+   "88a83d2a",
+   "5ce94bd7",
+   "a104425f"
+  ],
+  "ref25": {
+   "0": [
+    [
+     "a9e8f3117682d193d426d5368c15cb1644e5cca561d2c3e79221bda4ae60ce13",
+     "d568283f764ce2cdca72c09e320a79add81e62a4a3a26163d95c28915f7cd2f2"
+    ],
+    [
+     "74c2384a419fb55df51ea3507ff223d7ff3d292f20a469f3e67c5a489fa39134",
+     "0c061a63fdf99a2b92f2bc522bd1854c49d7f626f32953fdd467a0bfc9e87101"
+    ],
+    [
+     "6c62d6327ecf0ce0cc77e41780f7b9f44caa3499d48bd03c5d09991c4e29403c",
+     "37621094fee34bb713e933abba7840a5aa5b3c54603f7387b1f4d83650f16677"
+    ],
+    [
+     "9b9574df07d624faf075678896065ee7085f5bbe0ad0de475bfda613c4775f32",
+     "dd16626a58931a99bde5c76eaf1f4ec47a5029b10cc85813ef4e638f8aa9c282"
+    ],
+    [
+     "e109a99b3d084d5b716b7ca867dbaff3a3a5e0c3f6148ab58f4368f5513841cb",
+     "b0d704242562c570057684eaa156e851bc325e1bd020395d4f169368319c2419"
+    ],
+    [
+     "dfc440d1d880b7b90e61f18078292df9cca5e681755de922605071984880024a",
+     "874dec4a2e28516ce104be0f4ed7b65c0f37180c788238d245a7e5e713f9049c"
+    ]
+   ],
+   "1": [
+    [
+     "f89dd5f740add9e9a5b80ff22f6c4b3ddf65ace9d2bd118905b238424ec0b85e",
+     "4b7bb7dbdcc54ac8bd7ea9b7bd7d26ac2aefcebc879255b001bcedf4a1bf9f02"
+    ],
+    [
+     "a49cc1e11a7a893fe8d717ceadc309746dc8119c6cec3fb7d0a98d57e5a5586d",
+     "996565ff5851413cf1cf0db730f8cdba71eaa2f297221495fc005f49623e8a23"
+    ],
+    [
+     "a5c00a122ff251cd9bc18b26f443c1bb1b110e7f95c6f944cb5defa3c0149643",
+     "881ec0c3ea1cd2eaf3abe13bc2cbb8f65a48521d74a00b49b9a02f5480e24359"
+    ],
+    [
+     "a90fc8171a3c85cd748cbe68275d749c149199561f3b0a5a681f45331b7e8ed6",
+     "4579828aee4ce3725326f3ee740a7421f97d0f041b05f2567bca007cc7d88b1f"
+    ],
+    [
+     "434dfc057c4869d744ae412f0d955c3912017f3a6b8a9964ff00f570e95b8295",
+     "b661e1ce3ec2ae46ceac9e5e2b66784787460528b9154db20838a816fddfb7d0"
+    ],
+    [
+     "d47bbabae079d60ca6a6a1826667557384eac465e4245527d7fcca2eef82b5eb",
+     "36172d2b42a8c1d4e3e292d8fe73e99f70c48d3202d38ae8999bbbd04b5e09e3"
+    ]
+   ]
+  }
+ },
+ "end": "2026-12-14T22:44:24-08:00"
+}

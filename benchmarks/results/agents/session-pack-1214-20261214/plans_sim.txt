@@ -1,0 +1,108 @@
+# make_plan: g1 recipe on the 1214 counts (coding x1 + planning x0.5 + planning x0.5, 4900 cold)
+4900 cold experts -> plans/cold-planning-1214.json; per layer min/max 59/194; hot set per device 5250/5210
+benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json: decode routings on cold experts: 2.62% of 9.26395e+06; prompt routings: 0.67% of 2.92035e+08
+benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s1000.json: decode routings on cold experts: 2.91% of 1.60029e+07; prompt routings: 4.64% of 3.64373e+07
+benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s20261210.json: decode routings on cold experts: 2.64% of 1.96826e+07; prompt routings: 2.80% of 1.88237e+07
+benchmarks/results/agents/session-pack-1214-20261214/ST/runs/app.json: decode routings on cold experts: 4.38% of 2.41988e+07; prompt routings: 3.85% of 3.891e+07
+
+# cold shares of each 1214 workload on every plan (make_plan --report on a throwaway rebuild)
+## plans/cold-agent30-1214.json
+cold experts 5296
+  coding.json                  decode cold share  13.82 % of 9.264e+06
+  coding.json                  prompt cold share  22.65 % of 2.92e+08
+  planning-s1000.json          decode cold share   5.69 % of 1.6e+07
+  planning-s1000.json          prompt cold share   9.63 % of 3.644e+07
+  planning-s20261210.json      decode cold share   6.06 % of 1.968e+07
+  planning-s20261210.json      prompt cold share   6.71 % of 1.882e+07
+  app.json                     decode cold share   8.33 % of 2.42e+07
+  app.json                     prompt cold share   9.51 % of 3.891e+07
+## plans/cold-planning.json
+cold experts 4900
+  coding.json                  decode cold share   9.12 % of 9.264e+06
+  coding.json                  prompt cold share   6.21 % of 2.92e+08
+  planning-s1000.json          decode cold share   3.46 % of 1.6e+07
+  planning-s1000.json          prompt cold share   5.85 % of 3.644e+07
+  planning-s20261210.json      decode cold share   3.19 % of 1.968e+07
+  planning-s20261210.json      prompt cold share   3.83 % of 1.882e+07
+  app.json                     decode cold share   6.46 % of 2.42e+07
+  app.json                     prompt cold share   5.99 % of 3.891e+07
+## plans/cold-local.json
+cold experts 4900
+  coding.json                  decode cold share  19.44 % of 9.264e+06
+  coding.json                  prompt cold share   2.07 % of 2.92e+08
+  planning-s1000.json          decode cold share  20.06 % of 1.6e+07
+  planning-s1000.json          prompt cold share  17.65 % of 3.644e+07
+  planning-s20261210.json      decode cold share  20.32 % of 1.968e+07
+  planning-s20261210.json      prompt cold share  17.43 % of 1.882e+07
+  app.json                     decode cold share  14.14 % of 2.42e+07
+  app.json                     prompt cold share  16.22 % of 3.891e+07
+
+# planning s1000 after a coding warm-up, rows 2.85, seed 1
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json:2000, benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s1000.json:4000
+p1214: LFU slots [1201, 953], misses/step 5.52 (second half 4.60), miss layers/step 5.13, distinct/pass 15.86
+agent30: LFU slots [1432, 1118], misses/step 6.69 (second half 5.56), miss layers/step 6.12, distinct/pass 15.86, -20.9 % fewer misses than p1214
+p1017: LFU slots [1215, 939], misses/step 6.04 (second half 5.16), miss layers/step 5.58, distinct/pass 15.86, -12.2 % fewer misses than p1214
+local1017: LFU slots [1232, 922], misses/step 10.80 (second half 9.05), miss layers/step 9.36, distinct/pass 15.86, -96.7 % fewer misses than p1214
+
+# planning s20261210 after a coding warm-up, rows 2.85, seed 1
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json:2000, benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s20261210.json:4000
+p1214: LFU slots [1201, 953], misses/step 4.81 (second half 3.96), miss layers/step 4.53, distinct/pass 15.87
+agent30: LFU slots [1432, 1118], misses/step 5.85 (second half 4.85), miss layers/step 5.43, distinct/pass 15.87, -22.6 % fewer misses than p1214
+p1017: LFU slots [1215, 939], misses/step 5.23 (second half 4.40), miss layers/step 4.90, distinct/pass 15.87, -11.3 % fewer misses than p1214
+local1017: LFU slots [1232, 922], misses/step 9.06 (second half 7.55), miss layers/step 8.05, distinct/pass 15.87, -90.8 % fewer misses than p1214
+
+# planning s1000 after a coding warm-up, rows 2.85, seed 2
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json:2000, benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s1000.json:4000
+p1214: LFU slots [1201, 953], misses/step 5.62 (second half 4.69), miss layers/step 5.21, distinct/pass 15.95
+agent30: LFU slots [1432, 1118], misses/step 6.78 (second half 5.64), miss layers/step 6.19, distinct/pass 15.95, -20.3 % fewer misses than p1214
+p1017: LFU slots [1215, 939], misses/step 6.17 (second half 5.25), miss layers/step 5.69, distinct/pass 15.95, -12.1 % fewer misses than p1214
+local1017: LFU slots [1232, 922], misses/step 10.83 (second half 9.05), miss layers/step 9.40, distinct/pass 15.95, -93.2 % fewer misses than p1214
+
+# planning s20261210 after a coding warm-up, rows 2.85, seed 2
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json:2000, benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s20261210.json:4000
+p1214: LFU slots [1201, 953], misses/step 4.80 (second half 3.95), miss layers/step 4.49, distinct/pass 15.82
+agent30: LFU slots [1432, 1118], misses/step 5.90 (second half 4.90), miss layers/step 5.46, distinct/pass 15.82, -24.0 % fewer misses than p1214
+p1017: LFU slots [1215, 939], misses/step 5.24 (second half 4.44), miss layers/step 4.88, distinct/pass 15.82, -12.5 % fewer misses than p1214
+local1017: LFU slots [1232, 922], misses/step 9.09 (second half 7.63), miss layers/step 8.06, distinct/pass 15.82, -93.1 % fewer misses than p1214
+
+# planning s1000 after a coding warm-up, rows 3.4, seed 1
+slots per device 6451, rows 3.4, phases benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json:2000, benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s1000.json:4000
+p1214: LFU slots [1201, 953], misses/step 6.53 (second half 5.35), miss layers/step 5.98, distinct/pass 18.58
+agent30: LFU slots [1432, 1118], misses/step 7.89 (second half 6.44), miss layers/step 7.11, distinct/pass 18.58, -20.5 % fewer misses than p1214
+p1017: LFU slots [1215, 939], misses/step 7.18 (second half 5.99), miss layers/step 6.53, distinct/pass 18.58, -11.9 % fewer misses than p1214
+local1017: LFU slots [1232, 922], misses/step 12.79 (second half 10.74), miss layers/step 10.82, distinct/pass 18.58, -100.9 % fewer misses than p1214
+
+# planning s20261210 after a coding warm-up, rows 3.4, seed 1
+slots per device 6451, rows 3.4, phases benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json:2000, benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s20261210.json:4000
+p1214: LFU slots [1201, 953], misses/step 5.80 (second half 4.74), miss layers/step 5.34, distinct/pass 18.56
+agent30: LFU slots [1432, 1118], misses/step 7.05 (second half 5.79), miss layers/step 6.41, distinct/pass 18.56, -22.2 % fewer misses than p1214
+p1017: LFU slots [1215, 939], misses/step 6.30 (second half 5.25), miss layers/step 5.77, distinct/pass 18.56, -10.8 % fewer misses than p1214
+local1017: LFU slots [1232, 922], misses/step 10.88 (second half 9.14), miss layers/step 9.38, distinct/pass 18.56, -92.9 % fewer misses than p1214
+
+# planning s1000 after a coding warm-up, rows 3.4, seed 2
+slots per device 6451, rows 3.4, phases benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json:2000, benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s1000.json:4000
+p1214: LFU slots [1201, 953], misses/step 6.58 (second half 5.45), miss layers/step 6.01, distinct/pass 18.60
+agent30: LFU slots [1432, 1118], misses/step 7.98 (second half 6.55), miss layers/step 7.17, distinct/pass 18.60, -20.2 % fewer misses than p1214
+p1017: LFU slots [1215, 939], misses/step 7.21 (second half 6.06), miss layers/step 6.57, distinct/pass 18.60, -11.1 % fewer misses than p1214
+local1017: LFU slots [1232, 922], misses/step 12.78 (second half 10.64), miss layers/step 10.75, distinct/pass 18.60, -95.2 % fewer misses than p1214
+
+# planning s20261210 after a coding warm-up, rows 3.4, seed 2
+slots per device 6451, rows 3.4, phases benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json:2000, benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s20261210.json:4000
+p1214: LFU slots [1201, 953], misses/step 5.71 (second half 4.68), miss layers/step 5.28, distinct/pass 18.59
+agent30: LFU slots [1432, 1118], misses/step 7.02 (second half 5.81), miss layers/step 6.40, distinct/pass 18.59, -24.0 % fewer misses than p1214
+p1017: LFU slots [1215, 939], misses/step 6.30 (second half 5.31), miss layers/step 5.79, distinct/pass 18.59, -13.3 % fewer misses than p1214
+local1017: LFU slots [1232, 922], misses/step 10.78 (second half 9.11), miss layers/step 9.32, distinct/pass 18.59, -94.6 % fewer misses than p1214
+
+# coding after planning (the cost on the coding fixture), rows 2.85
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/session-pack-1214-20261214/ST/runs/planning-s1000.json:2000, benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json:4000
+p1214: LFU slots [1201, 953], misses/step 3.73 (second half 2.75), miss layers/step 3.53, distinct/pass 15.90
+agent30: LFU slots [1432, 1118], misses/step 5.04 (second half 3.76), miss layers/step 4.68, distinct/pass 15.90, -36.9 % fewer misses than p1214
+p1017: LFU slots [1215, 939], misses/step 4.21 (second half 3.06), miss layers/step 3.95, distinct/pass 15.90, -11.3 % fewer misses than p1214
+local1017: LFU slots [1232, 922], misses/step 6.31 (second half 4.81), miss layers/step 5.74, distinct/pass 15.90, -75.1 % fewer misses than p1214
+
+# app-building fixture after coding, rows 2.85
+slots per device 6451, rows 2.85, phases benchmarks/results/agents/session-pack-1214-20261214/ST/runs/coding.json:2000, benchmarks/results/agents/session-pack-1214-20261214/ST/runs/app.json:4000
+p1214: LFU slots [1201, 953], misses/step 4.51 (second half 3.92), miss layers/step 4.24, distinct/pass 16.00
+agent30: LFU slots [1432, 1118], misses/step 5.19 (second half 4.56), miss layers/step 4.86, distinct/pass 16.00, -16.2 % fewer misses than p1214
+p1017: LFU slots [1215, 939], misses/step 4.81 (second half 4.17), miss layers/step 4.52, distinct/pass 16.00, -6.2 % fewer misses than p1214
+local1017: LFU slots [1232, 922], misses/step 7.23 (second half 6.29), miss layers/step 6.57, distinct/pass 16.00, -60.2 % fewer misses than p1214

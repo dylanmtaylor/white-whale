@@ -1,0 +1,22 @@
+2026-12-15T06:04:20.165935256Z prefix tier=ram tokens=256
+2026-12-15T06:04:20.794524284Z prefix tier=ram tokens=256
+2026-12-15T06:04:21.036739176Z prefix tier=ram tokens=256
+2026-12-15T06:04:21.200306811Z prefix tier=ram tokens=256
+2026-12-15T06:04:22.023361585Z prefix tier=ram tokens=64
+2026-12-15T06:04:22.066565978Z prefix tier=ram tokens=64
+2026-12-15T06:04:22.378716112Z prefix tier=ram tokens=704
+2026-12-15T06:04:22.449543218Z prefix tier=ram tokens=704
+2026-12-15T06:04:22.450051081Z prefix tier=ram tokens=704
+2026-12-15T06:04:22.503546317Z prefix tier=ram tokens=704
+2026-12-15T06:04:22.504077290Z prefix tier=ram tokens=704
+2026-12-15T06:04:22.557795317Z prefix tier=ram tokens=704
+2026-12-15T06:04:22.910230689Z prefix tier=ram tokens=320
+2026-12-15T06:04:22.938941037Z prefix tier=ram tokens=320
+2026-12-15T06:04:23.319431604Z prefix tier=ram tokens=320
+2026-12-15T06:04:23.360278955Z prefix tier=ram tokens=320
+2026-12-15T06:04:23.602778138Z prefix tier=ram tokens=320
+2026-12-15T06:04:23.658190064Z prefix tier=ram tokens=320
+2026-12-15T06:04:23.705031996Z prefix tier=ram tokens=320
+2026-12-15T06:04:31.207745703Z prefix tier=ram tokens=51840
+2026-12-15T06:05:55.727623246Z prefix tier=disk tokens=51840 async read_ms=19
+2026-12-15T06:05:57.331680186Z prefix tier=disk tokens=64 async read_ms=1

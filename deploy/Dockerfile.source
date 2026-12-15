@@ -6,7 +6,7 @@
 #
 # Build from the repository root (deploy/build-image.sh source does exactly this):
 #   docker build -f deploy/Dockerfile.source \
-#     --build-context recipe=/mnt/models/dsv41-flash-exl3/recipe \
+#     --build-context recipe=/mnt/models/dsv41-flash-1214-exl3/recipe \
 #     --build-arg REVISION=$(git rev-parse HEAD) -t white-whale:latest .
 # Named contexts:
 #   recipe      REQUIRED: the model pack's recipe/ directory (the pinned Diffbot expert GEMM kernel the

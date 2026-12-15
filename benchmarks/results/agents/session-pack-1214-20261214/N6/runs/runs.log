@@ -1,0 +1,24 @@
+2026-12-15T04:15:29-08:00 N6 holding; /home free 1003G
+2026-12-15T04:15:29-08:00 start t1-A-s1000-0-W
+2026-12-15T04:17:46-08:00 end t1-A-s1000-0-W rc=0
+2026-12-15T04:17:46-08:00 N6 t1-A-s1000-0-W tok/s 202.13 app_steps 6445 metric_steps 6445 hashes {'plan-configurator-state': 'd8cbf5d624d0', 'plan-rust-async': '0a8ffc2ccaf0'} misses 39867 misses/step 6.186 fetch_split/step 5.037 spec {'steps': 6194, 'proposed': 21160, 'accepted': 14383} cap_free_mib 5034
+2026-12-15T04:17:46-08:00 start t1-B-s1000-0-W
+2026-12-15T04:20:31-08:00 end t1-B-s1000-0-W rc=0
+2026-12-15T04:20:31-08:00 N6 t1-B-s1000-0-W tok/s 172.71 app_steps 8087 metric_steps 8087 hashes {'plan-fastapi-review': 'd3610e58ea59', 'plan-dashboard-spec': 'f069ee17d869'} misses 46857 misses/step 5.794 fetch_split/step 4.546 spec {'steps': 7755, 'proposed': 23348, 'accepted': 14468} cap_free_mib 4266
+2026-12-15T04:20:31-08:00 start t1-A-s1000-1-M
+2026-12-15T04:22:32-08:00 end t1-A-s1000-1-M rc=0
+2026-12-15T04:22:32-08:00 N6 t1-A-s1000-1-M tok/s 209.27 app_steps 6427 metric_steps 6427 hashes {'plan-configurator-state': 'd8cbf5d624d0', 'plan-rust-async': '0a8ffc2ccaf0'} misses 34761 misses/step 5.409 fetch_split/step 4.519 spec {'steps': 6194, 'proposed': 21160, 'accepted': 14383} cap_free_mib 2078
+2026-12-15T04:22:32-08:00 start t1-B-s1000-1-M
+2026-12-15T04:24:57-08:00 end t1-B-s1000-1-M rc=0
+2026-12-15T04:24:57-08:00 N6 t1-B-s1000-1-M tok/s 178.63 app_steps 8065 metric_steps 8065 hashes {'plan-fastapi-review': 'd3610e58ea59', 'plan-dashboard-spec': 'f069ee17d869'} misses 39781 misses/step 4.933 fetch_split/step 4.167 spec {'steps': 7755, 'proposed': 23348, 'accepted': 14468} cap_free_mib 2086
+2026-12-15T04:24:57-08:00 start t1-A-s20261210-2-M
+2026-12-15T04:28:29-08:00 end t1-A-s20261210-2-M rc=0
+2026-12-15T04:28:29-08:00 N6 t1-A-s20261210-2-M tok/s 183.53 app_steps 11676 metric_steps 11676 hashes {'plan-configurator-state': '20ce9f8465bc', 'plan-rust-async': 'a2bea9fd5de8'} misses 53350 misses/step 4.569 fetch_split/step 3.871 spec {'steps': 11300, 'proposed': 35596, 'accepted': 22967} cap_free_mib 5026
+2026-12-15T04:28:29-08:00 start t1-B-s20261210-2-M
+2026-12-15T04:33:06-08:00 end t1-B-s20261210-2-M rc=0
+2026-12-15T04:33:06-08:00 N6 t1-B-s20261210-2-M tok/s 177.14 app_steps 15614 metric_steps 15614 hashes {'plan-fastapi-review': 'd33b2eab1cff', 'plan-dashboard-spec': '8e9d70204ce9'} misses 54946 misses/step 3.519 fetch_split/step 2.971 spec {'steps': 15057, 'proposed': 44986, 'accepted': 28386} cap_free_mib 2790
+2026-12-15T04:33:06-08:00 start cg
+2026-12-15T04:33:58-08:00 end cg rc=0
+2026-12-15T04:33:58-08:00 N6 cg tok/s 565.6308074958736 app_steps None metric_steps 1022 hashes {} misses 38605 misses/step 37.774 fetch_split/step 20.459 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 5540
+2026-12-15T04:33:58-08:00 N6 fatal-grep lines: 1; xid=0
+2026-12-15T04:33:58-08:00 release: all runs done

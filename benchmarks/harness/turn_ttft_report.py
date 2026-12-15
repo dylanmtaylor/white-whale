@@ -7,7 +7,7 @@ DIR/report.md and DIR/summary.json and prints the verdict line. Per boot and ste
 user / repeat: TTFT mean / median / p90, Σ TTFT, tail rows, restores at a turn clip); per arm and seed base (t1 =
 t1a + t1b, t2 = t2a + t2b, g = g1 + g2) the same over both halves plus `/metrics` deltas (restores_turn,
 turn_rows_saved, turn_clips, stores per request, RAM tier); the paired chain re-send (B - L per request, per half); the
-identity gates (flag-off hashes = 2bb91304ddcd, cold / seeded re-sends, C3 vs solo, chain determinism, guards, idle);
+identity gates (flag-off hashes = turn_ttft.GREEDY_REF, cold / seeded re-sends, C3 vs solo, chain determinism, guards, idle);
 the co-criteria and the kill rule (section 6).
 """
 import hashlib

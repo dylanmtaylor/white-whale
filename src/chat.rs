@@ -123,6 +123,13 @@ const INVOKE: &str = "<｜DSML｜ invoke name=\"";
 const INVOKE_END: &str = "</｜DSML｜ invoke>";
 const PARAM: &str = "<｜DSML｜ parameter name=\"";
 const PARAM_END: &str = "</｜DSML｜ parameter>";
+/// The eight grounding markers of the 1214 reference encoder (`encoding/encoding.py`
+/// `_GROUNDING_TOKENS`): control tokens inside assistant content, reasoning and tool-call argument
+/// names and values (`Prompt::assistant`); the same spellings in user text, system prompts and tool
+/// results stay ordinary text. Goldens: tests/fixtures/encoding/pack-1214-grounding.json.
+const GROUNDING: [&str; 8] = [
+    "<｜/polygon｜>", "<｜polygon｜>", "<｜/point｜>", "<｜point｜>", "<｜/box｜>", "<｜box｜>", "<｜/ref｜>", "<｜ref｜>",
+];
 
 #[derive(Default)]
 pub struct Prompt(Vec<(String, bool)>);
@@ -140,6 +147,21 @@ impl Prompt {
     }
     fn control(&mut self, s: &str) {
         self.0.push((s.into(), true));
+    }
+    /// Assistant-written text (content, reasoning, tool-call argument names and values): the
+    /// grounding markers become control tokens, everything else is ordinary text (the 1214
+    /// reference's `_assistant_content`).
+    fn assistant(&mut self, mut s: &str) {
+        while let Some((pos, token)) = GROUNDING
+            .iter()
+            .filter_map(|t| s.find(t).map(|i| (i, *t)))
+            .min_by_key(|x| x.0)
+        {
+            self.text(&s[..pos]);
+            self.control(token);
+            s = &s[pos + token.len()..];
+        }
+        self.text(s)
     }
     // Use only on constant template fragments, never on user-provided data.
     fn template(&mut self, mut s: &str) {
@@ -303,13 +325,13 @@ impl Call {
                 p.text("\n");
             }
             p.template(PARAM);
-            p.text(name);
+            p.assistant(name);
             if let Some(s) = val.as_str() {
                 p.text("\" string=\"true\">");
-                p.text(s);
+                p.assistant(s);
             } else {
                 p.text("\" string=\"false\">");
-                p.text(&schema_json(val));
+                p.assistant(&schema_json(val));
             }
             p.template(PARAM_END);
         }
@@ -919,10 +941,10 @@ fn render_blank(
                 calls,
             } => {
                 if keep {
-                    p.text(reason);
+                    p.assistant(reason);
                     p.control(CLOSE)
                 }
-                p.text(text);
+                p.assistant(text);
                 if !calls.is_empty() {
                     call_ids = calls.iter().map(|(id, _)| id.as_str()).collect();
                     p.text("\n\n");
@@ -1941,7 +1963,7 @@ mod tests {
     }
 
     /// CPU only (~1 s). Needs the model pack's tokenizer and `encoding/tests`
-    /// goldens (`WW_PACK`, default `/mnt/models/dsv41-flash-exl3`). Built without
+    /// goldens (`WW_PACK`, default `/mnt/models/dsv41-flash-1214-exl3`). Built without
     /// the pack it is ignored with the reason (build.rs `ww_pack`), never passed;
     /// run with `--include-ignored` and no pack it fails saying so.
     #[test]
@@ -1949,7 +1971,7 @@ mod tests {
     fn checkpoint_goldens_and_plain_control_spelling() {
         use std::{fs, path::PathBuf};
         let pack = PathBuf::from(
-            crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into()),
+            crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-1214-exl3".into()),
         );
         assert!(
             pack.join("tokenizer.json").is_file(),
@@ -2012,6 +2034,58 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// The 1214 reference encoder's goldens (tools/gen_encoding_goldens.py): grounding markers
+    /// are control tokens in assistant content, reasoning and tool-call argument names and values,
+    /// ordinary text in user text, system prompts and tool results. CPU only, no pack needed: the
+    /// engine's segmentation must equal the reference's control-token spans.
+    fn grounding_goldens() -> Vec<Value> {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/encoding/pack-1214-grounding.json")).unwrap();
+        fixture["cases"].as_array().unwrap().clone()
+    }
+
+    #[test]
+    fn grounding_markers_follow_the_1214_reference_segments() {
+        let cases = grounding_goldens();
+        assert_eq!(cases.len(), 5);
+        for case in cases {
+            let (p, _, _) = render(&case["request"]).unwrap();
+            let want: Vec<(String, bool)> = serde_json::from_value(case["segments"].clone()).unwrap();
+            assert_eq!(p.0, want, "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn grounding_markers_are_split_only_in_assistant_text() {
+        let mut p = Prompt::default();
+        p.assistant("a<｜ref｜>b<｜/ref｜><｜box｜><｜ref c");
+        assert_eq!(
+            p.0,
+            [("a", false), ("<｜ref｜>", true), ("b", false), ("<｜/ref｜>", true), ("<｜box｜>", true), ("<｜ref c", false)]
+                .map(|(s, c)| (s.to_owned(), c))
+        );
+        let mut p = Prompt::default();
+        p.text("<｜ref｜>user");
+        assert_eq!(p.0, [("<｜ref｜>user".to_owned(), false)]);
+    }
+
+    /// The same goldens' token ids, through the pack's tokenizer (`WW_PACK`; ignored without it).
+    #[test]
+    #[cfg_attr(not(ww_pack), ignore = "needs the model pack's tokenizer.json (WW_PACK); absent at build time")]
+    fn grounding_goldens_match_the_1214_reference_ids() {
+        let pack = std::path::PathBuf::from(
+            crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-1214-exl3".into()),
+        );
+        let t = Tokenizer::from_file(pack.join("tokenizer.json")).unwrap();
+        let mut plain = t.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        for case in grounding_goldens() {
+            let (p, _, _) = render(&case["request"]).unwrap();
+            let want: Vec<u32> = serde_json::from_value(case["ids"].clone()).unwrap();
+            assert_eq!(p.encode(&t, &plain, None).unwrap(), want, "{}", case["name"]);
+        }
     }
 }
 
@@ -2091,7 +2165,7 @@ mod text_cache_tests {
     #[ignore]
     fn tokenize_speed() {
         let pack = std::path::PathBuf::from(
-            crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into()),
+            crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-1214-exl3".into()),
         );
         let Ok(tok) = tokenizers::Tokenizer::from_file(pack.join("tokenizer.json")) else {
             eprintln!("skipped: no checkpoint tokenizer at {} (set WW_PACK)", pack.display());
