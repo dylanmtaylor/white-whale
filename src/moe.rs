@@ -752,6 +752,10 @@ impl Pressure {
     }
 }
 
+/// The pressure pass's resource name for `WW_TRANSIENT_FLOOR_MIB` checks (its
+/// log line says `floor`, not `OOM`).
+const TRANSIENT_FLOOR_RESOURCE: &str = "transient-floor";
+
 /// `reserve_storage`'s target: a caller's own (scratch recovery, already
 /// raised to the floor by its margin), else the request plus
 /// max(`TRANSIENT_MARGIN`, the transient floor).
@@ -1982,7 +1986,11 @@ impl DeviceCache {
                 Ok(free)
             },
             |target, shortfall| {
-                self.release_pressure(resource, target, Pressure::Plain { reclaim: shortfall }, group_start).map(|_| ())
+                // One line per pass, naming the site; the pass's own line
+                // reads `MoE allocation floor resource=transient-floor`.
+                eprintln!("transient floor: {resource} device={device} target_bytes={target} shortfall_bytes={shortfall}");
+                self.release_pressure(TRANSIENT_FLOOR_RESOURCE, target, Pressure::Plain { reclaim: shortfall }, group_start)
+                    .map(|_| ())
             },
         );
         let restore = cuda(unsafe { cudaSetDevice(original) });
@@ -2036,7 +2044,11 @@ impl DeviceCache {
         })();
         let restore = cuda(unsafe { cudaSetDevice(original) });
         let result = result.and(restore);
-        let trigger = if resource == "plain-reservation" { "reservation" } else { "OOM" };
+        let trigger = match resource {
+            "plain-reservation" => "reservation",
+            TRANSIENT_FLOOR_RESOURCE => "floor",
+            _ => "OOM",
+        };
         let retry = !matches!(pressure, Pressure::Pool { retry_failed: true }) || first_free.is_some_and(|n| final_free > n);
         let outcome = if result.is_err() { "failed" } else if retry { "retry" } else { "exhausted" };
         eprintln!("MoE allocation {trigger} resource={resource} device={} requested_bytes={bytes} physical_free={final_free} evicted_slots={} recovery={outcome}",
