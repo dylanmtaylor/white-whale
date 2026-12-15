@@ -502,14 +502,12 @@ impl GpuBuffer {
             |oom| unsafe {
                 ds4_attn_prepare_buffer(self.device, self.ptr.as_ptr(), capacity, preserve, oom)
             },
-            || {
-                let target = crate::moe::transient_floor::target(capacity, 0, crate::moe::transient_floor::bytes());
-                cache.recover_scratch(self.device, target, op)
-            },
+            || cache.recover_scratch(self.device, capacity, op),
             op,
             self.device,
             capacity,
-        )
+        )?;
+        cache.top_up_floor(self.device, op)
     }
     fn writable(&self, cache: &mut crate::moe::MoeCache, bytes: usize, op: &'static str) -> Result<()> {
         let capacity = unsafe { ds4_attn_growth(self.ptr.as_ptr(), bytes) };
