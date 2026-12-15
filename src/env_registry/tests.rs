@@ -200,8 +200,11 @@ const ADDED_AFTER_RENAME: &[&str] = &[
 ];
 
 /// Production values changed after the rename: (name, fixture value, production.env value).
-const CHANGED_AFTER_RENAME: &[(&str, &str, &str)] =
-    &[("WW_COLD_PLAN", "/plans/cold-local.json", "/plans/cold-planning.json")];
+const CHANGED_AFTER_RENAME: &[(&str, &str, &str)] = &[
+    ("WW_COLD_PLAN", "/plans/cold-local.json", "/plans/cold-planning-1214.json"),
+    // Session pack-1214 (2026-12-15): the released drafter's solo width.
+    ("WW_SPEC_K_SOLO", "9", "6"),
+];
 
 /// The rewritten production env boots with the identical effective configuration.
 #[test]

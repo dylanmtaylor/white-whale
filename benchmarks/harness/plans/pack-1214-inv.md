@@ -46,6 +46,7 @@ discarded warm pass, then seed bases 1000 and 20261210), coding guard C6 404k `-
 - One session driver holds the GPU job lock (fd 9) for the whole session; every test run and harness boot inherits it.
 - GPUs 1, 2 only; Xid before and after every stage, stop on a change; `/home` ≥ 80 GiB; scratch tiers deleted.
 - Builds before the GPU part (test binaries) or between boots, never inside a timed window.
-- Production (`model-cli`, container `white-whale`, image `white-whale:latest` = `9a40c5e`) restored at the end by
-  `MODEL_CLI_NO_UPDATE=1 model-cli switch white-whale` (driver EXIT trap), health 200 and a chat answer checked.
+- Production (container `white-whale`, image `white-whale:latest` = `9a40c5e`, started by the workstation's rotation
+  tool, [workstation](../../../docs/workstation.md)) restored at the end by that tool (driver EXIT trap), health 200 and
+  a chat answer checked.
 - Budget: GPU tests ~1 h; boots ~50 min each, 4–5 boots.

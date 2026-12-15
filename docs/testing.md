@@ -137,6 +137,14 @@ Counts per reason on 2026-12-09:
 | GPU plus an opt-in engine flag | 12 | `WW_PREFILL_LT=1`, `WW_PREFILL_BLAS=1`, `WW_GPU_SLOT_TABLE=1`, `WW_FREE_ALL_DEVICES=1`, `WW_ASYNC_TRANSIENTS=1`, `WW_PROMPT_LANES=2`, `WW_DRAFTER=released` with prefix tiers (the test needs only a drafter, `spec_k > 0`: the 1214 pack's own head is enough); export the flag and run the test by name |
 | Offline helper (`render_requests_for_replay`: `WW_RENDER_IN`, `WW_RENDER_OUT`, `WW_TEST_PACK`) | 1 | not a test |
 
+Added since (dated):
+
+- 2026-12-15 ([session pack-1214-inv](../benchmarks/reports/session-pack-1214-inv-20261215.md)):
+  `model::tests::cuda_first_forward_matches_the_warm_forward` (checkpoint, both GPUs, `WW_FUSE_RESIDUAL=1` and
+  `WW_HC_SIDE_STREAM=1`: run it with `production.env`'s `WW_*`, command in the `tools/test_gpu.sh` header).
+- The same session fixed the three tests that failed on the 1214 pack; they pass with `tools/test_gpu.sh`'s own
+  environment.
+
 No ignored test is slow-on-CPU or flaky. `moe::tests::acquire_host_bench` (host-side benchmark) runs in the default suite.
 
 Pack-dependent CPU tests (since 2026-12-13, [ops review M13](notes/code-review-ops-2026-12-13.md#m13-no-test-ci-the-release-path-is-unverified)):
