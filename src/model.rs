@@ -4655,6 +4655,41 @@ mod tests {
         Ok(())
     }
 
+    /// The first forward after `Model::open` must compute what every later one does (session pack-1214-inv,
+    /// benchmarks/reports/session-pack-1214-inv-20261215.md). The hyper-connection side-stream tail
+    /// (`WW_HC_SIDE_STREAM=1` decode, `WW_PROMPT_PEER_WORK=1` prompt chunks, both at `WW_FUSE_RESIDUAL=1`
+    /// boundaries) uploaded its projection weight on first use inside the side-stream region: a kernel on that
+    /// non-blocking stream could read the weight before the upload landed, so the first request's KV and tokens
+    /// varied from process to process. The same 3-token request twice: tokens and KV snapshot equal. Run with
+    /// production.env's WW_* (as the PDL identity test, tools/test_gpu.sh header) or at least
+    /// `WW_FUSE_RESIDUAL=1 WW_HC_SIDE_STREAM=1 WW_H_BF16=1`; repeat a few times (a race).
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs and WW_FUSE_RESIDUAL=1 WW_HC_SIDE_STREAM=1 (production.env)"]
+    fn cuda_first_forward_matches_the_warm_forward() -> Result<()> {
+        ensure!(
+            residual::fuse_residual() && residual::hc_side_stream()?,
+            "set WW_FUSE_RESIDUAL=1 and WW_HC_SIDE_STREAM=1 (production.env)"
+        );
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json"))
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut model = Model::open(&pack, &tok, [0, 1], 128, 16)?;
+        let run = |model: &mut Model| -> Result<(Vec<u32>, Vec<u8>)> {
+            let mut session = model.start_request(vec![123, 221, 222], 2, 0.)?;
+            let mut out = Vec::new();
+            while !session.finished {
+                out.extend(model.step_batch(&mut [&mut session]).pop().unwrap()?.tokens);
+            }
+            Ok((out, session.cache.encode_snapshot(session.pos)?))
+        };
+        let first = run(&mut model)?;
+        let warm = run(&mut model)?;
+        eprintln!("first forward {:?}, warm {:?}, KV equal: {}", first.0, warm.0, first.1 == warm.1);
+        assert_eq!(first.0, warm.0);
+        ensure!(first.1 == warm.1, "the first forward's KV differs from the warm one");
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires WW_TEST_PACK, a drafter (WW_DRAFTER=released), independent prefix tiers and both inference GPUs"]
     fn deferred_decoder_rebuilds_every_target_and_draft_checkpoint() -> Result<()> {
@@ -4723,7 +4758,10 @@ mod tests {
             }
             assert!(rotated && compared == trial.points.len());
             let mut cached = model.start_request(extended.clone(), 12, 0.)?;
-            assert_eq!(cached.pos, (ids.len() - 1) / chunk * chunk);
+            // The deepest store point of `ids` (`checkpoints()`): its last 64-token block (9,600) since the store
+            // points were decoupled from the prefill chunks (2026-11-27, a day after this test); with chunk 127
+            // that is past the last full chunk (9,525), so the restore resumes mid-chunk.
+            assert_eq!(Some(cached.pos), checkpoints(ids.len(), chunk).last().copied());
             let mut outputs = Vec::new();
             for (session, prune) in [(&mut uncached, false), (&mut cached, true)] {
                 model.prune_prefill_decoder = prune;

@@ -1208,15 +1208,26 @@ mod tests {
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let mut model = Model::open(&pack, &tok, [0, 1], 128, 16)?;
         let inputs = [vec![123, 221, 222], vec![17, 1234], vec![44, 55, 66, 77]];
-        let mut expected = Vec::new();
-        for ids in [&inputs[0], &inputs[2]] {
-            let mut output = Vec::new();
-            model.generate(ids, 2, 0., |id| {
-                output.push(id);
-                true
-            })?;
-            expected.push(output);
+        // The reference is the same three-session batch with every session valid, after one discarded request
+        // (session pack-1214-inv, benchmarks/reports/session-pack-1214-inv-20261215.md): on this test's env the
+        // decode rows depend on the batch size (not on the production decode path), and with WW_FUSE_RESIDUAL=1 the
+        // first forward after Model::open differs from later ones (the server's boot warm-up absorbs it). Solo
+        // references made the result depend on both on the 1214 weights.
+        model.generate(&[9, 10, 11], 2, 0., |_| true)?;
+        let mut valid = inputs
+            .iter()
+            .map(|ids| model.start_request(ids.clone(), 2, 0.))
+            .collect::<Result<Vec<_>>>()?;
+        let mut reference = vec![Vec::new(); valid.len()];
+        for _ in 0..2 {
+            for (ids, step) in reference
+                .iter_mut()
+                .zip(model.step_batch(&mut valid.iter_mut().collect::<Vec<_>>()))
+            {
+                ids.extend(step?.tokens);
+            }
         }
+        let expected = [reference[0].clone(), reference[2].clone()];
 
         let mut sessions = inputs
             .into_iter()
