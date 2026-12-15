@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: Staged White Whale rename: stages 1/1b merged and GPU-validated; stages 2/3 (image, service/container, crate/binary/library, x-ww headers) implemented and CPU-validated, GPU switch and the prefix-tier and checkout moves pending.
+<!-- status: record
+conclusion: Staged White Whale rename: stages 1/1b merged and GPU-validated; stages 2/3 (image, service/container, crate/binary/library, x-ww headers) implemented and CPU-validated, GPU switch and the prefix-tier and checkout moves pending. 2026-12-15: every deprecated alias retired (docs/names.md).
 link: ../../benchmarks/reports/ww-env-validation-20261209.md
 -->
 # White Whale rename: staged plan (2026-12-09)
@@ -680,3 +680,10 @@ Validation (GPU, after stage 2 is live):
 4. Identity: warm-bracket hashes (C1, C6, 25k, 100k needle) are identical to the previous production image; one cold six-client prime lands within the ±8 % noise band (two samples max).
 5. Tooling: `perf_capture.sh` (6 s), `hang/hang_stacks.sh` with `DRY_RUN=1` and then one real stack dump of the running container, and one boot of the `nsys.yml` overlay up to `serving`.
 6. LiteLLM smoke on the three routes; Xid count unchanged.
+
+## 2026-12-15: aliases retired
+
+Every deprecated alias this note kept "for one release cycle" was removed on 2026-12-15 (user decision: only this
+workstation had used the old names; branch `chore/retire-rename-shims`). The list and the replacement of each:
+[names, Rename history](../names.md#rename-history). `tools/env_rename.py` stays for historical files;
+`tools/check_names.py` now fails on the old names everywhere except the historical records.

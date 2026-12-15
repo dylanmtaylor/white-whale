@@ -20,7 +20,7 @@
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=../../tools/ww_env.sh
-source "$ROOT/tools/ww_env.sh"; ww_env_import
+source "$ROOT/tools/ww_env.sh"
 die() { echo "verify_rows: $*" >&2; exit 2; }
 MODE=real
 case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,19p' "$0"; exit 0 ;; esac

@@ -2,12 +2,11 @@
 //! `cargo test --release --features recipe-prefill,flashinfer-prefill` (a plain `cargo test`
 //! fails to link on the `ds_cold_*` / `ds_recipe_*` symbols; pre-existing).
 use super::*;
-use crate::env::{canonical_name, legacy_name, resolve, Source, LEGACY_PREFIX, PREFIX};
+use crate::env::{PREFIX, RETIRED_PREFIX};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     path::{Path, PathBuf},
-    sync::OnceLock,
 };
 
 fn root() -> &'static Path {
@@ -44,7 +43,7 @@ fn rel(p: &Path) -> String {
     p.strip_prefix(root()).unwrap().display().to_string()
 }
 
-/// The alias helpers themselves (and this registry) are exempt from the scans.
+/// The env helpers themselves (and this registry) are exempt from the scans.
 fn exempt(rel: &str) -> bool {
     // tests/engine_top.rs clears the dashboard's client-side names (ww-top/src/config.rs), not engine flags.
     matches!(rel, "src/env.rs" | "src/env_registry.rs" | "native/env_flag.cuh" | "tests/engine_top.rs")
@@ -103,9 +102,9 @@ fn every_flag_named_in_the_sources_is_registered() {
     assert!(stale.is_empty(), "registered but read nowhere (move to UNREAD or drop): {stale:?}");
 }
 
-/// Reads go through the alias helpers only, and no source spells a flag with the legacy prefix.
+/// Reads go through the env helpers only, and no source spells a flag with the retired prefix.
 #[test]
-fn reads_go_through_the_alias_helpers() {
+fn reads_go_through_the_env_helpers() {
     // Built at run time so that this file does not match its own patterns.
     let std_read = ["std::env", "::var"].concat();
     let c_read = ["get", "env("].concat();
@@ -132,8 +131,8 @@ fn reads_go_through_the_alias_helpers() {
                 bad.push(format!("{at}: use build_var: {}", line.trim()));
             }
         }
-        for name in literals(&text, LEGACY_PREFIX) {
-            bad.push(format!("{r}: legacy literal {name} (use {})", canonical_name(name)));
+        for name in literals(&text, RETIRED_PREFIX) {
+            bad.push(format!("{r}: retired-prefix literal {name} (use {PREFIX}{})", &name[RETIRED_PREFIX.len()..]));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -149,117 +148,6 @@ fn parse_env_file(path: &str) -> BTreeMap<String, OsString> {
             (k.to_string(), OsString::from(v))
         })
         .collect()
-}
-
-static OLD: OnceLock<BTreeMap<String, OsString>> = OnceLock::new();
-static NEW: OnceLock<BTreeMap<String, OsString>> = OnceLock::new();
-/// The production env before the rename (`DS4_*`, copied verbatim) and today's (`WW_*`).
-fn old() -> &'static BTreeMap<String, OsString> {
-    OLD.get_or_init(|| parse_env_file("tests/fixtures/production.ds4.env"))
-}
-/// production.env without the settings added after the rename (the comparable part), with the
-/// values changed after the rename mapped back to the fixture's.
-fn new() -> &'static BTreeMap<String, OsString> {
-    NEW.get_or_init(|| {
-        let mut m = parse_env_file("benchmarks/harness/production.env");
-        for name in ADDED_AFTER_RENAME {
-            m.remove(*name);
-        }
-        for (name, before, now) in CHANGED_AFTER_RENAME {
-            if m.get(*name).is_some_and(|v| v == *now) {
-                m.insert((*name).to_string(), OsString::from(*before));
-            }
-        }
-        m
-    })
-}
-fn old_env(name: &str) -> Option<String> {
-    resolve(name, |n| old().get(n).cloned()).value.map(|v| v.into_string().unwrap())
-}
-fn new_env(name: &str) -> Option<String> {
-    resolve(name, |n| new().get(n).cloned()).value.map(|v| v.into_string().unwrap())
-}
-
-/// Production settings added after the rename: in production.env only (the fixture is a verbatim
-/// pre-rename copy and stays one).
-const ADDED_AFTER_RENAME: &[&str] = &[
-    "WW_THINK_STYLE",
-    "WW_PREFIX_SHARE",
-    "WW_COLD_RESIDENT_FIRST",
-    "WW_PREFIX_TURN_STEPS",
-    "WW_SPEC_VERIFY_SPLIT",
-    "WW_IDLE_OWN_OUTPUT",
-    "WW_PDL",
-    "WW_PREFIX_SHARE_EXTENT",
-    "WW_PREFIX_EVICT",
-    "WW_PREFIX_RESTORE_ASYNC",
-    "WW_TOKENIZER",
-    "WW_SPEC_VERIFY_PREFETCH",
-    "WW_DECODE_FUSE",
-    "WW_PREFIX_QUEUE_PIN",
-];
-
-/// Production values changed after the rename: (name, fixture value, production.env value).
-const CHANGED_AFTER_RENAME: &[(&str, &str, &str)] =
-    &[("WW_COLD_PLAN", "/plans/cold-local.json", "/plans/cold-planning.json")];
-
-/// The rewritten production env boots with the identical effective configuration.
-#[test]
-fn old_and_new_production_env_resolve_identically() {
-    let (old, new) = (old(), new());
-    assert!(old.keys().all(|k| !k.starts_with(PREFIX)), "the fixture is the pre-rename file");
-    assert!(new.keys().all(|k| !k.starts_with(LEGACY_PREFIX)), "production.env still has legacy names");
-    let full = parse_env_file("benchmarks/harness/production.env");
-    for name in ADDED_AFTER_RENAME {
-        assert!(full.contains_key(*name) && is_known(name), "{name}: listed as added but not a production.env flag");
-    }
-    for (name, _, now) in CHANGED_AFTER_RENAME {
-        assert_eq!(full.get(*name).and_then(|v| v.to_str()), Some(*now), "{name}: listed as changed");
-    }
-    // Same settings, key by key, once the old names are mapped.
-    let mapped: BTreeMap<String, OsString> = old.iter().map(|(k, v)| (canonical_name(k), v.clone())).collect();
-    assert_eq!(&mapped, new);
-    // Every setting is a known flag.
-    let unknown: Vec<_> = new.keys().filter(|k| k.starts_with(PREFIX) && !is_known(k)).collect();
-    assert!(unknown.is_empty(), "production.env names unknown flags: {unknown:?}");
-    // Every registered flag resolves to the same value from either file, through the alias.
-    for name in FLAGS.iter().chain(UNREAD) {
-        let a = resolve(name, |n| old.get(n).cloned());
-        let b = resolve(name, |n| new.get(n).cloned());
-        assert_eq!(a.value, b.value, "{name}");
-        assert!(matches!(a.source, Source::Legacy | Source::Unset), "{name}: {:?}", a.source);
-        assert!(matches!(b.source, Source::Canonical | Source::Unset), "{name}: {:?}", b.source);
-        assert_eq!(a.source == Source::Unset, b.source == Source::Unset, "{name}");
-        if a.source == Source::Legacy {
-            assert!(old.contains_key(&legacy_name(name).unwrap()));
-        }
-    }
-    // Non-prefixed settings (CUDA_*) are untouched.
-    for (k, v) in new.iter().filter(|(k, _)| !k.starts_with(PREFIX)) {
-        assert_eq!(old.get(k), Some(v), "{k}");
-    }
-}
-
-/// The runtime-flag store (`/admin/flags`) and the decode arena v2 allow-list see the same boot
-/// values from either file.
-#[test]
-fn runtime_flags_and_arena_audit_agree_on_both_files() {
-    use crate::runtime_flags::{Store, FLAGS as SWITCHABLE};
-    fn none() -> Option<String> {
-        None
-    }
-    fn no_audit(_: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-        None
-    }
-    let a = Store::new(&SWITCHABLE, old_env, none, no_audit);
-    let b = Store::new(&SWITCHABLE, new_env, none, no_audit);
-    assert_eq!(a.boot(), b.boot());
-    assert_eq!(a.snapshot(), b.snapshot());
-    assert!(b.snapshot()["flags"].as_object().unwrap().keys().all(|k| k.starts_with(PREFIX)));
-    assert_eq!(
-        crate::runtime::decode_arena_v2::refusal(old_env),
-        crate::runtime::decode_arena_v2::refusal(new_env)
-    );
 }
 
 // ---- CONFIGURATION.md metadata (tools/configuration.toml, rendered by tools/gen_configuration.py) ----
@@ -785,13 +673,24 @@ fn unknown_names_are_reported() {
         .collect();
     assert_eq!(unknown_names(names.iter().copied()), Vec::<String>::new());
     assert_eq!(unknown_names(["WW_DECODE_FUZE", "WW_DECODE_FUSE", "WW_DECODE_FUZE"]), vec!["WW_DECODE_FUZE"]);
-    // A warning by default, fatal with WW_STRICT_ENV=1. Legacy names are mapped before
-    // (env::normalize_process_env), so a legacy-prefix typo shows under its WW_ name.
+    // A warning by default, fatal with WW_STRICT_ENV=1.
     let env = pairs(&[("WW_DECODE_FUZE", "hop"), ("WW_DECODE_FUSE", "hop")]);
     let warn = verdict(&env, &[], false).unwrap();
     assert_eq!(warn.len(), 1);
     assert!(warn[0].contains("WW_DECODE_FUZE") && warn[0].contains("WW_STRICT_ENV=1"), "{warn:?}");
     assert!(verdict(&env, &[], true).unwrap_err().contains("unknown WW_* names (WW_STRICT_ENV=1): WW_DECODE_FUZE"));
+    // The retired pre-rename prefix (2026-12-15) is an unknown name too, even for a registered flag,
+    // and the line names its replacement; a valid WW_ value beside it is unaffected.
+    let old = [RETIRED_PREFIX, "DECODE_FUSE"].concat();
+    assert_eq!(unknown_names([old.as_str(), "WW_DECODE_FUSE", RETIRED_PREFIX]), vec![old.clone()]);
+    let env = pairs(&[(old.as_str(), "hop"), ("WW_DECODE_FUSE", "hop")]);
+    let warn = verdict(&env, &[], false).unwrap();
+    assert_eq!(warn.len(), 1, "{warn:?}");
+    assert!(warn[0].contains(&format!("{old} (retired prefix, use WW_DECODE_FUSE)")), "{warn:?}");
+    let err = verdict(&env, &[], true).unwrap_err();
+    assert!(err.contains("(WW_STRICT_ENV=1)") && err.contains(&old), "{err}");
+    // An invalid value under the retired name is not parsed (it is never read).
+    assert!(verdict(&pairs(&[(old.as_str(), "bogus")]), &[], false).is_ok());
     assert!(verdict(&pairs(&[("WW_STRICT_ENV", "yes")]), &[], false).is_err(), "WW_STRICT_ENV is a 0/1 switch");
     // Every name the harness and the tools use is known or external.
     let mut unknown = BTreeSet::new();

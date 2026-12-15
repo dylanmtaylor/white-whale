@@ -21,8 +21,7 @@
 #   cd <worktree> && cargo build --release --locked --features recipe-prefill,flashinfer-prefill \
 #     && docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
 #        -t white-whale:tp2-r71-conftrace-$(git rev-parse --short HEAD) .
-# (the Dockerfile copies target/release/white-whale (ds4-flash-rs before the rename's stage 3): build without
-# CARGO_TARGET_DIR, or copy the binary there).
+# (the Dockerfile copies target/release/white-whale: build without CARGO_TARGET_DIR, or copy the binary there).
 # The production image (ds4-flash-rs:tp2-r71-20261206) also works but prints the legacy line (kept/accepted/scores,
 # learned rounds only): C1 is then fine, C6 / 25k can be attributed per phase only.
 #
@@ -37,14 +36,13 @@ set -u
 HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HARNESS/../.." && pwd)"
 # shellcheck source=../../tools/ww_env.sh
-source "$REPO/tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
+source "$REPO/tools/ww_env.sh"
 IMAGE=ds4-flash-rs:tp2-r71-20261206
 ESSAY=0
 O=$REPO/benchmarks/results/agents/conf-trace-$(date +%Y%m%d)
 extra=()
 for a in "$@"; do
-    a=$(ww_env_kv "$a")
-    case $a in
+        case $a in
         WW_IMAGE=*) IMAGE=${a#WW_IMAGE=} ;;
         ESSAY=*) ESSAY=${a#ESSAY=} ;;
         OUT=*) O=${a#OUT=} ;;

@@ -72,8 +72,8 @@ class Links(unittest.TestCase):
 class NoManualRoll(unittest.TestCase):
     """Ops review pass 5, T1: no command block outside the dated records rolls production by hand (a build or tag of
     the moving tags, a recreate of the production container); the roll is docs/operate.md "Image selection"."""
-    ROLL = re.compile(r"docker build\b.*-t\s+(white-whale:latest|ds4-flash-rs:ww-env-latest)"
-                      r"|docker tag\s+\S+\s+(white-whale:latest|ds4-flash-rs:ww-env-latest)"
+    ROLL = re.compile(r"docker build\b.*-t\s+white-whale:latest"
+                      r"|docker tag\s+\S+\s+white-whale:latest"
                       r"|docker\s+compose\b.*\bup\b.*--force-recreate")
 
     def test_no_manual_roll_in_command_blocks(self):

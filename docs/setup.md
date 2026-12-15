@@ -105,10 +105,10 @@ chmod 600 deploy/.env
 `tools/ww up` creates this directory; with plain Compose, create it once before the first start:
 
 ```sh
-mkdir -p ~/.cache/ds4-flash-rs/prefix && chmod 700 ~/.cache/ds4-flash-rs/prefix
+mkdir -p ~/.cache/white-whale/prefix && chmod 700 ~/.cache/white-whale/prefix
 ```
 
-- **Path:** the default is `$HOME/.cache/ds4-flash-rs/prefix`, the pre-rename path kept for one release cycle; `WW_HOST_PREFIX_DIR` moves it.
+- **Path:** the default is `$HOME/.cache/white-whale/prefix` (since 2026-12-15; before it, the pre-rename path, [names](names.md)); `WW_HOST_PREFIX_DIR` moves it.
 - **Must exist:** the bind has `create_host_path: false`, so a missing directory fails the start.
 - **Owner:** the container runs as `WW_RUN_UID:WW_RUN_GID` (default `1000:1000`), which must be able to write it. If `id -u` / `id -g` differ, set `WW_RUN_UID=$(id -u)` and `WW_RUN_GID=$(id -g)` in `deploy/.env`, or `sudo chown 1000:1000` the directory. The engine refuses to boot on a tier it cannot write.
 - **Size:** ~192 GiB on NVMe: 64 GiB of [prefix](glossary.md#prefix-tier) snapshots (`*.kv`, kept across restarts) and the 128 GiB live-KV swap (`live/`). Contents, upgrades and the wipe rule: [Operate, Prefix tier and live swap](operate.md#prefix-tier-and-live-swap).
@@ -215,7 +215,7 @@ Build the image from this checkout and run it with `tools/ww` (development, or a
 
 `deploy/build-image.sh` builds the current checkout (revision label = `git rev-parse HEAD`) and reads unset build names from the env files (`deploy/.env` and the file its `WW_ENV_FILE` line bridges).
 
-- **Tags:** `white-whale:<short sha>` (or the tag argument) and nothing else. Only `LATEST=1` also moves `white-whale:latest` (the Compose default) and the deprecated alias `ds4-flash-rs:ww-env-latest`, from any checkout (since 2026-12-13, [ops review pass 4, S1](notes/code-review-ops-pass4-2026-12-13.md#s1-the-latest-rule-still-does-not-fire-when-a-roll-happens)).
+- **Tags:** `white-whale:<short sha>` (or the tag argument) and nothing else. Only `LATEST=1` also moves `white-whale:latest` (the Compose default), from any checkout (since 2026-12-13, [ops review pass 4, S1](notes/code-review-ops-pass4-2026-12-13.md#s1-the-latest-rule-still-does-not-fire-when-a-roll-happens)).
 - **Without `LATEST=1`** it prints the two ways to run the build: `LATEST=1 deploy/build-image.sh …` (production follows `white-whale:latest`) or `tools/ww switch-image white-whale:<short sha>` (a pin). A pin in the env files or the shell is named; it changes no tag.
 - **Uncommitted changes or untracked files** only print a warning that names them: the image carries them under HEAD's revision label.
 - Which image production runs: [Operate, Image selection](operate.md#image-selection).

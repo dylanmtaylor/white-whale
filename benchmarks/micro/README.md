@@ -111,3 +111,7 @@ rustc -O --edition 2021 benchmarks/micro/env-read-cost-20261213.rs -o /tmp/env-r
 ```
 
 Results: [`benchmarks/results/agents/env-parsing-20261213/env-read-cost.txt`](../results/agents/env-parsing-20261213/env-read-cost.txt).
+
+2026-12-15: the env-prefix alias it measures was retired ([names](../../docs/names.md)), so the file no longer compiles
+against HEAD's `src/env.rs`. To rerun it, put `git show 443c3ecc:src/env.rs` at the `#[path]` it names (a scratch
+worktree at that commit).

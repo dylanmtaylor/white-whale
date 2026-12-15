@@ -1,6 +1,7 @@
-"""CPU tests for the WW_* environment prefix and its legacy DS4_* alias in the tooling
-(tools/ww_env.py, tools/ww_env.sh, tools/env_rename.py; docs/notes/rename-white-whale-2026-12-09.md, "Stage 1b").
-The Rust and native helpers are tested by `cargo test env` (src/env.rs, src/env_registry/tests.rs)."""
+"""CPU tests for the WW_* environment prefix in the tooling (tools/ww_env.py, tools/ww_env.sh) and the converter for
+historical DS4_* files (tools/env_rename.py). The pre-rename DS4_* alias was retired on 2026-12-15 (docs/names.md):
+these tests check that nothing reads it any more. The Rust side is tested by `cargo test env` (src/env.rs,
+src/env_registry/tests.rs)."""
 import _sandbox  # noqa: F401,I001  (first import: the test sandbox, tests/_sandbox.py)
 import io
 import os
@@ -18,50 +19,43 @@ import ww_env  # noqa: E402  # type: ignore
 
 OLD_PROD = REPO / "tests" / "fixtures" / "production.ds4.env"
 NEW_PROD = REPO / "benchmarks" / "harness" / "production.env"
-L = ww_env.LEGACY_PREFIX
+L = ww_env.RETIRED_PREFIX
 
 
 class Helper(unittest.TestCase):
-    def setUp(self):
-        ww_env._reported.clear()
-
-    def test_names(self):
-        self.assertEqual(ww_env.legacy_name("WW_SPEC_K"), L + "SPEC_K")
-        self.assertIsNone(ww_env.legacy_name("HOME"))
-        self.assertEqual(ww_env.canonical_name(L + "SPEC_K"), "WW_SPEC_K")
-        self.assertEqual(ww_env.canonical_name("CUDA_VISIBLE_DEVICES"), "CUDA_VISIBLE_DEVICES")
-
-    def test_resolution_and_one_line_per_variable(self):
-        env = {L + "A": "1", "WW_B": "2", L + "B": "3", "WW_C": "4", L + "C": "4", "WW_D": "5"}
+    def test_the_retired_prefix_is_not_read(self):
+        env = {L + "A": "1", "WW_B": "2", L + "B": "3"}
         err = io.StringIO()
         with redirect_stderr(err):
-            self.assertEqual(ww_env.get("WW_A", environ=env), "1")
-            self.assertEqual(ww_env.get("WW_A", environ=env), "1")
+            self.assertIsNone(ww_env.get("WW_A", environ=env))
+            self.assertEqual(ww_env.get("WW_A", "dflt", environ=env), "dflt")
             self.assertEqual(ww_env.get("WW_B", environ=env), "2")
-            self.assertEqual(ww_env.get("WW_C", environ=env), "4")
-            self.assertEqual(ww_env.get("WW_D", environ=env), "5")
-            self.assertEqual(ww_env.get("WW_E", "dflt", environ=env), "dflt")
-        lines = err.getvalue().splitlines()
-        self.assertEqual(lines, [f"env: {L}A is deprecated, use WW_A",
-                                 f"env: warning: WW_B and {L}B are both set and differ; using WW_B ({L}B is deprecated)",
-                                 f"env: {L}C is deprecated, use WW_C"])
-
-    def test_normalize_keeps_order_and_ww_wins(self):
-        with redirect_stderr(io.StringIO()):
-            self.assertEqual(ww_env.normalize({L + "A": "1", "X": "2"}), {"WW_A": "1", "X": "2"})
-            self.assertEqual(ww_env.normalize({L + "A": "1", "WW_A": "2"}), {"WW_A": "2"})
-            self.assertEqual(ww_env.normalize({"WW_A": "2", L + "A": "1"}), {"WW_A": "2"})
+        self.assertEqual(err.getvalue(), "")
+        for gone in ("legacy_name", "canonical_name", "normalize", "resolve", "LEGACY_PREFIX"):
+            self.assertFalse(hasattr(ww_env, gone), gone)
 
 
 class Harness(unittest.TestCase):
-    def test_arm_specs_and_mock_posts_take_legacy_names(self):
+    def test_arm_specs_and_mock_posts_refuse_retired_names(self):
         sys.path.insert(0, str(REPO / "benchmarks" / "harness"))
-        import mock_engine  # pyright: ignore[reportMissingImports]  # noqa: F401 (imports warm_bracket)
+        import mock_engine  # pyright: ignore[reportMissingImports]
         import warm_bracket as wb  # pyright: ignore[reportMissingImports]
-        with redirect_stderr(io.StringIO()):
-            self.assertEqual(wb.parse_arm(f"X:{L}A=1,{L}U=attn,route")["set"], {"WW_A": "1", "WW_U": "attn,route"})
-            with self.assertRaisesRegex(wb.PlanError, "twice"):
-                wb.parse_arm(f"X:{L}A=1,WW_A=2")
+        self.assertEqual(wb.parse_arm("X:WW_A=1,WW_U=attn,route")["set"], {"WW_A": "1", "WW_U": "attn,route"})
+        with self.assertRaisesRegex(wb.PlanError, f"{L}A uses the retired {L} prefix \\(use WW_A\\)"):
+            wb.parse_arm(f"X:{L}A=1")
+        flag = next(iter(sorted(mock_engine.SWITCHABLE)))
+        engine = mock_engine.State.__new__(mock_engine.State)  # refused before any state is touched
+        code, body = engine.set_flags({L + flag[len("WW_"):]: ""})
+        self.assertEqual(code, 400, body)
+        self.assertIn("unknown flag", body["error"])
+
+    def test_apply_env_refuses_a_retired_name(self):
+        lib = REPO / "benchmarks" / "harness" / "lib.sh"
+        env = _sandbox.env(WW_BENCH_OUT=str(Path(__import__("tempfile").mkdtemp()) / "out"))
+        r = subprocess.run(["bash", "-c", f"source {lib}; export WW_IMAGE=x; apply_env {L}SPEC_K=3; echo rc=$?"],
+                           capture_output=True, text=True, env=env)
+        self.assertIn("rc=2", r.stdout, r.stderr)
+        self.assertIn(f"{L}SPEC_K=3: the {L} prefix is retired; use WW_SPEC_K", r.stderr)
 
 
 class GateScript(unittest.TestCase):
@@ -166,34 +160,14 @@ class Sources(unittest.TestCase):
                for i, line in enumerate((REPO / f).read_text().splitlines(), 1) if direct.search(line)]
         self.assertEqual(bad, [], "read WW_* names with ww_env.get (tools/ww_env.py)")
 
-    def test_bash_drivers_import_the_alias(self):
-        reads = re.compile(r"\$\{?WW_")
-        bad = []
-        for f in self.files(".sh"):
-            text = (REPO / f).read_text()
-            if f == "tools/ww_env.sh" or not reads.search(text):
-                continue
-            if "ww_env_import" not in text and "lib.sh" not in text:
-                bad.append(f)
-        self.assertEqual(bad, [], "scripts that read WW_* must source tools/ww_env.sh (or lib.sh)")
-
-    def test_bash_helper_exports_an_unexported_ww_value(self):
-        script = (f'source {REPO}/tools/ww_env.sh; WW_Z=shell; export {L}Z=old; ww_env_import; '
+    def test_bash_helpers_no_longer_map_the_retired_prefix(self):
+        script = (f'source {REPO}/tools/ww_env.sh; export {L}Z=old; '
+                  'type ww_env_import ww_env_kv >/dev/null 2>&1 && echo defined; '
                   f'bash -c \'echo "child=${{WW_Z:-}}/${{{L}Z:-}}"\'')
         env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"}
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
-        self.assertEqual(r.stdout.strip(), "child=shell/", r.stderr)
-
-    def test_bash_helper(self):
-        script = (f'source {REPO}/tools/ww_env.sh; export {L}FOO=1 WW_BAR=2 {L}BAR=3; ww_env_import; ww_env_import; '
-                  f'env | grep -E "^(WW|{L[:-1]})_(FOO|BAR)=" | sort; echo "kept=${L}FOO"; ww_env_kv {L}Q=a=b; ww_env_kv X=1')
-        env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"}
-        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.splitlines(), ["WW_BAR=2", "WW_FOO=1", "kept=1", "WW_Q=a=b", "X=1"])
-        self.assertEqual(r.stderr.splitlines(), [
-            f"env: warning: WW_BAR and {L}BAR are both set and differ; using WW_BAR ({L}BAR is deprecated)",
-            f"env: {L}FOO is deprecated, use WW_FOO", f"env: {L}Q is deprecated, use WW_Q"])
+        self.assertEqual(r.stdout.strip(), "child=/old", r.stderr)
+        self.assertEqual(r.stderr, "")
 
 
 if __name__ == "__main__":

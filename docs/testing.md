@@ -47,7 +47,7 @@ No test reaches the host's docker, GPUs or systemd, production, or the real buil
 | Private paths | `WW_MEASURING_FILE`, `WW_MEASURING_PROTOCOL`, `WW_GPU_LOCK`, `WW_BUILD_LOCK`, `WW_BUILD_STATE_DIR`, `WW_BUILD_TARGET` in a temporary directory; `WW_BUILD_SCOPE=0`; `WW_PROD_REPO` a scratch checkout whose `tools/ww` is a deny stub; `WW_RESTORE_CMD` a deny stub |
 | Stub engine | `WW_TEST_SANDBOX_BASE`: a loopback HTTP server (`/health`, `/v1/models`). `tools/ww`, `tools/ww_env.py`, `lib.sh` and `warm_bracket.sh` use it instead of `127.0.0.1:8001` when neither `WW_BASE` nor `WW_PORT` is set |
 | Second belt | `WW_TEST_SANDBOX=1` makes the production commands refuse ([details](#second-belt-ww_test_sandbox1)) |
-| `_sandbox.env(**extra)` | The one environment helper: strips `SHELLOPTS` and every `WW_*` and legacy-prefix name, re-applies the sandbox settings, then `extra`. `ww=True` leaves `WW_TEST_SANDBOX` out for a test that drives `tools/ww up` / `down` against its own fake docker |
+| `_sandbox.env(**extra)` | The one environment helper: strips `SHELLOPTS` and every `WW_*` and retired-prefix name, re-applies the sandbox settings, then `extra`. `ww=True` leaves `WW_TEST_SANDBOX` out for a test that drives `tools/ww up` / `down` against its own fake docker |
 | Verdict | A test that reached a deny stub fails, unless it is decorated with `_sandbox.expect_blocked(NAME)` ([details](#verdict)) |
 
 #### Second belt (`WW_TEST_SANDBOX=1`)

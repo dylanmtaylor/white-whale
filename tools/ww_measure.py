@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # runs under python3 -I
-import ww_env  # noqa: E402  (WW_* names, legacy-prefix alias)
+import ww_env  # noqa: E402  (WW_* names)
 
 _depth = 0
 

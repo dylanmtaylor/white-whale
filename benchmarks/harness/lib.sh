@@ -10,8 +10,7 @@
 #   WW_PORT          engine port (default 8001); WW_BASE overrides the whole URL (http://127.0.0.1:$WW_PORT)
 #   WW_IMAGE         required when starting a server, e.g. white-whale:latest or white-whale:<sha>
 #   WW_PROD_CONTAINER  production container stopped before a run (default: container_name in compose.yml,
-#                     white-whale; the pre-rename name dsv41-flash-rust is also stopped if it still runs,
-#                     one release cycle)
+#                     white-whale)
 #   WW_RESTORE_CMD   command run by restore_production (default: $PROD_REPO/tools/ww up, i.e. compose.yml +
 #                     deploy/profiles/tp2-prefill.yml with that checkout's env files); output in $OUT/restore.log
 #   WW_PROD_REPO     checkout production starts from (its tools/ww, compose files, plans/ and deploy/.env;
@@ -43,9 +42,9 @@ if [ "${WW_TEST_SANDBOX:-}" = 1 ] && ! { [ -n "${WW_TEST_SANDBOX_DIR:-}" ] && [ 
 fi
 HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HARNESS/../.." && pwd)"
-# WW_* names; legacy-prefix exports and ENV=VAL arguments are mapped (one deprecation line each).
+# WW_* names only; apply_env refuses an ENV=VAL argument with the retired DS4_ prefix (docs/names.md).
 # shellcheck source=../../tools/ww_env.sh
-source "$REPO/tools/ww_env.sh"; ww_env_import
+source "$REPO/tools/ww_env.sh"
 # Production checkout (WW_PROD_REPO above): a harness run from a linked worktree must not restore production from
 # the worktree, where `tools/ww up` refuses (no deploy/.env) and plans/ disappears with the worktree.
 PROD_REPO=${WW_PROD_REPO:-$REPO}
@@ -72,12 +71,10 @@ SERVICE=white-whale-bench
 # remove PRODUCTION and `ww down` would remove the harness engine. Every harness compose call goes through
 # compose() below, which always passes -p.
 HARNESS_PROJECT=white-whale-bench
-# Production containers: WW_PROD_CONTAINER (default: compose.yml's container_name), plus the pre-rename name until
-# every host switched (rename note, stage 2; drop dsv41-flash-rust after one release cycle).
+# Production containers: WW_PROD_CONTAINER (default: compose.yml's container_name).
 PROD_DEFAULT=$(sed -n 's/^ *container_name: *\([^ #]*\).*/\1/p' "$PROD_REPO/compose.yml" | head -1)
 PROD_DEFAULT=${PROD_DEFAULT:-white-whale}
 PROD_CONTAINERS=("${WW_PROD_CONTAINER:-$PROD_DEFAULT}")
-[ "${PROD_CONTAINERS[0]}" = dsv41-flash-rust ] || PROD_CONTAINERS+=(dsv41-flash-rust)
 mkdir -p "$OUT" "$OUT/prefix-scratch"
 OUT="$(cd "$OUT" && pwd)"; export WW_BENCH_OUT="$OUT"
 # Session marker: stop_production records that it stopped production, so a later run of the same session (whose own
@@ -188,7 +185,7 @@ if [[ $0 == *.sh ]] && [ "$(basename "$0")" != lib.sh ] && [ "$(cd "$(dirname "$
 fi
 
 # Machine-setup names Compose interpolates (docs/notes/portability-2026-12-09.md) and the harness exports. They must
-# never reach the production stack: restore_production strips them (plus every exported WW_* (or legacy-prefix) flag that
+# never reach the production stack: restore_production strips them (plus every exported WW_* flag that
 # apply_env or ENV=VAL arguments set), because the shell environment overrides the env files in Compose.
 SETUP_VARS=(WW_HOST_PREFIX_DIR WW_PLANS_DIR WW_GPUS WW_PORT WW_MODEL_DIR WW_CUDA_DIR WW_HOST_CUDA_TARGET WW_API_KEY
             WW_TP2_IMAGE WW_EXTRA_COMPOSE WW_RUN_UID WW_RUN_GID WW_CPUEXP_DIR WW_PREFILL_CHUNK RAYON_NUM_THREADS)
@@ -273,14 +270,18 @@ FATAL_RE='error 700|terminating worker|illegal memory|Could not retire|LSE write
 apply_env() {
     set -a; source "$HARNESS/production.env"; set +a
     local pin; for pin in "${HARNESS_PINS[@]}"; do export "$pin"; done
-    local kv; for kv in "$@"; do export "$(ww_env_kv "$kv")"; done
+    local kv; for kv in "$@"; do
+        # the retired pre-rename prefix (2026-12-15, docs/names.md): the engine would ignore it and boot on the default
+        case $kv in DS4_*) echo "apply_env: $kv: the DS4_ prefix is retired; use WW_${kv#DS4_}" >&2; return 2 ;; esac  # ww-env: legacy
+        export "$kv"
+    done
     export WW_TP2_IMAGE="${WW_IMAGE:?set WW_IMAGE to the engine image under test}"
     export WW_HOST_PREFIX_DIR="$OUT/prefix-scratch" WW_PLANS_DIR="$REPO/plans"
     export WW_RUN_UID=$(id -u) WW_RUN_GID=$(id -g)
 }
 
 # production_env CMD...: run CMD without any harness setting: every SETUP_VARS name and every exported
-# WW_* name (and legacy-prefix name) is removed (the production compose would otherwise pick them up over the env
+# WW_* name is removed (the production compose would otherwise pick them up over the env
 # files). WW_ENV_FILE stays: it names the env files (and the key) production starts with, not a server setting. So do
 # the test sandbox's WW_TEST_SANDBOX* names (tests/_sandbox.py): tools/ww refuses up / down under WW_TEST_SANDBOX=1.
 # And WW_GPU_LOCK: `tools/ww up` takes the lock this run holds (reentrant: the run is its ancestor), never another
@@ -288,7 +289,7 @@ apply_env() {
 production_env() {
     local unset=(-u SHELLOPTS) n
     for n in "${SETUP_VARS[@]}" $(compgen -e); do
-        case $n in WW_ENV_FILE|WW_GPU_LOCK|WW_TEST_SANDBOX|WW_TEST_SANDBOX_*) ;; WW_*|DS4_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac  # ww-env: legacy (exported legacy names are stripped too)
+        case $n in WW_ENV_FILE|WW_GPU_LOCK|WW_TEST_SANDBOX|WW_TEST_SANDBOX_*) ;; WW_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac
     done
     env "${unset[@]}" "$@"
 }
@@ -363,7 +364,7 @@ server_up() {
 
 # stop_production: stop and remove every production container: `tools/ww down` (compose down of compose.yml's
 # project, without any harness setting), then docker stop + rm for any production container still there
-# (WW_PROD_CONTAINER, the pre-rename name, a container started from another copy of the compose files).
+# (WW_PROD_CONTAINER, a container started from another copy of the compose files).
 # A production container that exists is recorded in the session marker (PROD_MARKER) and <out>/restore.log first.
 # The GPU job lock comes first (gpu_lock_take; held by another job: exit 75, nothing stopped). A refused `tools/ww down`
 # (exit 3, its WW_TEST_SANDBOX=1 belt) ends the run with exit 3 before the docker fallback: production is never

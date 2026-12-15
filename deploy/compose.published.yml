@@ -6,7 +6,7 @@
 #   WW_GPUS       the two RTX PRO 6000 Blackwell cards: host indices or UUIDs (nvidia-smi -L); default 1,2
 #   WW_MODEL_DIR  the model pack (~328 GiB, NVMe); default /mnt/models/dsv41-flash-1214-exl3
 # Before the first start, create the prefix tier (~192 GiB on NVMe) for the container user (WW_RUN_UID, default 1000):
-#   mkdir -p "$HOME/.cache/ds4-flash-rs/prefix" && chmod 700 "$HOME/.cache/ds4-flash-rs/prefix"
+#   mkdir -p "$HOME/.cache/white-whale/prefix" && chmod 700 "$HOME/.cache/white-whale/prefix"
 # Needs image 0.2.0 or later (the first 1214 release); the 1017 pack: the 1017-pack tag's file (docs/setup.md).
 # The image bundles the expert placement plans at /plans.
 # Relative paths resolve from this file's directory (./no-host-cuda: the empty CUDA stand-in beside it).
@@ -297,7 +297,7 @@ services:
       # Prefix tier + live KV swap (~192 GiB, NVMe), at /prefix. Must exist (create_host_path: false) and be writable
       # by WW_RUN_UID:WW_RUN_GID; the engine refuses to boot otherwise.
       - type: bind
-        source: ${WW_HOST_PREFIX_DIR:-${HOME}/.cache/ds4-flash-rs/prefix}
+        source: ${WW_HOST_PREFIX_DIR:-${HOME}/.cache/white-whale/prefix}
         target: /prefix
         bind:
           create_host_path: false

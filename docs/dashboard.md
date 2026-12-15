@@ -56,7 +56,7 @@ are accepted and ignored.
 
 ## Flags
 
-The setup variables are the same ones the harness and compose use (CONFIGURATION.md, "Binary CLI flags"); the deprecated legacy-prefixed spellings work as fallbacks.
+The setup variables are the same ones the harness and compose use (CONFIGURATION.md, "Binary CLI flags"); the retired `DS4_` spellings are not read.
 
 | Flag | Default | Notes |
 |---|---|---|
@@ -1324,7 +1324,7 @@ Each entry lists what the test or test group checks.
 - **`gpu::tests`:** the `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name; the
   `PATH` lookup behind the `--no-gpu` fallback.
 - **`config::tests`:** base, key and GPU resolution order (including the in-container port and GPU defaults), the
-  legacy prefix fallbacks, env-file order, the `serve --port` parser.
+  retired-prefix names not read, env-file order, the `serve --port` parser.
 - **`tests/stub.rs`:** `--json` and `--screen` against an in-process HTTP stub serving the fixtures:
   - the fixtures: `metrics-sample.json`, recorded from the live engine; `metrics-proposed.json`;
     `metrics-engine.json`, the engine's serializer;

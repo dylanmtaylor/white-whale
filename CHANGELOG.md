@@ -16,6 +16,17 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
+## Unreleased
+
+- **Removed** the deprecated aliases of the 2026-12-09 rename ([names, Rename history](docs/names.md#rename-history)):
+  - `DS4_*` environment variables are no longer read: the boot reports them as unknown names (fatal with
+    `WW_STRICT_ENV=1`), and `POST /admin/flags`, harness arms and `apply_env` refuse them;
+  - the `/usr/local/bin/ds4-flash-rs` symlink in both Dockerfiles;
+  - the `x-ds4-*-max-tokens` response headers;
+  - the `ds4-flash-rs:ww-env-latest` image tag (`deploy/build-image.sh` no longer moves it; `deploy/tag-alias.sh` removed);
+  - `dsv41-flash-rust` as a production container in `tools/ww` and the harness;
+  - the prefix-tier default `~/.cache/ds4-flash-rs/prefix`: now `~/.cache/white-whale/prefix`.
+
 ## v0.2.0
 
 The 1214 pack: the first image for Diffbot's `DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000` (base

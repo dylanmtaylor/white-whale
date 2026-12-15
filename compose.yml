@@ -162,7 +162,7 @@ services:
       LD_LIBRARY_PATH: /usr/local/cuda/lib64
     volumes:
       - type: bind
-        source: ${WW_HOST_PREFIX_DIR:-${HOME}/.cache/ds4-flash-rs/prefix}
+        source: ${WW_HOST_PREFIX_DIR:-${HOME}/.cache/white-whale/prefix}
         target: /prefix
         bind:
           create_host_path: false

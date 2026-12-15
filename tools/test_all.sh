@@ -23,7 +23,7 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=ww_env.sh
-source tools/ww_env.sh; ww_env_import  # legacy-prefix exports -> WW_*
+source tools/ww_env.sh
 quick=0
 for a in "$@"; do
     case $a in

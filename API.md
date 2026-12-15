@@ -820,7 +820,7 @@ Other request errors (all 400): a final assistant message (`assistant-prefill co
 | `x-ww-default-max-tokens` | Same, no budget in the request | The default that applied |
 | `x-ww-dropped-tools` | `WW_DROP_UNSUPPORTED_TOOLS=1` dropped at least one tool | Comma-separated tool types |
 
-Deprecated: each `x-ww-*-max-tokens` header is also sent under its pre-rename name (`x-ds4-effective-max-tokens`, `x-ds4-requested-max-tokens`, `x-ds4-default-max-tokens`, same value) for one release cycle; switch clients to the `x-ww-*` names ([rename note](docs/notes/rename-white-whale-2026-12-09.md), stage 3).
+The pre-rename `x-ds4-*` twins of these headers are no longer sent (retired 2026-12-15, [names](docs/names.md)).
 
 ## Client recipes
 

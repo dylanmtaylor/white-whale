@@ -213,14 +213,12 @@ async fn full_window_fits_and_shortened_output_limits_reach_worker_and_client() 
             if let Some((header, original)) = shortened {
                 assert_eq!(res.headers()[header], original);
                 assert_eq!(res.headers()["x-ww-effective-max-tokens"], "1");
-                // the deprecated pre-rename names mirror the new ones (one release cycle)
-                let legacy = header.replace("x-ww-", "x-ds4-");
-                assert_eq!(res.headers()[legacy.as_str()], original);
-                assert_eq!(res.headers()["x-ds4-effective-max-tokens"], "1");
             } else {
                 assert!(!res.headers().contains_key("x-ww-effective-max-tokens"));
-                assert!(!res.headers().contains_key("x-ds4-effective-max-tokens"));
             }
+            // The pre-rename x-ds4-* twins are retired (2026-12-15): never sent.
+            let retired: Vec<_> = res.headers().keys().filter(|k| k.as_str().starts_with("x-ds4-")).collect();
+            assert!(retired.is_empty(), "{retired:?}");
         }
     }
 }

@@ -56,11 +56,11 @@ notes = "Workstation and development compose only (compose.yml, the workstation'
 example = "Static expert placement plans (relative to the repo root)."
 
 [setup.WW_HOST_PREFIX_DIR]
-default = "${HOME}/.cache/ds4-flash-rs/prefix"
+default = "${HOME}/.cache/white-whale/prefix"
 effect = "Host directory mounted at /prefix: the prefix tier (WW_PREFIX_DIR=/prefix) and the live KV swap (WW_SWAP_DIR=/prefix/live)."
 notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID; NVMe, ~192 GiB (64 GiB prefix tier + 128 GiB live swap). Not split per image: snapshot keys cover the prompt-path epoch and the prompt-numerics flags, so a tier of other arithmetic misses; a wipe (its *.kv and .tmp* files) only frees space, or follows a rollback to an image older than the epoch (docs/operate.md, Prefix tier and live swap). Harness runs use a private tier under WW_BENCH_OUT instead (lib.sh creates it). The default stays the pre-rename path for one release cycle, because existing tiers live there; the next release defaults to ${HOME}/.cache/white-whale/prefix. Migration steps (server down, move only the prefix subdirectory, then set WW_HOST_PREFIX_DIR): docs/notes/rename-white-whale-2026-12-09.md, stage 3. The boot log line `prefix tier: /prefix (N snapshots, ...)` shows whether the mounted tier holds snapshots."
-example = "Prefix tier + live KV swap, ~192 GiB on NVMe; must exist (install -d -m 700). Default $HOME/.cache/ds4-flash-rs/prefix; no ~ here."
-example_value = "/home/you/.cache/ds4-flash-rs/prefix"
+example = "Prefix tier + live KV swap, ~192 GiB on NVMe; must exist (install -d -m 700). Default $HOME/.cache/white-whale/prefix; no ~ here."
+example_value = "/home/you/.cache/white-whale/prefix"
 
 [setup.WW_CUDA_DIR]
 default = "/usr/local/cuda"
@@ -83,7 +83,7 @@ example = "HTTP port (host networking)."
 [setup.WW_TP2_IMAGE]
 default = "white-whale:latest"
 effect = "Image deploy/profiles/tp2-prefill.yml runs."
-notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha>; only LATEST=1 moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle), from any checkout (since 2026-12-13, ops review pass 4 S1). Unset = follow white-whale:latest. A pin lives in one file: the env file deploy/.env bridges (WW_ENV_FILE) when there is one, else deploy/.env; tools/ww switch-image TAG writes it, switch-image latest (or ww unpin) removes it, and tools/ww refuses while deploy/.env carries it next to a bridge (docs/operate.md, Image selection). A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
+notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha>; only LATEST=1 moves white-whale:latest, from any checkout (since 2026-12-13, ops review pass 4 S1). Unset = follow white-whale:latest. A pin lives in one file: the env file deploy/.env bridges (WW_ENV_FILE) when there is one, else deploy/.env; tools/ww switch-image TAG writes it, switch-image latest (or ww unpin) removes it, and tools/ww refuses while deploy/.env carries it next to a bridge (docs/operate.md, Image selection). A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
 example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
 
 [setup.WW_VERSION]
@@ -405,7 +405,7 @@ meaning = "Env file Compose reads (--env-file): API key and setup variables. Whe
 
 [harness.WW_PROD_CONTAINER]
 default = "white-whale"
-meaning = "Production container (default: container_name of compose.yml). Stopping production runs tools/ww down, then docker stop + rm for any production container left. The pre-rename name dsv41-flash-rust is also stopped and counted as production for one release cycle. The harness's own container is white-whale-bench."
+meaning = "Production container (default: container_name of compose.yml). Stopping production runs tools/ww down, then docker stop + rm for any production container left. The harness's own container is white-whale-bench."
 
 [harness.WW_RESTORE_CMD]
 default = "tools/ww up"
@@ -1128,7 +1128,7 @@ default = "unset (the remaining context window)"
 status = "active"
 source = "src/api.rs"
 doc = "Output cap for OpenAI chat and Responses requests that set no max_tokens / max_completion_tokens / max_output_tokens; Anthropic requests keep their 4096 default."
-note = "Positive integer, else boot fails (src/api.rs@@let default_max_tokens = match env(\"WW_DEFAULT_MAX_TOKENS\")? {@@). A default larger than the room left adds the x-ww-default-max-tokens header (and its deprecated x-ds4- twin). deploy/.env.example sets 65536 (code review 2026-12-13, M5), but the engine default stays unset: changing it would silently cut long answers of existing clients that rely on the OpenAI behaviour (no max_tokens = up to the window). On an open server bound to 0.0.0.0 the boot warning names the missing cap."
+note = "Positive integer, else boot fails (src/api.rs@@let default_max_tokens = match env(\"WW_DEFAULT_MAX_TOKENS\")? {@@). A default larger than the room left adds the x-ww-default-max-tokens header. deploy/.env.example sets 65536 (code review 2026-12-13, M5), but the engine default stays unset: changing it would silently cut long answers of existing clients that rely on the OpenAI behaviour (no max_tokens = up to the window). On an open server bound to 0.0.0.0 the boot warning names the missing cap."
 example = "Output cap for OpenAI chat / Responses requests that set none (empty: the remaining window, up to ~524k tokens per request). Recommended, especially on an open server; 65536 is the benchmark workstation's value."
 example_value = "65536"
 example_mode = "set"
@@ -1513,7 +1513,7 @@ default = "unset (build fails when the flashinfer-prefill feature is on)"
 status = "build"
 source = "build.rs"
 doc = "Path to FlashInfer's csrc and include directories, compiled in when building with the flashinfer-prefill feature."
-note = "Read by build.rs@@let root = PathBuf::from(build_var(\"WW_FLASHINFER_DIR\").expect(@@ via build_var (also accepts the legacy-prefix name); file list from tools/flashinfer-sm120.sha256."
+note = "Read by build.rs@@let root = PathBuf::from(build_var(\"WW_FLASHINFER_DIR\").expect(@@ via build_var; file list from tools/flashinfer-sm120.sha256."
 
 [flags.WW_FLASHINFER_PREFILL]
 group = "prefill"
@@ -3779,7 +3779,7 @@ kind = "bool"
 default = "unset (0: unknown WW_* names only warn)"
 status = "active"
 source = "src/main.rs"
-doc = "1 = an unknown WW_* name in the engine's environment (a typo such as WW_DECODE_FUZE) fails the boot instead of logging one warning line."
+doc = "1 = an unknown WW_* name in the engine's environment (a typo such as WW_DECODE_FUZE), or any name with the retired DS4_ prefix, fails the boot instead of logging one warning line."
 note = "Boot-only: checked once before the model opens (src/env_registry.rs@@pub(crate) fn check_boot(strict: bool) -> Result<Vec<String>, String> {@@). Known = every engine flag, the setup and retired names, and the harness and tool names that never configure the engine (env_registry EXTERNAL: WW_BENCH_*, WW_MOCK_*, WW_BASE, ...). Compose passes only the names its files list, so a typo in an env file never reaches the container; the check sees what reaches the engine (docker run -e, a direct run, a compose file entry)."
 
 [flags.WW_SWAP_DIR]

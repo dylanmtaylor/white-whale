@@ -17,7 +17,7 @@ LIB = REPO / "benchmarks" / "harness" / "lib.sh"
 WW_SH = REPO / "tools" / "ww_env.sh"
 REVIEW_LIST = ["WW_HOST_PREFIX_DIR", "WW_PLANS_DIR", "WW_GPUS", "WW_PORT", "WW_MODEL_DIR", "WW_CUDA_DIR",
                "WW_API_KEY", "WW_TP2_IMAGE", "WW_EXTRA_COMPOSE"]
-L = ww_env.LEGACY_PREFIX
+L = ww_env.RETIRED_PREFIX
 
 
 def clean_env(home, ww=False, **extra):
@@ -53,7 +53,7 @@ class RestoreProduction(unittest.TestCase):
                 printf '%s\\n' "${{SETUP_VARS[@]}}" > {t}/setup_vars
                 export WW_IMAGE=engine:test API_KEY=test-token
                 apply_env WW_GPUS=0,1 WW_PORT=9999 WW_MODEL_DIR=/x WW_CUDA_DIR=/y WW_HOST_CUDA_TARGET=/z \\
-                    WW_API_KEY=test-token RAYON_NUM_THREADS=3 {L}LEGACY_FLAG=1
+                    WW_API_KEY=test-token RAYON_NUM_THREADS=3
                 export WW_EXTRA_COMPOSE="-f extra.yml" WW_HOST_PREFIX_DIR={t}/prefix
                 env | grep -c '^WW_' > {t}/exported
                 echo "$WW_THINK_STYLE" > {t}/style
@@ -129,7 +129,7 @@ class RestoreProduction(unittest.TestCase):
             stub = t / "bin"
             stub.mkdir()
             (stub / "docker").write_text('#!/bin/sh\necho "docker $*" >> "$CALLS"\n'
-                                         'case "$1 $2" in "ps -aq") case "$*" in *dsv41*) echo id ;; esac ;; esac\n')
+                                         'case "$1 $2" in "ps -aq") case "$*" in *"name=^white-whale$"*) echo id ;; esac ;; esac\n')
             (stub / "docker").chmod(0o755)
             # sandbox: this checkout's tools/ww down against the logging fake docker (first on PATH)
             env = clean_env(t, ww=True, PATH=f"{stub}:{os.environ['PATH']}", CALLS=str(t / "calls"),
@@ -141,9 +141,12 @@ class RestoreProduction(unittest.TestCase):
             acts = [c for c in calls if not c.startswith("docker ps ")]
             self.assertTrue(acts[0].startswith("docker compose -p models "), calls)
             self.assertTrue(acts[0].endswith(" down --timeout 240"), calls)
-            self.assertIn("stopped dsv41-flash-rust", (t / "out" / "production-stopped").read_text())
-            self.assertIn("docker stop -t 240 dsv41-flash-rust", calls)
-            self.assertNotIn("docker stop -t 240 white-whale", calls)  # ww down removed it (not listed by ps)
+            # a production container still listed after ww down is a leftover: stopped and removed
+            self.assertIn("stopped white-whale", (t / "out" / "production-stopped").read_text())
+            self.assertIn("docker stop -t 240 white-whale", calls)
+            self.assertIn("docker rm white-whale", calls)
+            # the retired pre-rename container (2026-12-15, docs/names.md) is neither probed nor stopped
+            self.assertFalse([c for c in calls if "dsv41-flash-rust" in c], calls)
 
 
 class KeyResolution(unittest.TestCase):

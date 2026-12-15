@@ -3,8 +3,8 @@
 How to measure **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine, for anyone running a benchmark or an experiment round (images are tagged `white-whale:*`; older `ds4-flash-rs:*` tags stay for the images they name; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)).
 
 - The harness engine runs as container `white-whale-bench` (`docker logs white-whale-bench`) in its own compose project `white-whale-bench` (`lib.sh` `compose()` always passes `-p`; production (`compose.yml`, started by `tools/ww up`) uses project `models`, service `white-whale`, so a harness `compose down` never removes production); production is container `white-whale`.
-- Settings and driver variables use the `WW_*` prefix; legacy-prefix exports and `ENV=VAL` arguments are mapped by
-  `tools/ww_env.sh` (one deprecation line each).
+- Settings and driver variables use the `WW_*` prefix. The pre-rename `DS4_` prefix is retired
+  ([names](../../docs/names.md)): exports are not read, and an `ENV=VAL` argument or arm flag with it is refused.
 - Images built before the prefix rename (no `io.whitewhale.env-prefix` label) are refused: they would ignore every
   `WW_*` setting. Run them with the pre-rename checkout's own harness (`git worktree add /tmp/ds4-pre-ww 627e0f7`;
   `WT=` only swaps the `tools/` checkout and does not help).
@@ -53,7 +53,7 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
 | `WW_IMAGE` | (required) | Engine image under test, e.g. `white-whale:latest` (production, = `white-whale:013676d`) or a candidate `white-whale:<sha>`; images without the `io.whitewhale.env-prefix=WW_` label are refused |
 | `WW_BENCH_OUT` | `benchmarks/harness/out` | Output directory (raw JSONL, server logs, `summary.log`); its `prefix-scratch/` is the run's private prefix tier |
 | `WW_ENV_FILE` | the `WW_ENV_FILE` line of `deploy/.env`, then `deploy/.env` | API key and machine-setup file (`--env-file` for Compose); kept when production is restored |
-| `WW_PROD_CONTAINER` | `container_name` of `compose.yml` (`white-whale`) | Production container. Stopping production (`STOP_PRODUCTION=1`, `server_up`) runs `tools/ww down`, then `docker stop` + `rm` for any production container left; the pre-rename container `dsv41-flash-rust` also counts as production and is stopped (one release cycle) |
+| `WW_PROD_CONTAINER` | `container_name` of `compose.yml` (`white-whale`) | Production container. Stopping production (`STOP_PRODUCTION=1`, `server_up`) runs `tools/ww down`, then `docker stop` + `rm` for any production container left |
 | `WW_RESTORE_CMD` | `tools/ww up` | Restores production after a run (the restore rule below), with every harness setting stripped |
 | `WW_SESSION_DIR` | `WW_BENCH_OUT` | Holds the `production-stopped` marker that `stop_production` writes; exported, so nested drivers share their caller's. Give every run of a multi-run session the same directory |
 | `NO_RESTORE` | (unset) | `1`: never restore production at the end of the run (only an expired hold with `RESTORE_IF_EXPIRED=1` still does) |
@@ -492,7 +492,6 @@ and restores them for an identical token prefix, across boots.
   `PREFIX_SCOPE=shared` or `PREFIX_DIR=` to choose).
   - The second and later sessions on the same image then restore the six 404k prime prompts, the six coding prompts
     and the 25k edits instead of recomputing them (~7 min of cold prefill per boot).
-  - An existing pre-rename `~/.cache/ds4-warm-bracket` is moved there once by the first real run.
 - The first session on an image primes cold and fills it.
 - The live-swap subdirectory (`live/`), stale core pipes and cores are cleared before boot.
 - Prime wall time, `prefix_reused_tokens` and `restored` are recorded either way.

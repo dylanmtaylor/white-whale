@@ -15,8 +15,7 @@ measure_begin "$label"   # lib.sh: timed window (tools/ww_build.sh freezes build
 python3 "$REPO/tools/long_ctx_decode.py" --base "$BASE" --seed 4242 --words "${WORDS:-127000}" --waves 2 > "$OUT/$label-ld.jsonl" 2>&1 &
 until grep -q '"prime"' "$OUT/$label-ld.jsonl" 2>/dev/null; do sleep 5; done
 sleep 15
-# process name: white-whale (ds4-flash-rs on images from before the rename's stage 3)
-pid=$(pgrep -x white-whale | head -1); [ -n "$pid" ] || pid=$(pgrep -x ds4-flash-rs | head -1)
+pid=$(pgrep -x white-whale | head -1)
 perf record -F 999 --call-graph dwarf,32768 -p "$pid" -o "$OUT/$label.perf.data" -- sleep "${DUR:-6}"
 wait; measure_end; server_down
 S="$OUT/symfs"; mkdir -p "$S/usr/local/bin" "$S/usr/lib/x86_64-linux-gnu" "$S/usr/local/cuda/targets/x86_64-linux/lib"

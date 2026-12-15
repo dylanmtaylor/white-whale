@@ -70,7 +70,7 @@ WW_DEFAULT_MAX_TOKENS=65536     # output cap of the workstation's shared clients
   | Image | `${WW_TP2_IMAGE:-white-whale:latest}` |
   | Overrides | `~/llm/models/.env` (bridged here by `WW_ENV_FILE`) |
 
-- `switch` also stops a container still named `dsv41-flash-rust` (the deprecated alias id).
+- The pre-rename alias id and container name were retired on 2026-12-15 ([names](names.md)); the engine and its harness no longer treat that container as production.
 - The template keeps its own copy of the settings. After promoting a setting in `deploy/profiles/tp2-prefill.yml`, update the template and run `model-cli sync` so both start the same engine.
 - Order: the image first (`LATEST=1 deploy/build-image.sh promote` or `tools/ww switch-image`), then the template and `model-cli sync`. Then `model-cli switch` never starts the old image with a flag it does not know.
 - Image selection here ([Operate, Image selection](operate.md#image-selection); since 2026-12-13, [ops review pass 4, S1 and S2](notes/code-review-ops-pass4-2026-12-13.md#s2-the-documented-undo-re-splits-the-two-launchers)):

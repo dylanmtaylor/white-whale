@@ -25,7 +25,7 @@
 #   PREFIX_SCOPE=image  warm tier directory per image id ($PREFIX_ROOT/<image-id>); `shared` = one tier for every
 #                     image (only when the prefill path is identical: the snapshot key covers prefill flags,
 #                     chunk and checkpoint files, not the engine binary). PREFIX_DIR= overrides the directory.
-#   PREFIX_ROOT       default ~/.cache/white-whale-bracket (an old ~/.cache/ds4-warm-bracket is moved there once)
+#   PREFIX_ROOT       default ~/.cache/white-whale-bracket
 #   PHASES=c6,c1,25k  any subset/order of pre (C6 warm-up pass after the flip, no verdict), c6 (404k coding,
 #                     6 clients, --rounds 2), c1 (1 client, --rounds 2),
 #                     25k (edit_scaling 6 clients, --waves 2 --vary 7), needle, app (app_build.py v2 defaults:
@@ -35,8 +35,8 @@
 #                     WW_THINK_STYLE=none (identity pin)
 #   CORES=1           GPU core dumps on (core-compose.yml); WATCHDOG=1 hang watchdog beside the boot
 #                     (either one adds WW_FAULT_EXIT_SECONDS=0 to the session env: lib.sh HANG_CAPTURE_ENV)
-#   STOP_PRODUCTION=1 required when production (WW_PROD_CONTAINER, default compose.yml's container_name white-whale; or the
-#                     pre-rename dsv41-flash-rust) is up: it is stopped for the session (lib.sh stop_production: tools/ww
+#   STOP_PRODUCTION=1 required when production (WW_PROD_CONTAINER, default compose.yml's container_name white-whale)
+#                     is up: it is stopped for the session (lib.sh stop_production: tools/ww
 #                     down) and restored by the exit trap (restore_production: tools/ww up; NO_RESTORE=1 skips)
 #   Restore rule (lib.sh restore_at_exit): at exit (normal, error or signal) production is restored whenever it is
 #                     down on the production host (deploy/.env of WW_PROD_REPO, STOP_PRODUCTION=1, or a production stop
@@ -71,7 +71,7 @@
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=../../tools/ww_env.sh
-source "$ROOT/tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
+source "$ROOT/tools/ww_env.sh"
 PYW=(python3 -I "$HERE/warm_bracket.py")
 SERVICE=white-whale-bench   # harness container (override.yml container_name); production is white-whale
 usage() { sed -n '2,68p' "$0" >&2; exit "${1:-64}"; }
@@ -177,17 +177,9 @@ export WW_BENCH_OUT=$OUT
 source "$HERE/lib.sh"
 gpu_lock_take || exit 75   # lib.sh: the GPU job lock (reentrant: a caller's inherited lock counts), before any check
 running() { docker ps -q -f "name=^$1\$" | grep -q .; }
-# one-time move of the pre-rename warm-tier root (rename note, stage 3), under the GPU lock so no harness engine
-# has a tier mounted; real runs only (dry/mock runs have no side effects)
-OLD_PREFIX_ROOT=$HOME/.cache/ds4-warm-bracket
-if [ $PREFIX_ROOT_DEFAULT = 1 ] && [ -d "$OLD_PREFIX_ROOT" ] && [ ! -e "$PREFIX_ROOT" ]; then
-    mv "$OLD_PREFIX_ROOT" "$PREFIX_ROOT" && echo "warm_bracket: moved $OLD_PREFIX_ROOT to $PREFIX_ROOT (one-time rename)" >&2
-fi
 PROD=${WW_PROD_CONTAINER:-$(sed -n 's/^ *container_name: *\([^ #]*\).*/\1/p' "$ROOT/compose.yml" | head -1)}
 PROD=${PROD:-white-whale}
-# the pre-rename production container counts as production too (one release cycle, rename note stage 2)
-PRODS=("$PROD"); [ "$PROD" = dsv41-flash-rust ] || PRODS+=(dsv41-flash-rust)
-prod_running() { local c; for c in "${PRODS[@]}"; do running "$c" && return 0; done; return 1; }
+prod_running() { running "$PROD"; }
 running "$SERVICE" && die "a harness engine ($SERVICE) is already running: one GPU job at a time"
 prod_up=0; prod_running && prod_up=1
 if [ $prod_up = 1 ] && [ "${STOP_PRODUCTION:-0}" != 1 ]; then
@@ -247,7 +239,7 @@ on_exit() {
     [ -e "$OUT/HOLD-EXPIRED" ] && [ "${RESTORE_IF_EXPIRED:-0}" = 1 ] && force="hold expired, RESTORE_IF_EXPIRED=1"
     if ! prod_running; then echo "$(date -Is) end of run: production down; restore rule in restore.log" >> "$OUT/runner.log"; fi
     restore_at_exit "$force"
-    prod_running && echo "$(date -Is) production: $(docker ps --format '{{.Names}} {{.Image}}' | grep -E "^($PROD|dsv41-flash-rust) ")" >> "$OUT/runner.log"
+    prod_running && echo "$(date -Is) production: $(docker ps --format '{{.Names}} {{.Image}}' | grep -E "^$PROD ")" >> "$OUT/runner.log"
     production_postcheck
     echo "$rc" > "$OUT/DONE"
     exit "$rc"

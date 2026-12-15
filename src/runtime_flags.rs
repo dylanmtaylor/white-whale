@@ -249,17 +249,8 @@ impl Store {
         if set.is_empty() {
             return Err("\"set\" is empty".into());
         }
-        // Legacy-prefix keys are aliases of their `WW_X` names (src/env.rs); when a body names both
-        // spellings, the `WW_X` entry wins, as in the environment.
-        let mut keys: Vec<(String, &Value)> = Vec::with_capacity(set.len());
-        for (raw, value) in set {
-            let name = crate::env::canonical_name(raw);
-            match keys.iter().position(|(k, _)| *k == name) {
-                Some(j) if raw == &name => keys[j].1 = value,
-                Some(_) => {}
-                None => keys.push((name, value)),
-            }
-        }
+        // Names are taken as given: the retired `DS4_` prefix is an unknown flag (docs/names.md).
+        let keys: Vec<(String, &Value)> = set.iter().map(|(k, v)| (k.clone(), v)).collect();
         let mut out = Vec::with_capacity(keys.len());
         for (name, value) in &keys {
             let (name, value) = (name.as_str(), *value);

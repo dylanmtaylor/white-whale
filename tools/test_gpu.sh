@@ -155,7 +155,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=ww_env.sh
-source tools/ww_env.sh; ww_env_import  # legacy-prefix exports -> WW_*
+source tools/ww_env.sh
 gpus=${WW_GPUS:-1,2}
 gpus_free() { # gpus_free WHEN: exit 1 while a compute process holds one of the inference cards
     local busy

@@ -112,7 +112,7 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
 - New flags are runtime-switchable through `/admin/flags` unless the flag's `note` in `tools/configuration.toml`
   states why it must be boot-only ([CONTRIBUTING.md](CONTRIBUTING.md)). Runtime flags let a bracket flip settings on
   one primed engine instead of booting per arm.
-- `WW_*` environment names are canonical; the pre-rename prefix is a deprecated alias for one release cycle
+- `WW_*` environment names are the only ones read; the pre-rename prefix was retired on 2026-12-15
   ([docs/names.md](docs/names.md)).
 - Every setup value (GPUs, paths, port, key, image tag) is a `WW_*` variable with a default; never hard-code this
   workstation's values in code or compose ([docs/setup.md](docs/setup.md)).

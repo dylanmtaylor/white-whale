@@ -5,25 +5,17 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-// The engine's `WW_*` env helper with the legacy-prefix alias (std-only), shared with the binary.
+// The engine's `WW_*` env helper (std-only), shared with the binary.
 #[path = "src/env.rs"]
 mod ww_env;
 // Parallel nvcc and the content-addressed object cache (docs/setup.md, "Native build").
 #[path = "build_support/nvcc.rs"]
 mod nvcc;
 
-/// A build-time `WW_*` variable with the legacy fallback; both spellings trigger a rebuild, and a
-/// legacy hit or a conflict is shown as a cargo warning.
+/// A build-time `WW_*` variable; a change triggers a rebuild.
 fn build_var(name: &str) -> Option<OsString> {
     println!("cargo:rerun-if-env-changed={name}");
-    if let Some(legacy) = ww_env::legacy_name(name) {
-        println!("cargo:rerun-if-env-changed={legacy}");
-    }
-    let r = ww_env::resolve(name, |n| env::var_os(n));
-    if let Some(line) = ww_env::message(name, r.source) {
-        println!("cargo:warning={line}");
-    }
-    r.value
+    ww_env::var_os(name)
 }
 
 /// `/metrics` `build.revision` fallback: the checkout's `git rev-parse --short=12 HEAD`, else
