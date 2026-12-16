@@ -1168,6 +1168,9 @@ struct Metrics {
     /// unterminated) and were returned as answer text instead of an error
     /// (`chat::Parser`, review M3); not part of `request_errors`.
     tool_call_parse_failures: u64,
+    /// Parameters an invoke repeated with the same value and string flag,
+    /// used once (`chat::parse_invoke`); counted in blocks that parsed.
+    tool_call_duplicate_params_merged: u64,
     /// The HTTP connection layer: open connections, the cap, and the
     /// connections each deadline closed (src/api/http_server.rs, review M4).
     http: http_server::Stats,
@@ -1367,6 +1370,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.request_errors = request_errors::stats();
     sample.health = s.liveness.health();
     sample.tool_call_parse_failures = chat::tool_call_parse_failures();
+    sample.tool_call_duplicate_params_merged = chat::tool_call_duplicate_params_merged();
     sample.http = http_server::stats();
     sample.scratch_recovery = crate::scratch_recovery::stats();
     let store = crate::runtime_flags::global();

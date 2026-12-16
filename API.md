@@ -412,6 +412,8 @@ The fallback after a `failed` read:
 
 **`tool_call_parse_failures`** (u64, C, top level): tool-call blocks the model wrote malformed or left open, returned as answer text ([Tools](#tools)); not part of `request_errors`.
 
+**`tool_call_duplicate_params_merged`** (u64, C, top level): parameters an invoke repeated with the same value and `string` flag, used once ([Tools](#tools)); counted only in blocks that parsed.
+
 **`http`** (the connection layer, [Limits](#limits)):
 
 | Field | Type | Kind | Meaning |
@@ -669,7 +671,10 @@ A request that thinks can get a short instruction in front of its system prompt 
   - OpenAI and DeepSeek routes: the raw text in `content`, no `tool_calls` for that block, `finish_reason: "stop"` (or `"tool_calls"` when an earlier block of the same answer parsed);
   - Anthropic: a `text` block, `stop_reason: "end_turn"` (or `"tool_use"` when an earlier block parsed); Responses: a `message` item;
   - the text is answer text for the [stop sequences](#stop-sequences) too: it ends before the first match, with the stop reason;
-  - `/metrics` `tool_call_parse_failures` counts such blocks (not `request_errors`), and the server logs one warning line per request.
+  - `/metrics` `tool_call_parse_failures` counts such blocks (not `request_errors`), and the server logs one warning line per request; its error names the invoke that failed (`invoke 3 (bash): duplicate DSML parameter timeout with a different value`).
+- Repeated parameters (since 2026-12-16): an invoke that writes a parameter twice with the same value (the same text for `string="true"`, the same JSON value for `string="false"`) and the same `string` flag gets that value once; `/metrics` `tool_call_duplicate_params_merged` counts them.
+  - DeepSeek's reference parser rejects every repeat; vLLM's DSML parser keeps the last copy without a check.
+  - A repeat with another value or another `string` flag fails the block: it is returned as answer text like any malformed block.
 - A calls block cut by the output limit is dropped; the answer ends with the length reason.
 - Tool results are rendered in the order of the assistant's calls, matched by id.
 - Grounding markers (`<｜ref｜>`, `<｜box｜>`, `<｜point｜>`, `<｜polygon｜>` and their closing forms) in assistant content, reasoning and tool-call argument names and values are prompt control tokens, as the 1214 reference encoder renders them; in user text, system prompts and tool results they stay ordinary text ([1214 pack note](docs/notes/pack-1214-2026-12-14.md#prompt-encoding)).

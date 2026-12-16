@@ -1005,6 +1005,12 @@ static TOOL_CALL_PARSE_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomi
 pub fn tool_call_parse_failures() -> u64 {
     TOOL_CALL_PARSE_FAILURES.load(std::sync::atomic::Ordering::Relaxed)
 }
+/// `/metrics` `tool_call_duplicate_params_merged`: parameters an invoke repeated with the
+/// same value and the same `string` flag, used once (`parse_invoke`), in blocks that parsed.
+static TOOL_CALL_DUPLICATE_PARAMS_MERGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn tool_call_duplicate_params_merged() -> u64 {
+    TOOL_CALL_DUPLICATE_PARAMS_MERGED.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The earliest stop sequence in `text` (the shortest at a tie, as a
 /// token-by-token push would fire it first).
@@ -1023,49 +1029,76 @@ fn partial_marker_len(buf: &str, marker: &str) -> usize {
         .find(|n| buf.ends_with(&marker[..*n]))
         .unwrap_or(0)
 }
+/// One invoke at the start of `s`: the call, the text after it, and the identical duplicate
+/// parameters it merged.
+///
+/// Duplicates (API.md "Tools"): DeepSeek's reference parser (`encoding.py` `parse_tool_calls`)
+/// rejects every repeated parameter name. A copy with the same value (`string="true"`: the same
+/// text; `"false"`: the same JSON value) and the same `string` flag is used once instead, since
+/// the call means the same either way (production 2026-12-16: `timeout` written twice lost a
+/// block of three calls). A copy that differs in value or flag still fails the block.
+fn parse_invoke(s: &str) -> Result<(Call, &str, u64)> {
+    let s = s.strip_prefix(INVOKE).context("expected DSML invoke")?;
+    let (name, mut body) = s.split_once("\">").context("unterminated invoke header")?;
+    let mut args = Map::new();
+    let mut flags: Vec<(&str, &str)> = vec![];
+    let mut merged = 0;
+    let rest = loop {
+        body = body.trim_start();
+        if let Some(tail) = body.strip_prefix(INVOKE_END) {
+            break tail.trim_start();
+        }
+        let header = body.strip_prefix(PARAM).context("expected DSML parameter")?;
+        let (key, value_header) = header
+            .split_once("\" string=\"")
+            .context("invalid DSML parameter header")?;
+        let (string_flag, value_body) = value_header
+            .split_once("\">")
+            .context("unterminated parameter header")?;
+        let (value, rest) = value_body.split_once(PARAM_END).context("unterminated DSML parameter")?;
+        let value = match string_flag {
+            "true" => Value::String(value.into()),
+            "false" => serde_json::from_str(value).context("invalid DSML JSON value")?,
+            _ => bail!("invalid DSML string flag"),
+        };
+        match args.get(key) {
+            None => {
+                args.insert(key.into(), value);
+                flags.push((key, string_flag));
+            }
+            Some(first) => {
+                let first_flag = flags.iter().find(|(k, _)| *k == key).map_or("", |(_, f)| *f);
+                ensure!(first_flag == string_flag, "duplicate DSML parameter {key} with a different string flag");
+                ensure!(*first == value, "duplicate DSML parameter {key} with a different value");
+                merged += 1;
+            }
+        }
+        body = rest;
+    };
+    ensure!(!name.is_empty(), "empty tool name");
+    Ok((Call { name: name.into(), args: Value::Object(args) }, rest, merged))
+}
+
+/// Every invoke of one calls block, in order. An error names the invoke (1-based, with its
+/// tool name when the header parsed), so a block of several calls says which one failed.
 fn parse_calls(mut s: &str) -> Result<Vec<Delta>> {
     let mut calls = vec![];
+    let mut merged = 0;
     s = s.trim_start();
     while !s.is_empty() {
-        s = s.strip_prefix(INVOKE).context("expected DSML invoke")?;
-        let (name, mut body) = s.split_once("\">").context("unterminated invoke header")?;
-        let mut args = Map::new();
-        loop {
-            body = body.trim_start();
-            if let Some(tail) = body.strip_prefix(INVOKE_END) {
-                s = tail.trim_start();
-                break;
+        let index = calls.len() + 1;
+        let (call, rest, m) = parse_invoke(s).with_context(|| {
+            match s.strip_prefix(INVOKE).and_then(|h| h.split_once("\">")).map(|(n, _)| n) {
+                Some(name) if !name.is_empty() && !name.contains('\n') => format!("invoke {index} ({name})"),
+                _ => format!("invoke {index}"),
             }
-            let header = body
-                .strip_prefix(PARAM)
-                .context("expected DSML parameter")?;
-            let (key, value_header) = header
-                .split_once("\" string=\"")
-                .context("invalid DSML parameter header")?;
-            let (string_flag, value_body) = value_header
-                .split_once("\">")
-                .context("unterminated parameter header")?;
-            let (value, rest) = value_body
-                .split_once(PARAM_END)
-                .context("unterminated DSML parameter")?;
-            let value = match string_flag {
-                "true" => Value::String(value.into()),
-                "false" => serde_json::from_str(value).context("invalid DSML JSON value")?,
-                _ => bail!("invalid DSML string flag"),
-            };
-            ensure!(
-                args.insert(key.into(), value).is_none(),
-                "duplicate DSML parameter {key}"
-            );
-            body = rest;
-        }
-        ensure!(!name.is_empty(), "empty tool name");
-        calls.push(Delta::Tool(Call {
-            name: name.into(),
-            args: Value::Object(args),
-        }));
+        })?;
+        calls.push(Delta::Tool(call));
+        merged += m;
+        s = rest;
     }
     ensure!(!calls.is_empty(), "empty DSML calls block");
+    TOOL_CALL_DUPLICATE_PARAMS_MERGED.fetch_add(merged, std::sync::atomic::Ordering::Relaxed);
     Ok(calls)
 }
 
@@ -1386,6 +1419,61 @@ mod tests {
             assert_eq!(p.abandon_call(), Some(Delta::Text(truncated.into())));
             assert!(!p.incomplete_call() && p.abandon_call().is_none());
             assert_eq!(p.malformed, 1);
+        }
+    }
+
+    /// Production 2026-12-16 (an omp session ended): one calls block with three invokes, the
+    /// third repeating `timeout` with the same value and flag. An identical duplicate is used
+    /// once and counted (`tool_call_duplicate_params_merged`); the block gives three calls.
+    /// A duplicate with another value or another string flag still fails the block, and the
+    /// error names the invoke.
+    #[test]
+    fn identical_duplicate_parameters_are_merged() {
+        let invoke = |name: &str, params: &[(&str, &str, &str)]| {
+            let mut s = format!("<｜DSML｜ invoke name=\"{name}\">\n");
+            for (key, flag, value) in params {
+                s += &format!("<｜DSML｜ parameter name=\"{key}\" string=\"{flag}\">{value}</｜DSML｜ parameter>\n");
+            }
+            s + "</｜DSML｜ invoke>"
+        };
+        let block = |third: &str| {
+            format!(
+                "Running.\n\n<｜DSML｜ calls>\n{}\n{}\n{third}\n</｜DSML｜ calls>",
+                invoke("read", &[("path", "true", "a.rs")]),
+                invoke("grep", &[("pattern", "true", "fn main"), ("limit", "false", "5")]),
+            )
+        };
+        let identical = invoke("bash", &[("command", "true", "cargo test"), ("timeout", "false", "300"), ("timeout", "false", "300")]);
+        for chunked in [false, true] {
+            let before = tool_call_duplicate_params_merged();
+            let mut p = Parser::new(false, true, vec![]);
+            let (_, text, calls) = parse_all(&mut p, &block(&identical), chunked);
+            assert_eq!(text, "Running.", "chunked {chunked}");
+            assert_eq!(
+                calls,
+                [
+                    Call { name: "read".into(), args: json!({"path":"a.rs"}) },
+                    Call { name: "grep".into(), args: json!({"pattern":"fn main","limit":5}) },
+                    Call { name: "bash".into(), args: json!({"command":"cargo test","timeout":300}) },
+                ],
+                "chunked {chunked}"
+            );
+            assert_eq!(p.malformed, 0);
+            assert!(tool_call_duplicate_params_merged() > before, "counted");
+        }
+        // Conflicting duplicates: another value, or the same text with another flag.
+        for (third, why) in [
+            (invoke("bash", &[("timeout", "false", "300"), ("timeout", "false", "600")]), "value"),
+            (invoke("bash", &[("timeout", "false", "300"), ("timeout", "true", "300")]), "flag"),
+        ] {
+            let mut p = Parser::new(false, true, vec![]);
+            let output = block(&third);
+            let (_, text, calls) = parse_all(&mut p, &output, false);
+            assert!(calls.is_empty(), "{why}");
+            assert_eq!(text, output, "{why}: the whole block is text");
+            let error = p.malformed_error.clone().unwrap();
+            assert!(error.contains("duplicate DSML parameter timeout"), "{why}: {error}");
+            assert!(error.contains("invoke 3 (bash)"), "{why}: {error}");
         }
     }
 

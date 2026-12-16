@@ -16,6 +16,15 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
+## Unreleased
+
+Not in any image yet; production unchanged.
+
+- **Repeated tool-call parameters:** an invoke that repeats a parameter with the same value and `string` flag is
+  parsed, the value used once (counted in `/metrics` `tool_call_duplicate_params_merged`); a repeat with another
+  value or flag still returns the block as text, and the warning names the failing invoke
+  ([API.md, Tools](API.md#tools)). Before, one such repeat turned a whole block of parallel calls into text.
+
 ## v1.1.0
 
 Boot progress: `ghcr.io/theogravity/white-whale:1.1.0` (also `1.1`, `latest`). Serving behaviour and defaults unchanged from 1.0.0; in production on the workstation as `white-whale:413f851` since 2026-12-16.
