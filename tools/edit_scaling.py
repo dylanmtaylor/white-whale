@@ -48,7 +48,8 @@ def start_of(client, shift, functions=PUBLISHED_FUNCTIONS):
     return (50 + 60 * client + shift) % (functions - EDITED + 1)
 
 
-def stream(url, key, start, text, barrier, max_tokens=1500, expect_prompt=PUBLISHED_PROMPT_TOKENS):
+def stream(url, key, start, text, barrier, max_tokens=1500, expect_prompt=PUBLISHED_PROMPT_TOKENS,
+           require_function=True):
     body = {"model": ww_env.model_id(), "stream": True, "stream_options": {"include_usage": True},
             "max_tokens": max_tokens, "temperature": 0, "messages": [{"role": "user", "content": text}]}
     req = Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **ww_env.auth_headers(key)})
@@ -91,7 +92,8 @@ def stream(url, key, start, text, barrier, max_tokens=1500, expect_prompt=PUBLIS
         result[k + "_sha256"] = sha256(encoded).hexdigest()
         result[k + "_bytes"] = len(encoded)
     result["first_function_present"] = f"def func_{start}(".encode() in "".join(chunks["content"]).encode()
-    if (expect_prompt and usage["prompt_tokens"] != expect_prompt) or not result["first_function_present"]:
+    if (expect_prompt and usage["prompt_tokens"] != expect_prompt) or (require_function
+                                                                       and not result["first_function_present"]):
         raise ValueError(f"mismatched prompt length or missing requested function {start}")
     return result
 
@@ -103,8 +105,10 @@ def wave(url, key, clients, shift=0, functions=PUBLISHED_FUNCTIONS, distinct=Fal
     starts = [start_of(i, shift, functions) for i in range(clients)]
     barrier = Barrier(clients)
     with ThreadPoolExecutor(max_workers=clients) as pool:
+        # --distinct (the decode matrix): a reply that does not start the requested function still decoded its
+        # max_tokens; the check is recorded per row (first_function_present), not enforced
         futures = [pool.submit(stream, url, key, s, prompt(s, functions, i if distinct else None), barrier,
-                               max_tokens, expect_prompt)
+                               max_tokens, expect_prompt, not distinct)
                    for i, s in enumerate(starts)]
         rows = [f.result() for f in futures]
     for i, r in enumerate(rows):
@@ -138,7 +142,8 @@ def main(argv=None):
                         help="functions in the module, i.e. the prompt size (~36.6 tokens each; default 700 = the "
                              "published 25,625-token fixture)")
     parser.add_argument("--distinct", action="store_true",
-                        help="every client its own module (no shared prefix between clients)")
+                        help="every client its own module (no shared prefix between clients); the requested-function "
+                             "check is then recorded per row (first_function_present), not enforced")
     parser.add_argument("--max-tokens", type=int, default=1500,
                         help="output tokens per request; every request must stop on this length")
     parser.add_argument("--expect-prompt-tokens", type=int, default=None,

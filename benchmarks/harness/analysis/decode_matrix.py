@@ -13,7 +13,7 @@ Per cell and run:
   - warm first token = median over the measured waves and clients of first token - request start.
 Δ % = (White Whale mean - vLLM mean) / vLLM mean.
 
-Usage: decode_matrix.py DIR [--native N1,N2] [--vllm V1,V2] [--contexts 4k,32k,128k,400k] [--clients 1,2,3,4,5,6]
+Usage: decode_matrix.py DIR [--native N1,N2] [--vllm V1,V2] [--contexts 4k,25k,32k,128k,400k] [--clients 1,2,3,4,5,6]
        [--json OUT.json]
 """
 import argparse
@@ -179,7 +179,7 @@ def main(argv=None):
     ap.add_argument("dir")
     ap.add_argument("--native", default="N1,N2")
     ap.add_argument("--vllm", default="V1,V2")
-    ap.add_argument("--contexts", default="4k,32k,128k,400k")
+    ap.add_argument("--contexts", default="4k,25k,32k,128k,400k")
     ap.add_argument("--clients", default="1,2,3,4,5,6")
     ap.add_argument("--labels", default="", help="ctx=label pairs, comma-separated (e.g. 4k=4.1k)")
     ap.add_argument("--json", help="also write the collected cells here")

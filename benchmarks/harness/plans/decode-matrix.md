@@ -19,7 +19,7 @@ README's first table. One GPU session, the GPU job lock held throughout. Branch 
 
 | Option | Matrix value |
 |---|---|
-| `--functions` (module size = context) | 112 / 894 / 3,360 / 10,080 functions ≈ 4.1k / 32.8k / 131k / 400k tokens (tokenizer count, thinking-off template; the engines' counts are recorded) |
+| `--functions` (module size = context) | 112 / 700 / 894 / 3,360 / 10,080 functions ≈ 4.1k / 25.6k / 32.8k / 131k / 400k tokens (tokenizer count, thinking-off template; the engines' counts are recorded). 700 = the published 25.6k fixture's size (added at the user's request before the first measurement) |
 | `--distinct` | every client its own module (first line and argument names differ): no shared prefix |
 | `--max-tokens` | 1,500 (the published fixture's), every request must stop on length |
 
@@ -29,7 +29,7 @@ README's first table. One GPU session, the GPU job lock held throughout. Branch 
 - Aggregate tok/s = edit_scaling's `shared_tok_s`: (generated tokens − one per client) ÷ (last byte − first client's
   first token). Per-client tok/s = (tokens − 1) ÷ that client's first token → last byte. Mean of the two measured
   waves per run; mean of the two runs per engine; Δ % on the means.
-- Contexts in the order 4k, 32k, 128k, 400k within a run.
+- Contexts in the order 4k, 25k, 32k, 128k, 400k within a run.
 
 ## Sequence and gates
 
@@ -40,4 +40,4 @@ README's first table. One GPU session, the GPU job lock held throughout. Branch 
 | Page cache | both shards `cat` once after serving (session cmp-1214's procedure, both engines); `fincore` at serving, after the read, after each context |
 | End | production restored with `model-cli switch white-whale`, health 200, chat through LiteLLM; host settings recorded; vLLM down, caches kept |
 
-Time: boots ~1.5 / 5.5 min, primes ~5 min, matrix ~15–20 min per run: ~2 h for four runs.
+Time: boots ~1.5 / 5.5 min, primes ~5 min, matrix ~20–25 min per run: ~2–2.5 h for four runs (limit 6 h; 32k would be dropped first).

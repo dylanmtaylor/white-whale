@@ -3,7 +3,8 @@
 # 127.0.0.1:8001. Boot, page-cache handling, fault checks and teardown are session cmp-1214's final.sh
 # (results/agents/session-cmp-1214-20261215/cmp/final.sh) unchanged; its fixtures are replaced by the matrix:
 #   warm-up    one 64-token chat request (final.sh's)
-#   per context 4k / 32k / 128k / 400k (tools/edit_scaling.py --functions 112 / 894 / 3360 / 10080 --distinct):
+#   per context 4k / 25k / 32k / 128k / 400k (tools/edit_scaling.py --functions 112 / 700 / 894 / 3360 / 10080 --distinct;
+#              700 functions = the published 25.6k fixture size, with distinct modules):
 #              benchmarks/harness/decode.sh SERVER=external CLIENTS="1 2 3 4 5 6" WAVES=3 VARY=7 MAX_TOKENS=1500
 #              DISTINCT=1 PRIME=1: one untimed cold wave of the six prompts (the prime), then per client count one
 #              warm-up wave and two measured waves (warm prefixes; the window starts at each client's first token)
@@ -37,7 +38,7 @@ VIMG=dsv41-flash-1214-exl3-3bpw-sm120-lmcache
 VCACHE=$HOME/.cache/dsv41-flash-1214-exl3
 LMC=lmcache-dm-$label
 SHARDS=(/mnt/models/dsv41-flash-1214-exl3/model-00047-of-00048.safetensors /mnt/models/dsv41-flash-1214-exl3/model-00048-of-00048.safetensors)
-CONTEXTS=${CONTEXTS:-"4k:112 32k:894 128k:3360 400k:10080"}
+CONTEXTS=${CONTEXTS:-"4k:112 25k:700 32k:894 128k:3360 400k:10080"}
 vcompose() { docker compose --project-directory "$VPD" -f "$VC" -f "$VO" "$@"; }
 host_state() { # host_state TAG: page-cache residency of the two Engram shards, IO / memory pressure, free (session V method)
     {

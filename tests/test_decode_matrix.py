@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +32,7 @@ class StubChat(BaseHTTPRequestHandler):
     """Streams a fake edit: a reasoning delta, then `def func_<start>(` and filler content deltas up to max_tokens;
     finish_reason length; usage prompt_tokens = len(prompt) // 4."""
     requests = []
+    omit_function = False   # True: the reply never starts the requested function
 
     def log_message(self, *args):
         pass
@@ -41,13 +43,16 @@ class StubChat(BaseHTTPRequestHandler):
         text = body["messages"][0]["content"]
         start = int(re.search(r"Rewrite func_(\d+) through", text).group(1))
         n = body["max_tokens"]
-        deltas = [{"reasoning_content": "think"}, {"content": f"def func_{start}(a: int, b: int) -> int:"}]
+        first = "def other(" if StubChat.omit_function else f"def func_{start}(a: int, b: int) -> int:"
+        deltas = [{"reasoning_content": "think"}, {"content": first}]
         deltas += [{"content": " pass"}] * (n - 2)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        for d in deltas:
+        for d in deltas:   # paced, so concurrent streams overlap as edit_scaling.py requires
             self.wfile.write(b"data: " + json.dumps({"choices": [{"index": 0, "delta": d, "finish_reason": None}]}).encode() + b"\n\n")
+            self.wfile.flush()
+            time.sleep(0.05)
         self.wfile.write(b"data: " + json.dumps({"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]}).encode() + b"\n\n")
         usage = {"prompt_tokens": len(text) // 4, "completion_tokens": n,
                  "completion_tokens_details": {"reasoning_tokens": 1}}
@@ -130,6 +135,20 @@ class ClientTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "mismatched prompt length"):
                 self.run_tool(["--base", stub.base, "--clients", "1", "--waves", "1", "--max-tokens", "3",
                                "--functions", "50", "--expect-prompt-tokens", "7"])
+
+
+    def test_distinct_records_the_function_check(self):
+        with Stub() as stub, unittest.mock.patch.dict(os.environ, {"API_KEY": "test-key"}):
+            StubChat.omit_function = True
+            try:
+                recs = self.run_tool(["--base", stub.base, "--clients", "2", "--waves", "1", "--max-tokens", "4",
+                                      "--functions", "60", "--distinct"])
+                self.assertEqual([x["first_function_present"] for x in recs[0]["rows"]], [False, False])
+                with self.assertRaisesRegex(ValueError, "missing requested function"):
+                    self.run_tool(["--base", stub.base, "--clients", "1", "--waves", "1", "--max-tokens", "4",
+                                   "--functions", "60"])
+            finally:
+                StubChat.omit_function = False
 
 
 class DecodeShTests(unittest.TestCase):
