@@ -7,9 +7,11 @@ this file, with file and line evidence for every item, is `docs/attributions-aud
 
 | Component | Upstream, version | License | Where it is used |
 |---|---|---|---|
-| DeepSeek tool prompt and prompt format | DeepSeek-V4.1-Flash-1017 `encoding/encoding.py` | MIT | `src/tool_prompt.txt` (verbatim, `src/tool_prompt.LICENSE`); `src/chat.rs` follows `encoding.py` |
+| DeepSeek tool prompt and prompt format | DeepSeek-V4.1-Flash-1017 and -1214 `encoding/encoding.py` | MIT | `src/tool_prompt.txt` (verbatim from 1017, `src/tool_prompt.LICENSE`); `src/chat.rs` follows the 1214 `encoding.py`, tested against golden outputs generated from it (`tools/gen_encoding_goldens.py`) |
+| DeepSeek-V4.1-Flash-1214 model | [deepseek-ai/DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) @ `1589ebaa` | MIT | Loaded at run time, not distributed (served since `v0.2.0`) |
 | DeepSeek-V4.1-Flash-1017 model | [deepseek-ai/DeepSeek-V4.1-Flash-1017](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017) @ `08c8657f` | MIT | Loaded at run time, not distributed |
-| Diffbot EXL3 pack and recipe | [diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) @ `6110453b` | MIT | Weights and `drafter-code-k7` loaded at run time; `recipe-prefill` compiles `recipe/kernels/xmoe_do_i8/dof_gemm.cu`; `native/cpuexp.cu` speaks the recipe's `cpuexp` mailbox protocol and dlopens its runtime |
+| Diffbot 1214 EXL3 pack and recipe | [diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000) @ `aae4c056` | MIT | Weights and the released DSpark head loaded at run time (since `v0.2.0`); `recipe-prefill` compiles the same `recipe/kernels/xmoe_do_i8/dof_gemm.cu` (byte-identical to 1017's); `native/cpuexp.cu` speaks its `cpuexp` mailbox protocol |
+| Diffbot EXL3 pack and recipe (1017) | [diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) @ `6110453b` | MIT | Weights and `drafter-code-k7` loaded at run time; `recipe-prefill` compiles `recipe/kernels/xmoe_do_i8/dof_gemm.cu`; `native/cpuexp.cu` speaks the recipe's `cpuexp` mailbox protocol and dlopens its runtime |
 | ExLlamaV3 | [turboderp-org/exllamav3](https://github.com/turboderp-org/exllamav3) @ `5be88657` | MIT | EXL3 codebook decode in `native/moe.cu` and `tools/check_moe.py`; the recipe kernel's `kernels/xmoe` headers (`recipe-prefill`) |
 | FlashInfer SM120 sparse MLA | [flashinfer-ai/flashinfer](https://github.com/flashinfer-ai/flashinfer) @ `946200de` | BSD-3-Clause (files), Apache-2.0 (repository, NOTICE below) | `flashinfer-prefill` compiles the hash-pinned sources through `native/flash_mla.cu` |
 | DeepGEMM | [deepseek-ai/DeepGEMM](https://github.com/deepseek-ai/DeepGEMM) | MIT | `native/attention_mqa.cuh` ports `sm120_fp8_mqa_logits` scheduling |
@@ -27,6 +29,11 @@ rendering in `src/chat.rs` follows the checkpoint's reference `encoding/encoding
 model architecture follows DeepSeek's reference `inference/` code in the checkpoint (no code copied). The DeepSeek-V4.1-Flash-1017
 weights, tokenizer and DSpark drafter are DeepSeek's (Hugging Face `deepseek-ai/DeepSeek-V4.1-Flash-1017`, revision
 `08c8657f02291e11b6f6b63e0e16014f8e748518`, `license: mit`). The weights are not part of this repository or its image.
+
+Since `v0.2.0` the engine serves DeepSeek-V4.1-Flash-1214 (Hugging Face `deepseek-ai/DeepSeek-V4.1-Flash-1214`, revision
+`1589ebaad349c28fa53ee02584ff0b48c1728522`, `license: mit`, the same MIT license and copyright notice below). Its prompt
+rendering follows the 1214 checkpoint's `encoding/encoding.py` (grounding markers as control tokens in assistant text and
+tool-call arguments), checked against golden outputs that `tools/gen_encoding_goldens.py` generates from that file.
 
 MIT License
 
@@ -60,6 +67,12 @@ pack's `recipe/kernels/xmoe_do_i8/dof_gemm.cu` (SHA-256 pinned in `tools/prepare
 ExLlamaV3 device headers. `WW_CPU_EXPERTS=1` dlopens the recipe's `cpuexp` runtime (built by the user from the pack), and
 `native/cpuexp.cu` reproduces its mailbox layout (`recipe/cpuexp/cpuexp_mbox.h`) and publish/combine protocol. The pack's
 `recipe/patches/vllm-exl3/` (AGPL-3.0-only) is not used by the engine.
+
+Since `v0.2.0` the engine serves Diffbot's 1214 pack, Hugging Face `diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000`
+(`license: mit`, revision `aae4c05689a832b9e9c2ab682c4674a1537bd6a2`; its `recipe/LICENSE` is the same MIT license and
+copyright notice below). The same uses apply: EXL3 experts, Engram tables and the pack's released DSpark head are loaded at run
+time and not distributed; `recipe-prefill` compiles the pack's `recipe/kernels/xmoe_do_i8/dof_gemm.cu`, byte-identical to the
+1017 pack's; the 1214 pack ships no `drafter-code-k7`; its `recipe/patches/vllm-exl3/` is not used.
 
 MIT License
 

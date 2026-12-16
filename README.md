@@ -469,11 +469,16 @@ White Whale builds on work by others:
 
 - [DeepSeek](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) for the DeepSeek V4.1 Flash model, its prompt format and the DSpark drafter, [FlashMLA](https://github.com/deepseek-ai/FlashMLA) and [DeepGEMM](https://github.com/deepseek-ai/DeepGEMM) (the index scorer ports DeepGEMM's SM120 MQA scheduling).
 - [Diffbot](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000) for the calibrated EXL3 packs (1214, and 1017 with its code-tuned drafter) and the recipe kernels and CPU expert runtime.
-- turboderp's [ExLlamaV3](https://github.com/turboderp-org/exllamav3) for the EXL3 format and kernels.
+- turboderp's [ExLlamaV3](https://github.com/turboderp-org/exllamav3) for the EXL3 format and kernels, and the [QTIP](https://github.com/Cornell-RelaxML/qtip) research (Tseng et al., Cornell RelaxML) on trellis-coded quantization that EXL3 builds on.
 - [FlashInfer](https://github.com/flashinfer-ai/flashinfer) for the SM120 sparse-MLA prefill kernel.
 - [vLLM](https://github.com/vllm-project/vllm), the reference implementation the engine is measured against, and [LMCache](https://github.com/LMCache/LMCache), its prefix-cache tiers.
 - Hugging Face [tokenizers](https://github.com/huggingface/tokenizers) for tokenization.
+- [Tokio](https://github.com/tokio-rs/tokio), [hyper](https://github.com/hyperium/hyper) and [axum](https://github.com/tokio-rs/axum) for the HTTP server behind every API, and [ratatui](https://github.com/ratatui/ratatui) with [crossterm](https://github.com/crossterm-rs/crossterm) for the `white-whale top` dashboard.
+- [xxHash](https://github.com/Cyan4973/xxHash) (Yann Collet) and [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) for the prefix-snapshot checksums.
+- [LiteLLM](https://github.com/BerriAI/litellm), the proxy in front of the engine on the benchmark workstation and the optional context-errors integration.
 - NVIDIA's [CUDA Toolkit](https://developer.nvidia.com/cuda-toolkit), [CUB](https://github.com/NVIDIA/cccl), cuBLAS and cuBLASLt.
+
+Companion project: [deepseek-flash-v4.1-dual-rtx-6000](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000), the author's vLLM serving stack for the same checkpoint and the reference every comparison here runs against.
 
 Licenses and the required notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
