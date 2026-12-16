@@ -4,6 +4,10 @@
 
 White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash 1214, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs.
 
+- **Faster decode than vLLM:** on the same two GPUs and the same checkpoint, White Whale generates 25–118 % more tokens per
+  second than a tuned vLLM stack at every tested concurrency (1–6 sessions) and context (4k–400k tokens): 419–602 tok/s
+  for one session, 682–896 tok/s aggregate for six ([decode table](#headline-benchmarks)). Cached prompts also return
+  2–4x sooner; vLLM still leads cold prefill and planning text ([where vLLM leads](BENCHMARKS.md#where-vllm-still-wins)).
 - **APIs:** it serves the Anthropic Messages, OpenAI Chat Completions and OpenAI Responses APIs plus DeepSeek-compatible paths directly to harnesses ([API.md](API.md)).
 - **Features:** long contexts, concurrent sessions, prefix caching, and RAM/disk KV offload.
 - **Where the numbers come from:** it was built and tuned on one system, the [benchmark workstation](#benchmark-workstation), and every published number comes from it. Other systems that meet the [requirements](#requirements) can run it but may not reach the same performance.
