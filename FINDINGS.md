@@ -898,6 +898,13 @@ target, with recovered retries only (as on 1017). Session pack-1214-inv brackete
   cache setting moves that floor; it ran this low on 1017 too (58–220 MiB in the December 1017 records).
 - A configurable transient margin, bracketed against expert misses, is the follow-up session's subject.
 
+Session transient-headroom built that margin, `WW_TRANSIENT_FLOOR_MIB`
+([report](benchmarks/reports/session-transient-headroom-20261215.md)): 768 cost +2.4 % cold 404k prime and barely
+moved the floor (342 MiB); 1536 and 2048 lifted prompt phases to about 1.0 and 1.5 GiB at +21 % cold prime.
+
+Decision: the 1.4 GiB target covers decode phases only, which `WW_MOE_HEADROOM_MIB=1536` meets. Prompt phases
+recover by design, so the floor ships off, an operator option for shared GPUs.
+
 #### J5. Releases
 
 | Release | Commit | What it shipped |

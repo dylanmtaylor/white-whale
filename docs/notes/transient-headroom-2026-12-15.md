@@ -1,5 +1,5 @@
-<!-- status: measured
-conclusion: Prompt phases dip below WW_MOE_HEADROOM_MIB because transient prompt buffers are allocated into it, and the expert cache has almost nothing evictable there (about 5,250 of ~6,450 slots per GPU are the pinned hot set; during the six cold 404k prime the cache is not even full): the short memory sits in live and idle transients and in-flight deferred frees, which only a drain returns. Built WW_TRANSIENT_FLOOR_MIB (runtime flag, default 0 = off). v1 (every transient reservation, recovery and preflight targets request + max(margin, floor)) lifts the floor at the cost of drains: 1536 -> 1.0-1.6 GiB in every phase, 2048 -> >= 1.5 GiB except one 714 MiB sample, both +21 % cold 404k prime and +9-14 % coding prime, decode and identity unchanged; 768 costs +2 % and barely moves the floor (342 MiB). v2 (non-blocking LFU top-up) measured ineffective and reverted. Not promoted: no setting reaches 1.4 GiB in every phase, and those that come close cost a fifth of cold-prime throughput.
+<!-- status: record
+conclusion: Decision (2026-12-15, operator; section 5 correction): WW_TRANSIENT_FLOOR_MIB is not promoted and ships default 0; the 1.4 GiB free-VRAM target applies to decode phases only, met by WW_MOE_HEADROOM_MIB=1536 (1.50-1.55 GiB); prompt phases recover by design (no failed allocation on 1017 or 1214); floor 768 (+2.4 % cold prime) is the cheap setting if other work ever shares the inference GPUs. Original conclusion: Prompt phases dip below WW_MOE_HEADROOM_MIB because transient prompt buffers are allocated into it, and the expert cache has almost nothing evictable there (about 5,250 of ~6,450 slots per GPU are the pinned hot set; during the six cold 404k prime the cache is not even full): the short memory sits in live and idle transients and in-flight deferred frees, which only a drain returns. Built WW_TRANSIENT_FLOOR_MIB (runtime flag, default 0 = off). v1 (every transient reservation, recovery and preflight targets request + max(margin, floor)) lifts the floor at the cost of drains: 1536 -> 1.0-1.6 GiB in every phase, 2048 -> >= 1.5 GiB except one 714 MiB sample, both +21 % cold 404k prime and +9-14 % coding prime, decode and identity unchanged; 768 costs +2 % and barely moves the floor (342 MiB). v2 (non-blocking LFU top-up) measured ineffective and reverted. Not promoted: no setting reaches 1.4 GiB in every phase, and those that come close cost a fifth of cold-prime throughput.
 link: ../../benchmarks/reports/session-transient-headroom-20261215.md
 -->
 # Transient VRAM headroom in prompt phases (2026-12-15)
@@ -13,6 +13,7 @@ Background: [session pack-1214-inv](../../benchmarks/reports/session-pack-1214-i
 measured 4–978 MiB free per GPU in prompt phases at every headroom and cache size, and 1.50–1.55 GiB in decode at
 `WW_MOE_HEADROOM_MIB=1536`. The target is ≥ 1.4 GiB free in every phase: CUDA allocations outside the engine's
 accounting (driver, cuBLAS workspace growth, `nvidia-smi`) must not fail, since a sticky CUDA error ends the process.
+Corrected 2026-12-15: the target applies to decode phases only ([section 5](#5-conclusion)).
 
 ## 1. What decides free VRAM
 
@@ -108,6 +109,18 @@ tables: [report](../../benchmarks/reports/session-transient-headroom-20261215.md
   close cost +21 % cold-prime and +9–14 % coding-prime wall time.
 - The flag stays on the branch, default off, runtime-switchable: an operator who needs the margin (a desktop on the
   inference GPUs) can set 2048 and accept the prime cost.
+
+**Correction (2026-12-15, the operator's decision; [review A1](review-transient-floor-and-draft-pinned-2026-12-15.md#a1-medium-the-records-do-not-state-the-decision-and-keep-it-open)):**
+
+- `WW_TRANSIENT_FLOOR_MIB` is not promoted and ships default 0.
+- The 1.4 GiB free-VRAM target applies to **decode phases only**. `WW_MOE_HEADROOM_MIB=1536` meets it (1.50–1.55 GiB,
+  `v0.2.1`).
+- Prompt phases recover by design: the pressure pass and OOM recovery return the memory; no allocation failed on the
+  1017 or the 1214 pack. "No arm keeps ≥ 1.4 GiB in every phase" is therefore not the reason for the verdict, and
+  the target question is closed.
+- The floor is an operator option, not a fix for a missed target. If other work ever shares the inference GPUs, 768
+  is the cheap setting (+2.4 % cold 404k prime, +1.7 % coding prime; lowest free 342 MiB); 2048 keeps ≥ 1.5 GiB but
+  for one sample, at +21.5 % / +13.8 %.
 
 ## 6. Follow-ups (not built)
 

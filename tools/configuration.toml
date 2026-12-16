@@ -2453,7 +2453,7 @@ default = "512 MiB"
 status = "active"
 source = "src/moe.rs"
 doc = "Free VRAM the expert cache leaves untouched when sizing itself and deciding evictions."
-note = "An integer count of MiB, no unit suffix (`4G` fails the boot; before 2026-12-13 it booted with 512). Production compose sets 4096, tp2-prefill profile 1024. Also used by src/moe/tp2.rs@@&& free >= expert_headroom() + RANK_SLOT_BYTES@@ for rank slots."
+note = "An integer count of MiB, no unit suffix (`4G` fails the boot; before 2026-12-13 it booted with 512). Base compose sets 4096; the tp2-prefill profile (production) 1536 since v0.2.1 (was 1024). Free-VRAM target: >= 1.4 GiB per GPU in decode phases only, which 1536 meets (1.50-1.55 GiB); prompt phases run lower by design (transient buffers recovered by the pressure pass, no failed allocation; WW_TRANSIENT_FLOOR_MIB is the operator option; docs/notes/transient-headroom-2026-12-15.md section 5). Also used by src/moe/tp2.rs@@&& free >= expert_headroom() + RANK_SLOT_BYTES@@ for rank slots."
 
 [flags.WW_MOE_INLINE_METADATA]
 group = "decode"
@@ -4096,7 +4096,7 @@ default = "0 (off)"
 status = "experimental"
 source = "src/moe/transient_floor.rs"
 doc = "Free VRAM (MiB, 0..=65536) every transient allocation leaves on its GPU. WW_MOE_HEADROOM_MIB only bounds the expert cache's own growth; transient prompt buffers (TP staging, peer staging, kernel and pooled scratch) are allocated into it. With a floor F every transient reservation, OOM recovery and scratch preflight targets the request plus max(its own margin, F), allocations that reserve nothing (WW_RESERVE_ON_FAIL=1 scratch, kernel scratch) check first, peer buffers after native growth, and each prompt chunk tops every GPU up to F. A shortfall runs the existing pressure pass (idle pooled buffers, then LFU expert slots). 0 keeps every path's own margin. Residency only, so outputs are unchanged."
-note = "The boot and /admin/flags run the same validator (src/moe/transient_floor.rs@@pub(crate) fn valid_mib(v: &str) -> bool {@@): an invalid value fails the boot and is refused by /admin/flags (400). Read at each transient allocation and prompt chunk (src/moe.rs@@pub(crate) fn keep_transient_floor(&mut self) -> Result<()> {@@); runtime-switchable via /admin/flags with sessions resident. Not a prompt-numerics flag: it moves memory only. Design and measurements: docs/notes/transient-headroom-2026-12-15.md."
+note = "The boot and /admin/flags run the same validator (src/moe/transient_floor.rs@@pub(crate) fn valid_mib(v: &str) -> bool {@@): an invalid value fails the boot and is refused by /admin/flags (400). Read at each transient allocation and prompt chunk (src/moe.rs@@pub(crate) fn keep_transient_floor(&mut self) -> Result<()> {@@); runtime-switchable via /admin/flags with sessions resident. Not a prompt-numerics flag: it moves memory only. Not promoted (2026-12-15): the 1.4 GiB free-VRAM target applies to decode phases only (met by WW_MOE_HEADROOM_MIB=1536) and prompt phases recover by design; an operator option when other work shares the inference GPUs: 768 is the cheap setting (+2.4 % cold 404k prime), 2048 keeps >= 1.5 GiB but for one sample, at +21.5 % cold prime. Design and measurements: docs/notes/transient-headroom-2026-12-15.md."
 
 [flags.WW_TRANSIENT_POOL_MIB]
 group = "memory"

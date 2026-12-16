@@ -184,6 +184,11 @@ Fixed in this branch (`5aa7af03`: `production.env`, the generated `override.yml`
 
 - **Decide the target.** Either 1.4 GiB applies to decode phases only (met since `v0.2.1`), or a prompt-phase floor
   is worth ~+21 % cold-prime wall time (`WW_TRANSIENT_FLOOR_MIB=2048`: one 714 MiB sample short).
+  - **Closed 2026-12-15 (the operator's decision; [review A1](../../docs/notes/review-transient-floor-and-draft-pinned-2026-12-15.md#a1-medium-the-records-do-not-state-the-decision-and-keep-it-open)):**
+    the target applies to decode phases only, met by `WW_MOE_HEADROOM_MIB=1536`. Prompt phases recover by design (no
+    failed allocation on 1017 or 1214). `WW_TRANSIENT_FLOOR_MIB` is not promoted and ships default 0; 768 (+2.4 %
+    cold prime) is the cheap setting if other work ever shares the inference GPUs
+    ([note, section 5](../../docs/notes/transient-headroom-2026-12-15.md#5-conclusion)).
 - **A cheaper wait** (not built): wait only for the short device's pending deferred frees
   (`ds_free_collect(device, 1)`) instead of draining both GPUs in the preflight.
 - **Something to evict in prompt phases** (not built): a smaller pinned hot set while a prompt runs, or smaller

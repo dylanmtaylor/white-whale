@@ -77,7 +77,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `WW_MOE_CUDA_GRAPH` | 0 | Experimental replay of routed MoE FFN groups only. Did not show a reliable C4/C6 gain; it does not capture a full decode step. [Results](../benchmarks/reports/vllm-hyperflare-followup-2026-11-27.md#cuda-graph-replay-experiment-2026-11-27) |
 | `WW_MOE_CUDA_GRAPH_TRACE` | 0 | Log MoE graph capture and replay events |
 | `WW_MOE_CACHE_GIB` | 80 in the production template and TP2 profile | Upper limit for routed expert slots per GPU. The cache also stops growing at the free-VRAM reserve below and gives slots back when KV or pooled buffers need memory. [Results](../benchmarks/reports/c46-round3-20261127.md) |
-| `WW_MOE_HEADROOM_MIB` | 1024 in production and the TP2 profile (512 if unset) | VRAM margin for expert-cache growth on each GPU. A smaller margin leaves more experts resident. Pooled expert slots can use idle CUDA pool capacity. Plain allocations need physical VRAM. [Details](#ww_moe_headroom_mib) |
+| `WW_MOE_HEADROOM_MIB` | 1536 in production and the TP2 profile since `v0.2.1` (512 if unset) | VRAM margin for expert-cache growth on each GPU. A smaller margin leaves more experts resident. Pooled expert slots can use idle CUDA pool capacity. Plain allocations need physical VRAM. [Details](#ww_moe_headroom_mib) |
 | `WW_EVICT_RANK_FIRST` | 1 | Decode and draft misses evict TP2 prompt rank shards before full expert slots, so decode recovers right after long prompts. Set 0 for plain LFU order. [Results](../benchmarks/reports/expert-shard-eviction-20261127.md) |
 | `WW_MOE_INLINE_WIDE` | 1 | Pass routed groups of up to 256 rows to the GPU as kernel parameters instead of synchronous copies. Set 0 to restore the copies above 64 rows |
 | `WW_HEAD_PARALLEL_PREFILL` | 1 in Compose (0 if unset) | Split prompt attention heads across both GPUs for single-request chunks over 128 rows when no request is decoding (also in steps that decode with `WW_HEAD_PARALLEL_MIXED=1`): the peer attends heads 32–63 from mirrored pages, `wo_a` and `wo_b` are split to match. [Details](#ww_head_parallel_prefill) |
@@ -359,6 +359,10 @@ Measurement records and longer descriptions for the [flag table](#drafters-and-f
 
 ### `WW_MOE_HEADROOM_MIB`
 
+- Free-VRAM target: ≥ 1.4 GiB per GPU in **decode phases** only; 1536 meets it (1.50–1.55 GiB). Prompt phases run
+  lower by design: transient prompt buffers are allocated into the headroom and recovered by the pressure pass, with
+  no failed allocation. `WW_TRANSIENT_FLOOR_MIB` (default 0) adds a prompt-phase floor when other work shares the
+  GPUs ([decision](notes/transient-headroom-2026-12-15.md#5-conclusion)).
 - Under pressure the native MoE scratch, descriptor, expert-slot and attention allocation paths can drain readers, reclaim memory and retry allocation before dispatch. [Burst measurements](../benchmarks/results/decode/round43-allocator.json)
 
 ### `WW_HEAD_PARALLEL_PREFILL`
