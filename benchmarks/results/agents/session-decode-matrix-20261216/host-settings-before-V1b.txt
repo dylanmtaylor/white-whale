@@ -1,0 +1,6 @@
+cpu_cap_w=225 (amd_hsmp_hwmon)
+lact_config_sha256=ad4424ce96036f53
+lact_clock_or_vf_keys=0
+lact_power_caps=600.0 600.0 600.0 360.0 
+gpu=1, NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 600.00 W, 600.00 W, 3090 MHz, 14001 MHz
+gpu=2, NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 600.00 W, 600.00 W, 3090 MHz, 14001 MHz

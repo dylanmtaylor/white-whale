@@ -1,0 +1,47 @@
+start 2026-12-16T13:45:14-08:00 label=V1b engine=vllm
+image=dsv41-flash-1214-exl3-3bpw-sm120-lmcache image_id=sha256:3689a42b8a151bf85d72d03b733ec6f353dba5936ff2558b577687c4f5908aa0 repo=/home/theo/src/deepseek-flash-v4.1-dual-rtx-6000 commit=03ce658b2ff77575f25a36c8bc518739d034141c dirty=0 compose=/home/theo/src/deepseek-flash-v4.1-dual-rtx-6000/compose/docker-compose.yml sha256=774ae611f18d34e7 lmcache_dir=/root/.cache/lmcache-dm-V1b
+contexts=4k:112 25k:700 32k:894 128k:3360 400k:10080
+xid_before=0
+boot_start 2026-12-16T13:45:14-08:00 home_free=984G
+ Container dsv41-flash-exl3 Creating 
+ Container dsv41-flash-exl3 Created 
+ Container dsv41-flash-exl3 Starting 
+ Container dsv41-flash-exl3 Started 
+serving 2026-12-16T13:50:17-08:00 home_free=984G
+engram_resident_serving=0.0%
+engram_read_s=14.719375978
+engram_resident_warm=10.3%
+vram_after_boot 1, 4710, 92632 2, 4710, 92632 
+phase_boot 2026-12-16T13:50:32-08:00 home_free=984G
+warmup 2026-12-16T13:50:33-08:00 home_free=984G
+ctx_4k_start 2026-12-16T13:50:33-08:00 home_free=984G
+ctx_4k_rc=0 functions=112 2026-12-16T13:54:12-08:00
+phase_ctx-4k 2026-12-16T13:54:12-08:00 home_free=984G
+engram_resident_ctx-4k=14.2%
+ctx_25k_start 2026-12-16T13:54:13-08:00 home_free=984G
+ctx_25k_rc=0 functions=700 2026-12-16T13:57:56-08:00
+phase_ctx-25k 2026-12-16T13:57:56-08:00 home_free=984G
+engram_resident_ctx-25k=20.6%
+ctx_32k_start 2026-12-16T13:57:57-08:00 home_free=984G
+ctx_32k_rc=0 functions=894 2026-12-16T14:01:34-08:00
+phase_ctx-32k 2026-12-16T14:01:34-08:00 home_free=984G
+engram_resident_ctx-32k=22.8%
+ctx_128k_start 2026-12-16T14:01:35-08:00 home_free=984G
+ctx_128k_rc=0 functions=3360 2026-12-16T14:06:10-08:00
+phase_ctx-128k 2026-12-16T14:06:10-08:00 home_free=983G
+engram_resident_ctx-128k=29.4%
+ctx_400k_start 2026-12-16T14:06:11-08:00 home_free=983G
+ctx_400k_rc=0 functions=10080 2026-12-16T14:12:41-08:00
+phase_ctx-400k 2026-12-16T14:12:41-08:00 home_free=980G
+engram_resident_ctx-400k=34.9%
+phase_final 2026-12-16T14:12:42-08:00 home_free=980G
+engram_resident_final=34.9%
+ Container dsv41-flash-exl3 Stopping 
+ Container dsv41-flash-exl3 Stopped 
+ Container dsv41-flash-exl3 Removing 
+ Container dsv41-flash-exl3 Removed 
+4.1G	/home/theo/.cache/dsv41-flash-1214-exl3/lmcache-dm-V1b
+lmcache_dir_removed=yes shm_files=13
+fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=0 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=0 hang=0
+xid_after=0
+rc=0 end 2026-12-16T14:12:52-08:00 home_free=984G

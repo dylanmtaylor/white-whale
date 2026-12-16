@@ -26,18 +26,41 @@ White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Fla
 
 ## Headline benchmarks
 
-The table compares White Whale with production's settings (`white-whale:6e82f9a` = `v1.0.0`) with vLLM
-as served by the author's own stack for the same checkpoint,
-[deepseek-flash-v4.1-dual-rtx-6000](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000) at commit
-[`03ce658b`](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000/tree/03ce658b2ff77575f25a36c8bc518739d034141c)
-(its 1214 state), both on the 1214 pack (session cmp-1214, 2026-12-15). That stack is Diffbot's vLLM recipe plus its
-own tuning (Engram tables read from NVMe, LMCache RAM and disk tiers, CPU host experts for decode), not stock vLLM.
-Per-run values, the method and the caveats are in [BENCHMARKS.md](BENCHMARKS.md).
+Two tables compare White Whale with production's settings with vLLM as served by the author's own stack for the same
+checkpoint, [deepseek-flash-v4.1-dual-rtx-6000](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000) at
+commit [`03ce658b`](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000/tree/03ce658b2ff77575f25a36c8bc518739d034141c)
+(its 1214 state), both on the 1214 pack. That stack is Diffbot's vLLM recipe plus its own tuning (Engram tables read
+from NVMe, LMCache RAM and disk tiers, CPU host experts for decode), not stock vLLM.
 
+- The first table is decode throughput by concurrency and context (session decode-matrix, 2026-12-16,
+  `white-whale:413f851`); the second covers prefill, first tokens, the other decode fixtures, planning and quality
+  (session cmp-1214, 2026-12-15, `white-whale:6e82f9a` = `v1.0.0`). Per-run values, the method and the caveats are in
+  [BENCHMARKS.md](BENCHMARKS.md).
 - Both engines ran on the same two GPUs with the same scripts and prompts, a fresh boot per run, at a 225 W CPU socket
-  cap (user-reported).
+  cap.
 - Each engine ran **two runs**; values are the mean of the two runs.
 - Terms such as TTFT, C1 / C6 and prime are defined in the [glossary](docs/glossary.md).
+
+**Decode tok/s by concurrency and context, White Whale / vLLM** (aggregate over all clients;
+[per run and per client](BENCHMARKS.md#decode-by-concurrency-and-context)):
+
+| Context (prompt tokens per client) | C1 | C2 | C3 | C4 | C5 | C6 |
+|---|---:|---:|---:|---:|---:|---:|
+| ~4k (4,095) | 419 / 278 | 596 / 419 | 722 / 531 | 786 / 606 | 847 / 426‡ | 896 / 702 |
+| ~25k (25,629) | 450 / 276 | 618 / 422 | 729 / 506 | 815 / 578 | 874 / 405‡ | 863 / 642 |
+| ~32k (32,807) | 602 / 276 | 634 / 412 | 682 / 478 | 752 / 557 | 806 / 392‡ | 811 / 648 |
+| ~128k (131,129) | 457 / 261 | 524 / 380 | 633 / 466 | 706 / 519 | 761 / 370‡ | 730 / 572 |
+| ~400k (399,929) | 424 / 265 | 496 / 341 | 594 / 437 | 663 / 460 | 689 / 331‡ | 682 / 507 |
+
+Fixture: the 25.6k code-edit task scaled to each context, every client its own prompt (no shared prefix), greedy,
+default thinking, 1,500 output tokens; prompts prefilled first, timing from the first token. Host: CPU socket cap
+225 W, both GPUs at stock clocks (no offset, 600 W limit). Two fresh-boot runs per engine, mean; White Whale is
+25–118 % faster in every cell.
+
+‡ vLLM is slower at C5 than at C4 in every context, most likely because five sequences miss its captured CUDA graph
+sizes (untested; [details](BENCHMARKS.md#vllm-at-c5)).
+
+**Prefill, first tokens and the other fixtures** (session cmp-1214; the CPU cap was user-reported then):
 
 | Measure | White Whale | vLLM | Δ |
 |---|---:|---:|---:|
@@ -45,8 +68,6 @@ Per-run values, the method and the caveats are in [BENCHMARKS.md](BENCHMARKS.md)
 | Cold six-client 404k prime, to the last first token† | 180.2 s | 186.3 s | −3 % |
 | Cold six-client 404k prime, first client's first token† | 180.0 s | 37.7 s | +378 % |
 | Warm exact-repeat TTFT, 60k / 196k / 505k | 0.082 / 0.084 / 0.110 s | 0.163 / 0.247 / 0.412 s | −50 / −66 / −73 % |
-| Decode C1 / C6, 404k coding sessions | 317 / 593 tok/s | 282 / 437 tok/s | +13 / +36 % |
-| 25.6k coding edits, C1 / C6 | 452 / 875 tok/s | 287 / 580 tok/s | +58 / +51 % |
 | Six cached ~401k contexts restored (essays, second pass) | 0.82 s | 1.42 s | −42 % |
 | 400k essays, six clients, second pass | 339 tok/s | 218 tok/s | +55 % |
 | Planning C1, T = 0 / T = 1 (seed bases 1000, 20261210) | 198 / 188 / 183 tok/s | 207 / 191 / 204 tok/s | −4.6 / −1.5 / −10.3 % |

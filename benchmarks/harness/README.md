@@ -199,7 +199,7 @@ After arming (since 2026-12-13, [ops review pass 3, R2](../../docs/notes/code-re
 
 | Script | Measures |
 |---|---|
-| `decode.sh <label>` | Agentic code-edit decode (`edit_scaling.py`, 25.6k-token edits), `CLIENTS` (default `"4 6"`; `gate.sh` passes `"1 4 6"`), `WAVES`, `VARY=7`. Aggregate tok/s per client count |
+| `decode.sh <label>` | Agentic code-edit decode (`edit_scaling.py`, 25.6k-token edits), `CLIENTS` (default `"4 6"`; `gate.sh` passes `"1 4 6"`), `WAVES`, `VARY=7`. Aggregate tok/s per client count. The decode matrix (C1–C6 at one context per call) adds `FUNCTIONS=<n>` (module size: 112 / 700 / 894 / 3,360 / 10,080 ≈ 4k / 25.6k / 32.8k / 131k / 400k tokens), `DISTINCT=1` (a module per client, no shared prefix), `MAX_TOKENS` and `PRIME=1` (one untimed cold wave first); tables: `analysis/decode_matrix.py` ([session decode-matrix](../reports/decode-matrix-20261216.md)) |
 | `long_ctx.sh <label>` | N concurrent long contexts primed, then concurrent ~800-token essays (`long_ctx_decode.py`). `WORDS=127000` ≈ 400k tokens, `32000` ≈ 100k. Prime seconds, aggregate decode tok/s, request errors, GPU faults. `SAMPLE=1 WORDS=32000 WAVES=1` is the essay → 6 × 100k out-of-memory check |
 | `mixed.sh <label>` | Three waves of 6 × 100k decode, then 6 × 400k prompts and a decode wave: catches state-dependent slowdowns and the async-peer GPU fault |
 | `prompts.sh <label>` | Cold single-request time to first token / prefill tok/s after a warm-up prompt. `PROMPTS="160000,<seed>"` ≈ 505k tokens; default ≈ 60k and 196k |
@@ -1005,6 +1005,7 @@ captures `DUR` seconds after `DELAY`. Analyse the export with `analysis/nsys_vll
 |---|---|---|
 | `compare_outputs.py` | two decode JSONL files | identical (wave, function) greedy outputs; run after any change that should not alter arithmetic |
 | `summarize_decode.py` | decode JSONL | mean tok/s over non-warm-up waves, output hashes |
+| `decode_matrix.py` | the decode matrix's `<run>-<ctx>-c<N>.jsonl` / `-prime.jsonl` (`decode.sh` with `DISTINCT=1 PRIME=1`) | aggregate, per-client and slowest-client tok/s per cell and run, means of the two runs per engine, Δ %, prompt sizes, warm first tokens |
 | `nsys_busy.py` | nsys sqlite | busy fraction per GPU, either GPU, GPU-or-copy |
 | `nsys_gaps.py` | nsys sqlite | CUDA API totals, largest idle gaps by kernel transition |
 | `nsys_gap_api.py` | nsys sqlite | what the host did inside each GPU idle gap (API call, host code, latency, dependency) |

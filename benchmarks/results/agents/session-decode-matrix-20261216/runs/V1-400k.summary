@@ -1,0 +1,29 @@
+Traceback (most recent call last):
+  File "/tmp/ww-dm/tools/edit_scaling.py", line 167, in <module>
+    main()
+    ~~~~^^
+  File "/tmp/ww-dm/tools/edit_scaling.py", line 162, in main
+    **wave(url, key, args.clients, idx * args.vary, args.functions, args.distinct,
+      ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+           args.max_tokens, expect))), flush=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/ww-dm/tools/edit_scaling.py", line 109, in wave
+    rows = [f.result() for f in futures]
+            ~~~~~~~~^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/_base.py", line 454, in result
+    return self.__get_result()
+           ~~~~~~~~~~~~~~~~~^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/_base.py", line 396, in __get_result
+    raise self._exception
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/thread.py", line 86, in run
+    result = ctx.run(self.task)
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/thread.py", line 73, in run
+    return fn(*args, **kwargs)
+  File "/tmp/ww-dm/tools/edit_scaling.py", line 95, in stream
+    raise ValueError(f"mismatched prompt length or missing requested function {start}")
+ValueError: mismatched prompt length or missing requested function 110
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V1-400k-c1.jsonl: waves [225, 270] mean 247.3 tok/s; hashes ['3fdea435', '5401008f']
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V1-400k-c2.jsonl: waves [351, 358] mean 354.2 tok/s; hashes ['377c0b94', '8d8c467c', '6532186a', '0c09b6d7']
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V1-400k-c3.jsonl: waves [404, 466] mean 435.0 tok/s; hashes ['72e83fa9', '869060e6', '89c037f4', 'e75c42cf']
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V1-400k-c4.jsonl: waves [450, 418] mean 433.7 tok/s; hashes ['3d344b33', '5ec842c0', '1639f42c', 'f7581cab']
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V1-400k-c5.jsonl: waves [309, 317] mean 312.8 tok/s; hashes ['909827fc', '1cfe2853', 'e63c26d3', 'b09f3a54']

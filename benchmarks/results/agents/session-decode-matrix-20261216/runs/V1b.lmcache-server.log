@@ -1,0 +1,422 @@
+[n92] fat-path dead packed13/svh13 copies skipped (distinct-suh experts)
+[sitecustomize] DS41_ROUTER_SPLITK: GateLinear <=64 rows -> Triton split-K
+[sitecustomize] DS41_MHC_SPLITS=80: mHC prenorm GEMM split cap raised from 16
+[sitecustomize] DS41_DENSE_GEMV: Marlin MXFP8 -> sm120 dense (GEMV decode / dequant+cuBLAS prefill)
+[sitecustomize] DS41_FP8_LMHEAD: enabled
+[sitecustomize] DS41_INDEXER_BUF_MULT=8: indexer prefill K-gather workspace = max_model_len x 8 (3 sites)
+[sitecustomize] DS41_WOA_ACTQ_TRITON: one fused Triton pass (reference scale rule)
+[sitecustomize] DS41_WOA_ACTQ=32: o rounded through FP8 before wo_a (1 importers patched)
+[sitecustomize] DS41_FUSE_ROUTER: router split-K reduce folded into dsv4_topk (one launch per MoE layer)
+[sitecustomize] DS41_FUSE_HCPREP: host-cache hotness count folded into the EXL3 fused routing prep
+[sitecustomize] DS41_FUSE_IDX: sparse-MLA decode global top-k + pad fix fused (one launch per layer)
+[sitecustomize] DS41_FUSE_OPROJ: inverse RoPE + DS41_WOA_ACTQ fused, no contiguous copy (2 sites)
+[sitecustomize] DS41_CAR: custom all-reduce hooks (toggle=1, copy=0, max_kb=vllm, pcie_ipc=1, algo=vllm)
+[fp8ar pid=66] installed: CudaCommunicator.all_reduce -> fp8ar for eager TP2 bf16 inputs >= 256 tokens; embedding all-reduce exact (NCCL/original dispatch)
+[ds41] DS41_ROWTOPK hook installed
+[ds41] length-bounded decode candidate mask installed
+[n92] actq strided installed (rows > 64, enabled True)
+[32;20m[2026-12-16 21:45:23,443] LMCache INFO:[0m torch_dev=<module 'torch.cuda' from '/usr/local/lib/python3.12/dist-packages/torch/cuda/__init__.py'>, torch_device_type=cuda [3m(_device_detect.py:311:lmcache.v1.platform._device_detect)[0m
+[32;20m[2026-12-16 21:45:23,443] LMCache INFO:[0m Auto-selected backend [cuda] for accelerator 'cuda' from candidate backends [cuda, rocm]. [3m(__init__.py:154:lmcache.v1.platform)[0m
+[32;20m[2026-12-16 21:45:23,827] LMCache INFO:[0m Discovered API module: cache_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,828] LMCache INFO:[0m Discovered API module: env_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,829] LMCache INFO:[0m Discovered API module: loglevel_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,829] LMCache INFO:[0m Discovered API module: metrics_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,830] LMCache INFO:[0m Discovered API module: periodic_thread_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,830] LMCache INFO:[0m Discovered API module: run_script_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,831] LMCache INFO:[0m Discovered API module: thread_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,832] LMCache INFO:[0m Discovered API module: common_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,833] LMCache INFO:[0m Discovered API module: config_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,834] LMCache INFO:[0m Discovered API module: info_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,835] LMCache INFO:[0m Discovered API module: l1_reconfigure_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,837] LMCache INFO:[0m Discovered API module: quota_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:23,838] LMCache INFO:[0m Discovered API module: reconfigure_api [3m(router_discovery.py:53:lmcache.v1.utils.router_discovery)[0m
+[32;20m[2026-12-16 21:45:24,193] LMCache INFO:[0m CudaPinMemoryBackend: using torch cudart [3m(pin_memory.py:91:lmcache.v1.platform.devices.cuda.pin_memory)[0m
+[32;20m[2026-12-16 21:45:24,195] LMCache INFO:[0m Starting LMCache HTTP server on http://127.0.0.1:8080 [3m(http_server.py:278:lmcache.v1.multiprocess.http_server)[0m
+INFO:     Started server process [66]
+INFO:     Waiting for application startup.
+[32;20m[2026-12-16 21:45:24,208] LMCache INFO:[0m Starting LMCache HTTP server... (accelerator available: True) [3m(http_server.py:82:lmcache.v1.multiprocess.http_server)[0m
+[32;20m[2026-12-16 21:45:24,210] LMCache INFO:[0m OTel MeterProvider initialised with Prometheus fallback (standalone metrics HTTP server disabled; /metrics must be exposed by the caller), resource={'telemetry.sdk.language': 'python', 'telemetry.sdk.name': 'opentelemetry', 'telemetry.sdk.version': '1.40.0', 'service.instance.id': 'f0f12a00-6e66-4a12-9379-3945a0cf71a8', 'service.name': 'unknown_service'} [3m(otel_init.py:157:lmcache.v1.mp_observability.otel_init)[0m
+[32;20m[2026-12-16 21:45:24,513] LMCache INFO:[0m Starting L1EvictionController... [3m(eviction_controller.py:53:lmcache.v1.distributed.storage_controllers.eviction_controller)[0m
+[32;20m[2026-12-16 21:45:24,526] LMCache INFO:[0m Created FS native L2 adapter: /root/.cache/lmcache-dm-V1b (workers=16, odirect=False, read_ahead=None, num_read_workers=256, read_max_bytes_in_flight=1610612736) [3m(fs_native_l2_adapter.py:231:lmcache.v1.distributed.l2_adapters.fs_native_l2_adapter)[0m
+[32;20m[2026-12-16 21:45:24,533] LMCache INFO:[0m L2 adapter 0 (fs_native) uses L1 _default [3m(storage_manager.py:1590:lmcache.v1.distributed.storage_manager)[0m
+[32;20m[2026-12-16 21:45:24,533] LMCache INFO:[0m Starting L2EvictionController... [3m(eviction_controller.py:250:lmcache.v1.distributed.storage_controllers.eviction_controller)[0m
+[32;20m[2026-12-16 21:45:24,533] LMCache INFO:[0m Starting StoreController... [3m(store_controller.py:314:lmcache.v1.distributed.storage_controllers.store_controller)[0m
+[32;20m[2026-12-16 21:45:24,534] LMCache INFO:[0m Starting PrefetchController... [3m(prefetch_controller.py:809:lmcache.v1.distributed.storage_controllers.prefetch_controller)[0m
+[32;20m[2026-12-16 21:45:24,541] LMCache INFO:[0m Using blake3 hash function [3m(token_hasher.py:109:lmcache.v1.multiprocess.token_hasher)[0m
+[32;20m[2026-12-16 21:45:24,542] LMCache INFO:[0m Computed NONE_HASH=b"~>\xff\x9e\xf7a:P4\x0e\xb1&w\xee\x03\xb8:\xc7Y\xfc\xba\x9b\xb3'\x05\xf0rH\xd5mG;" using hash function [3m(token_hasher.py:210:lmcache.v1.multiprocess.token_hasher)[0m
+[32;20m[2026-12-16 21:45:24,542] LMCache INFO:[0m TokenHasher initialized: chunk_size=256, hash_algorithm=blake3 [3m(token_hasher.py:97:lmcache.v1.multiprocess.token_hasher)[0m
+[32;20m[2026-12-16 21:45:24,548] LMCache INFO:[0m PeriodicThread SessionManager-cleanup-thread-717af9598440 entering main loop (interval=60.0s) [3m(periodic_thread.py:312:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-16 21:45:24,548] LMCache INFO:[0m Started PeriodicThread: SessionManager-cleanup-thread-717af9598440 (level=medium, interval=60.0s, init_wait=0.0s) [3m(periodic_thread.py:254:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-16 21:45:24,574] LMCache INFO:[0m PeriodicThread DeviceHostFuncDispatcher entering main loop (interval=0.0s) [3m(periodic_thread.py:312:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-16 21:45:24,574] LMCache INFO:[0m Started PeriodicThread: DeviceHostFuncDispatcher (level=high, interval=0.0s, init_wait=0.0s) [3m(periodic_thread.py:254:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-16 21:45:24,574] LMCache INFO:[0m LMCache KV load policy: DEFAULT [3m(kv_load_policy.py:144:lmcache.v1.multiprocess.kv_load_policy)[0m
+[32;20m[2026-12-16 21:45:24,575] LMCache INFO:[0m PeriodicThread lmcache-mp-worker-reaper entering main loop (interval=30.0s) [3m(periodic_thread.py:312:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-16 21:45:24,575] LMCache INFO:[0m Started PeriodicThread: lmcache-mp-worker-reaper (level=medium, interval=30.0s, init_wait=0.0s) [3m(periodic_thread.py:254:lmcache.v1.periodic_thread)[0m
+[32;20m[2026-12-16 21:45:24,575] LMCache INFO:[0m Composed 5 engine modules: lmcache_driven_transfer(dependencies=[]); lookup(dependencies=[]); p2p_controller(dependencies=[]); kv_events(dependencies=[lmcache_driven_transfer, engine_driven_transfer]); management(dependencies=[]) [3m(server.py:269:lmcache.v1.multiprocess.server)[0m
+[32;20m[2026-12-16 21:45:24,591] LMCache INFO:[0m Created AffinityThreadPool 'affinity-pool-0' with 8 worker slots: up to 8 distinct affinity keys each bind to their own thread before slots are shared. Compare this against the number of clients expected to connect to confirm routing. [3m(affinity_pool.py:60:lmcache.v1.multiprocess.affinity_pool)[0m
+[32;20m[2026-12-16 21:45:24,591] LMCache INFO:[0m LMCache zmq cache server is running on 127.0.0.1:5555 [3m(server.py:438:lmcache.v1.multiprocess.server)[0m
+[32;20m[2026-12-16 21:45:24,599] LMCache INFO:[0m LMCache cache server is running... [3m(server.py:454:lmcache.v1.multiprocess.server)[0m
+[32;20m[2026-12-16 21:45:24,599] LMCache INFO:[0m LMCache HTTP server initialized [3m(http_server.py:171:lmcache.v1.multiprocess.http_server)[0m
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8080 (Press CTRL+C to quit)
+[32;20m[2026-12-16 21:45:25,534] LMCache INFO:[0m LazyMemoryAllocator: Expanded 10240 MB pinned memory, now total is 12288 MB / 49152 MB (25.0%) [3m(lazy_memory_allocator.py:354:lmcache.v1.memory_allocators.lazy_memory_allocator)[0m
+[32;20m[2026-12-16 21:45:26,496] LMCache INFO:[0m LazyMemoryAllocator: Expanded 10240 MB pinned memory, now total is 22528 MB / 49152 MB (45.8%) [3m(lazy_memory_allocator.py:354:lmcache.v1.memory_allocators.lazy_memory_allocator)[0m
+[32;20m[2026-12-16 21:45:27,466] LMCache INFO:[0m LazyMemoryAllocator: Expanded 10240 MB pinned memory, now total is 32768 MB / 49152 MB (66.7%) [3m(lazy_memory_allocator.py:354:lmcache.v1.memory_allocators.lazy_memory_allocator)[0m
+[32;20m[2026-12-16 21:45:28,414] LMCache INFO:[0m LazyMemoryAllocator: Expanded 10240 MB pinned memory, now total is 43008 MB / 49152 MB (87.5%) [3m(lazy_memory_allocator.py:354:lmcache.v1.memory_allocators.lazy_memory_allocator)[0m
+[32;20m[2026-12-16 21:45:28,976] LMCache INFO:[0m LazyMemoryAllocator: Expanded 6144 MB pinned memory, now total is 49152 MB / 49152 MB (100.0%) [3m(lazy_memory_allocator.py:354:lmcache.v1.memory_allocators.lazy_memory_allocator)[0m
+[32;20m[2026-12-16 21:50:09,905] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_NH_BS_CS NL x [NB, NH, BS, CS] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-16 21:50:09,905] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_BSV_BSS NL x [NB, BSxVALS, BSxSCALES] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-16 21:50:09,905] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_NH_BS_CS NL x [NB, NH, BS, CS] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-16 21:50:09,905] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_BSV_BSS NL x [NB, BSxVALS, BSxSCALES] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-16 21:50:09,906] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=43 shape=(85439, 1, 64, 584) stride=(138240, 37376, 584, 1) is_contiguous=False dtype=torch.uint8 device=cuda:1 storage_offset=0 numel=3193368064 storage_nbytes=11811087360 padding_per_block=100864 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-16 21:50:09,906] LMCache INFO:[0m group 0: compressed (tokens_per_block=128, slots_per_block=64) [3m(kv_layer_groups.py:795:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-16 21:50:09,906] LMCache INFO:[0m Group 1 first-layer tensor: layer_idx=46 shape=(85439, 64, 132) stride=(138240, 132, 1) is_contiguous=False dtype=torch.uint8 device=cuda:1 storage_offset=112320 numel=721788672 storage_nbytes=11811087360 padding_per_block=129792 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-16 21:50:09,906] LMCache INFO:[0m group 1: compressed (tokens_per_block=128, slots_per_block=64) [3m(kv_layer_groups.py:795:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-16 21:50:09,906] LMCache INFO:[0m Group 2 first-layer tensor: layer_idx=52 shape=(85439, 1, 64, 584) stride=(138240, 37376, 584, 1) is_contiguous=False dtype=torch.uint8 device=cuda:1 storage_offset=0 numel=3193368064 storage_nbytes=11811087360 padding_per_block=100864 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-16 21:50:09,906] LMCache INFO:[0m Group 3 first-layer tensor: layer_idx=53 shape=(85439, 64, 132) stride=(138240, 132, 1) is_contiguous=False dtype=torch.uint8 device=cuda:1 storage_offset=37440 numel=721788672 storage_nbytes=11811087360 padding_per_block=129792 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-16 21:50:09,906] LMCache INFO:[0m KV layer groups: ---
+KernelGroupInfo(layers=3, indices=43-45, shape_desc=(kv=1, nl=3, nb=85439, bs=64, nh=1, hs=584, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=128, slots_per_block=64, engine_group_idx=15, sw_size_tokens=-1)
+KernelGroupInfo(layers=3, indices=46-48, shape_desc=(kv=1, nl=3, nb=85439, bs=64, nh=1, hs=132, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=128, slots_per_block=64, engine_group_idx=15, sw_size_tokens=-1)
+KernelGroupInfo(layers=1, indices=52-52, shape_desc=(kv=1, nl=1, nb=85439, bs=64, nh=1, hs=584, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=64, slots_per_block=64, engine_group_idx=17, sw_size_tokens=-1)
+KernelGroupInfo(layers=1, indices=53-53, shape_desc=(kv=1, nl=1, nb=85439, bs=64, nh=1, hs=132, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=64, slots_per_block=64, engine_group_idx=17, sw_size_tokens=-1)
+--- [3m(kv_layer_groups.py:481:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-16 21:50:09,975] LMCache INFO:[0m Registered KV cache for GPU ID 3134113531625147499 with 54 layers [3m(lmcache_driven_transfer.py:544:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:50:09,975] LMCache INFO:[0m Initialized cuda stream on device cuda:1 [3m(cache_context.py:469:lmcache.v1.platform.devices.cuda.cache_context)[0m
+[32;20m[2026-12-16 21:50:10,003] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_NH_BS_CS NL x [NB, NH, BS, CS] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-16 21:50:10,004] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_BSV_BSS NL x [NB, BSxVALS, BSxSCALES] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-16 21:50:10,004] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_NH_BS_CS NL x [NB, NH, BS, CS] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-16 21:50:10,004] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_NB_BSV_BSS NL x [NB, BSxVALS, BSxSCALES] [3m(detection.py:69:lmcache.v1.gpu_connector.kv_format.detection)[0m
+[32;20m[2026-12-16 21:50:10,004] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=43 shape=(85439, 1, 64, 584) stride=(138240, 37376, 584, 1) is_contiguous=False dtype=torch.uint8 device=cuda:0 storage_offset=0 numel=3193368064 storage_nbytes=11811087360 padding_per_block=100864 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-16 21:50:10,004] LMCache INFO:[0m group 0: compressed (tokens_per_block=128, slots_per_block=64) [3m(kv_layer_groups.py:795:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-16 21:50:10,004] LMCache INFO:[0m Group 1 first-layer tensor: layer_idx=46 shape=(85439, 64, 132) stride=(138240, 132, 1) is_contiguous=False dtype=torch.uint8 device=cuda:0 storage_offset=112320 numel=721788672 storage_nbytes=11811087360 padding_per_block=129792 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-16 21:50:10,004] LMCache INFO:[0m group 1: compressed (tokens_per_block=128, slots_per_block=64) [3m(kv_layer_groups.py:795:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-16 21:50:10,004] LMCache INFO:[0m Group 2 first-layer tensor: layer_idx=52 shape=(85439, 1, 64, 584) stride=(138240, 37376, 584, 1) is_contiguous=False dtype=torch.uint8 device=cuda:0 storage_offset=0 numel=3193368064 storage_nbytes=11811087360 padding_per_block=100864 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-16 21:50:10,004] LMCache INFO:[0m Group 3 first-layer tensor: layer_idx=53 shape=(85439, 64, 132) stride=(138240, 132, 1) is_contiguous=False dtype=torch.uint8 device=cuda:0 storage_offset=37440 numel=721788672 storage_nbytes=11811087360 padding_per_block=129792 [3m(utils.py:642:lmcache.v1.gpu_connector.utils)[0m
+[32;20m[2026-12-16 21:50:10,004] LMCache INFO:[0m KV layer groups: ---
+KernelGroupInfo(layers=3, indices=43-45, shape_desc=(kv=1, nl=3, nb=85439, bs=64, nh=1, hs=584, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=128, slots_per_block=64, engine_group_idx=15, sw_size_tokens=-1)
+KernelGroupInfo(layers=3, indices=46-48, shape_desc=(kv=1, nl=3, nb=85439, bs=64, nh=1, hs=132, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=128, slots_per_block=64, engine_group_idx=15, sw_size_tokens=-1)
+KernelGroupInfo(layers=1, indices=52-52, shape_desc=(kv=1, nl=1, nb=85439, bs=64, nh=1, hs=584, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=64, slots_per_block=64, engine_group_idx=17, sw_size_tokens=-1)
+KernelGroupInfo(layers=1, indices=53-53, shape_desc=(kv=1, nl=1, nb=85439, bs=64, nh=1, hs=132, element_size=1, block_stride_elems=138240), dtype=torch.uint8, tokens_per_block=64, slots_per_block=64, engine_group_idx=17, sw_size_tokens=-1)
+--- [3m(kv_layer_groups.py:481:lmcache.v1.kv_layer_groups)[0m
+[32;20m[2026-12-16 21:50:10,006] LMCache INFO:[0m Registered KV cache for GPU ID 918760262308541299 with 54 layers [3m(lmcache_driven_transfer.py:544:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:50:10,006] LMCache INFO:[0m Initialized cuda stream on device cuda:0 [3m(cache_context.py:469:lmcache.v1.platform.devices.cuda.cache_context)[0m
+[33;20m[2026-12-16 21:50:33,243] LMCache WARNING:[0m Session chatcmpl-b14b880cb4086136-a86d7a74 has no lookup ipc key, skipping touch [3m(lookup.py:585:lmcache.v1.multiprocess.modules.lookup)[0m
+[32;20m[2026-12-16 21:50:34,541] LMCache INFO:[0m AffinityThreadPool: affinity_key=-73304476658728833 assigned to worker slot 0 of 8 (thread affinity-pool-0-0); 1 distinct key(s) now bound [3m(affinity_pool.py:108:lmcache.v1.multiprocess.affinity_pool)[0m
+[33;20m[2026-12-16 21:50:34,546] LMCache WARNING:[0m Layout EngineKVFormat.NL_X_NB_NH_BS_CS of kernel group 0 is not eligible for the direct copy path (only token-major layouts whose paged block is one contiguous run qualify); using the block transfer kernel [3m(object_group_transfer.py:109:lmcache.v1.multiprocess.object_group_transfer)[0m
+[32;20m[2026-12-16 21:50:34,651] LMCache INFO:[0m Stored 3840 of 3840 requested tokens in 0.110 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:50:35,544] LMCache INFO:[0m Stored 3840 of 3840 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:50:36,365] LMCache INFO:[0m Stored 3840 of 3840 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:50:36,366] LMCache INFO:[0m Stored 3840 of 3840 requested tokens in 0.001 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:50:37,151] LMCache INFO:[0m Stored 3840 of 3840 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:50:37,153] LMCache INFO:[0m Stored 3840 of 3840 requested tokens in 0.001 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:14,416] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.012 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:15,135] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:15,820] LMCache INFO:[0m Stored 5376 of 5376 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:16,428] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:17,035] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:17,690] LMCache INFO:[0m Stored 2560 of 2560 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:17,693] LMCache INFO:[0m Stored 5376 of 5376 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:18,298] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:18,895] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:19,256] LMCache INFO:[0m Stored 2816 of 2816 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:19,856] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:20,460] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:21,109] LMCache INFO:[0m Stored 2560 of 2560 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:21,112] LMCache INFO:[0m Stored 5376 of 5376 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:21,709] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:22,316] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:22,976] LMCache INFO:[0m Stored 5376 of 5376 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:22,978] LMCache INFO:[0m Stored 2816 of 2816 requested tokens in 0.001 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:23,581] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:24,188] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:54:24,387] LMCache INFO:[0m Stored 256 of 256 requested tokens in 0.001 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:57:58,169] LMCache INFO:[0m Stored 7168 of 7168 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:57:58,875] LMCache INFO:[0m Stored 7168 of 7168 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:57:58,876] LMCache INFO:[0m Stored 768 of 768 requested tokens in 0.001 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:57:59,531] LMCache INFO:[0m Stored 1536 of 1536 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:57:59,533] LMCache INFO:[0m Stored 6400 of 6400 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:58:00,184] LMCache INFO:[0m Stored 2304 of 2304 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:58:00,186] LMCache INFO:[0m Stored 5632 of 5632 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:58:00,844] LMCache INFO:[0m Stored 3072 of 3072 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:58:00,846] LMCache INFO:[0m Stored 4864 of 4864 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 21:58:01,264] LMCache INFO:[0m Stored 4096 of 4096 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:36,710] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:37,317] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:37,933] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:38,549] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:39,167] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:39,791] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:40,413] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:41,036] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:41,663] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:42,293] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:42,918] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:43,546] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:43,729] LMCache INFO:[0m Stored 256 of 256 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:44,317] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:44,874] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:45,433] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:46,002] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:46,560] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:47,140] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:47,710] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:48,286] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:48,854] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:49,432] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:50,018] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:50,597] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:51,228] LMCache INFO:[0m Stored 7680 of 7680 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:51,230] LMCache INFO:[0m Stored 256 of 256 requested tokens in 0.001 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:51,783] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:52,345] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:52,907] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:53,475] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:54,052] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:54,622] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:55,203] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:55,769] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:56,347] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:56,929] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:57,519] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:58,153] LMCache INFO:[0m Stored 7168 of 7168 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:58,155] LMCache INFO:[0m Stored 768 of 768 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:58,718] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:59,283] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:01:59,849] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:00,419] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:00,995] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:01,559] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:02,136] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:02,715] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:03,305] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:03,879] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:04,459] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:05,098] LMCache INFO:[0m Stored 6656 of 6656 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:05,100] LMCache INFO:[0m Stored 1536 of 1536 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:05,652] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:06,218] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:06,784] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:07,350] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:07,934] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:08,499] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:09,073] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:09,656] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:10,237] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:10,823] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:11,408] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:12,055] LMCache INFO:[0m Stored 5888 of 5888 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:12,057] LMCache INFO:[0m Stored 2048 of 2048 requested tokens in 0.002 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:12,625] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:13,196] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:13,771] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:14,337] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:14,917] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:15,492] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:16,070] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:16,653] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:17,240] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:17,825] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:18,421] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:02:18,791] LMCache INFO:[0m Stored 2816 of 2816 requested tokens in 0.003 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:12,866] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.013 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:13,478] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:14,101] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:14,731] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:15,363] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:15,990] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:16,618] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:17,249] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:17,880] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:18,515] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:19,157] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:19,799] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:20,445] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:21,090] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:21,744] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:22,395] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:23,048] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:23,706] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:24,368] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:25,039] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:25,709] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:26,383] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:27,065] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:27,750] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:28,438] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:29,130] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:29,821] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:30,479] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:31,140] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:31,802] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:32,466] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.008 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:33,127] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:33,796] LMCache INFO:[0m Stored 6912 of 6912 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:34,396] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:34,980] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:35,567] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:36,161] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:36,754] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:37,344] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:37,932] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:38,521] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:39,117] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:39,717] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:40,324] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:40,933] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:41,552] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:42,158] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:42,778] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:43,400] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:44,024] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:44,653] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:45,287] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:45,929] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:46,569] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:47,214] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:47,865] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:48,522] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:49,183] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:49,847] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:50,513] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:51,145] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:51,777] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:52,411] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:53,048] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:53,690] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:54,406] LMCache INFO:[0m Stored 768 of 768 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:54,411] LMCache INFO:[0m Stored 7168 of 7168 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:54,984] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:55,569] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:56,157] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:56,754] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:57,352] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:57,945] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:58,538] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:59,133] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:06:59,732] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:00,328] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:00,939] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:01,542] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:02,157] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:02,773] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:03,391] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:04,013] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:04,637] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:05,263] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:05,895] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:06,531] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:07,172] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:07,820] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:08,474] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:09,137] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:09,799] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:10,466] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:11,135] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:11,771] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:12,417] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:13,051] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:13,692] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:14,334] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:15,044] LMCache INFO:[0m Stored 1280 of 1280 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:15,048] LMCache INFO:[0m Stored 6656 of 6656 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:15,630] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:16,220] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:16,811] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:17,408] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:18,004] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:18,602] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:19,197] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:19,797] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:20,400] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:21,006] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:21,615] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:22,227] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:22,842] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:23,464] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:24,087] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:24,713] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:25,350] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.008 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:25,990] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.008 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:26,626] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:27,268] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:27,917] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:28,565] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:29,222] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:29,888] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:30,547] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:31,216] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:31,890] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:32,531] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:33,172] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:33,813] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:34,454] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:35,102] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:35,822] LMCache INFO:[0m Stored 1536 of 1536 requested tokens in 0.004 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:35,827] LMCache INFO:[0m Stored 6400 of 6400 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:36,408] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:37,000] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:37,591] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:38,194] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:38,792] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:39,386] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:39,988] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:40,590] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:41,195] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:41,801] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:42,417] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:43,033] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:43,654] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:44,274] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:44,901] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:45,529] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:46,161] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:46,799] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:47,436] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:48,089] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:48,737] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:49,387] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:50,045] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:50,713] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:51,380] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:52,051] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:52,729] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:53,365] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:54,005] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:54,646] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:55,293] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:55,941] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:56,669] LMCache INFO:[0m Stored 1280 of 1280 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:56,676] LMCache INFO:[0m Stored 6656 of 6656 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:57,267] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.010 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:57,864] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:58,461] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:59,069] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:07:59,675] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:00,275] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:00,875] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:01,491] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:02,114] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:02,727] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:03,346] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:03,970] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.008 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:04,596] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:05,228] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:05,860] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:06,495] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:07,136] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:07,782] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:08,426] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:09,079] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:09,732] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:10,395] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:11,064] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:11,740] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:12,413] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:13,086] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:13,762] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.007 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:14,403] LMCache INFO:[0m Stored 7936 of 7936 requested tokens in 0.006 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:15,060] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.008 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:15,707] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:16,358] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:17,002] LMCache INFO:[0m Stored 8192 of 8192 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m
+[32;20m[2026-12-16 22:08:17,655] LMCache INFO:[0m Stored 6912 of 6912 requested tokens in 0.005 seconds [3m(lmcache_driven_transfer.py:856:lmcache.v1.multiprocess.modules.lmcache_driven_transfer)[0m

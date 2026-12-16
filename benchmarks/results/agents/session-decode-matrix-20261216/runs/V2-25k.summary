@@ -1,0 +1,6 @@
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V2-25k-c1.jsonl: waves [279, 262] mean 270.3 tok/s; hashes ['1a29b7bb', '42d6cc3f']
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V2-25k-c2.jsonl: waves [393, 439] mean 416.1 tok/s; hashes ['474ebc9a', '7bb55646', '3e4c8a0a', '7daf7ce1']
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V2-25k-c3.jsonl: waves [507, 537] mean 521.7 tok/s; hashes ['e760f8ab', '2ba34e3a', 'ecb09422', '13bcca86']
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V2-25k-c4.jsonl: waves [552, 606] mean 579.1 tok/s; hashes ['d7739f95', '71281fda', 'a5e4a738', 'd6781d18']
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V2-25k-c5.jsonl: waves [415, 393] mean 403.7 tok/s; hashes ['0cd7938d', '49652e80', '9d8ea8bb', '665fb61c']
+/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/V2-25k-c6.jsonl: waves [635, 653] mean 643.8 tok/s; hashes ['b2620478', '5f6249cb', '9f3e91d0', '394ef047']
