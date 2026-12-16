@@ -16,9 +16,11 @@ use crate::{
 mod adaptive_cap;
 mod balance;
 mod dispatch;
+mod draft_pinned;
 pub(crate) mod meminfo;
 pub(crate) mod peer_ring;
 mod scratch_preflight;
+pub(crate) mod transient_floor;
 
 pub(crate) use meminfo::Stats as MeminfoStats;
 pub(crate) use peer_ring::Stats as PeerRingStats;
@@ -739,13 +741,52 @@ enum Pressure {
 }
 
 impl Pressure {
-    fn target(self, bytes: usize, first_free: usize) -> usize {
+    /// Free bytes the pass works toward. A plain pass gets its full target
+    /// from the caller; a pooled pass adds max(64 MiB, the transient floor).
+    fn target(self, bytes: usize, first_free: usize, floor: usize) -> usize {
         let margin = 64 << 20;
         match self {
             Self::Plain { .. } => bytes,
-            Self::Pool { retry_failed: false } => bytes.saturating_add(margin),
-            Self::Pool { retry_failed: true } => bytes.max(first_free).saturating_add(margin),
+            Self::Pool { retry_failed: false } => transient_floor::target(bytes, margin, floor),
+            Self::Pool { retry_failed: true } => transient_floor::target(bytes.max(first_free), margin, floor),
         }
+    }
+}
+
+/// The pressure pass's resource name for `WW_TRANSIENT_FLOOR_MIB` checks (its
+/// log line says `floor`, not `OOM`).
+const TRANSIENT_FLOOR_RESOURCE: &str = "transient-floor";
+
+/// `reserve_storage`'s target: a caller's own (scratch recovery, already
+/// raised to the floor by its margin), else the request plus
+/// max(`TRANSIENT_MARGIN`, the transient floor).
+fn reservation_target(bytes: usize, caller: Option<usize>, floor: usize) -> usize {
+    caller.unwrap_or_else(|| transient_floor::target(bytes, TRANSIENT_MARGIN, floor))
+}
+
+/// `recover_allocation`'s target (kernel scratch, peer buffers): the request,
+/// plus the transient floor when one is set.
+fn recovery_target(bytes: usize, floor: usize) -> usize {
+    transient_floor::target(bytes, 0, floor)
+}
+
+/// `WW_TRANSIENT_FLOOR_MIB` check for an allocation that reserved nothing:
+/// before it (`bytes` = the request) or after native growth / at a prompt
+/// chunk (`bytes` = 0). `measure` reads free VRAM (no drain); `pressure(target,
+/// shortfall)` runs the pressure pass toward `target`. Returns whether it ran.
+fn floor_check(
+    floor: usize,
+    bytes: usize,
+    measure: impl FnOnce() -> Result<usize>,
+    pressure: impl FnOnce(usize, usize) -> Result<()>,
+) -> Result<bool> {
+    if floor == 0 {
+        return Ok(false);
+    }
+    let free = measure()?;
+    match transient_floor::shortfall(free, bytes, floor) {
+        Some(target) => pressure(target, target - free).map(|()| true),
+        None => Ok(false),
     }
 }
 
@@ -1206,8 +1247,27 @@ impl MoeCache {
         } else {
             // Ordinary malloc needs physical bytes. The preflight has already
             // reclaimed idle buffers; drain all execution devices before eviction.
-            cache.release_pressure(resource, bytes.saturating_add(TRANSIENT_MARGIN), Pressure::Plain { reclaim: 0 }, u64::MAX)
+            let target = transient_floor::target(bytes, TRANSIENT_MARGIN, transient_floor::bytes());
+            cache.release_pressure(resource, target, Pressure::Plain { reclaim: 0 }, u64::MAX)
         }
+    }
+
+    /// `WW_TRANSIENT_FLOOR_MIB` at a prompt chunk boundary: on every device
+    /// with less than the floor free, run the pressure pass up to it. Catches
+    /// growth the Rust allocation paths do not see (native buffers sized
+    /// inside a kernel call). No-op with the floor off.
+    pub(crate) fn keep_transient_floor(&mut self) -> Result<()> {
+        if transient_floor::bytes() == 0 {
+            return Ok(());
+        }
+        let mut devices: Vec<i32> = self.devices.keys().copied().collect();
+        devices.sort_unstable();
+        for device in devices {
+            if let Some(cache) = self.devices.get_mut(&device) {
+                cache.keep_floor("prompt-chunk", 0, u64::MAX)?;
+            }
+        }
+        Ok(())
     }
     /// Make room before an uncached dense projection uploads its resident
     /// weight and conversion buffers. Freeing a slot waits for pending uses.
@@ -1263,7 +1323,7 @@ impl MoeCache {
 
     fn reserve_storage(&mut self, device: i32, bytes: usize, pooled: bool, scratch_oom_target: Option<usize>) -> Result<()> {
         ensure!(!crate::decode_graph::capturing(), "memory reservation inside a decode graph recording");
-        let target = scratch_oom_target.unwrap_or_else(|| bytes.saturating_add(TRANSIENT_MARGIN));
+        let target = reservation_target(bytes, scratch_oom_target, transient_floor::bytes());
         let pool = self.reclaimable.get(&device).and_then(|p| p.upgrade());
         let cache = self.devices.get_mut(&device);
         if pool.is_none() && cache.as_ref().is_none_or(|c| c.slots.is_empty()) {
@@ -1900,7 +1960,42 @@ impl DeviceCache {
         bytes: usize,
         group_start: u64,
     ) -> Result<()> {
-        self.release_pressure(resource, bytes, Pressure::Plain { reclaim: bytes }, group_start).map(|_| ())
+        let target = recovery_target(bytes, transient_floor::bytes());
+        self.release_pressure(resource, target, Pressure::Plain { reclaim: bytes }, group_start).map(|_| ())
+    }
+
+    /// `WW_TRANSIENT_FLOOR_MIB` for a growth that reserved nothing (kernel
+    /// scratch before its cudaMalloc with `bytes` = the request; peer buffers
+    /// after native growth with `bytes` = 0): when free VRAM cannot hold
+    /// `bytes` and the floor, run the pressure pass (idle pooled buffers up to
+    /// the shortfall, then LFU slots outside the current group) toward it.
+    /// Leaves the caller's current device selected.
+    fn keep_floor(&mut self, resource: &'static str, bytes: usize, group_start: u64) -> Result<()> {
+        let floor = transient_floor::bytes();
+        if floor == 0 {
+            return Ok(());
+        }
+        let device = self.device;
+        let mut original = 0;
+        cuda(unsafe { cudaGetDevice(&mut original) })?;
+        let result = floor_check(
+            floor,
+            bytes,
+            || {
+                let mut free = 0;
+                cuda(unsafe { ds_moe_free_bytes(device, &mut free) })?;
+                Ok(free)
+            },
+            |target, shortfall| {
+                // One line per pass, naming the site; the pass's own line
+                // reads `MoE allocation floor resource=transient-floor`.
+                eprintln!("transient floor: {resource} device={device} target_bytes={target} shortfall_bytes={shortfall}");
+                self.release_pressure(TRANSIENT_FLOOR_RESOURCE, target, Pressure::Plain { reclaim: shortfall }, group_start)
+                    .map(|_| ())
+            },
+        );
+        let restore = cuda(unsafe { cudaSetDevice(original) });
+        result.and(restore).map(|_| ())
     }
 
     fn release_pressure(
@@ -1945,11 +2040,16 @@ impl DeviceCache {
                 arena_idle,
                 group_start,
             };
-            run_pressure(&mut steps, remaining, |first| pressure.target(bytes, first), &mut first_free, &mut final_free)
+            let floor = transient_floor::bytes();
+            run_pressure(&mut steps, remaining, |first| pressure.target(bytes, first, floor), &mut first_free, &mut final_free)
         })();
         let restore = cuda(unsafe { cudaSetDevice(original) });
         let result = result.and(restore);
-        let trigger = if resource == "plain-reservation" { "reservation" } else { "OOM" };
+        let trigger = match resource {
+            "plain-reservation" => "reservation",
+            TRANSIENT_FLOOR_RESOURCE => "floor",
+            _ => "OOM",
+        };
         let retry = !matches!(pressure, Pressure::Pool { retry_failed: true }) || first_free.is_some_and(|n| final_free > n);
         let outcome = if result.is_err() { "failed" } else if retry { "retry" } else { "exhausted" };
         eprintln!("MoE allocation {trigger} resource={resource} device={} requested_bytes={bytes} physical_free={final_free} evicted_slots={} recovery={outcome}",
@@ -2034,6 +2134,7 @@ impl DeviceCache {
             self.scratch = 0;
             self.scratch_bytes = 0;
         }
+        self.keep_floor("kernel-scratch", bytes, group_start)?;
         let mut raw = ptr::null_mut();
         self.allocation("kernel-scratch", bytes, group_start, || unsafe {
             ds_trace_cuda_malloc(&mut raw, bytes, c"src/moe.rs:kernel-scratch".as_ptr())
@@ -2918,11 +3019,10 @@ impl DeviceCache {
         let warms = key.2 == SlotFormat::Full && stage_prompt_weights && full_pread();
         #[cfg(not(feature = "recipe-prefill"))]
         let warms = false;
-        let pinned_source = self.lite
-            && !warms
-            && key.2 == SlotFormat::Full
-            && cold_upload_pinned()
-            && cold_experts().contains_key(&key);
+        // The pinned copy of a cold-plan expert, or of a drafter expert of the
+        // plan's `draft` list (`draft_pinned`).
+        let pinned = if key.2 == SlotFormat::Full && cold_upload_pinned() { pinned_copy(key) } else { None };
+        let pinned_source = self.lite && !warms && pinned.is_some();
         // Check all sizes before passing mmap pointers over FFI.
         let parts = if pinned_source { [ptr::null(); 9] } else { checkpoint_parts(weights, key)? };
         let slot_bytes = key.2.bytes();
@@ -2998,8 +3098,8 @@ impl DeviceCache {
                     tp2::ds_recipe_upload_rank(slot, slot_bytes, parts.as_ptr(), rank.into())
                 }
             },
-            SlotFormat::Full if cold_upload_pinned() && cold_experts().contains_key(&key) => unsafe {
-                let src = cold_experts()[&key] as *const c_void;
+            SlotFormat::Full if pinned.is_some() => unsafe {
+                let src = pinned.map_or(ptr::null(), |p| p as *const c_void);
                 if self.fetch_split && self.fetch_early && refilled {
                     ds_fetch_copy_h2d_early(slot, src, slot_bytes)
                 } else if self.fetch_split {
@@ -3034,6 +3134,7 @@ impl DeviceCache {
             },
         };
         cuda(status).with_context(|| format!("uploading expert slot on device {} ({slot_bytes} bytes)", self.device))?;
+        draft_pinned::note_upload(key, pinned.is_some());
         #[cfg(feature = "recipe-prefill")]
         if key.2 == SlotFormat::Full && matches!(key.0, Layer::Backbone(_)) && !pinned_source {
             // The synchronous upload above has finished reading the pages.
@@ -3482,6 +3583,16 @@ mod expert_stats {
     const LAYERS: usize = 40;
     const E: usize = super::EXPERTS;
     static COUNTS: [AtomicU32; 2 * LAYERS * E] = [const { AtomicU32::new(0) }; 2 * LAYERS * E];
+    /// Drafter slot uploads (misses) per (stage, expert), every phase: the
+    /// input of the cold plan's `draft` list (`tools/make_plan.py`).
+    const DS: usize = super::draft_pinned::STAGES;
+    const DE: usize = super::DRAFT_EXPERTS;
+    static DRAFT_MISSES: [AtomicU32; DS * DE] = [const { AtomicU32::new(0) }; DS * DE];
+    pub(super) fn draft_miss(stage: usize, expert: usize) {
+        if path().is_some() && stage < DS && expert < DE {
+            DRAFT_MISSES[stage * DE + expert].fetch_add(1, Relaxed);
+        }
+    }
     static LAST_DUMP: AtomicU64 = AtomicU64::new(0);
     static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     pub(super) fn path() -> Option<&'static str> {
@@ -3540,6 +3651,15 @@ mod expert_stats {
                 out.push(']');
             }
         }
+        out.push_str(&format!("],\"draft_stages\":{DS},\"draft_experts\":{DE},\"draft_misses\":["));
+        for stage in 0..DS {
+            if stage > 0 {
+                out.push(',');
+            }
+            let row: Vec<String> =
+                (0..DE).map(|e| DRAFT_MISSES[stage * DE + e].load(Relaxed).to_string()).collect();
+            out.push_str(&format!("[{}]", row.join(",")));
+        }
         out.push_str("]}\n");
         let tmp = format!("{path}.tmp");
         if std::fs::write(&tmp, out).is_ok() {
@@ -3552,10 +3672,19 @@ mod expert_stats {
 /// listed in `WW_COLD_PLAN` (JSON `{"cold": {"<layer>": [expert ids]}}`) are
 /// copied once at startup into pinned, portable host memory in the full-slot
 /// layout. `WW_COLD_PROMPT=1` lets wide prompt groups run them from there.
+/// An optional `"draft": {"<drafter stage>": [ids]}` pins drafter experts for
+/// their slot uploads only (`draft_pinned`).
 static COLD: std::sync::OnceLock<HashMap<Key, usize>> = std::sync::OnceLock::new();
 
 fn cold_experts() -> &'static HashMap<Key, usize> {
     COLD.get_or_init(HashMap::new)
+}
+
+/// The pinned host copy a full-slot upload of `key` reads: a cold-plan
+/// expert, or a drafter expert of the plan's optional `draft` list. Only
+/// `upload_slot` reads the draft list (`draft_pinned`).
+fn pinned_copy(key: Key) -> Option<usize> {
+    draft_pinned::pick(cold_experts(), draft_pinned::table(), key)
 }
 
 /// `WW_PEER_REDUCE` (default 1): on the full-slot prompt path the peer sums
@@ -4615,6 +4744,7 @@ pub(crate) fn load_cold_plan(weights: &Weights, path: &str) -> Result<()> {
         .get("cold")
         .and_then(|c| c.as_object())
         .context("cold plan: missing \"cold\" object")?;
+    let draft = draft_pinned::parse(&plan)?;
     let started = std::time::Instant::now();
     let mut table = HashMap::new();
     let mut total = 0usize;
@@ -4669,7 +4799,9 @@ pub(crate) fn load_cold_plan(weights: &Weights, path: &str) -> Result<()> {
     );
     COLD.set(table)
         .map_err(|_| anyhow::anyhow!("cold plan loaded twice"))?;
-    Ok(())
+    // Optional `draft` object: pinned copies of drafter experts for their
+    // slot uploads only (absent = none).
+    draft_pinned::load(weights, &draft, path)
 }
 
 /// `WW_CPU_EXPERTS=1`: decode routes whose expert has no VRAM slot but a
@@ -7228,6 +7360,9 @@ pub(crate) struct DecodeMoeStats {
     /// `WW_RESIDENT_DISPATCH` (src/moe/dispatch.rs).
     #[serde(flatten)]
     dispatch: dispatch::Stats,
+    /// The cold plan's `draft` list (`draft_pinned`).
+    #[serde(flatten)]
+    draft_pinned: draft_pinned::Stats,
 }
 
 pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
@@ -7261,6 +7396,7 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
         expert_grid_blocks_needed: EXPERT_GRID_BLOCKS_NEEDED.load(std::sync::atomic::Ordering::Relaxed),
         balance: balance::stats(),
         dispatch: dispatch::stats(),
+        draft_pinned: draft_pinned::stats(),
     }
 }
 
@@ -8103,7 +8239,9 @@ impl DeviceCache {
         let mut bytes = 0;
         let code = prepare(&mut bytes);
         if code != CUDA_ERROR_MEMORY_ALLOCATION {
-            return cuda(code);
+            cuda(code)?;
+            // Native growth sets `bytes`; the size was not known before it.
+            return if bytes > 0 { self.keep_floor(resource, 0, self.clock) } else { Ok(()) };
         }
         let _ = cuda(code);
         let before = self.slots.len();
@@ -8115,7 +8253,8 @@ impl DeviceCache {
         }
         let result = cuda(prepare(&mut bytes));
         crate::scratch_recovery::note(resource, self.device, bytes, evicted, result.is_ok());
-        result
+        result?;
+        self.keep_floor(resource, 0, self.clock)
     }
 
     fn prepare_peer(
@@ -10056,11 +10195,11 @@ mod tests {
     fn pool_growth_requires_margin_and_more_physical_bytes_after_rejected_retry() {
         let bytes = 251_658_240;
         let physical = 259_194_880;
-        let first = Pressure::Pool { retry_failed: false }.target(bytes, physical);
+        let first = Pressure::Pool { retry_failed: false }.target(bytes, physical, 0);
         assert!(first > physical);
         assert_eq!(first, bytes + (64 << 20));
-        assert_eq!(Pressure::Pool { retry_failed: true }.target(bytes, first), first + (64 << 20));
-        assert_eq!(Pressure::Plain { reclaim: bytes }.target(bytes, physical), bytes);
+        assert_eq!(Pressure::Pool { retry_failed: true }.target(bytes, first, 0), first + (64 << 20));
+        assert_eq!(Pressure::Plain { reclaim: bytes }.target(bytes, physical, 0), bytes);
     }
 
     #[test]
@@ -10269,6 +10408,70 @@ mod tests {
         let remaining = steps.slots;
         run_pressure(&mut steps, remaining, |_| target, &mut first, &mut last).unwrap();
         (steps, last)
+    }
+
+    /// `WW_TRANSIENT_FLOOR_MIB` (docs/notes/transient-headroom-2026-12-15.md):
+    /// off, every path keeps its own margin; on, every transient target is the
+    /// request plus max(that margin, the floor).
+    #[test]
+    fn transient_targets_follow_the_floor() {
+        let mib = 1 << 20;
+        let (b, f) = (1_325_400_064usize, 1536 * mib);
+        assert_eq!(reservation_target(b, None, 0), b + TRANSIENT_MARGIN);
+        assert_eq!(reservation_target(b, Some(b + 512 * mib), 0), b + 512 * mib);
+        assert_eq!(recovery_target(b, 0), b);
+        assert_eq!(Pressure::Pool { retry_failed: false }.target(b, 0, 0), b + 64 * mib);
+        assert_eq!(Pressure::Pool { retry_failed: true }.target(b, b + 10, 0), b + 10 + 64 * mib);
+        assert_eq!(Pressure::Plain { reclaim: 0 }.target(b, 0, 0), b);
+        assert_eq!(reservation_target(b, None, f), b + f);
+        assert_eq!(reservation_target(b, Some(b + 2048 * mib), f), b + 2048 * mib, "a caller's own target stays");
+        assert_eq!(recovery_target(b, f), b + f);
+        assert_eq!(Pressure::Pool { retry_failed: false }.target(b, 0, f), b + f);
+        assert_eq!(Pressure::Pool { retry_failed: true }.target(b, b + 10, f), b + 10 + f);
+        assert_eq!(Pressure::Plain { reclaim: 0 }.target(b, 0, f), b, "a plain pass gets its target from the caller");
+    }
+
+    /// Fake allocator: session pack-1214-inv boot A1's TP staging event
+    /// (1,325 MB requested with 1,350 MB free) through the reservation's
+    /// pressure pass, then the allocation itself.
+    #[test]
+    fn reservation_with_a_floor_leaves_the_floor_free_after_the_allocation() {
+        let mib = 1 << 20;
+        let request = 1_325_400_064;
+        for (floor, left) in [(0, TRANSIENT_MARGIN), (768 * mib, 768 * mib), (1536 * mib, 1536 * mib)] {
+            let steps = FakePressure { free: 1_350_000_000, slots: 1000, slot_bytes: SLOT_BYTES, ..Default::default() };
+            let (s, free) = pressure(steps, reservation_target(request, None, floor));
+            let after = free - request;
+            assert!(after >= left, "floor {floor}: {after} free after the allocation");
+            assert!(after < left + SLOT_BYTES, "floor {floor}: evicts only what the target needs ({after})");
+            assert_eq!(1000 - s.slots, (request + left - 1_350_000_000).div_ceil(SLOT_BYTES), "floor {floor}");
+        }
+    }
+
+    #[test]
+    fn floor_check_runs_the_pass_only_when_short() {
+        let mib = 1 << 20;
+        let f = 1536 * mib;
+        assert!(!floor_check(0, 10, || panic!("measured with the floor off"), |_, _| panic!()).unwrap());
+        assert!(!floor_check(f, 100 * mib, || Ok(f + 100 * mib), |_, _| panic!("no shortfall")).unwrap());
+        // Before a 788 MB kernel scratch with 802 MB free (session pack-1214-inv boot B1).
+        let mut calls = vec![];
+        assert!(floor_check(f, 788_529_152, || Ok(802_422_784), |t, s| {
+            calls.push((t, s));
+            Ok(())
+        })
+        .unwrap());
+        assert_eq!(calls, [(788_529_152 + f, 788_529_152 + f - 802_422_784)]);
+        // After native growth or at a prompt chunk: the floor alone.
+        calls.clear();
+        assert!(floor_check(f, 0, || Ok(36 * mib), |t, s| {
+            calls.push((t, s));
+            Ok(())
+        })
+        .unwrap());
+        assert_eq!(calls, [(f, f - 36 * mib)]);
+        assert!(floor_check(f, 0, || Ok(0), |_, _| anyhow::bail!("drain failed")).is_err());
+        assert!(floor_check(f, 0, || anyhow::bail!("query failed"), |_, _| panic!()).is_err());
     }
 
     #[test]

@@ -83,6 +83,11 @@ What `ww up` does beyond the Compose call ([`ww up`](#ww-up)), and the plain-Com
   - The routes are on by default; `WW_ADMIN_FLAGS=0` removes them (404).
   - `compose.yml` does not pass `WW_ADMIN_FLAGS`, so set it under `environment:` in an extra `-f` override file.
 - Which image serves: `tools/ww status`.
+- Free VRAM: the target is ≥ 1.4 GiB per GPU in decode phases, met by `WW_MOE_HEADROOM_MIB=1536`. Prompt phases dip
+  lower by design and recover without failed allocations
+  ([decision](notes/transient-headroom-2026-12-15.md#5-conclusion)).
+  - If other work (a desktop) shares the inference GPUs, set `WW_TRANSIENT_FLOOR_MIB=768` (+2.4 % cold 404k prime)
+    through `POST /admin/flags` or an extra `-f` override file. Default 0.
 
 ## Image selection
 

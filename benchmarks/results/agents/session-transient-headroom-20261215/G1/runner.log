@@ -1,0 +1,12 @@
+2026-12-15T14:23:40-08:00 session start: 1 warm arms, phases c6,c1,25k, prime cold
+2026-12-15T14:23:40-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-15T14:26:41-08:00 prime prime: 181.3 s, hashes ok, prefix_reused_tokens=0
+2026-12-15T14:30:06-08:00 prime prime-coding: 205.0 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-15T14:30:30-08:00 prime prime-25k: 23.8 s, hashes ok, prefix_reused_tokens=281600
+2026-12-15T14:30:31-08:00 arm C1: generation 1, set {}
+2026-12-15T14:31:04-08:00   c6: 32.6 s, hashes 18/18, step_ms=38.67, forward_ms=34.876, tokens_per_step=22.81, fills=10264
+2026-12-15T14:31:16-08:00   c1: 12.0 s, hashes 3/3, step_ms=17.46, tokens_per_step=5.49, fills=1413
+2026-12-15T14:31:37-08:00   25k: 21.0 s, hashes 2/2, forward_ms=49.717, tok_s=867.0, tokens_per_step=48.13, fills=6402
+2026-12-15T14:31:37-08:00 holding the engine (touch /tmp/ww-hr/benchmarks/results/agents/session-transient-headroom-20261215/G1/RELEASE to finish)
+2026-12-15T15:02:00-08:00 hold ended after 1820 s (released)
+2026-12-15T15:02:08-08:00 end of run: production down; restore rule in restore.log

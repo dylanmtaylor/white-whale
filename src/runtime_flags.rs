@@ -738,6 +738,9 @@ pub(crate) static EXPERT_BALANCE_TIMING: Override = Override::new();
 pub(crate) static MOE_CACHE_ADAPTIVE: Override = Override::new();
 pub(crate) static MOE_CACHE_MAX_GIB: Override = Override::new();
 pub(crate) static MOE_CACHE_ADAPTIVE_RESERVE_MIB: Override = Override::new();
+/// `WW_TRANSIENT_FLOOR_MIB` (MiB, 0 = off; src/moe/transient_floor.rs; read
+/// at each transient allocation and prompt chunk).
+pub(crate) static TRANSIENT_FLOOR_MIB: Override = Override::new();
 /// `WW_DECODE_GRAPH` (src/decode_graph.rs `active_mode`): 0 = steps run
 /// eagerly, else the boot's mode (the only other accepted value).
 pub(crate) static DECODE_GRAPH: Override = Override::new();
@@ -899,7 +902,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 102] = [
+pub(crate) static FLAGS: [Flag; 103] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1288,6 +1291,13 @@ pub(crate) static FLAGS: [Flag; 102] = [
     Flag { name: "WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB", accepts: "whole MiB in 0..=65536",
            valid: crate::moe::adaptive_cap_valid_reserve_mib, encode: crate::moe::adaptive_cap_encode_reserve_mib,
            target: Target::Cell(&MOE_CACHE_ADAPTIVE_RESERVE_MIB), idle_only: false },
+    // Transient floor (docs/notes/transient-headroom-2026-12-15.md): read at
+    // each transient allocation and prompt chunk; residency only (which
+    // experts sit in VRAM, not how any is computed), so sessions may be
+    // resident. No memory is sized from it.
+    Flag { name: "WW_TRANSIENT_FLOOR_MIB", accepts: "whole MiB in 0..=65536",
+           valid: crate::moe::transient_floor::valid_mib, encode: crate::moe::transient_floor::encode_mib,
+           target: Target::Cell(&TRANSIENT_FLOOR_MIB), idle_only: false },
     // Decode graphs (docs/notes/decode-graph-50k-2026-12-12.md §6): read per
     // step (`decode_graph::active_mode`); only off or the boot's mode (the
     // arena and the other features' refusals are boot decisions,

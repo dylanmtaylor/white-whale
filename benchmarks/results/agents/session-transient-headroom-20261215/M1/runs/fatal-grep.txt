@@ -1,0 +1,149 @@
+2:http: header timeout 30 s, idle timeout 600 s, write timeout 60 s, max connections 1024 (no header or idle timeout while a request is in flight)
+79:MoE allocation floor resource=transient-floor device=1 requested_bytes=1646004480 physical_free=3281256448 evicted_slots=0 recovery=retry
+81:MoE allocation floor resource=transient-floor device=0 requested_bytes=1378643456 physical_free=2897477632 evicted_slots=0 recovery=retry
+83:MoE allocation floor resource=transient-floor device=0 requested_bytes=1433881600 physical_free=4558422016 evicted_slots=0 recovery=retry
+85:MoE allocation floor resource=transient-floor device=0 requested_bytes=1494418688 physical_free=2526281728 evicted_slots=0 recovery=retry
+121:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1194590208 evicted_slots=0 recovery=retry
+123:MoE allocation floor resource=transient-floor device=0 requested_bytes=1470545152 physical_free=3230924800 evicted_slots=0 recovery=retry
+174:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1251213312 evicted_slots=0 recovery=retry
+175:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2111045632 evicted_slots=140 recovery=retry
+176:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 140 slots
+178:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1494482944 evicted_slots=0 recovery=retry
+180:MoE allocation floor resource=transient-floor device=1 requested_bytes=1443078400 physical_free=2243166208 evicted_slots=0 recovery=retry
+182:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1511260160 evicted_slots=0 recovery=retry
+184:MoE allocation floor resource=transient-floor device=1 requested_bytes=1469510144 physical_free=1936982016 evicted_slots=0 recovery=retry
+186:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1605632000 evicted_slots=0 recovery=retry
+194:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1565786112 evicted_slots=0 recovery=retry
+460:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=848560128 evicted_slots=0 recovery=retry
+462:MoE allocation floor resource=transient-floor device=0 requested_bytes=1357936384 physical_free=1878261760 evicted_slots=0 recovery=retry
+463:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2067005440 evicted_slots=83 recovery=retry
+464:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 83 slots
+466:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1593049088 evicted_slots=0 recovery=retry
+468:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1588854784 evicted_slots=0 recovery=retry
+470:MoE allocation floor resource=transient-floor device=1 requested_bytes=1406598400 physical_free=2205417472 evicted_slots=0 recovery=retry
+472:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1582563328 evicted_slots=0 recovery=retry
+474:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1463025664 evicted_slots=0 recovery=retry
+476:MoE allocation floor resource=transient-floor device=1 requested_bytes=1523285760 physical_free=2148794368 evicted_slots=0 recovery=retry
+478:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1607729152 evicted_slots=0 recovery=retry
+493:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=945029120 evicted_slots=0 recovery=retry
+495:MoE allocation floor resource=transient-floor device=1 requested_bytes=1364392704 physical_free=2241069056 evicted_slots=0 recovery=retry
+496:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2067005440 evicted_slots=124 recovery=retry
+497:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 124 slots
+499:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1569980416 evicted_slots=0 recovery=retry
+501:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1538523136 evicted_slots=0 recovery=retry
+503:MoE allocation floor resource=transient-floor device=1 requested_bytes=1436196352 physical_free=2161377280 evicted_slots=0 recovery=retry
+512:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=913571840 evicted_slots=0 recovery=retry
+514:MoE allocation floor resource=transient-floor device=1 requested_bytes=1384429824 physical_free=2079588352 evicted_slots=0 recovery=retry
+516:MoE allocation floor resource=transient-floor device=0 requested_bytes=1337656320 physical_free=1809055744 evicted_slots=0 recovery=retry
+517:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2081685504 evicted_slots=80 recovery=retry
+518:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 80 slots
+520:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1238630400 evicted_slots=0 recovery=retry
+522:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1215561728 evicted_slots=0 recovery=retry
+524:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1572077568 evicted_slots=0 recovery=retry
+526:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1572077568 evicted_slots=0 recovery=retry
+563:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=934543360 evicted_slots=0 recovery=retry
+565:MoE allocation floor resource=transient-floor device=1 requested_bytes=1194535680 physical_free=2035548160 evicted_slots=0 recovery=retry
+567:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1182007296 evicted_slots=0 recovery=retry
+575:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1140064256 evicted_slots=0 recovery=retry
+577:MoE allocation floor resource=transient-floor device=1 requested_bytes=1386865920 physical_free=2067005440 evicted_slots=0 recovery=retry
+578:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2106851328 evicted_slots=74 recovery=retry
+579:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 74 slots
+581:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1213464576 evicted_slots=0 recovery=retry
+583:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1230241792 evicted_slots=0 recovery=retry
+585:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1586757632 evicted_slots=0 recovery=retry
+587:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1519648768 evicted_slots=0 recovery=retry
+622:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=894697472 evicted_slots=0 recovery=retry
+647:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1851629568 physical_free=2171863040 evicted_slots=0 recovery=retry
+648:scratch recovery: peer-staging device=1 needed 998 MiB, evicted 0 slots
+649:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2100559872 evicted_slots=99 recovery=retry
+650:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 99 slots
+652:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1586757632 evicted_slots=0 recovery=retry
+654:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1593049088 evicted_slots=0 recovery=retry
+688:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1360265216 evicted_slots=0 recovery=retry
+690:MoE allocation floor resource=transient-floor device=0 requested_bytes=1273891328 physical_free=2689859584 evicted_slots=0 recovery=retry
+703:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1824145408 physical_free=2700345344 evicted_slots=0 recovery=retry
+704:scratch recovery: peer-staging device=1 needed 972 MiB, evicted 0 slots
+706:MoE allocation floor resource=transient-floor device=1 requested_bytes=1373283840 physical_free=2167668736 evicted_slots=0 recovery=retry
+707:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2081685504 evicted_slots=78 recovery=retry
+708:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 78 slots
+710:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1580466176 evicted_slots=0 recovery=retry
+712:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1590951936 evicted_slots=0 recovery=retry
+714:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1607729152 evicted_slots=0 recovery=retry
+716:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1567883264 evicted_slots=0 recovery=retry
+718:MoE allocation floor resource=transient-floor device=1 requested_bytes=1455380480 physical_free=2197028864 evicted_slots=0 recovery=retry
+741:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1075052544 evicted_slots=0 recovery=retry
+743:MoE allocation floor resource=transient-floor device=1 requested_bytes=1179675904 physical_free=1970536448 evicted_slots=0 recovery=retry
+745:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1341390848 evicted_slots=0 recovery=retry
+753:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=817102848 evicted_slots=0 recovery=retry
+754:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2092171264 evicted_slots=78 recovery=retry
+755:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 78 slots
+757:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1595146240 evicted_slots=0 recovery=retry
+759:MoE allocation floor resource=transient-floor device=1 requested_bytes=1379862016 physical_free=2224291840 evicted_slots=0 recovery=retry
+761:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1582563328 evicted_slots=0 recovery=retry
+763:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1582563328 evicted_slots=0 recovery=retry
+765:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1584660480 evicted_slots=0 recovery=retry
+767:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1211367424 evicted_slots=0 recovery=retry
+816:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=829685760 evicted_slots=0 recovery=retry
+842:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=846462976 evicted_slots=0 recovery=retry
+845:MoE allocation floor resource=transient-floor device=1 requested_bytes=1387353088 physical_free=1913913344 evicted_slots=0 recovery=retry
+846:MoE allocation floor resource=transient-floor device=0 requested_bytes=1340154112 physical_free=1702100992 evicted_slots=0 recovery=retry
+847:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2071199744 evicted_slots=62 recovery=retry
+848:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 62 slots
+850:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1217658880 evicted_slots=0 recovery=retry
+852:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1553203200 evicted_slots=0 recovery=retry
+854:MoE allocation floor resource=transient-floor device=1 requested_bytes=1445758464 physical_free=2171863040 evicted_slots=0 recovery=retry
+875:MoE allocation floor resource=transient-floor device=1 requested_bytes=1197458944 physical_free=1972633600 evicted_slots=0 recovery=retry
+877:MoE allocation floor resource=transient-floor device=1 requested_bytes=1237957632 physical_free=2062811136 evicted_slots=0 recovery=retry
+912:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=838074368 evicted_slots=0 recovery=retry
+914:MoE allocation floor resource=transient-floor device=1 requested_bytes=1378643456 physical_free=1976827904 evicted_slots=0 recovery=retry
+915:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2067005440 evicted_slots=120 recovery=retry
+916:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 120 slots
+918:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1601437696 evicted_slots=0 recovery=retry
+920:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1603534848 evicted_slots=0 recovery=retry
+922:MoE allocation floor resource=transient-floor device=1 requested_bytes=1394722304 physical_free=2215903232 evicted_slots=0 recovery=retry
+924:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1561591808 evicted_slots=0 recovery=retry
+926:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1546911744 evicted_slots=0 recovery=retry
+928:MoE allocation floor resource=transient-floor device=1 requested_bytes=1477184256 physical_free=2207514624 evicted_slots=0 recovery=retry
+978:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1829429248 physical_free=2010382336 evicted_slots=0 recovery=retry
+979:scratch recovery: peer-staging device=1 needed 977 MiB, evicted 0 slots
+980:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2069102592 evicted_slots=86 recovery=retry
+981:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 86 slots
+983:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1582563328 evicted_slots=0 recovery=retry
+985:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1599340544 evicted_slots=0 recovery=retry
+987:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1576271872 evicted_slots=0 recovery=retry
+989:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1532231680 evicted_slots=0 recovery=retry
+991:MoE allocation floor resource=transient-floor device=1 requested_bytes=1424563968 physical_free=2201223168 evicted_slots=0 recovery=retry
+1184:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1167327232 evicted_slots=0 recovery=retry
+1244:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=835977216 evicted_slots=242 recovery=retry
+1252:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1022623744 evicted_slots=0 recovery=retry
+1254:MoE allocation floor resource=transient-floor device=1 requested_bytes=1385829376 physical_free=2100559872 evicted_slots=0 recovery=retry
+1255:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2085879808 evicted_slots=135 recovery=retry
+1256:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 135 slots
+1258:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1217658880 evicted_slots=0 recovery=retry
+1260:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1578369024 evicted_slots=0 recovery=retry
+1262:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1213464576 evicted_slots=0 recovery=retry
+1295:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1066663936 evicted_slots=0 recovery=retry
+1297:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1081344000 evicted_slots=0 recovery=retry
+1305:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1228144640 evicted_slots=0 recovery=retry
+1308:MoE allocation floor resource=transient-floor device=0 requested_bytes=1339666176 physical_free=1806958592 evicted_slots=0 recovery=retry
+1309:MoE allocation floor resource=transient-floor device=1 requested_bytes=1357815296 physical_free=2169765888 evicted_slots=0 recovery=retry
+1310:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2178154496 evicted_slots=88 recovery=retry
+1311:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 88 slots
+1313:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1215561728 evicted_slots=0 recovery=retry
+1315:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1223950336 evicted_slots=0 recovery=retry
+1317:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1595146240 evicted_slots=0 recovery=retry
+1319:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1528037376 evicted_slots=0 recovery=retry
+1328:MoE allocation floor resource=transient-floor device=0 requested_bytes=864628224 physical_free=1051983872 evicted_slots=0 recovery=retry
+1354:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=861143040 evicted_slots=0 recovery=retry
+1356:MoE allocation floor resource=transient-floor device=0 requested_bytes=1084972800 physical_free=2226388992 evicted_slots=0 recovery=retry
+1383:MoE allocation floor resource=transient-floor device=0 requested_bytes=1091610368 physical_free=3396599808 evicted_slots=0 recovery=retry
+1407:MoE allocation OOM resource=peer-staging device=1 requested_bytes=1833750528 physical_free=2008285184 evicted_slots=0 recovery=retry
+1408:scratch recovery: peer-staging device=1 needed 981 MiB, evicted 0 slots
+1411:MoE allocation floor resource=transient-floor device=1 requested_bytes=1376755200 physical_free=1985216512 evicted_slots=0 recovery=retry
+1412:MoE allocation floor resource=transient-floor device=0 requested_bytes=1348070400 physical_free=1750335488 evicted_slots=0 recovery=retry
+1413:MoE allocation OOM resource=tp-staging device=0 requested_bytes=2063597568 physical_free=2081685504 evicted_slots=48 recovery=retry
+1414:scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 48 slots
+1416:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1559494656 evicted_slots=0 recovery=retry
+1418:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1601437696 evicted_slots=0 recovery=retry
+1420:MoE allocation floor resource=transient-floor device=1 requested_bytes=805306368 physical_free=1607729152 evicted_slots=0 recovery=retry
+1422:MoE allocation floor resource=transient-floor device=1 requested_bytes=1442469376 physical_free=2251554816 evicted_slots=0 recovery=retry

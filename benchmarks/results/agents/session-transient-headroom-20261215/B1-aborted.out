@@ -1,0 +1,8 @@
+  C1         control      {}
+2026-12-15T12:42:15-08:00 session start: 1 warm arms, phases c6,c1,25k, prime cold
+2026-12-15T12:42:15-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-15T12:45:55-08:00 FAULT engine unreachable: URLError(ConnectionRefusedError(111, 'Connection refused'))
+warm bracket B1: image white-whale:753e73e prime cold (None s, restored=None) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+FAULT: engine unreachable: URLError(ConnectionRefusedError(111, 'Connection refused'))
+production: DOWN

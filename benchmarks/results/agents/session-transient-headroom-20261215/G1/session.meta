@@ -1,0 +1,5 @@
+start 2026-12-15T14:22:20-08:00 image=white-whale:989e5c0 image_id=sha256:88c7f2d5877dab4e49b884b7bf98096b07e29a16163bd3fce609983a40319bb3 prime=cold prefix_dir=/tmp/ww-hr/benchmarks/results/agents/session-transient-headroom-20261215/G1/prefix-scratch (0 files, 0 bytes)
+phases=c6,c1,25k session_env=WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none WW_FAULT_EXIT_SECONDS=0 WW_PREFIX_TURN_STEPS=1 WW_MOE_HEADROOM_MIB=1536 WW_TRANSIENT_FLOOR_MIB=1536 wt=/tmp/ww-hr prod_up=0 xid_before=0
+boot_start 2026-12-15T14:22:20-08:00
+serving 2026-12-15T14:23:39-08:00 boot_s=79
+xid_after=0 cores=0 rc=0 end 2026-12-15T15:02:08-08:00

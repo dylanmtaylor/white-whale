@@ -41,6 +41,7 @@ ALIAS_IMPL = ("src/env.rs", "src/env_registry", "native/env_flag.cu", "native/en
               "tools/ww_env.sh", "tools/env_rename.py", "tests/test_ww_env.py", "tests/test_names.py", "tests/fixtures/",
               "docs/notes/rename-white-whale-2026-12-09.md", "docs/names.md",  # the rename history
               "docs/notes/code-review-ops-2026-12-13.md",  # a record that reviews the legacy alias (DS4_X, DS4_*)
+              "docs/notes/review-transient-floor-and-draft-pinned-2026-12-15.md",  # a record naming a DS4_* test failure
               "ww-top/src/config.rs")  # ww-top key/base resolution: tests that the retired spelling is not read
 OWNED_ELSEWHERE = ()
 

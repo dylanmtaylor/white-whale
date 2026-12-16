@@ -1,0 +1,6 @@
+sidecar: no process running /usr/local/bin/white-whale in this PID namespace
+    PID COMMAND         COMMAND
+      1 docker-init     /sbin/docker-init -- /usr/local/bin/white-whale serve --model-dir /mnt/models/dsv41-flash-1214-exl3 --host 0.0.0.0 --port 8001 --max-model-len 524288 --chunk-size 12288
+     63 white-whale     [white-whale] <defunct>
+   6646 sh              /bin/sh /sidecar_dump.sh stacks
+   6661 ps              ps -eo pid,comm,args
