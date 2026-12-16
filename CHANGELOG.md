@@ -16,9 +16,9 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
-## v0.2.2
+## v1.0.0
 
-Options and fixes on the 1214 pack, no change to defaults: `ghcr.io/theogravity/white-whale:0.2.2` (also `latest`). Measured against vLLM in [session cmp-1214](benchmarks/reports/final-native-vs-vllm-20261215.md); greedy outputs equal the 1214 references on every boot.
+First stable release, on the 1214 pack: `ghcr.io/theogravity/white-whale:1.0.0` (also `1.0`, `latest`). Same serving defaults as 0.2.1, plus two operator options and GPU-safe test runs. Measured against vLLM in [session cmp-1214](benchmarks/reports/final-native-vs-vllm-20261215.md); greedy outputs equal the 1214 references on every boot.
 
 - **`WW_TRANSIENT_FLOOR_MIB`** (new, default 0 = off, runtime-switchable): an operator option for prompt-phase VRAM
   margin when other work (a desktop) shares the inference GPUs. It raises the reservation, recovery and preflight
