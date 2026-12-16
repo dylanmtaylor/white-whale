@@ -18,7 +18,7 @@ the pack ids (`1017`, `1214`).
 | 6 | [Roll production](#6-roll-production) | engine repo and workstation template, one step | [pack note, workstation roll](notes/pack-1214-2026-12-14.md#workstation-roll-one-step) |
 | 7 | [Release](#7-release) | merge and tag together | [CHANGELOG](../CHANGELOG.md) `v0.2.0`, `v0.2.1` |
 | 8 | [Delete the old pack and tiers](#8-delete-the-old-pack-and-tiers) | host, after 6 and 7 | [FINDINGS, J7](../FINDINGS.md#j7-operational-lessons) |
-| 9 | [Re-benchmark against vLLM](#9-re-benchmark-against-vllm) | GPU | Pending for 1214 |
+| 9 | [Re-benchmark against vLLM](#9-re-benchmark-against-vllm) | GPU | Done for 1214 (2026-12-15) |
 
 Before step 1, move the vLLM reference stack to the new pack in its own repository. On 1214 it moved first; its
 recipe's `docker/build.sh` still named the image after 1017, so the serving repository passes `TAG=` explicitly
@@ -169,4 +169,4 @@ through White Whale until the roll.
 - Run the full comparison on the new pack: two fresh-boot runs per engine, as in
   [session V](../benchmarks/reports/final-native-vs-vllm-20261214.md).
 - Update [BENCHMARKS.md](../BENCHMARKS.md) and [FINDINGS §6](../FINDINGS.md#6-where-vllm-still-wins-and-what-is-left).
-- On 1214 this is pending.
+- On 1214: done 2026-12-15 ([session cmp-1214](../benchmarks/reports/final-native-vs-vllm-20261215.md)).

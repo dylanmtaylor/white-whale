@@ -1,0 +1,23 @@
+--- short-context sweep:
+SWEEP OK (11/11)
+--- tool calls:
+no-tool case -> finish: stop | tool_calls: False | reasoning: True | content: 4
+TOOLCALL TEST OK
+--- image input:
+code word + shapes OK     0.6s prompt_tokens=441 | 'The code word written in the image is **ORCHID-73**.\n\nBelow it are two shapes:\n* A **red circle** on the left.\n* A **blu'
+solid red          OK     0.2s prompt_tokens=199 | 'Red'
+same image again   OK     0.3s prompt_tokens=432 | 'The code word written in the image is **ORCHID-73**.'
+two images         OK     0.4s prompt_tokens=387 | 'The first image is **blue**, and the second image is **green**.'
+IMAGE OK
+--- needle, 6300 repeats (~100k tokens):
+prompt_tokens=100,834 | 6.5s (~15,618 tok/s prefill) | found=True | 'PELICAN-42'
+NEEDLE OK
+--- needle, 15600 repeats (~249k tokens):
+prompt_tokens=249,634 | 13.4s (~18,644 tok/s prefill) | found=True | 'PELICAN-42'
+NEEDLE OK
+--- needle, 28000 repeats (~448k tokens):
+prompt_tokens=448,034 | 23.2s (~19,339 tok/s prefill) | found=True | 'PELICAN-42'
+NEEDLE OK
+--- GSM8K-200 + HumanEval-164 (greedy, thinking off, sandboxed):
+DeepSeek V4.1 Flash GSM8K first 200: 197/200 = 98.5%  (truncated 0, errors 0, 150s)
+DeepSeek V4.1 Flash HumanEval 164: 160/164 = 97.6%  (truncated 0, errors 0, 98s)

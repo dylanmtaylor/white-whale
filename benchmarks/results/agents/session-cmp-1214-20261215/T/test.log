@@ -1,0 +1,329 @@
+ww_build: 18:45:24 running in scope ww-build-506185-1797389124.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.22s
+ww_build: 18:45:26 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 18:45:28 starting after 2 s of waiting
+ww_build: 18:45:28 test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress (WW_BUILD_NO_FREEZE_TESTS=1)
+ww_build: 18:45:28 running in scope ww-build-506646-1797389126.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.05s
+  Executable tests/nvcc_cache.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/efa84d5e0bc9c750/out/nvcc_cache-efa84d5e0bc9c750)
+ww_build: 18:45:30 test lock /tmp/ds4-gpu-job.lock: held by the caller (ancestor)
+ww_build: 18:45:30 running in scope ww-build-506646-1797389126-tests.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target, not frozen (test run)
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.05s
+     Running tests/nvcc_cache.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/efa84d5e0bc9c750/out/nvcc_cache-efa84d5e0bc9c750)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+ww_build: 18:45:33 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 18:45:35 starting after 2 s of waiting
+ww_build: 18:45:35 test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress (WW_BUILD_NO_FREEZE_TESTS=1)
+ww_build: 18:45:35 running in scope ww-build-507804-1797389133.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+warning: variable does not need to be mutable
+    --> src/chat.rs:1408:13
+     |
+1408 |         let mut feed = |events: Vec<Delta>, out: &mut Parsed| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `white-whale` (bin "white-whale" test) generated 1 warning (run `cargo fix --bin "white-whale" -p white-whale --tests` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+  Executable unittests src/main.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/e19cfc8a03f4a595/out/white_whale-e19cfc8a03f4a595)
+ww_build: 18:45:37 test lock /tmp/ds4-gpu-job.lock: held by the caller (ancestor)
+ww_build: 18:45:37 running in scope ww-build-507804-1797389133-tests.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target, not frozen (test run)
+warning: variable does not need to be mutable
+    --> src/chat.rs:1408:13
+     |
+1408 |         let mut feed = |events: Vec<Delta>, out: &mut Parsed| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `white-whale` (bin "white-whale" test) generated 1 warning (run `cargo fix --bin "white-whale" -p white-whale --tests` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running unittests src/main.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/e19cfc8a03f4a595/out/white_whale-e19cfc8a03f4a595)
+
+running 1 test
+test moe::draft_pinned::tests::cuda_pinned_draft_experts_match_pageable ... meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait
+split argmax: on (greedy and sampled rows select from per-half candidates)
+pdl: on (programmatic dependent launch on the decode step's same-stream chains)
+decode fuse: hop (exact launch-fusion groups on the decode step)
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)
+cuBLAS workspace: engine-owned, tracked, legacy 32 MiB / side 32 MiB per context; cuBLAS default pool CUBLAS_WORKSPACE_CONFIG=:64:1 (WW_CUBLAS_WORKSPACE_MIB)
+dense context: device=0 role=legacy cublasCreate took 4194304 bytes (4.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=legacy cublasCreate took 4194304 bytes (4.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+fused residual boundaries: hyper-connection projection and mix update on a side stream (WW_HC_SIDE_STREAM=1)
+dense context: device=0 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+dense context: device=1 role=hc-side cublasCreate took 0 bytes (0.0 MiB) of untracked VRAM, workspace engine-owned 32 MiB (tracked)
+hop fusion: staging,tp,collect (mode flag, rows <= 36, landing 8.3 MiB per GPU incl. collect 4.2 MiB, collect push, spin bound 10000 ms)
+upload stream: attn,route (ring 96 x 32 KiB pinned + device per GPU, non-blocking copy stream)
+cold plan: draft list: 256 drafter experts (3.17 GiB host RAM, stages 0:128 2:128) pinned in 0.9 s from test
+drafter uploads: pageable run 94 pageable / 0 pinned; pinned run 0 pageable / 94 pinned; 256 experts pinned (3408789504 bytes)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1045 filtered out; finished in 3.98s
+
+ww_build: 18:45:43 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 18:45:45 starting after 2 s of waiting
+ww_build: 18:45:45 test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress (WW_BUILD_NO_FREEZE_TESTS=1)
+ww_build: 18:45:45 running in scope ww-build-509502-1797389143.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+  Executable tests/hop_fusion_stage0.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/ed45cfe792232730/out/hop_fusion_stage0-ed45cfe792232730)
+ww_build: 18:45:47 test lock /tmp/ds4-gpu-job.lock: held by the caller (ancestor)
+ww_build: 18:45:47 running in scope ww-build-509502-1797389143-tests.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target, not frozen (test run)
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running tests/hop_fusion_stage0.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/ed45cfe792232730/out/hop_fusion_stage0-ed45cfe792232730)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
+ww_build: 18:45:50 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 18:45:52 starting after 3 s of waiting
+ww_build: 18:45:52 test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress (WW_BUILD_NO_FREEZE_TESTS=1)
+ww_build: 18:45:52 running in scope ww-build-510576-1797389149.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+  Executable tests/engine_top.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/dd9d756805cc1daf/out/engine_top-dd9d756805cc1daf)
+ww_build: 18:45:54 test lock /tmp/ds4-gpu-job.lock: held by the caller (ancestor)
+ww_build: 18:45:54 running in scope ww-build-510576-1797389149-tests.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target, not frozen (test run)
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running tests/engine_top.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/dd9d756805cc1daf/out/engine_top-dd9d756805cc1daf)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+

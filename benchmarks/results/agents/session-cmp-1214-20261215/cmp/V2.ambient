@@ -1,0 +1,21 @@
+timestamp, index, name, power.limit [W], power.draw [W], clocks.current.sm [MHz], clocks.current.memory [MHz], clocks.max.sm [MHz], temperature.gpu, memory.used [MiB], utilization.gpu [%], clocks_event_reasons.active
+2026/12/16 00:03:50.470, 1, NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 600.00 W, 86.75 W, 2632 MHz, 13365 MHz, 3090 MHz, 35, 20 MiB, 0 %, 0x0000000000000400
+2026/12/16 00:03:50.474, 2, NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 600.00 W, 84.09 W, 2257 MHz, 13365 MHz, 3090 MHz, 34, 20 MiB, 0 %, 0x0000000000000400
+uptime:  00:03:50 up 1 day,  8:25,  1 user,  load average: 1.68, 1.77, 1.90
+               total        used        free      shared  buff/cache   available
+Mem:             246           9         117           0         122         237
+/dev/nvme1n1    1.8T  740G 1000G  43% /home
+litellm_proxy ds4-litellm-context:1.109.0 Up 27 hours
+litellm_db postgres:16-alpine Up 32 hours (healthy)
+winnow winnow-inference:d4631fb Up 32 hours (healthy)
+subshell-ssh-demo subshell-ssh-ux-test:local Up 32 hours
+searxng-core searxng/searxng:latest Up 32 hours
+hmn-caddy caddy:2-alpine Up 32 hours
+hmn-pgadmin dpage/pgadmin4 Up 32 hours
+hmn-smtp4dev rnwood/smtp4dev:v3 Up 32 hours
+hmn-redis redis:7-alpine Up 32 hours (healthy)
+hmn-postgres postgres:16-alpine Up 32 hours (healthy)
+searxng-valkey valkey/valkey:9-alpine Up 32 hours
+gpu_uuid, pid, used_gpu_memory [MiB]
+GPU-c61b85a3-3a28-c0c3-25b8-a211252e6136, 5908, 9956 MiB
+GPU-c61b85a3-3a28-c0c3-25b8-a211252e6136, 40758, 17 MiB

@@ -1,0 +1,2 @@
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/cmp/V2-c6-25k-c1.jsonl: waves [271] mean 270.7 tok/s; hashes ['32d18f1c']
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/cmp/V2-c6-25k-c6.jsonl: waves [575] mean 574.8 tok/s; hashes ['cb58c1f9', 'b1f6d518', '415f9252', 'f38b9f39']

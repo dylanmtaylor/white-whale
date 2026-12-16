@@ -1,0 +1,186 @@
+2026-12-15T18:09:10-08:00 session start (pid 244250); Xid 0 (X0 0); /home free 1000G
+2026-12-15T18:09:10-08:00 stage IDLE
+2026-12-15T18:09:10-08:00 production idle
+2026-12-15T18:09:10-08:00 stage DOWN
+2026-12-15T18:09:10-08:00 model-cli stop
+2026-12-15T18:09:19-08:00 model-cli stop rc=0
+2026-12-15T18:09:19-08:00 stage SH:stage_st.sh white-whale:6e82f9a
+2026-12-15T18:09:19-08:00 boot ST image=white-whale:6e82f9a prime=none phases= BOOT_ENV=[WW_PREFIX_TURN_STEPS=1 WW_EXPERT_STATS=/prefix/expert-stats.json] extra=[] arms=[]; /home free 1000G
+2026-12-15T18:17:27-08:00 SH:stage_st.sh white-whale:6e82f9a rc=143
+2026-12-15T18:17:27-08:00 ATTENTION: SH:stage_st.sh white-whale:6e82f9a rc=143 (queue moved to queue.held)
+2026-12-15T18:17:27-08:00 queue empty: waiting (up to 10800s)
+2026-12-15T18:18:05-08:00 ST boot aborted by hand: worktree had no deploy/.env, so the hold found no key and the bench engine ran open; deploy/.env copied from the production checkout, ST re-queued (dir kept as ST-aborted-nokey)
+2026-12-15T18:18:07-08:00 stage SH:stage_st.sh white-whale:6e82f9a
+2026-12-15T18:18:07-08:00 boot ST image=white-whale:6e82f9a prime=none phases= BOOT_ENV=[WW_PREFIX_TURN_STEPS=1 WW_EXPERT_STATS=/prefix/expert-stats.json] extra=[] arms=[]; /home free 1000G
+2026-12-15T18:19:27-08:00 ST holding; /home free 1000G
+2026-12-15T18:19:27-08:00 start t1-A-s1000
+2026-12-15T18:23:35-08:00 end t1-A-s1000 rc=0
+2026-12-15T18:23:36-08:00 ST t1-A-s1000 tok/s 203.17 app_steps 14324 metric_steps 14324 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 58639 misses/step 4.094 fetch_split/step 3.445 draft_up pinned/pageable 0 1418 draft_pageable/step 0.099 draft_all/step 0.099 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 3148 resident 12902 capacity 12902
+2026-12-15T18:23:36-08:00 start t1-B-s1000
+2026-12-15T18:26:49-08:00 end t1-B-s1000 rc=0
+2026-12-15T18:26:49-08:00 ST t1-B-s1000 tok/s 177.6 app_steps 11459 metric_steps 11459 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 37103 misses/step 3.238 fetch_split/step 2.797 draft_up pinned/pageable 0 544 draft_pageable/step 0.0475 draft_all/step 0.0475 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 3354 resident 12902 capacity 12902
+2026-12-15T18:27:59-08:00 stats snapshot planning-s1000: 123363 bytes
+2026-12-15T18:27:59-08:00 start t1-A-s20261210
+2026-12-15T18:31:11-08:00 end t1-A-s20261210 rc=0
+2026-12-15T18:31:11-08:00 ST t1-A-s20261210 tok/s 192.1 app_steps 11256 metric_steps 11256 hashes {'plan-configurator-state': 'aed12b596d9c', 'plan-rust-async': '373e9c0bde76'} misses 40316 misses/step 3.582 fetch_split/step 3.105 draft_up pinned/pageable 0 704 draft_pageable/step 0.0625 draft_all/step 0.0625 spec {'steps': 10913, 'proposed': 34820, 'accepted': 22565} cap_free_mib 3166 resident 12464 capacity 12902
+2026-12-15T18:31:11-08:00 start t1-B-s20261210
+2026-12-15T18:35:13-08:00 end t1-B-s20261210 rc=0
+2026-12-15T18:35:13-08:00 ST t1-B-s20261210 tok/s 175.3 app_steps 14641 metric_steps 14641 hashes {'plan-fastapi-review': 'e478b45f5988', 'plan-dashboard-spec': '58e4007bc79b'} misses 41352 misses/step 2.824 fetch_split/step 2.467 draft_up pinned/pageable 0 625 draft_pageable/step 0.0427 draft_all/step 0.0427 spec {'steps': 14109, 'proposed': 40071, 'accepted': 24595} cap_free_mib 3276 resident 12902 capacity 12902
+2026-12-15T18:36:23-08:00 stats snapshot planning-s20261210: 130876 bytes
+2026-12-15T18:36:23-08:00 start c1
+2026-12-15T18:37:09-08:00 end c1 rc=0
+2026-12-15T18:37:09-08:00 ST c1 tok/s 323.0681168656908 app_steps None metric_steps 594 hashes {} misses 2116 misses/step 3.562 fetch_split/step 1.899 draft_up pinned/pageable 0 146 draft_pageable/step 0.2458 draft_all/step 0.2458 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3374 resident 12475 capacity 12902
+2026-12-15T18:38:20-08:00 stats snapshot c1: 131016 bytes
+2026-12-15T18:38:20-08:00 start c6
+2026-12-15T18:41:42-08:00 end c6 rc=0
+2026-12-15T18:41:42-08:00 ST c6 tok/s 580.8243668136568 app_steps None metric_steps 1043 hashes {} misses 31338 misses/step 30.046 fetch_split/step 16.984 draft_up pinned/pageable 0 1556 draft_pageable/step 1.4919 draft_all/step 1.4919 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 6648 resident 12902 capacity 12902
+2026-12-15T18:42:53-08:00 stats snapshot c6: 136718 bytes
+2026-12-15T18:42:53-08:00 ST stats: planning-s1000.json decode 23508960 prompt 21994320 draft_misses 2000|planning-s20261210.json decode 25977270 prompt 12299040 draft_misses 1339|c1.json decode 953370 prompt 73728 draft_misses 53|c6.json decode 4719120 prompt 291903216 draft_misses 1442|
+2026-12-15T18:42:53-08:00 ST fatal-grep lines: 1; xid=0
+2026-12-15T18:42:53-08:00 release: all runs done
+2026-12-15T18:43:13-08:00 ST: hold rc=0, harness rc=0; Xid 0
+18G	/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/prefix-scratch
+2026-12-15T18:43:14-08:00 ST: /home free 1000G
+2026-12-15T18:43:14-08:00 SH:stage_st.sh white-whale:6e82f9a rc=0
+2026-12-15T18:43:14-08:00 stage SH:mkplan.sh
+2026-12-15T18:43:14-08:00 mkplan rc=0: 4900 cold experts (from plans/cold-planning-1214.json) -> plans/cold-planning-1214-draft.json; per layer min/max 59/194; hot set per device 5250/5210|/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/c6.json: decode routings on cold experts: 2.59% of 4.71912e+06; prompt routings: 0.66% of 2.91903e+08|/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/c1.json: decode routings on cold experts: 3.35% of 953370; prompt routings: 0.24% of 73728|/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/planning-s1000.json: decode routings on cold experts: 2.90% of 2.3509e+07; prompt routings: 5.72% of 2.19943e+07|/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/planning-s20261210.json: decode routings on cold experts: 2.64% of 2.59773e+07; prompt routings: 2.62% of 1.2299e+07|draft list: 128 drafter experts, 1.70 G
+mkplan check: cold lists equal: True draft experts: 128 per stage: {'0': 43, '1': 44, '2': 41}
+2026-12-15T18:43:14-08:00 SH:mkplan.sh rc=0
+2026-12-15T18:43:14-08:00 stage SH:gpu_test.sh
+2026-12-15T18:44:14-08:00 T draft pinned rc=137 in 60 s:  :: test moe::draft_pinned::tests::cuda_pinned_draft_experts_match_pageable ... meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait|
+2026-12-15T18:44:14-08:00 T done; Xid 0
+2026-12-15T18:44:14-08:00 SH:gpu_test.sh rc=137
+2026-12-15T18:44:14-08:00 ATTENTION: SH:gpu_test.sh rc=137 (queue moved to queue.held)
+2026-12-15T18:44:14-08:00 queue empty: waiting (up to 10800s)
+2026-12-15T18:45:15-08:00 gpu_test.sh first try killed by the build wrapper's 32 GiB memory cap (cold plan pinned 61 GiB in the test process); re-queued without WW_COLD_PLAN
+2026-12-15T18:45:24-08:00 stage SH:gpu_test.sh
+2026-12-15T18:45:56-08:00 T draft pinned rc=0 in 32 s: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1045 filtered out; finished in 3.98s :: test moe::draft_pinned::tests::cuda_pinned_draft_experts_match_pageable ... meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait|upload stream: attn,route (ring 96 x 32 KiB pinned + device per GPU, non-blocking copy stream)|cold plan: draft list: 256 drafter experts (3.17 GiB host RAM, stages 0:128 2:128) pinned in 0.9 s from test|drafter uploads: pageable run 94 pageable / 0 pinned; pinned run 0 pageable / 94 pinned; 256 experts pinned (3408789504 bytes)|
+2026-12-15T18:45:56-08:00 T done; Xid 0
+2026-12-15T18:45:56-08:00 SH:gpu_test.sh rc=0
+2026-12-15T18:45:56-08:00 stage SH:stage.sh C1 white-whale:6e82f9a cold-planning-1214.json
+2026-12-15T18:45:56-08:00 boot C1 image=white-whale:6e82f9a prime=cold phases=c6,c1,25k BOOT_ENV=[WW_PREFIX_TURN_STEPS=1 WW_COLD_PLAN=/plans/cold-planning-1214.json] extra=[] arms=[C]; /home free 1000G
+2026-12-15T18:55:16-08:00 C1 holding; /home free 1000G
+2026-12-15T18:55:16-08:00 start gf
+2026-12-15T19:02:53-08:00 end gf rc=0
+2026-12-15T19:02:53-08:00 C1 planning greedy, turn steps on at boot: 04b240a7b7a0 plan-configurator-state=f8a4e6e89adc plan-dashboard-spec=8b0c2c4a84fa plan-fastapi-review=39f1ac41155e plan-rust-async=43040ccb28b9 :: tok/s 199.63 app_steps 26609 metric_steps 26609 hashes {'plan-configurator-state': 'f8a4e6e89adc', 'plan-fastapi-review': '39f1ac41155e', 'plan-rust-async': '43040ccb28b9', 'plan-dashboard-spec': '8b0c2c4a84fa'} misses 131043 misses/step 4.925 fetch_split/step 4.152 draft_up pinned/pageable 0 2828 draft_pageable/step 0.1063 draft_all/step 0.1063 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 4182 resident 12902 capacity 12902
+2026-12-15T19:02:53-08:00 start t1-A-s1000-0-W
+2026-12-15T19:07:00-08:00 end t1-A-s1000-0-W rc=0
+2026-12-15T19:07:00-08:00 C1 t1-A-s1000-0-W tok/s 202.08 app_steps 14319 metric_steps 14319 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 69919 misses/step 4.883 fetch_split/step 4.073 draft_up pinned/pageable 0 1551 draft_pageable/step 0.1083 draft_all/step 0.1083 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 4468 resident 12902 capacity 12902
+2026-12-15T19:07:00-08:00 start t1-B-s1000-0-W
+2026-12-15T19:10:13-08:00 end t1-B-s1000-0-W rc=0
+2026-12-15T19:10:13-08:00 C1 t1-B-s1000-0-W tok/s 177.27 app_steps 11457 metric_steps 11457 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 39393 misses/step 3.438 fetch_split/step 2.952 draft_up pinned/pageable 0 612 draft_pageable/step 0.0534 draft_all/step 0.0534 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 3100 resident 12902 capacity 12902
+2026-12-15T19:10:13-08:00 start t1-A-s1000-1-M
+2026-12-15T19:14:13-08:00 end t1-A-s1000-1-M rc=0
+2026-12-15T19:14:13-08:00 C1 t1-A-s1000-1-M tok/s 202.89 app_steps 14304 metric_steps 14304 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 68405 misses/step 4.782 fetch_split/step 4.018 draft_up pinned/pageable 0 1445 draft_pageable/step 0.101 draft_all/step 0.101 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 3108 resident 12902 capacity 12902
+2026-12-15T19:14:13-08:00 start t1-B-s1000-1-M
+2026-12-15T19:17:21-08:00 end t1-B-s1000-1-M rc=0
+2026-12-15T19:17:21-08:00 C1 t1-B-s1000-1-M tok/s 177.15 app_steps 11443 metric_steps 11443 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 42335 misses/step 3.7 fetch_split/step 3.19 draft_up pinned/pageable 0 694 draft_pageable/step 0.0606 draft_all/step 0.0606 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 3106 resident 12902 capacity 12902
+2026-12-15T19:17:21-08:00 start t1-A-s20261210-2-M
+2026-12-15T19:20:34-08:00 end t1-A-s20261210-2-M rc=0
+2026-12-15T19:20:34-08:00 C1 t1-A-s20261210-2-M tok/s 191.23 app_steps 11256 metric_steps 11256 hashes {'plan-configurator-state': 'aed12b596d9c', 'plan-rust-async': '373e9c0bde76'} misses 44762 misses/step 3.977 fetch_split/step 3.415 draft_up pinned/pageable 0 996 draft_pageable/step 0.0885 draft_all/step 0.0885 spec {'steps': 10913, 'proposed': 34820, 'accepted': 22565} cap_free_mib 3216 resident 12471 capacity 12902
+2026-12-15T19:20:34-08:00 start t1-B-s20261210-2-M
+2026-12-15T19:24:36-08:00 end t1-B-s20261210-2-M rc=0
+2026-12-15T19:24:36-08:00 C1 t1-B-s20261210-2-M tok/s 174.83 app_steps 14641 metric_steps 14641 hashes {'plan-fastapi-review': 'e478b45f5988', 'plan-dashboard-spec': '58e4007bc79b'} misses 44819 misses/step 3.061 fetch_split/step 2.667 draft_up pinned/pageable 0 773 draft_pageable/step 0.0528 draft_all/step 0.0528 spec {'steps': 14109, 'proposed': 40071, 'accepted': 24595} cap_free_mib 3112 resident 12902 capacity 12902
+2026-12-15T19:24:36-08:00 start cg
+2026-12-15T19:25:28-08:00 end cg rc=0
+2026-12-15T19:25:28-08:00 C1 cg tok/s 562.5752861880205 app_steps None metric_steps 1010 hashes {} misses 43370 misses/step 42.941 fetch_split/step 22.013 draft_up pinned/pageable 0 1502 draft_pageable/step 1.4871 draft_all/step 1.4871 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 6770 resident 12902 capacity 12902
+2026-12-15T19:25:28-08:00 C1 fatal-grep lines: 158; full log: OOM retries 44 (kernel-scratch 2), exhausted 0, floor passes 0, scratch recoveries 113; xid=0
+2026-12-15T19:25:28-08:00 release: all runs done
+2026-12-15T19:25:48-08:00 C1: hold rc=0, harness rc=0; Xid 0
+33G	/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/C1/prefix-scratch
+2026-12-15T19:25:49-08:00 C1: /home free 1000G
+2026-12-15T19:25:50-08:00 C1: sampler 511818 stopped
+C1 VRAM min memory.free MiB per phase (GPU1/GPU2): prime 120/1326; prime-coding 594/808; prime-25k 226/374; c6 1614/1552; c1 4490/2876; 25k 1728/1484; gf 86/600; t1-A-s1000-0-W 584/446; t1-B-s1000-0-W 1338/436; t1-A-s1000-1-M 1532/1550; t1-B-s1000-1-M 1548/1550; t1-A-s20261210-2-M 208/386; t1-B-s20261210-2-M 1178/430; cg 1442/1550; _all 86/374
+2026-12-15T19:25:50-08:00 SH:stage.sh C1 white-whale:6e82f9a cold-planning-1214.json rc=0
+2026-12-15T19:25:50-08:00 stage SH:stage.sh D1 white-whale:6e82f9a cold-planning-1214-draft.json
+2026-12-15T19:25:50-08:00 boot D1 image=white-whale:6e82f9a prime=cold phases=c6,c1,25k BOOT_ENV=[WW_PREFIX_TURN_STEPS=1 WW_COLD_PLAN=/plans/cold-planning-1214-draft.json] extra=[] arms=[C]; /home free 1000G
+2026-12-15T19:35:10-08:00 D1 holding; /home free 1000G
+2026-12-15T19:35:10-08:00 start gf
+2026-12-15T19:42:48-08:00 end gf rc=0
+2026-12-15T19:42:48-08:00 D1 planning greedy, turn steps on at boot: 04b240a7b7a0 plan-configurator-state=f8a4e6e89adc plan-dashboard-spec=8b0c2c4a84fa plan-fastapi-review=39f1ac41155e plan-rust-async=43040ccb28b9 :: tok/s 199.53 app_steps 26609 metric_steps 26609 hashes {'plan-configurator-state': 'f8a4e6e89adc', 'plan-fastapi-review': '39f1ac41155e', 'plan-rust-async': '43040ccb28b9', 'plan-dashboard-spec': '8b0c2c4a84fa'} misses 131182 misses/step 4.93 fetch_split/step 4.156 draft_up pinned/pageable 2236 552 draft_pageable/step 0.0207 draft_all/step 0.1048 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 4074 resident 12902 capacity 12902
+2026-12-15T19:42:48-08:00 start t1-A-s1000-0-W
+2026-12-15T19:46:54-08:00 end t1-A-s1000-0-W rc=0
+2026-12-15T19:46:54-08:00 D1 t1-A-s1000-0-W tok/s 202.05 app_steps 14319 metric_steps 14319 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 70070 misses/step 4.893 fetch_split/step 4.081 draft_up pinned/pageable 1427 129 draft_pageable/step 0.009 draft_all/step 0.1087 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 3098 resident 12902 capacity 12902
+2026-12-15T19:46:54-08:00 start t1-B-s1000-0-W
+2026-12-15T19:50:08-08:00 end t1-B-s1000-0-W rc=0
+2026-12-15T19:50:08-08:00 D1 t1-B-s1000-0-W tok/s 177.09 app_steps 11457 metric_steps 11457 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 39412 misses/step 3.44 fetch_split/step 2.955 draft_up pinned/pageable 559 52 draft_pageable/step 0.0045 draft_all/step 0.0533 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 4172 resident 12902 capacity 12902
+2026-12-15T19:50:08-08:00 start t1-A-s1000-1-M
+2026-12-15T19:54:08-08:00 end t1-A-s1000-1-M rc=0
+2026-12-15T19:54:08-08:00 D1 t1-A-s1000-1-M tok/s 202.7 app_steps 14304 metric_steps 14304 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 68380 misses/step 4.78 fetch_split/step 4.016 draft_up pinned/pageable 1393 49 draft_pageable/step 0.0034 draft_all/step 0.1008 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 3824 resident 12902 capacity 12902
+2026-12-15T19:54:08-08:00 start t1-B-s1000-1-M
+2026-12-15T19:57:16-08:00 end t1-B-s1000-1-M rc=0
+2026-12-15T19:57:16-08:00 D1 t1-B-s1000-1-M tok/s 177.05 app_steps 11443 metric_steps 11443 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 42341 misses/step 3.7 fetch_split/step 3.19 draft_up pinned/pageable 661 33 draft_pageable/step 0.0029 draft_all/step 0.0606 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 3516 resident 12902 capacity 12902
+2026-12-15T19:57:16-08:00 start t1-A-s20261210-2-M
+2026-12-15T20:00:29-08:00 end t1-A-s20261210-2-M rc=0
+2026-12-15T20:00:29-08:00 D1 t1-A-s20261210-2-M tok/s 191.08 app_steps 11256 metric_steps 11256 hashes {'plan-configurator-state': 'aed12b596d9c', 'plan-rust-async': '373e9c0bde76'} misses 44746 misses/step 3.975 fetch_split/step 3.415 draft_up pinned/pageable 946 42 draft_pageable/step 0.0037 draft_all/step 0.0878 spec {'steps': 10913, 'proposed': 34820, 'accepted': 22565} cap_free_mib 3162 resident 12482 capacity 12902
+2026-12-15T20:00:29-08:00 start t1-B-s20261210-2-M
+2026-12-15T20:04:32-08:00 end t1-B-s20261210-2-M rc=0
+2026-12-15T20:04:32-08:00 D1 t1-B-s20261210-2-M tok/s 174.41 app_steps 14641 metric_steps 14641 hashes {'plan-fastapi-review': 'e478b45f5988', 'plan-dashboard-spec': '58e4007bc79b'} misses 44717 misses/step 3.054 fetch_split/step 2.661 draft_up pinned/pageable 714 57 draft_pageable/step 0.0039 draft_all/step 0.0527 spec {'steps': 14109, 'proposed': 40071, 'accepted': 24595} cap_free_mib 3132 resident 12902 capacity 12902
+2026-12-15T20:04:32-08:00 start cg
+2026-12-15T20:05:24-08:00 end cg rc=0
+2026-12-15T20:05:24-08:00 D1 cg tok/s 567.8939494178633 app_steps None metric_steps 1011 hashes {} misses 43385 misses/step 42.913 fetch_split/step 21.996 draft_up pinned/pageable 1479 15 draft_pageable/step 0.0148 draft_all/step 1.4777 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 6502 resident 12902 capacity 12902
+2026-12-15T20:05:24-08:00 D1 fatal-grep lines: 173; full log: OOM retries 52 (kernel-scratch 8), exhausted 0, floor passes 0, scratch recoveries 120; xid=0
+2026-12-15T20:05:24-08:00 release: all runs done
+2026-12-15T20:05:44-08:00 D1: hold rc=0, harness rc=0; Xid 0
+33G	/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/D1/prefix-scratch
+2026-12-15T20:05:45-08:00 D1: /home free 1000G
+2026-12-15T20:05:46-08:00 D1: sampler 800541 stopped
+D1 VRAM min memory.free MiB per phase (GPU1/GPU2): prime 608/1358; prime-coding 502/1138; prime-25k 1514/808; c6 1594/1552; c1 4370/2908; 25k 1718/1490; gf 26/656; t1-A-s1000-0-W 1424/150; t1-B-s1000-0-W 672/1074; t1-A-s1000-1-M 2276/1526; t1-B-s1000-1-M 1906/1550; t1-A-s20261210-2-M 1522/654; t1-B-s20261210-2-M 344/604; cg 1362/1546; _all 26/150
+2026-12-15T20:05:46-08:00 SH:stage.sh D1 white-whale:6e82f9a cold-planning-1214-draft.json rc=0
+2026-12-15T20:05:46-08:00 stage SH:stage.sh C2 white-whale:6e82f9a cold-planning-1214.json
+2026-12-15T20:05:46-08:00 boot C2 image=white-whale:6e82f9a prime=cold phases=c6,c1,25k BOOT_ENV=[WW_PREFIX_TURN_STEPS=1 WW_COLD_PLAN=/plans/cold-planning-1214.json] extra=[] arms=[C]; /home free 1000G
+2026-12-15T20:15:06-08:00 C2 holding; /home free 1000G
+2026-12-15T20:15:06-08:00 start gf
+2026-12-15T20:22:44-08:00 end gf rc=0
+2026-12-15T20:22:44-08:00 C2 planning greedy, turn steps on at boot: 04b240a7b7a0 plan-configurator-state=f8a4e6e89adc plan-dashboard-spec=8b0c2c4a84fa plan-fastapi-review=39f1ac41155e plan-rust-async=43040ccb28b9 :: tok/s 199.43 app_steps 26609 metric_steps 26609 hashes {'plan-configurator-state': 'f8a4e6e89adc', 'plan-fastapi-review': '39f1ac41155e', 'plan-rust-async': '43040ccb28b9', 'plan-dashboard-spec': '8b0c2c4a84fa'} misses 131269 misses/step 4.933 fetch_split/step 4.16 draft_up pinned/pageable 0 2843 draft_pageable/step 0.1068 draft_all/step 0.1068 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3660 resident 12902 capacity 12902
+2026-12-15T20:22:44-08:00 start t1-A-s1000-0-W
+2026-12-15T20:26:50-08:00 end t1-A-s1000-0-W rc=0
+2026-12-15T20:26:51-08:00 C2 t1-A-s1000-0-W tok/s 202.05 app_steps 14319 metric_steps 14319 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 69747 misses/step 4.871 fetch_split/step 4.063 draft_up pinned/pageable 0 1542 draft_pageable/step 0.1077 draft_all/step 0.1077 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 3196 resident 12902 capacity 12902
+2026-12-15T20:26:51-08:00 start t1-B-s1000-0-W
+2026-12-15T20:30:04-08:00 end t1-B-s1000-0-W rc=0
+2026-12-15T20:30:04-08:00 C2 t1-B-s1000-0-W tok/s 177.25 app_steps 11457 metric_steps 11457 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 39293 misses/step 3.43 fetch_split/step 2.946 draft_up pinned/pageable 0 609 draft_pageable/step 0.0532 draft_all/step 0.0532 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 3108 resident 12902 capacity 12902
+2026-12-15T20:30:04-08:00 start t1-A-s1000-1-M
+2026-12-15T20:34:03-08:00 end t1-A-s1000-1-M rc=0
+2026-12-15T20:34:03-08:00 C2 t1-A-s1000-1-M tok/s 202.77 app_steps 14304 metric_steps 14304 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 68427 misses/step 4.784 fetch_split/step 4.02 draft_up pinned/pageable 0 1447 draft_pageable/step 0.1012 draft_all/step 0.1012 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 3098 resident 12902 capacity 12902
+2026-12-15T20:34:03-08:00 start t1-B-s1000-1-M
+2026-12-15T20:37:11-08:00 end t1-B-s1000-1-M rc=0
+2026-12-15T20:37:11-08:00 C2 t1-B-s1000-1-M tok/s 177.16 app_steps 11443 metric_steps 11443 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 42349 misses/step 3.701 fetch_split/step 3.191 draft_up pinned/pageable 0 694 draft_pageable/step 0.0606 draft_all/step 0.0606 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 3104 resident 12902 capacity 12902
+2026-12-15T20:37:11-08:00 start t1-A-s20261210-2-M
+2026-12-15T20:40:25-08:00 end t1-A-s20261210-2-M rc=0
+2026-12-15T20:40:25-08:00 C2 t1-A-s20261210-2-M tok/s 191.18 app_steps 11256 metric_steps 11256 hashes {'plan-configurator-state': 'aed12b596d9c', 'plan-rust-async': '373e9c0bde76'} misses 44765 misses/step 3.977 fetch_split/step 3.416 draft_up pinned/pageable 0 988 draft_pageable/step 0.0878 draft_all/step 0.0878 spec {'steps': 10913, 'proposed': 34820, 'accepted': 22565} cap_free_mib 3090 resident 12477 capacity 12902
+2026-12-15T20:40:25-08:00 start t1-B-s20261210-2-M
+2026-12-15T20:44:27-08:00 end t1-B-s20261210-2-M rc=0
+2026-12-15T20:44:27-08:00 C2 t1-B-s20261210-2-M tok/s 174.44 app_steps 14641 metric_steps 14641 hashes {'plan-fastapi-review': 'e478b45f5988', 'plan-dashboard-spec': '58e4007bc79b'} misses 44641 misses/step 3.049 fetch_split/step 2.657 draft_up pinned/pageable 0 776 draft_pageable/step 0.053 draft_all/step 0.053 spec {'steps': 14109, 'proposed': 40071, 'accepted': 24595} cap_free_mib 4220 resident 12902 capacity 12902
+2026-12-15T20:44:27-08:00 start cg
+2026-12-15T20:45:19-08:00 end cg rc=0
+2026-12-15T20:45:19-08:00 C2 cg tok/s 564.0504665263175 app_steps None metric_steps 1009 hashes {} misses 43352 misses/step 42.965 fetch_split/step 22.011 draft_up pinned/pageable 0 1493 draft_pageable/step 1.4797 draft_all/step 1.4797 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 6568 resident 12902 capacity 12902
+2026-12-15T20:45:20-08:00 C2 fatal-grep lines: 176; full log: OOM retries 47 (kernel-scratch 5), exhausted 0, floor passes 0, scratch recoveries 128; xid=0
+2026-12-15T20:45:20-08:00 release: all runs done
+2026-12-15T20:45:40-08:00 C2: hold rc=0, harness rc=0; Xid 0
+33G	/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/C2/prefix-scratch
+2026-12-15T20:45:40-08:00 C2: /home free 1000G
+2026-12-15T20:45:41-08:00 C2: sampler 1089606 stopped
+C2 VRAM min memory.free MiB per phase (GPU1/GPU2): prime 88/1248; prime-coding 514/1300; prime-25k 906/1442; c6 1422/1550; c1 3622/2878; 25k 1594/1548; gf 118/636; t1-A-s1000-0-W 1000/840; t1-B-s1000-0-W 1156/600; t1-A-s1000-1-M 1550/1550; t1-B-s1000-1-M 1548/1550; t1-A-s20261210-2-M 566/1016; t1-B-s20261210-2-M 232/648; cg 1542/1550; _all 88/600
+2026-12-15T20:45:42-08:00 SH:stage.sh C2 white-whale:6e82f9a cold-planning-1214.json rc=0
+2026-12-15T20:45:42-08:00 stage SH:arm.sh N1 native WW_IMAGE=white-whale:6e82f9a
+2026-12-15T20:45:42-08:00 begin N1 native [WW_IMAGE=white-whale:6e82f9a]; gpu1/2 apps: [] home_free=1000G xid=0
+2026-12-15T21:48:46-08:00 end N1 rc=0 fault=0 env_unexpected_diff=> WW_ADAPTIVE_DRAFT_BUDGET=0 > WW_ADAPTIVE_DRAFT_BUDGET_TRACE=0 > WW_BATCH_DRAFT_BUDGET_PER_REQUEST= < WW_BUILD_REVISION=0f6b1b3be3b4d27f92fc81b21405def717640d6d > WW_BUILD_REVISION=6e82f9a4d1c20df85547b37d2ab801fa6b3a4b1c > WW_DROP_UNSUPPORTED_TOOLS=0 > WW_FAULT_EXIT_SECONDS=30 > WW_HTTP_HEADER_TIMEOUT_S=30 > WW_HTTP_IDLE_TIMEOUT_S=600 > WW_HTTP_MAX_CONNECTIONS=1024 > WW_HTTP_WRITE_TIMEOUT_S=60 > WW_MODEL_ALIASES=deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner > WW_MOE_CUDA_GRAPH=0 > WW_MOE_CUDA_GRAPH_TRACE=0 > WW_PEER_REDUCE=1 > WW_PREFIX_DISK_OPTIONAL= > WW_SHUTDOWN_DRAIN_S=120 > WW_STEP_HANG_S=300  engram_resident_serving=99.4% engram_resident_warm=100.0% prime_wall_s=181.709872115 engram_resident_prime=100.0% engram_resident_prompts=100.0% engram_resident_final=100.0% fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=109 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=1 hang=0 xid_after=0  home_free=1000G
+2026-12-15T21:48:46-08:00 SH:arm.sh N1 native WW_IMAGE=white-whale:6e82f9a rc=0
+2026-12-15T21:48:46-08:00 stage SH:arm.sh V1 vllm WW_IMAGE=white-whale:6e82f9a
+2026-12-15T21:48:47-08:00 begin V1 vllm [WW_IMAGE=white-whale:6e82f9a]; gpu1/2 apps: [] home_free=1000G xid=0
+2026-12-15T22:54:07-08:00 end V1 rc=0 fault=0 engram_resident_serving=0.0% engram_resident_warm=1.5% prime_wall_s=195.000226431 engram_resident_prime=64.9% engram_resident_prompts=63.7% engram_resident_final=73.7% fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=0 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=1 hang=0 xid_after=0  home_free=1000G
+2026-12-15T22:54:07-08:00 SH:arm.sh V1 vllm WW_IMAGE=white-whale:6e82f9a rc=0
+2026-12-15T22:54:07-08:00 stage SH:arm.sh N2 native WW_IMAGE=white-whale:6e82f9a QUALITY=1
+2026-12-15T22:54:08-08:00 begin N2 native [WW_IMAGE=white-whale:6e82f9a QUALITY=1]; gpu1/2 apps: [] home_free=1000G xid=0
+2026-12-16T00:03:50-08:00 end N2 rc=0 fault=0 env_unexpected_diff=> WW_ADAPTIVE_DRAFT_BUDGET=0 > WW_ADAPTIVE_DRAFT_BUDGET_TRACE=0 > WW_BATCH_DRAFT_BUDGET_PER_REQUEST= < WW_BUILD_REVISION=0f6b1b3be3b4d27f92fc81b21405def717640d6d > WW_BUILD_REVISION=6e82f9a4d1c20df85547b37d2ab801fa6b3a4b1c > WW_DROP_UNSUPPORTED_TOOLS=0 > WW_FAULT_EXIT_SECONDS=30 > WW_HTTP_HEADER_TIMEOUT_S=30 > WW_HTTP_IDLE_TIMEOUT_S=600 > WW_HTTP_MAX_CONNECTIONS=1024 > WW_HTTP_WRITE_TIMEOUT_S=60 > WW_MODEL_ALIASES=deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner > WW_MOE_CUDA_GRAPH=0 > WW_MOE_CUDA_GRAPH_TRACE=0 > WW_PEER_REDUCE=1 > WW_PREFIX_DISK_OPTIONAL= > WW_SHUTDOWN_DRAIN_S=120 > WW_STEP_HANG_S=300  engram_resident_serving=89.4% engram_resident_warm=100.0% prime_wall_s=181.923386072 engram_resident_prime=100.0% engram_resident_prompts=99.9% engram_resident_final=100.0% quality_rc=0 --- GSM8K-200 + HumanEval-164 (greedy, thinking off, sandboxed): DeepSeek V4.1 Flash GSM8K first 200: 198/200 = 99.0%  (truncated 0, errors 0, 116s) DeepSeek V4.1 Flash HumanEval 164: 161/164 = 98.2%  (truncated 0, errors 0, 69s)  qneedles_100k={"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"}  qneedles_400k={"kind": "summary", "words": 127000, "hits": 5, "of": 5, "think_style": "none"}  qneedles_100k-2k={"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"}  fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=121 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=0 hang=0 xid_after=0  home_free=1000G
+2026-12-16T00:03:50-08:00 SH:arm.sh N2 native WW_IMAGE=white-whale:6e82f9a QUALITY=1 rc=0
+2026-12-16T00:03:50-08:00 stage SH:arm.sh V2 vllm WW_IMAGE=white-whale:6e82f9a QUALITY=1
+2026-12-16T00:03:50-08:00 begin V2 vllm [WW_IMAGE=white-whale:6e82f9a QUALITY=1]; gpu1/2 apps: [] home_free=1000G xid=0
+2026-12-16T01:16:34-08:00 end V2 rc=0 fault=0 engram_resident_serving=0.0% engram_resident_warm=3.7% prime_wall_s=190.849835387 engram_resident_prime=72.8% engram_resident_prompts=74.9% engram_resident_final=78.0% quality_rc=0 --- GSM8K-200 + HumanEval-164 (greedy, thinking off, sandboxed): DeepSeek V4.1 Flash GSM8K first 200: 197/200 = 98.5%  (truncated 0, errors 0, 150s) DeepSeek V4.1 Flash HumanEval 164: 160/164 = 97.6%  (truncated 0, errors 0, 98s)  qneedles_100k={"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"}  qneedles_400k={"kind": "summary", "words": 127000, "hits": 5, "of": 5, "think_style": "none"}  qneedles_100k-2k={"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"}  fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=0 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=1 hang=0 xid_after=0  home_free=1000G
+2026-12-16T01:16:34-08:00 SH:arm.sh V2 vllm WW_IMAGE=white-whale:6e82f9a QUALITY=1 rc=0
+2026-12-16T01:16:34-08:00 stage END
+2026-12-16T01:16:34-08:00 session loop done
+2026-12-16T01:16:34-08:00 production not up: model-cli switch white-whale
+2026-12-16T01:16:35-08:00 model-cli switch rc=0
+2026-12-16T01:18:00-08:00 production health 200; white-whale white-whale:latest Up About a minute (health: starting)
+2026-12-16T01:18:00-08:00 end: Xid 0; /home free 1000G

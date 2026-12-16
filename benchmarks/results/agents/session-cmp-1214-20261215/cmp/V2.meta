@@ -1,0 +1,90 @@
+start 2026-12-16T00:03:50-08:00 label=V2 engine=vllm
+image=dsv41-flash-1214-exl3-3bpw-sm120-lmcache image_id=sha256:3689a42b8a151bf85d72d03b733ec6f353dba5936ff2558b577687c4f5908aa0 repo=/home/theo/src/deepseek-flash-v4.1-dual-rtx-6000 commit=03ce658b2ff77575f25a36c8bc518739d034141c dirty=0 compose=/home/theo/src/deepseek-flash-v4.1-dual-rtx-6000/compose/docker-compose.yml sha256=774ae611f18d34e7 lmcache_dir=/root/.cache/lmcache-cmp-V2
+xid_before=0
+boot_start 2026-12-16T00:03:50-08:00 home_free=1000G
+ Container dsv41-flash-exl3 Creating 
+ Container dsv41-flash-exl3 Created 
+ Container dsv41-flash-exl3 Starting 
+ Container dsv41-flash-exl3 Started 
+serving 2026-12-16T00:09:09-08:00 home_free=1000G
+engram_resident_serving=0.0%
+engram_read_s=17.232117711
+engram_resident_warm=3.7%
+vram_after_boot 1, 4710, 92632 2, 4710, 92632 
+phase_boot 2026-12-16T00:09:27-08:00 home_free=1000G
+warmup 2026-12-16T00:09:27-08:00 home_free=1000G
+prime_rc=1 2026-12-16T00:12:38-08:00
+prime_wall_s=190.849835387
+phase_prime 2026-12-16T00:12:38-08:00 home_free=996G
+engram_resident_prime=72.8%
+coding_rc=0 2026-12-16T00:16:12-08:00
+phase_coding 2026-12-16T00:16:12-08:00 home_free=992G
+c1_rc=0 2026-12-16T00:16:26-08:00
+phase_c1 2026-12-16T00:16:26-08:00 home_free=992G
+25k_rc=0 2026-12-16T00:17:17-08:00
+phase_final25k 2026-12-16T00:17:17-08:00 home_free=992G
+nhash_rc=0 2026-12-16T00:17:31-08:00
+phase_nhash 2026-12-16T00:17:31-08:00 home_free=992G
+pwarm_rc=0 2026-12-16T00:17:32-08:00
+prompt_a_19000_rc=0 2026-12-16T00:17:36-08:00
+prompt_a_62000_rc=0 2026-12-16T00:17:49-08:00
+prompt_a_160000_rc=0 2026-12-16T00:18:25-08:00
+phase_prompts-a 2026-12-16T00:18:25-08:00 home_free=990G
+prompt_w_19000_rc=0 2026-12-16T00:18:25-08:00
+prompt_w_62000_rc=0 2026-12-16T00:18:26-08:00
+prompt_w_160000_rc=0 2026-12-16T00:18:26-08:00
+phase_prompts-w 2026-12-16T00:18:26-08:00 home_free=990G
+prompt_b_19000_rc=0 2026-12-16T00:18:30-08:00
+prompt_b_62000_rc=0 2026-12-16T00:18:43-08:00
+prompt_b_160000_rc=0 2026-12-16T00:19:19-08:00
+phase_prompts-b 2026-12-16T00:19:19-08:00 home_free=989G
+engram_resident_prompts=74.9%
+short_rc=0 2026-12-16T00:22:53-08:00
+phase_short 2026-12-16T00:22:53-08:00 home_free=989G
+essay_400k_rc=0 2026-12-16T00:26:51-08:00
+phase_essay-400k 2026-12-16T00:26:51-08:00 home_free=985G
+essay_400k2_rc=0 2026-12-16T00:27:39-08:00
+phase_essay-400k2 2026-12-16T00:27:40-08:00 home_free=985G
+needles_rc=0 2026-12-16T00:30:00-08:00
+phase_needles 2026-12-16T00:30:00-08:00 home_free=982G
+phase_app-ud1-before 2026-12-16T00:30:00-08:00 home_free=982G
+app_ud1_rc=0 2026-12-16T00:33:43-08:00
+phase_app-ud1-after 2026-12-16T00:33:43-08:00 home_free=982G
+phase_app-ud2-before 2026-12-16T00:33:43-08:00 home_free=982G
+app_ud2_rc=0 2026-12-16T00:36:34-08:00
+phase_app-ud2-after 2026-12-16T00:36:34-08:00 home_free=982G
+phase_app-plan-t0-before 2026-12-16T00:36:34-08:00 home_free=982G
+app_plan-t0_rc=0 2026-12-16T00:40:48-08:00
+phase_app-plan-t0-after 2026-12-16T00:40:48-08:00 home_free=982G
+phase_app-plan-t1-s1000-before 2026-12-16T00:40:48-08:00 home_free=982G
+app_plan-t1-s1000_rc=0 2026-12-16T00:46:18-08:00
+phase_app-plan-t1-s1000-after 2026-12-16T00:46:18-08:00 home_free=982G
+phase_app-plan-t1-s20261210-before 2026-12-16T00:46:18-08:00 home_free=982G
+app_plan-t1-s20261210_rc=0 2026-12-16T00:50:46-08:00
+phase_app-plan-t1-s20261210-after 2026-12-16T00:50:46-08:00 home_free=982G
+phase_app-code-t0-before 2026-12-16T00:50:47-08:00 home_free=982G
+app_code-t0_rc=0 2026-12-16T00:54:50-08:00
+phase_app-code-t0-after 2026-12-16T00:54:50-08:00 home_free=982G
+phase_app-code-t1-s20261210-before 2026-12-16T00:54:50-08:00 home_free=982G
+app_code-t1-s20261210_rc=0 2026-12-16T01:00:14-08:00
+phase_app-code-t1-s20261210-after 2026-12-16T01:00:15-08:00 home_free=982G
+phase_app-plan-c3-t1-s1000-before 2026-12-16T01:00:15-08:00 home_free=982G
+app_plan-c3-t1-s1000_rc=0 2026-12-16T01:10:38-08:00
+phase_app-plan-c3-t1-s1000-after 2026-12-16T01:10:38-08:00 home_free=981G
+phase_final 2026-12-16T01:10:38-08:00 home_free=981G
+engram_resident_final=78.0%
+quality_start 2026-12-16T01:10:39-08:00 home_free=981G
+quality_rc=0 --- GSM8K-200 + HumanEval-164 (greedy, thinking off, sandboxed): DeepSeek V4.1 Flash GSM8K first 200: 197/200 = 98.5%  (truncated 0, errors 0, 150s) DeepSeek V4.1 Flash HumanEval 164: 160/164 = 97.6%  (truncated 0, errors 0, 98s) 
+qneedles_100k={"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"} 
+qneedles_400k={"kind": "summary", "words": 127000, "hits": 5, "of": 5, "think_style": "none"} 
+qneedles_100k-2k={"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"} 
+quality_end 2026-12-16T01:16:23-08:00 home_free=980G
+ Container dsv41-flash-exl3 Stopping 
+ Container dsv41-flash-exl3 Stopped 
+ Container dsv41-flash-exl3 Removing 
+ Container dsv41-flash-exl3 Removed 
+21G	/home/theo/.cache/dsv41-flash-1214-exl3/lmcache-cmp-V2
+lmcache_dir_removed=yes shm_files=49
+fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=0 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=1 hang=0
+xid_after=0
+rc=0 end 2026-12-16T01:16:34-08:00 home_free=1000G

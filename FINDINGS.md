@@ -62,7 +62,7 @@ The single-token weight-read floor is 6.48 ms, i.e. 154 target-only tok/s
 
 **What "beating vLLM" meant.** The same two GPUs, client scripts, prompts and seeds; fresh boots; three runs per
 engine interleaved N1 V1 N2 V2 N3 V3; against the local vLLM recipe for the same checkpoint (vLLM nightly with the
-recipe patches, DSpark k=5, CPU decode experts, LMCache RAM and disk tiers) ([BENCHMARKS.md, method](BENCHMARKS.md#method)).
+recipe patches, DSpark k=5, CPU decode experts, LMCache RAM and disk tiers) ([BENCHMARKS.md, method](docs/notes/benchmark-history.md#method-1)).
 
 **Scorecard.** Final medians from [BENCHMARKS.md](BENCHMARKS.md), which has the full table. The "early" column is the
 first comparable White Whale measurement in the ledger.
@@ -77,7 +77,7 @@ first comparable White Whale measurement in the ledger.
 | Prime burst, mean TTFT (s) | | 181.0 | **159.1** | 0.88x |
 | Six cold 25.6k prompts sharing a prefix, slowest TTFT (s) | | 12.36 | **2.67** | 0.22x |
 
-The final session had no faults: the Xid count was 519 before and after six boots ([BENCHMARKS.md, faults](BENCHMARKS.md#faults)).
+The final session had no faults: the Xid count was 519 before and after six boots ([BENCHMARKS.md, faults](docs/notes/benchmark-history.md#faults-1)).
 
 The scorecard is the 2026-12-08 comparison and stays as measured. Two things changed after it (Phase H, §3):
 
@@ -85,8 +85,9 @@ The scorecard is the 2026-12-08 comparison and stays as measured. Two things cha
   ([session G](benchmarks/reports/session-g-20261211.md), [vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md));
 - a coding-agent fixture at ~40–55k context, which the scorecard does not cover, is a vLLM lead (§6).
 
-Phase I (2026-12-12/13) moved several rows again; §6 has the provisional numbers until the three-run re-comparison
-(session V) replaces them.
+Phase I (2026-12-12/13) moved several rows again. The re-comparisons since: session V (2026-12-14, 1017 pack) and
+session cmp-1214 (2026-12-15, 1214 pack, §6); the 2026-12-08 and session V tables are in the
+[benchmark history](docs/notes/benchmark-history.md).
 
 ## 2. How we measured
 
@@ -123,7 +124,7 @@ different text drafts differently, which changes throughput ([traps](#traps-that
 
 - **Step timer.** `forward_ms` and the C1 step time are the stable measures. C6 aggregate tok/s moves ±8 % from wave
   to wave ([harness README, pitfalls](benchmarks/harness/README.md#pitfalls-we-hit)). Across the three final runs the
-  C1 step varied 0.3 % and C6 forward time 5 % ([BENCHMARKS.md, spread](BENCHMARKS.md#run-to-run-spread)).
+  C1 step varied 0.3 % and C6 forward time 5 % ([BENCHMARKS.md, spread](docs/notes/benchmark-history.md#run-to-run-spread-1)).
 - **Critical-path idle ledger** (`benchmarks/harness/analysis/nsys_idle_ledger.py`). From a light Nsight trace it
   charges every idle nanosecond of each GPU to one cause and walks the critical path backward through kernels,
   copies, host calls and cross-GPU hops; it closes to 0.01 ms per device. Its main finding: each GPU idled 42–43 /
@@ -446,7 +447,7 @@ accepted per round) and each extra verify row costing ~1 ms at C1 ([speculation 
 - **Prefill scratch evict-and-retry** (r81). A dense prompt-scratch regrow had no recovery path and returned HTTP 500
   on a first chunk after decode pressure; fixed and promoted with request-error logging
   ([r81](benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md), [note](docs/notes/prefill-scratch-recovery-2026-12-08.md)).
-  The final session logged 27–34 recovered MoE allocation retries per run, none exhausted ([BENCHMARKS.md, faults](BENCHMARKS.md#faults)).
+  The final session logged 27–34 recovered MoE allocation retries per run, none exhausted ([BENCHMARKS.md, faults](docs/notes/benchmark-history.md#faults-1)).
 - **Eager side contexts and a tracked cuBLAS workspace** (r76, r79). cuBLAS's default 64 MiB workspace per handle,
   created lazily in the first decode step, had broken the free-memory estimate
   ([r74](benchmarks/reports/r74-trace-scorer-alloc-20261207.md), [note](docs/notes/eager-side-contexts-2026-12-07.md)).
@@ -762,7 +763,7 @@ batch select and resident dispatch (§5).
 **Starting point.** Diffbot replaced the 1017 pack with the 1214 pack: the same 190,549 tensors with new weights,
 grounding markers as control tokens in assistant text and tool arguments, and no code-tuned drafter
 ([pack note](docs/notes/pack-1214-2026-12-14.md)). Production ran `white-whale:4c1fe9e` on 1017, measured against
-vLLM in session V that day (§6).
+vLLM in session V that day ([benchmark history](docs/notes/benchmark-history.md); the 1214 comparison is in §6 and J6).
 
 Done before the engine moved (operator side, not recorded in this repo):
 
@@ -919,23 +920,30 @@ recover by design, so the floor ships off, an operator option for shared GPUs.
 
 #### J6. 1214 against 1017
 
-No same-protocol pair exists: the 1017 pack was deleted before session pack-1214. The closest comparison uses the
-same clients (`tools/app_build.py`, `tools/long_decode.py`) on each pack's tuned settings:
+**Same protocol, measured 2026-12-15** ([session cmp-1214](benchmarks/reports/final-native-vs-vllm-20261215.md)): session V's
+`final.sh` ran again on the 1214 pack, fresh boots with production's flags, two runs per engine. It is the only pair
+with the same client sequence on both packs; besides the pack it changed the image (`4c1fe9e` → `6e82f9a`), the drafter
+head and width (code head, `K_SOLO` 9 → released head, 6) and the CPU socket cap (180 → 225 W, user-reported).
 
-| Measure | 1214, session pack-1214 (width 6) | 1214, session pack-1214-inv controls A1, A2 | 1017, session V (mean of N1, N2) |
-|---|---:|---:|---:|
-| Planning C1, T = 1, s1000 / s20261210 (tok/s) | 192.2 / 179.9 | 190.5 / 178.8, 191.9 / 182.4 | 179.5 / 175.3 |
-| C1 404k coding decode (tok/s) | 314.1 (boot F: 308.8) | 317.9, 317.3 | 332.4 |
-| C1 404k tokens per step / step (ms) | 5.49 / 17.48 | — | 6.10 / 18.31 |
-| C6 404k coding decode (tok/s) | 585 | 595.7, 594.4 | 591.2 |
+| Measure (mean of two runs) | White Whale 1017 (session V) | White Whale 1214 (cmp-1214) | vLLM 1017 (session V) | vLLM 1214 (cmp-1214) |
+|---|---:|---:|---:|---:|
+| Cold TTFT 60k / 196k / 505k (s) | 4.75 / 14.95 / 39.47 | 4.57 / 14.71 / 39.59 | 10.11 / 32.86 / 86.13 | 3.88 / 12.89 / 36.06 |
+| Six-client 404k prime, last first token (s) | 183.9 | 180.2 | 413.1 | 186.3 |
+| C1 404k coding decode (tok/s) / tokens per step | 332.4 / 6.10 | 317.4 / 5.49 | 282.3 / 5.07 | 282.1 / 5.08 |
+| C6 404k coding decode (tok/s) | 591.2 | 593.2 | 396.4 | 436.8 |
+| 25.6k edits C1 / C6 (tok/s) | 482.4 / 735.6 | 452.4 / 874.6 | 251.5 / 454.2 | 286.7 / 580.2 |
+| Planning C1, T = 1, s1000 / s20261210 (tok/s) | 179.5 / 175.3 | 187.6 / 182.7 | 190.1 / 191.8 | 190.5 / 203.8 |
+| Planning C3, T = 1, aggregate (tok/s) | 267.9 | 254.6 | 312.3 | 319.0 |
+| GSM8K-200 / HumanEval-164 | 98.5 % / 97.0 % (r68c, 2026-12-06) | 99.0 % / 98.2 % | — | 98.5 % / 97.6 % |
 
-- **Protocols differ:** session V ran fresh boots with production's turn steps and own-output reuse on; session
-  pack-1214 ran held boots with the harness pins; pack-1214-inv set turn steps on at boot.
-- **Planning** gained on 1214: +6 to +7 % at seed base 1000, +2 to +4 % at 20261210.
-- **C1 404k** lost 4–7 % at a faster step: the released head lands 5.49 tokens per step on code, the 1017 code-tuned
-  head 6.10.
-- **C6** is flat (inside the ±8 % band).
-- The vLLM comparison on 1214 is pending (§6).
+- **White Whale on 1214:** prefill unchanged; planning +4.2 to +4.5 %; C1 404k −4.5 % (the released head lands 5.49
+  tokens per coding step, the code head 6.10); C6 flat; 25.6k C6 +19 % and C1 −6 %; C3 −5 %.
+- **vLLM moved more:** its cold prefill is 2.2–2.6x faster, C6 +10 %, 25.6k +14 / +28 %. Most of the prefill change is
+  most likely the CPU cap (its NVMe Engram gather runs on host threads; session V's vLLM also ran with the Engram
+  tables mostly out of the page cache). Not isolated.
+- The held-boot numbers of sessions pack-1214 and pack-1214-inv (planning 190.5–192.2 / 178.8–182.4, C1 404k
+  308.8–317.9, C6 585–595.7 tok/s) agree with these within their different protocols (harness pins, no own-output
+  reuse).
 
 #### J7. Operational lessons
 
@@ -958,7 +966,7 @@ same clients (`tools/app_build.py`, `tools/long_decode.py`) on each pack's tuned
 
 **Open** ([ledger, open items](benchmarks/experiment-ledger.md#open-items-2026-12-09)):
 
-- the vLLM comparison on 1214 (pending);
+- the vLLM comparison on 1214: done 2026-12-15 (J6, §6);
 - the confidence policy at width 6, and `WW_SPEC_K` at `K_SOLO=6`;
 - the prompt-phase VRAM floor (a configurable transient margin);
 - `balance-planning.json`, `cold-mixed.json` and `cold-local.json` are still 1017-ranked (unused in production);
@@ -1093,53 +1101,61 @@ Split argmax followed the same path: not promoted in r73, kept in r75 under keep
 
 ## 6. Where vLLM still wins, and what is left
 
-The published comparison is session V ([BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins),
-[report](benchmarks/reports/final-native-vs-vllm-20261214.md)), measured 2026-12-14 on `white-whale:4c1fe9e` with
-production's flags, on the 1017 pack. The comparison on the 1214 pack is pending; White Whale's own 1214 against 1017
-numbers are in Phase J ([J6](#j6-1214-against-1017)). It has **two fresh-boot runs per engine (N1 N2 / V1 V2), by the user's decision on 2026-12-14, not
-three**. The numbers below are the means of the two runs; they replace the provisional N1 / V1 numbers of the paused
-attempt ([RESUME](benchmarks/results/agents/final-vllm-20261213/RESUME.md)).
+The published comparison is session cmp-1214 ([BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins),
+[report](benchmarks/reports/final-native-vs-vllm-20261215.md)), measured 2026-12-15 on the 1214 pack with production's
+flags (`white-whale:6e82f9a`) against the vLLM stack at
+[`03ce658b`](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000/tree/03ce658b2ff77575f25a36c8bc518739d034141c),
+at a 225 W CPU cap (user-reported). It has **two fresh-boot runs per engine (N1 N2 / V1 V2)**; the numbers below are the
+means. Session V (2026-12-14, 1017 pack, 180 W) is in the [benchmark history](docs/notes/benchmark-history.md), and the
+two are set side by side in Phase J ([J6](#j6-1214-against-1017)).
 
 | Measure | White Whale | vLLM | Δ |
 |---|---:|---:|---:|
-| Planning C1, T = 0 (tok/s) | 192.4 | 201.0 | −4.3 % |
-| Planning C1, T = 1, seed bases 1000 / 20261210 (tok/s) | 179.5 / 175.3 | 190.1 / 191.8 | −5.5 / −8.6 % |
-| Planning C3 aggregate, T = 1 (tok/s) | 267.9 | 312.3 | −14.2 % |
-| Default (code) set C1, T = 0 (tok/s) | 232.2 | 232.7 | −0.2 % |
-| Agent turns, median TTFT, tool / user (s) | 0.238 / 0.215 | 0.189 / 0.253 | +25.7 / −14.9 % |
-| Six cached ~401k contexts restored (s) | 0.85 | 1.55 | −44.9 % |
-| Six cold 25.6k edits sharing a prefix, slowest first token (s) | 2.64 | 3.07 | −13.8 % |
-| Six-client 404k burst, first / mean / last first token (s) | 183.8 / 183.8 / 183.9 | 69.6 / 241.0 / 413.1 | — |
-| Cold single prompts 60k / 196k / 505k (s)\* | 4.75 / 14.95 / 39.47 | 10.11 / 32.86 / 86.13 | −53 to −55 % |
-| C1 / C6 404k coding decode (tok/s) | 332.4 / 591.2 | 282.3 / 396.4 | +17.8 / +49.2 % |
-| C1 404k step (ms) / tokens per step | 18.31 / 6.10 | 17.89 / 5.07 | +2.4 / +20.4 % |
-| C6 404k tokens per step per sequence | 4.86 | 4.76 | +2.1 % |
+| Cold single prompts 60k / 196k / 505k (s) | 4.57 / 14.71 / 39.59 | 3.88 / 12.89 / 36.06 | +18.0 / +14.1 / +9.8 % |
+| Six-client 404k burst, first / mean / last first token (s) | 180.0 / 180.1 / 180.2 | 37.7 / 112.5 / 186.3 | — |
+| Second cold 6 x 404k (C6 wave 0, s) | 180.7 | 177.2 | +2.0 % |
+| Six cold 25.6k edits sharing a prefix, slowest first token (s) | 2.68 | 2.28 | +17.4 % |
+| Planning C1, T = 0 (tok/s) | 197.6 | 207.1 | −4.6 % |
+| Planning C1, T = 1, seed bases 1000 / 20261210 (tok/s) | 187.6 / 182.7 | 190.5 / 203.8 | −1.5 / −10.3 % |
+| Planning C3 aggregate, T = 1 (tok/s) | 254.6 | 319.0 | −20.2 % |
+| Agent turns, median TTFT, tool / user (s) | 0.191 / 0.224 | 0.174 / 0.236 | +10.0 / −4.8 % |
+| C1 / C6 404k coding decode (tok/s) | 317.4 / 593.2 | 282.1 / 436.8 | +12.5 / +35.8 % |
+| C1 404k step (ms) / tokens per step | 17.26 / 5.49 | 17.96 / 5.08 | −3.9 / +8.2 % |
+| C6 404k tokens per step per sequence | 4.29 | 4.84 | −11.4 % |
+| Six cached ~401k contexts restored (s) | 0.82 | 1.42 | −42.2 % |
 
-\* vLLM's Engram tables were mostly out of the page cache in V1 / V2 (2.4 % cached in V2); with a third cached (V3,
-incomplete, outside the tables) its cold prompts took 5.90 / 19.32 / 52.57 s, the 2026-12-08 slow-mode times. The
-prime and prefill rows therefore overstate White Whale's lead against a warm vLLM
-([BENCHMARKS.md](BENCHMARKS.md#vllm-prefill-depends-on-the-page-cache)).
+Where vLLM leads, and why:
 
-Where vLLM still leads, and why:
-
-- **Planning decode, C1 and C3.** The drafters accept the same per proposed position (Phase H); vLLM verifies 5
-  drafts per step and commits 3.0–3.4 tokens against White Whale's 2.8–3.1 (2.9–3.2 proposed) in session V. Its two
-  graph launches and TP keep both cards busy 77 % of a step against 26 % (Phase I, I5).
-- **Burst first-client TTFT.** Round robin finishes all six prompts together (229 s sooner to the last first token in
-  session V). Arrival order reached 30.9 / 107.0 s but cost the first warm C6 wave −3.9 % and was not promoted (§5).
-- **Tool turns** (0.238 against 0.189 s): White Whale restores at the previous request's step end and prefills the
-  tail (median ~500 rows in session J); vLLM restores to the 64-token block
+- **Cold prefill** (new on 1214). Session V had White Whale 2.1–2.2x ahead on every cold row; now vLLM is 10–18 %
+  faster on single prompts and 2 % on the second cold six-prompt wave, while White Whale's prefill did not move. vLLM's
+  cold prompts got 2.2–2.6x faster between the sessions: the CPU cap went from 180 to 225 W, and its Engram gather
+  runs on host threads (its own repository measures a cold page cache at 225 W within 1–2 s of a warm one). Not
+  isolated here. White Whale still reaches the last first token of a six-client 404k prime first (−3 %): concurrency
+  hides less of its prefill than vLLM's single-prompt path does.
+- **Planning decode, C1 and C3.** vLLM verifies 5 drafts per step and accepts 2.0–2.6 of them; at C1 White Whale's
+  gate proposes 3.0–3.3 and accepts 1.9–2.2. On 1214 the gap narrowed at seed 1000 (−1.5 %), stayed at 20261210 (−10.3 %)
+  and widened at C3 (−20.2 %, was −14.2 %).
+- **Burst first-client TTFT** (37.7 against 180.0 s): prompt order, not prefill speed. Round robin finishes all six
+  prompts together (6 s sooner to the last first token); vLLM serves them roughly one at a time. Arrival order reached
+  30.9 / 107.0 s first / mean in session W but cost the first warm C6 wave 3.9 % (W) / 1.9 % (X) and the closed-loop
+  user-turn median +0.6 / +0.7 s (X), so it was not promoted (§5); eviction has changed since, and a re-measurement is
+  open ([ledger, open items](benchmarks/experiment-ledger.md#open-items-2026-12-09)).
+- **Tool turns** (0.191 against 0.174 s): White Whale restores at the previous request's step end and prefills the
+  tail; vLLM restores to the 64-token block
   ([ledger, open items](benchmarks/experiment-ledger.md#open-items-2026-12-09)).
-- **The C1 step** (18.31 against 17.89 ms); White Whale still decodes 18 % faster through more tokens per step.
+- **C6 tokens per step** (4.29 against 4.84): both run the pack's DSpark head, but White Whale's gated multi-session
+  chains (width 5) land fewer tokens per sequence than vLLM's k = 5; its step is 35 % shorter, so it still decodes 36 %
+  faster.
 
-White Whale leads on every other row: the 404k decode, the prime, single prompts, warm repeats, cached-context
-restores, the six-edit fan-out, the 25.6k edits, short decode, the essays and the user turns.
+White Whale leads on every other row: all decode (404k, 25.6k, short, essays), warm repeats, cached-context restores,
+the six-client prime's last first token, user turns and boot time. Quality is equal within two items of 364 (GSM8K-200
+99.0 against 98.5 %, HumanEval-164 98.2 against 97.6 %).
 
 Remaining levers ([open items](benchmarks/experiment-ledger.md#open-items-2026-12-09); none is required):
 
 | Lever | Estimated value | Status |
 |---|---|---|
-| vLLM prefill at a stated warm Engram page cache | Whether White Whale's prefill lead holds against a warm vLLM (2026-12-13's fast-mode sample: 36.73 s at 505k) | Open; session V ran vLLM cold ([BENCHMARKS.md](BENCHMARKS.md#vllm-prefill-depends-on-the-page-cache)) |
+| Cold single-prompt prefill against vLLM at 225 W | vLLM leads 10–18 % (session cmp-1214); White Whale's Engram gather and prompt path are the candidates | Open; the page-cache question of session V is answered (vLLM is faster at a 64–75 % resident cache) ([BENCHMARKS.md](BENCHMARKS.md#vllm-prefill-and-the-page-cache)) |
 | Acceptance / tokens per step at planning contexts | 2.66–2.73 against 3.17 tokens per step; at equal depth ~0.06 of the gap is the head, ~0.12–0.18 engine-side ([session I](benchmarks/reports/session-i-20261211.md)) | Open; a cheaper step also lets the gate go deeper |
 | Adaptive expert-cache cap (g2) | −0.2 to −0.5 ms per planning step | Killed by the room probe; reopen when ≥ 4 GiB per GPU can be freed |
 | Shared expert on the idle card (d2) | −0.10 to −0.25 ms per planning step | Open, not built |

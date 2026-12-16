@@ -11,51 +11,61 @@ White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Fla
 
 ## Headline benchmarks
 
-The table compares production White Whale (`white-whale:4c1fe9e`) with vLLM as served by the author's own stack for
-the same checkpoint, [deepseek-flash-v4.1-dual-rtx-6000](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000)
-(session V, 2026-12-14; its [`1017-pack`](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000/tree/1017-pack) state).
-That stack is Diffbot's vLLM recipe plus its own tuning (Engram tables read from NVMe, LMCache RAM and disk tiers,
-CPU host experts for decode), not stock vLLM. Per-run values, the method and the caveats are in [BENCHMARKS.md](BENCHMARKS.md).
-Both ran the 1017 pack; the engine now serves the 1214 pack, not yet measured ([1214 pack note](docs/notes/pack-1214-2026-12-14.md)).
+The table compares White Whale with production's settings (`white-whale:6e82f9a`, `v0.2.1` plus unused code) with vLLM
+as served by the author's own stack for the same checkpoint,
+[deepseek-flash-v4.1-dual-rtx-6000](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000) at commit
+[`03ce658b`](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000/tree/03ce658b2ff77575f25a36c8bc518739d034141c)
+(its 1214 state), both on the 1214 pack (session cmp-1214, 2026-12-15). That stack is Diffbot's vLLM recipe plus its
+own tuning (Engram tables read from NVMe, LMCache RAM and disk tiers, CPU host experts for decode), not stock vLLM.
+Per-run values, the method and the caveats are in [BENCHMARKS.md](BENCHMARKS.md).
 
-- Both engines ran on the same two GPUs with the same scripts and prompts, a fresh boot per run.
-- Each engine ran **two runs (the user's decision, not three)**; values are the mean of the two runs.
+- Both engines ran on the same two GPUs with the same scripts and prompts, a fresh boot per run, at a 225 W CPU socket
+  cap (user-reported).
+- Each engine ran **two runs**; values are the mean of the two runs.
 - Terms such as TTFT, C1 / C6 and prime are defined in the [glossary](docs/glossary.md).
 
 | Measure | White Whale | vLLM | Δ |
 |---|---:|---:|---:|
-| Cold single-prompt TTFT, 60k / 196k / 505k tokens\* | 4.75 / 14.95 / 39.47 s | 10.11 / 32.86 / 86.13 s | −53 / −55 / −54 % |
-| Cold six-client 404k prime, to the last first token\* | 183.9 s | 413.1 s | −55 % |
-| Warm exact-repeat TTFT, 60k / 196k / 505k | 0.077 / 0.091 / 0.119 s | 0.192 / 0.281 / 0.429 s | −60 / −68 / −72 % |
-| Decode C1 / C6, 404k coding sessions | 332 / 591 tok/s | 282 / 396 tok/s | +18 / +49 % |
-| 25.6k coding edits, C1 / C6 | 482 / 736 tok/s | 252 / 454 tok/s | +92 / +62 % |
-| Six cached ~401k contexts restored (essays, second pass) | 0.85 s | 1.55 s | −45 % |
-| 400k essays, six clients, second pass | 330 tok/s | 192 tok/s | +72 % |
-| Planning C1, T = 0 / T = 1 (seed bases 1000, 20261210) | 192 / 180 / 175 tok/s | 201 / 190 / 192 tok/s | −4.3 / −5.5 / −8.6 % |
-| Planning C3, T = 1, aggregate | 268 tok/s | 312 tok/s | −14 % |
-| Agent turns, median TTFT: tool / user | 0.238 / 0.215 s | 0.189 / 0.253 s | +26 / −15 % |
+| Cold single-prompt TTFT, 60k / 196k / 505k tokens\* | 4.57 / 14.71 / 39.59 s | 3.88 / 12.89 / 36.06 s | +18 / +14 / +10 % |
+| Cold six-client 404k prime, to the last first token† | 180.2 s | 186.3 s | −3 % |
+| Cold six-client 404k prime, first client's first token† | 180.0 s | 37.7 s | +378 % |
+| Warm exact-repeat TTFT, 60k / 196k / 505k | 0.082 / 0.084 / 0.110 s | 0.163 / 0.247 / 0.412 s | −50 / −66 / −73 % |
+| Decode C1 / C6, 404k coding sessions | 317 / 593 tok/s | 282 / 437 tok/s | +13 / +36 % |
+| 25.6k coding edits, C1 / C6 | 452 / 875 tok/s | 287 / 580 tok/s | +58 / +51 % |
+| Six cached ~401k contexts restored (essays, second pass) | 0.82 s | 1.42 s | −42 % |
+| 400k essays, six clients, second pass | 339 tok/s | 218 tok/s | +55 % |
+| Planning C1, T = 0 / T = 1 (seed bases 1000, 20261210) | 198 / 188 / 183 tok/s | 207 / 191 / 204 tok/s | −4.6 / −1.5 / −10.3 % |
+| Planning C3, T = 1, aggregate | 255 tok/s | 319 tok/s | −20 % |
+| Agent turns, median TTFT: tool / user | 0.191 / 0.224 s | 0.174 / 0.236 s | +10 / −5 % |
+| GSM8K-200 / HumanEval-164 (greedy, thinking off) | 99.0 / 98.2 % | 98.5 / 97.6 % | |
 
-\* vLLM's prefill ran with its [Engram tables](docs/glossary.md#engram) mostly out of the page cache (2.4 % cached in V2).
-This session did not control that. With a third of the tables cached, vLLM's cold 505k prompt took 52.6 s
-([BENCHMARKS.md](BENCHMARKS.md#vllm-prefill-depends-on-the-page-cache)).
+\* vLLM's cold prefill is 2.2–2.6x faster than in the 1017-pack comparison of 2026-12-14 (session V, 180 W CPU cap).
+Its Engram tables were 64–75 % in the page cache here, White Whale's ~100 %
+([BENCHMARKS.md](BENCHMARKS.md#vllm-prefill-and-the-page-cache)).
+
+- † **Six-client prime: a scheduling choice, not prefill speed.** White Whale advances all six prompts together, so all
+  first tokens arrive at ~180 s; vLLM serves them roughly one at a time (38 / 112 / 186 s first / mean / last). Total
+  work and finish time are about equal; White Whale's arrival order (not the default) gave the first client 31 s
+  ([details](BENCHMARKS.md#six-client-prime-first-client-against-last-first-token)).
 
 Notes on the comparison:
 
 - Both engines decode with their speculative [drafters](docs/glossary.md#drafter) on, as served:
-  - White Whale with its production settings: DSpark drafter, code-tuned head, confidence gate, lookup drafting;
+  - White Whale with its production settings: the pack's DSpark drafter (released head, solo width 6), confidence
+    gate, lookup drafting;
   - vLLM with the recipe's DSpark k=5.
 - Tokens per step, and so tok/s, depend on what the model writes ([throughput by content class](BENCHMARKS.md#throughput-by-content-class)). No row here is a drafter-off number.
 - Both engines retrieved 5/5 needles at ~401k tokens in every run.
 - White Whale's outputs were identical across runs and to the frozen references.
 
-Where vLLM still leads ([details](BENCHMARKS.md#where-vllm-still-wins)):
+Where vLLM leads ([details](BENCHMARKS.md#where-vllm-still-wins)):
 
 | Case | White Whale | vLLM | Note |
 |---|---:|---:|---|
+| Cold single-prompt prefill | Cold-TTFT row above | | New on 1214 at 225 W; White Whale still reaches the last first token of a six-client prime first |
 | Planning decode at ~40–55k context | Planning rows above | | |
 | Tool-turn TTFT | Agent-turn row above | | |
-| First client of a six-prompt burst | 184 s | 70 s | White Whale reaches the last first token 229 s sooner |
-| C1 step (slightly shorter in vLLM) | 18.31 ms | 17.89 ms | White Whale commits 6.10 tokens per step, vLLM 5.07 |
+| First client of a six-prompt burst | 180.0 s | 37.7 s | Prompt order, not prefill speed (†); White Whale's last first token comes 6 s sooner |
 
 Earlier benchmark tables and reports are collected in [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md).
 

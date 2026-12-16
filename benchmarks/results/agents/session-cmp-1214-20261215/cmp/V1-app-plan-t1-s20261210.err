@@ -1,0 +1,9 @@
+note: prompts start above the idle tool prefill cap (40000 >= 32768 tokens): idle prefill cannot fire; boot with WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072 (and pass --idle-cap) to exercise it
+unknown regime: the server reports no restored tokens
+temperature 1.0 (sampled: hashes are not an identity gate)
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+plan-configurator-state      197.9        -  0.962              -            -            -               -      -      -      -  -
+plan-fastapi-review          186.1        -  0.938              -            -            -               -      -      -      -  -
+plan-rust-async              243.7        -  0.980              -            -            -               -      -      -      -  -
+plan-dashboard-spec          212.1        -  0.069              -            -            -               -      -      -      -  -
+all                          210.8        -  0.816              -            -            -               -      -      -      -  -

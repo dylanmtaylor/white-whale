@@ -1,0 +1,23 @@
+--- short-context sweep:
+SWEEP OK (11/11)
+--- tool calls:
+no-tool case -> finish: stop | tool_calls: False | reasoning: True | content: 4
+TOOLCALL TEST OK
+--- image input:
+code word + shapes FAIL   0.5s prompt_tokens=30 | 'I can’t determine the code word or the colors/shapes because the image itself wasn’t included in your message—only a pla'
+solid red          FAIL   0.1s prompt_tokens=22 | 'Black'
+same image again   FAIL   0.4s prompt_tokens=21 | 'I can’t determine the code word because the image content wasn’t included—only a placeholder was provided (“[image omitt'
+two images         FAIL   0.4s prompt_tokens=33 | 'I can’t determine the colors because the images weren’t included in a viewable form—only placeholders saying “image omit'
+IMAGE FAILED
+--- needle, 6300 repeats (~100k tokens):
+prompt_tokens=100,834 | 7.7s (~13,072 tok/s prefill) | found=True | 'PELICAN-42'
+NEEDLE OK
+--- needle, 15600 repeats (~249k tokens):
+prompt_tokens=249,634 | 14.8s (~16,867 tok/s prefill) | found=True | 'PELICAN-42'
+NEEDLE OK
+--- needle, 28000 repeats (~448k tokens):
+prompt_tokens=448,034 | 25.9s (~17,297 tok/s prefill) | found=True | 'PELICAN-42'
+NEEDLE OK
+--- GSM8K-200 + HumanEval-164 (greedy, thinking off, sandboxed):
+DeepSeek V4.1 Flash GSM8K first 200: 198/200 = 99.0%  (truncated 0, errors 0, 116s)
+DeepSeek V4.1 Flash HumanEval 164: 161/164 = 98.2%  (truncated 0, errors 0, 69s)

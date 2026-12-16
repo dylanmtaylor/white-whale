@@ -1,0 +1,26 @@
+2026-12-15T18:19:27-08:00 ST holding; /home free 1000G
+2026-12-15T18:19:27-08:00 start t1-A-s1000
+2026-12-15T18:23:35-08:00 end t1-A-s1000 rc=0
+2026-12-15T18:23:36-08:00 ST t1-A-s1000 tok/s 203.17 app_steps 14324 metric_steps 14324 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 58639 misses/step 4.094 fetch_split/step 3.445 draft_up pinned/pageable 0 1418 draft_pageable/step 0.099 draft_all/step 0.099 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 3148 resident 12902 capacity 12902
+2026-12-15T18:23:36-08:00 start t1-B-s1000
+2026-12-15T18:26:49-08:00 end t1-B-s1000 rc=0
+2026-12-15T18:26:49-08:00 ST t1-B-s1000 tok/s 177.6 app_steps 11459 metric_steps 11459 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 37103 misses/step 3.238 fetch_split/step 2.797 draft_up pinned/pageable 0 544 draft_pageable/step 0.0475 draft_all/step 0.0475 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 3354 resident 12902 capacity 12902
+2026-12-15T18:27:59-08:00 stats snapshot planning-s1000: 123363 bytes
+2026-12-15T18:27:59-08:00 start t1-A-s20261210
+2026-12-15T18:31:11-08:00 end t1-A-s20261210 rc=0
+2026-12-15T18:31:11-08:00 ST t1-A-s20261210 tok/s 192.1 app_steps 11256 metric_steps 11256 hashes {'plan-configurator-state': 'aed12b596d9c', 'plan-rust-async': '373e9c0bde76'} misses 40316 misses/step 3.582 fetch_split/step 3.105 draft_up pinned/pageable 0 704 draft_pageable/step 0.0625 draft_all/step 0.0625 spec {'steps': 10913, 'proposed': 34820, 'accepted': 22565} cap_free_mib 3166 resident 12464 capacity 12902
+2026-12-15T18:31:11-08:00 start t1-B-s20261210
+2026-12-15T18:35:13-08:00 end t1-B-s20261210 rc=0
+2026-12-15T18:35:13-08:00 ST t1-B-s20261210 tok/s 175.3 app_steps 14641 metric_steps 14641 hashes {'plan-fastapi-review': 'e478b45f5988', 'plan-dashboard-spec': '58e4007bc79b'} misses 41352 misses/step 2.824 fetch_split/step 2.467 draft_up pinned/pageable 0 625 draft_pageable/step 0.0427 draft_all/step 0.0427 spec {'steps': 14109, 'proposed': 40071, 'accepted': 24595} cap_free_mib 3276 resident 12902 capacity 12902
+2026-12-15T18:36:23-08:00 stats snapshot planning-s20261210: 130876 bytes
+2026-12-15T18:36:23-08:00 start c1
+2026-12-15T18:37:09-08:00 end c1 rc=0
+2026-12-15T18:37:09-08:00 ST c1 tok/s 323.0681168656908 app_steps None metric_steps 594 hashes {} misses 2116 misses/step 3.562 fetch_split/step 1.899 draft_up pinned/pageable 0 146 draft_pageable/step 0.2458 draft_all/step 0.2458 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3374 resident 12475 capacity 12902
+2026-12-15T18:38:20-08:00 stats snapshot c1: 131016 bytes
+2026-12-15T18:38:20-08:00 start c6
+2026-12-15T18:41:42-08:00 end c6 rc=0
+2026-12-15T18:41:42-08:00 ST c6 tok/s 580.8243668136568 app_steps None metric_steps 1043 hashes {} misses 31338 misses/step 30.046 fetch_split/step 16.984 draft_up pinned/pageable 0 1556 draft_pageable/step 1.4919 draft_all/step 1.4919 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 6648 resident 12902 capacity 12902
+2026-12-15T18:42:53-08:00 stats snapshot c6: 136718 bytes
+2026-12-15T18:42:53-08:00 ST stats: planning-s1000.json decode 23508960 prompt 21994320 draft_misses 2000|planning-s20261210.json decode 25977270 prompt 12299040 draft_misses 1339|c1.json decode 953370 prompt 73728 draft_misses 53|c6.json decode 4719120 prompt 291903216 draft_misses 1442|
+2026-12-15T18:42:53-08:00 ST fatal-grep lines: 1; xid=0
+2026-12-15T18:42:53-08:00 release: all runs done

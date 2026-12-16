@@ -1,0 +1,4 @@
+Traceback (most recent call last):
+  File "/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/cmp/needle_hash.py", line 11, in <module>
+    from six_streams import MODEL, api_keys
+ModuleNotFoundError: No module named 'six_streams'

@@ -1,0 +1,3 @@
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/cmp/V2-short-c1.jsonl: waves [267, 265, 278, 288, 290, 287] mean 279.3 tok/s; hashes ['d2597d87', 'a386e6b0', '3f555d2e', '0b3782a2']
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/cmp/V2-short-c4.jsonl: waves [568, 582, 558, 588, 572, 540] mean 568.1 tok/s; hashes ['536ef87b', 'b221e9c3', 'daadf852', '76daf23d']
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/cmp/V2-short-c6.jsonl: waves [662, 633, 640, 661, 647, 649] mean 648.7 tok/s; hashes ['57c665d0', '327f831b', '1e7f2fa5', 'b3f3278a']

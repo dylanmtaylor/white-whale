@@ -1,0 +1,91 @@
+ww_build: 18:07:14 shared target /home/theo/.cache/white-whale-target: clean (last build from /home/theo/llm/.claude/worktrees/agent-acdf81bf38a3810fc/white-whale); cleaning this workspace's own packages (dependencies stay)
+ww_build: 18:07:14 running in scope ww-build-228332-1797386833.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+build-image: warning: uncommitted changes or untracked files (the image is labelled revision 6e82f9a4d1c20df85547b37d2ab801fa6b3a4b1c): benchmarks/results/agents/session-cmp-1214-20261215/
+   Compiling white-whale v0.1.0 (/tmp/ww-cmp)
+   Compiling ww-top v0.1.0 (/tmp/ww-cmp/ww-top)
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 16.67s
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.16kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 261B done
+#3 DONE 0.0s
+
+#4 [1/4] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#4 resolve docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 116.88MB 0.2s done
+#5 DONE 0.2s
+
+#4 [1/4] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#4 CACHED
+
+#6 [2/4] COPY target/release/white-whale /usr/local/bin/white-whale
+#6 DONE 0.1s
+
+#7 [3/4] COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/white-whale/
+#7 DONE 0.0s
+
+#8 [4/4] COPY plans/*.json /plans/
+#8 DONE 0.0s
+
+#9 exporting to image
+#9 exporting layers
+#9 exporting layers 2.2s done
+#9 exporting manifest sha256:ac0cf889516bf2ddef9ba630bddd903a46c866d4414cb749b46622bb3a695a3c 0.0s done
+#9 exporting config sha256:06fc6b422a8723e3ca347aea82a1fc39e55c933ac6f613a4c5eab6dc30674cc7 done
+#9 exporting attestation manifest sha256:b7f0dba98e880d9f51272448a4e5118653aaceb7ece96187e7e882b258336f94 0.0s done
+#9 exporting manifest list sha256:86df6216261e8d5cd88666e342bd094405709241d661ba2b1ad98646d9997796 done
+#9 naming to docker.io/library/white-whale:6e82f9a done
+#9 unpacking to docker.io/library/white-whale:6e82f9a
+#9 unpacking to docker.io/library/white-whale:6e82f9a 0.2s done
+#9 DONE 2.5s
+WW_ white-whale
+build-image: tagged white-whale:6e82f9a
+build-image: white-whale:latest not moved (only LATEST=1 moves it). To run white-whale:6e82f9a: either `LATEST=1 deploy/build-image.sh host` (production follows white-whale:latest), or `tools/ww switch-image white-whale:6e82f9a` (pins it); then tools/ww down && tools/ww up (docs/operate.md, Image selection)

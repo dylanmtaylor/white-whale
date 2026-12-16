@@ -1,0 +1,4 @@
+services:
+  deepseek-v41-flash:
+    environment:
+      DSV41_LMCACHE_DIR: /root/.cache/lmcache-cmp-V2

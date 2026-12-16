@@ -1,0 +1,27 @@
+2026-12-15T20:15:06-08:00 C2 holding; /home free 1000G
+2026-12-15T20:15:06-08:00 start gf
+2026-12-15T20:22:44-08:00 end gf rc=0
+2026-12-15T20:22:44-08:00 C2 planning greedy, turn steps on at boot: 04b240a7b7a0 plan-configurator-state=f8a4e6e89adc plan-dashboard-spec=8b0c2c4a84fa plan-fastapi-review=39f1ac41155e plan-rust-async=43040ccb28b9 :: tok/s 199.43 app_steps 26609 metric_steps 26609 hashes {'plan-configurator-state': 'f8a4e6e89adc', 'plan-fastapi-review': '39f1ac41155e', 'plan-rust-async': '43040ccb28b9', 'plan-dashboard-spec': '8b0c2c4a84fa'} misses 131269 misses/step 4.933 fetch_split/step 4.16 draft_up pinned/pageable 0 2843 draft_pageable/step 0.1068 draft_all/step 0.1068 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 3660 resident 12902 capacity 12902
+2026-12-15T20:22:44-08:00 start t1-A-s1000-0-W
+2026-12-15T20:26:50-08:00 end t1-A-s1000-0-W rc=0
+2026-12-15T20:26:51-08:00 C2 t1-A-s1000-0-W tok/s 202.05 app_steps 14319 metric_steps 14319 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 69747 misses/step 4.871 fetch_split/step 4.063 draft_up pinned/pageable 0 1542 draft_pageable/step 0.1077 draft_all/step 0.1077 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 3196 resident 12902 capacity 12902
+2026-12-15T20:26:51-08:00 start t1-B-s1000-0-W
+2026-12-15T20:30:04-08:00 end t1-B-s1000-0-W rc=0
+2026-12-15T20:30:04-08:00 C2 t1-B-s1000-0-W tok/s 177.25 app_steps 11457 metric_steps 11457 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 39293 misses/step 3.43 fetch_split/step 2.946 draft_up pinned/pageable 0 609 draft_pageable/step 0.0532 draft_all/step 0.0532 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 3108 resident 12902 capacity 12902
+2026-12-15T20:30:04-08:00 start t1-A-s1000-1-M
+2026-12-15T20:34:03-08:00 end t1-A-s1000-1-M rc=0
+2026-12-15T20:34:03-08:00 C2 t1-A-s1000-1-M tok/s 202.77 app_steps 14304 metric_steps 14304 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 68427 misses/step 4.784 fetch_split/step 4.02 draft_up pinned/pageable 0 1447 draft_pageable/step 0.1012 draft_all/step 0.1012 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 3098 resident 12902 capacity 12902
+2026-12-15T20:34:03-08:00 start t1-B-s1000-1-M
+2026-12-15T20:37:11-08:00 end t1-B-s1000-1-M rc=0
+2026-12-15T20:37:11-08:00 C2 t1-B-s1000-1-M tok/s 177.16 app_steps 11443 metric_steps 11443 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 42349 misses/step 3.701 fetch_split/step 3.191 draft_up pinned/pageable 0 694 draft_pageable/step 0.0606 draft_all/step 0.0606 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 3104 resident 12902 capacity 12902
+2026-12-15T20:37:11-08:00 start t1-A-s20261210-2-M
+2026-12-15T20:40:25-08:00 end t1-A-s20261210-2-M rc=0
+2026-12-15T20:40:25-08:00 C2 t1-A-s20261210-2-M tok/s 191.18 app_steps 11256 metric_steps 11256 hashes {'plan-configurator-state': 'aed12b596d9c', 'plan-rust-async': '373e9c0bde76'} misses 44765 misses/step 3.977 fetch_split/step 3.416 draft_up pinned/pageable 0 988 draft_pageable/step 0.0878 draft_all/step 0.0878 spec {'steps': 10913, 'proposed': 34820, 'accepted': 22565} cap_free_mib 3090 resident 12477 capacity 12902
+2026-12-15T20:40:25-08:00 start t1-B-s20261210-2-M
+2026-12-15T20:44:27-08:00 end t1-B-s20261210-2-M rc=0
+2026-12-15T20:44:27-08:00 C2 t1-B-s20261210-2-M tok/s 174.44 app_steps 14641 metric_steps 14641 hashes {'plan-fastapi-review': 'e478b45f5988', 'plan-dashboard-spec': '58e4007bc79b'} misses 44641 misses/step 3.049 fetch_split/step 2.657 draft_up pinned/pageable 0 776 draft_pageable/step 0.053 draft_all/step 0.053 spec {'steps': 14109, 'proposed': 40071, 'accepted': 24595} cap_free_mib 4220 resident 12902 capacity 12902
+2026-12-15T20:44:27-08:00 start cg
+2026-12-15T20:45:19-08:00 end cg rc=0
+2026-12-15T20:45:19-08:00 C2 cg tok/s 564.0504665263175 app_steps None metric_steps 1009 hashes {} misses 43352 misses/step 42.965 fetch_split/step 22.011 draft_up pinned/pageable 0 1493 draft_pageable/step 1.4797 draft_all/step 1.4797 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 6568 resident 12902 capacity 12902
+2026-12-15T20:45:20-08:00 C2 fatal-grep lines: 176; full log: OOM retries 47 (kernel-scratch 5), exhausted 0, floor passes 0, scratch recoveries 128; xid=0
+2026-12-15T20:45:20-08:00 release: all runs done
