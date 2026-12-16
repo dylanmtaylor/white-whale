@@ -41,16 +41,26 @@ from NVMe, LMCache RAM and disk tiers, CPU host experts for decode), not stock v
 - Each engine ran **two runs**; values are the mean of the two runs.
 - Terms such as TTFT, C1 / C6 and prime are defined in the [glossary](docs/glossary.md).
 
-**Decode tok/s by concurrency and context, White Whale / vLLM** (aggregate over all clients;
+**Decode tok/s by concurrency and context, White Whale against vLLM** (aggregate over all clients;
 [per run and per client](BENCHMARKS.md#decode-by-concurrency-and-context)):
 
-| Context (prompt tokens per client) | C1 | C2 | C3 | C4 | C5 | C6 |
-|---|---:|---:|---:|---:|---:|---:|
-| ~4k (4,095) | 419 / 278 | 596 / 419 | 722 / 531 | 786 / 606 | 847 / 426‡ | 896 / 702 |
-| ~25k (25,629) | 450 / 276 | 618 / 422 | 729 / 506 | 815 / 578 | 874 / 405‡ | 863 / 642 |
-| ~32k (32,807) | 602 / 276 | 634 / 412 | 682 / 478 | 752 / 557 | 806 / 392‡ | 811 / 648 |
-| ~128k (131,129) | 457 / 261 | 524 / 380 | 633 / 466 | 706 / 519 | 761 / 370‡ | 730 / 572 |
-| ~400k (399,929) | 424 / 265 | 496 / 341 | 594 / 437 | 663 / 460 | 689 / 331‡ | 682 / 507 |
+| Context (prompt tokens per client) | | C1 | C2 | C3 | C4 | C5 | C6 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| ~4k (4,095) | White Whale | 419 | 596 | 722 | 786 | 847 | 896 |
+| | vLLM | 278 | 419 | 531 | 606 | 426‡ | 702 |
+| | Δ | **+51 %** | **+42 %** | **+36 %** | **+30 %** | **+99 %** | **+28 %** |
+| ~25k (25,629) | White Whale | 450 | 618 | 729 | 815 | 874 | 863 |
+| | vLLM | 276 | 422 | 506 | 578 | 405‡ | 642 |
+| | Δ | **+63 %** | **+47 %** | **+44 %** | **+41 %** | **+116 %** | **+35 %** |
+| ~32k (32,807) | White Whale | 602 | 634 | 682 | 752 | 806 | 811 |
+| | vLLM | 276 | 412 | 478 | 557 | 392‡ | 648 |
+| | Δ | **+118 %** | **+54 %** | **+43 %** | **+35 %** | **+106 %** | **+25 %** |
+| ~128k (131,129) | White Whale | 457 | 524 | 633 | 706 | 761 | 730 |
+| | vLLM | 261 | 380 | 466 | 519 | 371‡ | 572 |
+| | Δ | **+75 %** | **+38 %** | **+36 %** | **+36 %** | **+105 %** | **+28 %** |
+| ~400k (399,929) | White Whale | 424 | 496 | 594 | 663 | 689 | 682 |
+| | vLLM | 265 | 341 | 437 | 460 | 331‡ | 507 |
+| | Δ | **+60 %** | **+45 %** | **+36 %** | **+44 %** | **+108 %** | **+34 %** |
 
 Fixture: the 25.6k code-edit task scaled to each context, every client its own prompt (no shared prefix), greedy,
 default thinking, 1,500 output tokens; prompts prefilled first, timing from the first token. Host: CPU socket cap
