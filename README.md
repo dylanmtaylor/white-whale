@@ -57,6 +57,12 @@ default thinking, 1,500 output tokens; prompts prefilled first, timing from the 
 225 W, both GPUs at stock clocks (no offset, 600 W limit). Two fresh-boot runs per engine, mean; White Whale is
 25–118 % faster in every cell.
 
+- **Content, not context, moves the single-client cells:** each cell times two edit tasks, and the edited function differs per
+  context; White Whale's two 25k tasks ran at 534 and 366 tok/s. The 32k C1 cell's two tasks happen to suit its drafters.
+- **vLLM's Engram tables were 6–39 % in the page cache during its runs** (White Whale's 87–100 %): its decode reads the rows
+  it misses from NVMe every step. How much a warm cache would add was not measured
+  ([page cache](BENCHMARKS.md#vllm-prefill-and-the-page-cache)).
+
 ‡ vLLM is slower at C5 than at C4 in every context, most likely because five sequences miss its captured CUDA graph
 sizes (untested; [details](BENCHMARKS.md#vllm-at-c5)).
 
