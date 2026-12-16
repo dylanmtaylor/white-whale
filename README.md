@@ -11,7 +11,7 @@ White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Fla
 
 ## Headline benchmarks
 
-The table compares White Whale with production's settings (`white-whale:6e82f9a`, `v0.2.1` plus unused code) with vLLM
+The table compares White Whale with production's settings (`white-whale:6e82f9a` = `v1.0.0`) with vLLM
 as served by the author's own stack for the same checkpoint,
 [deepseek-flash-v4.1-dual-rtx-6000](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000) at commit
 [`03ce658b`](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000/tree/03ce658b2ff77575f25a36c8bc518739d034141c)
@@ -88,7 +88,7 @@ Most installations run the published image `ghcr.io/theogravity/white-whale:<ver
 
 ### Run without cloning
 
-Requirements: the [table above](#requirements). The compose file below (like every compose file on `main`) needs image `0.2.0` or later, the first 1214 release; the 1017 pack runs on image `1017` with the `1017-pack` tag's compose file ([Setup, The 1017 pack](docs/setup.md#the-1017-pack)). Download the model pack (~328 GiB) at the pinned revision:
+Requirements: the [table above](#requirements). The compose file below (like every compose file on `main`) needs image `1.0.0` or later; the 1017 pack runs on image `1017` with the `1017-pack` tag's compose file ([Setup, The 1017 pack](docs/setup.md#the-1017-pack)). Download the model pack (~328 GiB) at the pinned revision:
 
 ```sh
 hf download diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000 \
@@ -107,7 +107,7 @@ WW_GPUS=1,2
 WW_MODEL_DIR=/mnt/models/dsv41-flash-1214-exl3
 # Prefix tier and live KV swap (~192 GiB, NVMe)
 WW_HOST_PREFIX_DIR=$HOME/.cache/white-whale/prefix
-# Optional: pin a release (default latest), e.g. WW_VERSION=0.2.0 (0.2.0 or later); versions: CHANGELOG.md
+# Optional: pin a release (default latest), e.g. WW_VERSION=1.0.0 (1.0.0 or later); versions: CHANGELOG.md
 # Optional: another bundled plan, e.g. WW_COLD_PLAN=/plans/cold-agent30.json (list: docs/setup.md)
 EOF
 chmod 600 .env
@@ -333,7 +333,7 @@ services:
 
 </details>
 
-Start it, then check health (no key), the model list (bearer token) and the live dashboard:
+Start it, then check health (no key), the model list (bearer token) and open the live dashboard (the screenshot at the top; arrow keys switch pages, `?` help, `q` quits; [dashboard guide](docs/dashboard.md)):
 
 ```sh
 docker compose up -d --wait

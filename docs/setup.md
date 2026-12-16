@@ -50,7 +50,7 @@ mkdir -p white-whale/deploy/no-host-cuda && cd white-whale
 curl -fsSLo deploy/compose.published.yml https://raw.githubusercontent.com/theogravity/white-whale/main/deploy/compose.published.yml
 ```
 
-- **Image version:** the compose files on `main` need image `0.2.0` or later, the first 1214 release. Older images (`0.1.x`, `1017`) serve only the 1017 pack: [the 1017 pack](#the-1017-pack).
+- **Image version:** the compose files on `main` need image `1.0.0` or later (`0.2.x` also serves 1214 but warns about settings it does not know). Older images (`0.1.x`, `1017`) serve only the 1017 pack: [the 1017 pack](#the-1017-pack).
 
 Without the repository layout: [README, Run without cloning](../README.md#run-without-cloning) has a standalone `compose.yml` with only the settings that differ from the engine defaults, plus the `.env`, ready to copy and paste.
 
@@ -290,5 +290,5 @@ tools/ww up                                                      # it bundles CU
 - Without `WW_TP2_IMAGE`, production runs the local `white-whale:latest`, which `LATEST=1 deploy/build-image.sh` moves.
 - Licences: the engine is MIT. The image also contains NVIDIA's CUDA runtime libraries (`libcudart`, `libcublas`, `libcublasLt`) under the NVIDIA CUDA EULA. Its label is `org.opencontainers.image.licenses=MIT AND LicenseRef-NVIDIA-CUDA-EULA`; details in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 - The build fetches the model pack's `recipe/kernels/` at the [pinned revision](requirements.md#requirements-table) and FlashInfer 946200de; the weights are not in the image.
-- Release procedure: `git tag v0.1.0 && git push origin v0.1.0` runs the workflow and publishes `ghcr.io/theogravity/white-whale:0.1.0`. A `workflow_dispatch` with the tag republishes it.
+- Release procedure: add a `## vX.Y.Z` CHANGELOG section, then `git tag vX.Y.Z && git push origin vX.Y.Z` runs the workflow and publishes `ghcr.io/theogravity/white-whale:X.Y.Z` (also `X.Y` and `latest`). A `workflow_dispatch` with the tag republishes it.
 - Pull requests that touch the Dockerfiles or the workflow only run `docker build --check`.

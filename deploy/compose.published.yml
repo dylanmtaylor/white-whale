@@ -7,7 +7,7 @@
 #   WW_MODEL_DIR  the model pack (~328 GiB, NVMe); default /mnt/models/dsv41-flash-1214-exl3
 # Before the first start, create the prefix tier (~192 GiB on NVMe) for the container user (WW_RUN_UID, default 1000):
 #   mkdir -p "$HOME/.cache/white-whale/prefix" && chmod 700 "$HOME/.cache/white-whale/prefix"
-# Needs image 0.2.0 or later (the first 1214 release); the 1017 pack: the 1017-pack tag's file (docs/setup.md).
+# Needs image 1.0.0 or later; the 1017 pack: the 1017-pack tag's file (docs/setup.md).
 # The image bundles the expert placement plans at /plans.
 # Relative paths resolve from this file's directory (./no-host-cuda: the empty CUDA stand-in beside it).
 # Walk-through: docs/setup.md; every variable: CONFIGURATION.md. Development (local builds, pins): tools/ww.
@@ -16,7 +16,7 @@ name: models
 services:
   white-whale:
     # WW_VERSION defaults to latest (every non-prerelease release moves that tag; this file follows the current
-    # release's settings on main). Pin a release with WW_VERSION=0.2.0; upgrade or roll back: set WW_VERSION (or
+    # release's settings on main). Pin a release with WW_VERSION=1.0.0; upgrade or roll back: set WW_VERSION (or
     # `pull` for latest), then up -d (docs/operate.md, Without tools/ww).
     image: ghcr.io/theogravity/white-whale:${WW_VERSION:-latest}
     init: true
