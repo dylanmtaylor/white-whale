@@ -61,6 +61,7 @@ The image (`0.1.1` and later) bundles every `plans/*.json` of its release at `/p
 | File | Built for | Read by |
 |---|---|---|
 | `cold-planning-1214.json` | **Default.** The 1214 pack's expert statistics: coding x 1 + two planning runs x 0.5 each, 4,900 cold experts; production since 2026-12-15 ([session pack-1214](../benchmarks/reports/session-pack-1214-20261214.md)) | `WW_COLD_PLAN` |
+| `cold-planning-1214-draft.json` | `cold-planning-1214.json`'s cold lists unchanged plus a `draft` list: the 128 most-missed drafter experts (1.59 GiB pinned host RAM) from the 1214 statistics of C6 404k x 1, C1 404k x 0.5 and two planning runs x 0.5 each; measured flat against the default, not used in production ([session cmp-1214](../benchmarks/reports/final-native-vs-vllm-20261215.md#part-1-pinned-drafter-experts)) | `WW_COLD_PLAN` |
 | `cold-planning.json` | The same recipe on the 1017 pack's statistics, 4,900 cold experts; production 2026-12-13 to 12-15 ([session AC](../benchmarks/reports/session-ac-20261213.md)) | `WW_COLD_PLAN` |
 | `cold-local.json` | Coding statistics (Nov 29, 1017 pack), 4,900 cold experts; production before 2026-12-13 | `WW_COLD_PLAN` |
 | `cold-mixed.json` | Merged expert statistics of several workloads, 4,900 cold experts; not used in production | `WW_COLD_PLAN` |

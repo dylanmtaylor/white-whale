@@ -1,0 +1,10 @@
+4900 cold experts (from plans/cold-planning-1214.json) -> plans/cold-planning-1214-draft.json; per layer min/max 59/194; hot set per device 5250/5210
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/c6.json: decode routings on cold experts: 2.59% of 4.71912e+06; prompt routings: 0.66% of 2.91903e+08
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/c1.json: decode routings on cold experts: 3.35% of 953370; prompt routings: 0.24% of 73728
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/planning-s1000.json: decode routings on cold experts: 2.90% of 2.3509e+07; prompt routings: 5.72% of 2.19943e+07
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/planning-s20261210.json: decode routings on cold experts: 2.64% of 2.59773e+07; prompt routings: 2.62% of 1.2299e+07
+draft list: 128 drafter experts, 1.70 GB pinned host RAM
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/c6.json: drafter misses covered: 78.71% of 1442
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/c1.json: drafter misses covered: 100.00% of 53
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/planning-s1000.json: drafter misses covered: 84.55% of 2000
+/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/ST/runs/planning-s20261210.json: drafter misses covered: 92.91% of 1339

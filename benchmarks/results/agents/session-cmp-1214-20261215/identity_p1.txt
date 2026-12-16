@@ -1,0 +1,8 @@
+cg equal across C1 D1 C2: True
+gf equal across C1 D1 C2: True
+t1-A-s1000-0-W equal across C1 D1 C2: True
+t1-A-s1000-1-M equal across C1 D1 C2: True
+t1-A-s20261210-2-M equal across C1 D1 C2: True
+t1-B-s1000-0-W equal across C1 D1 C2: True
+t1-B-s1000-1-M equal across C1 D1 C2: True
+t1-B-s20261210-2-M equal across C1 D1 C2: True

@@ -1,0 +1,5 @@
+start 2026-12-15T19:25:50-08:00 image=white-whale:6e82f9a image_id=sha256:86df6216261e8d5cd88666e342bd094405709241d661ba2b1ad98646d9997796 prime=cold prefix_dir=/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/D1/prefix-scratch (0 files, 0 bytes)
+phases=c6,c1,25k session_env=WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none WW_FAULT_EXIT_SECONDS=0 WW_PREFIX_TURN_STEPS=1 WW_COLD_PLAN=/plans/cold-planning-1214-draft.json wt=/tmp/ww-cmp prod_up=0 xid_before=0
+boot_start 2026-12-15T19:25:51-08:00
+serving 2026-12-15T19:27:09-08:00 boot_s=78
+xid_after=0 cores=0 rc=0 end 2026-12-15T20:05:37-08:00
