@@ -16,6 +16,7 @@ use crate::{
 mod adaptive_cap;
 mod balance;
 mod dispatch;
+mod draft_pinned;
 pub(crate) mod meminfo;
 pub(crate) mod peer_ring;
 mod scratch_preflight;
@@ -3018,11 +3019,10 @@ impl DeviceCache {
         let warms = key.2 == SlotFormat::Full && stage_prompt_weights && full_pread();
         #[cfg(not(feature = "recipe-prefill"))]
         let warms = false;
-        let pinned_source = self.lite
-            && !warms
-            && key.2 == SlotFormat::Full
-            && cold_upload_pinned()
-            && cold_experts().contains_key(&key);
+        // The pinned copy of a cold-plan expert, or of a drafter expert of the
+        // plan's `draft` list (`draft_pinned`).
+        let pinned = if key.2 == SlotFormat::Full && cold_upload_pinned() { pinned_copy(key) } else { None };
+        let pinned_source = self.lite && !warms && pinned.is_some();
         // Check all sizes before passing mmap pointers over FFI.
         let parts = if pinned_source { [ptr::null(); 9] } else { checkpoint_parts(weights, key)? };
         let slot_bytes = key.2.bytes();
@@ -3098,8 +3098,8 @@ impl DeviceCache {
                     tp2::ds_recipe_upload_rank(slot, slot_bytes, parts.as_ptr(), rank.into())
                 }
             },
-            SlotFormat::Full if cold_upload_pinned() && cold_experts().contains_key(&key) => unsafe {
-                let src = cold_experts()[&key] as *const c_void;
+            SlotFormat::Full if pinned.is_some() => unsafe {
+                let src = pinned.map_or(ptr::null(), |p| p as *const c_void);
                 if self.fetch_split && self.fetch_early && refilled {
                     ds_fetch_copy_h2d_early(slot, src, slot_bytes)
                 } else if self.fetch_split {
@@ -3134,6 +3134,7 @@ impl DeviceCache {
             },
         };
         cuda(status).with_context(|| format!("uploading expert slot on device {} ({slot_bytes} bytes)", self.device))?;
+        draft_pinned::note_upload(key, pinned.is_some());
         #[cfg(feature = "recipe-prefill")]
         if key.2 == SlotFormat::Full && matches!(key.0, Layer::Backbone(_)) && !pinned_source {
             // The synchronous upload above has finished reading the pages.
@@ -3582,6 +3583,16 @@ mod expert_stats {
     const LAYERS: usize = 40;
     const E: usize = super::EXPERTS;
     static COUNTS: [AtomicU32; 2 * LAYERS * E] = [const { AtomicU32::new(0) }; 2 * LAYERS * E];
+    /// Drafter slot uploads (misses) per (stage, expert), every phase: the
+    /// input of the cold plan's `draft` list (`tools/make_plan.py`).
+    const DS: usize = super::draft_pinned::STAGES;
+    const DE: usize = super::DRAFT_EXPERTS;
+    static DRAFT_MISSES: [AtomicU32; DS * DE] = [const { AtomicU32::new(0) }; DS * DE];
+    pub(super) fn draft_miss(stage: usize, expert: usize) {
+        if path().is_some() && stage < DS && expert < DE {
+            DRAFT_MISSES[stage * DE + expert].fetch_add(1, Relaxed);
+        }
+    }
     static LAST_DUMP: AtomicU64 = AtomicU64::new(0);
     static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     pub(super) fn path() -> Option<&'static str> {
@@ -3640,6 +3651,15 @@ mod expert_stats {
                 out.push(']');
             }
         }
+        out.push_str(&format!("],\"draft_stages\":{DS},\"draft_experts\":{DE},\"draft_misses\":["));
+        for stage in 0..DS {
+            if stage > 0 {
+                out.push(',');
+            }
+            let row: Vec<String> =
+                (0..DE).map(|e| DRAFT_MISSES[stage * DE + e].load(Relaxed).to_string()).collect();
+            out.push_str(&format!("[{}]", row.join(",")));
+        }
         out.push_str("]}\n");
         let tmp = format!("{path}.tmp");
         if std::fs::write(&tmp, out).is_ok() {
@@ -3652,10 +3672,19 @@ mod expert_stats {
 /// listed in `WW_COLD_PLAN` (JSON `{"cold": {"<layer>": [expert ids]}}`) are
 /// copied once at startup into pinned, portable host memory in the full-slot
 /// layout. `WW_COLD_PROMPT=1` lets wide prompt groups run them from there.
+/// An optional `"draft": {"<drafter stage>": [ids]}` pins drafter experts for
+/// their slot uploads only (`draft_pinned`).
 static COLD: std::sync::OnceLock<HashMap<Key, usize>> = std::sync::OnceLock::new();
 
 fn cold_experts() -> &'static HashMap<Key, usize> {
     COLD.get_or_init(HashMap::new)
+}
+
+/// The pinned host copy a full-slot upload of `key` reads: a cold-plan
+/// expert, or a drafter expert of the plan's optional `draft` list. Only
+/// `upload_slot` reads the draft list (`draft_pinned`).
+fn pinned_copy(key: Key) -> Option<usize> {
+    draft_pinned::pick(cold_experts(), draft_pinned::table(), key)
 }
 
 /// `WW_PEER_REDUCE` (default 1): on the full-slot prompt path the peer sums
@@ -4715,6 +4744,7 @@ pub(crate) fn load_cold_plan(weights: &Weights, path: &str) -> Result<()> {
         .get("cold")
         .and_then(|c| c.as_object())
         .context("cold plan: missing \"cold\" object")?;
+    let draft = draft_pinned::parse(&plan)?;
     let started = std::time::Instant::now();
     let mut table = HashMap::new();
     let mut total = 0usize;
@@ -4769,7 +4799,9 @@ pub(crate) fn load_cold_plan(weights: &Weights, path: &str) -> Result<()> {
     );
     COLD.set(table)
         .map_err(|_| anyhow::anyhow!("cold plan loaded twice"))?;
-    Ok(())
+    // Optional `draft` object: pinned copies of drafter experts for their
+    // slot uploads only (absent = none).
+    draft_pinned::load(weights, &draft, path)
 }
 
 /// `WW_CPU_EXPERTS=1`: decode routes whose expert has no VRAM slot but a
@@ -7328,6 +7360,9 @@ pub(crate) struct DecodeMoeStats {
     /// `WW_RESIDENT_DISPATCH` (src/moe/dispatch.rs).
     #[serde(flatten)]
     dispatch: dispatch::Stats,
+    /// The cold plan's `draft` list (`draft_pinned`).
+    #[serde(flatten)]
+    draft_pinned: draft_pinned::Stats,
 }
 
 pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
@@ -7361,6 +7396,7 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
         expert_grid_blocks_needed: EXPERT_GRID_BLOCKS_NEEDED.load(std::sync::atomic::Ordering::Relaxed),
         balance: balance::stats(),
         dispatch: dispatch::stats(),
+        draft_pinned: draft_pinned::stats(),
     }
 }
 

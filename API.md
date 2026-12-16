@@ -349,6 +349,14 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `resident_dispatch_blocking_drains` | u64 | C | Times the host waited for a report because 63 were unread |
 | `resident_dispatch_declined_graph`, `_path`, `_rows`, `_coverage` | u64 | C | Layers not dispatched while the flag was on: a decode-graph recording or entry; a draft layer, an unprepared boot or a path that needs the routes on the host; more than 384 routes; an expert neither pinned on its device nor in the cold plan |
 
+**`decode_moe.draft_*`** (always present in the `decode_moe` block; the cold plan's optional `draft` list,
+[CONFIGURATION.md](CONFIGURATION.md) `WW_COLD_PLAN`, [note](docs/notes/pinned-draft-experts-2026-12-15.md)):
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `draft_pinned_experts`, `draft_pinned_bytes` | u64 | G | Drafter experts with a pinned host copy, and the host RAM it holds (13,315,584 bytes each; 0 without a `draft` list) |
+| `draft_uploads_pinned`, `draft_uploads_pageable` | u64 | C | Drafter expert slot uploads (misses, every phase) from a pinned copy (asynchronous) and from the checkpoint mapping (two synchronous pageable copies) |
+
 **`prefix_restore_direct`** (present when `WW_PREFIX_RESTORE_DIRECT` is set, at boot or at runtime, or a direct read ran; [CONFIGURATION.md](CONFIGURATION.md)):
 
 | Field | Type | Kind | Meaning |
