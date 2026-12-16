@@ -108,7 +108,10 @@ impl Default for ApiConfig {
             image_tag: None,
             metrics_requests: true,
             build_revision: GIT_REVISION.into(),
-            metrics_gpu: true,
+            // Unit tests never sample `gpu[]`: a `/metrics` read would open a CUDA context on every
+            // visible card (docs/notes/review-transient-floor-and-draft-pinned-2026-12-15.md, C).
+            // The server boots through `from_env` (`WW_METRICS_GPU`, default 1), not this default.
+            metrics_gpu: !cfg!(test),
             metrics_client_tag: false,
         }
     }
@@ -2300,6 +2303,17 @@ fn respond(reply: Reply, output: &Output, result: Result<Value>, runtime: &tokio
 mod tests {
     use super::*;
     use tokenizers::{models::wordlevel::WordLevel, AddedToken};
+
+    #[test]
+    fn unit_test_default_never_samples_gpus() {
+        // `/metrics` with `ApiConfig::default()` must not call cudaSetDevice/cudaMemGetInfo in tests.
+        assert!(!ApiConfig::default().metrics_gpu);
+        // Production reads WW_METRICS_GPU in `from_env`; unset keeps the sampling on.
+        if crate::env::var_os("WW_METRICS_GPU").is_none() {
+            assert!(ApiConfig::from_env(None).map(|c| c.metrics_gpu).unwrap_or(true));
+        }
+        assert!(switch_value("WW_METRICS_GPU", None, true).unwrap());
+    }
 
     pub(super) struct TestSession {
         id: u32,

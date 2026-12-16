@@ -76,6 +76,10 @@ python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py -
   between its windows; results stay unaltered.
   - `cargo test` compiles as a freezable build, then runs its tests unfrozen once no GPU session is in progress (no
     window, no live harness driver; a freeze stops the test threads but not their clocks).
+  - The test phase sees no GPU: with `CUDA_VISIBLE_DEVICES` unset the wrapper runs the tests with
+    `CUDA_VISIBLE_DEVICES=`. A caller that sets it non-empty gets the GPU job lock (`WW_BUILD_TEST_LOCK` defaults to
+    `WW_GPU_LOCK`; exit 75 while another job holds it), as `tools/test_gpu.sh` does
+    ([review 2026-12-15, C](docs/notes/review-transient-floor-and-draft-pinned-2026-12-15.md#c-the-gpu-job-lock-gap)).
   - Run `tools/test_all.sh` directly, not through the wrapper.
   - A window of the build's own caller (a session script that builds inside its `ww_measure.py run` window) does not
     hold the build; any other wait ends after `WW_BUILD_MAX_WAIT_S` (default 7200 s) with exit 2.

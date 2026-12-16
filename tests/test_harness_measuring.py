@@ -620,6 +620,59 @@ class WrapperFreeze(unittest.TestCase):
         self.assertIn("held by the caller (ancestor)", r.stderr)
         self.assertEqual(calls.read_text().splitlines()[-1], "lock: held")
 
+    # Review 2026-12-15, C (docs/notes/review-transient-floor-and-draft-pinned-2026-12-15.md): a plain
+    # `tools/ww_build.sh cargo test` hides the GPUs from its test phase; a caller that makes GPUs visible takes the GPU
+    # job lock (WW_GPU_LOCK) for the tests, so a session that holds the lock between two boots keeps them out.
+    def test_the_test_phase_hides_the_gpus_or_takes_the_gpu_job_lock(self):
+        bin_ = self.t / "bin"; bin_.mkdir()
+        calls, lock = self.t / "cargo.calls", self.t / "gpu.lock"
+        # the test phase (no --no-run) records what it sees: CUDA_VISIBLE_DEVICES and whether the lock is held
+        (bin_ / "cargo").write_text(
+            '#!/bin/bash\ncase " $* " in *" --no-run "*) exit 0 ;; esac\n'
+            f'echo "cvd=${{CUDA_VISIBLE_DEVICES-unset}}" >> {calls}\n'
+            f'if [ -e {lock} ] && ! flock -n {lock} true; then echo "lock: held" >> {calls}; '
+            f'else echo "lock: free" >> {calls}; fi\nexit 0\n')
+        (bin_ / "cargo").chmod(0o755)
+        env = {k: v for k, v in self.env.items() if k not in ("CUDA_VISIBLE_DEVICES", "WW_BUILD_TEST_LOCK")}
+        env.update(PATH=f"{bin_}:{os.environ['PATH']}", WW_GPU_LOCK=str(lock))
+        argv = ["bash", str(WRAPPER), "cargo", "test", "--release", "flt"]
+        # unset: the tests run with CUDA_VISIBLE_DEVICES set and empty, without the lock
+        r = subprocess.run(argv, env=env, cwd=self.t, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["cvd=", "lock: free"])
+        self.assertIn("test phase: CUDA_VISIBLE_DEVICES= (no GPU visible", r.stderr)
+        dry = subprocess.run(["bash", str(WRAPPER), "--dry-run", "cargo", "test"], env=env, cwd=self.t,
+                             capture_output=True, text=True, timeout=60)
+        self.assertIn("test GPUs: none", dry.stdout)
+        # set by the caller, the lock held by another process (a session between two boots): exit 75, no test runs
+        calls.unlink()
+        gpu_env = dict(env, CUDA_VISIBLE_DEVICES="0,1")
+        dry = subprocess.run(["bash", str(WRAPPER), "--dry-run", "cargo", "test"], env=gpu_env, cwd=self.t,
+                             capture_output=True, text=True, timeout=60)
+        self.assertIn(f"test lock (after the wait, held during the tests): {lock}", dry.stdout)
+        holder = subprocess.Popen(["bash", "-c", 'exec 9>>"$1"; flock 9; echo held; exec sleep 120', "_", str(lock)],
+                                  stdout=subprocess.PIPE, text=True)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        try:
+            r = subprocess.run(argv, env=gpu_env, cwd=self.t, capture_output=True, text=True, timeout=120)
+        finally:
+            holder.kill()
+            holder.wait()
+            holder.stdout.close()
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertIn(f"the test lock {lock} is held by another process", r.stderr)
+        self.assertFalse(calls.exists(), "a test ran while another job held the GPU job lock")
+        # set, the lock free: the wrapper takes it and holds it while the tests run on the caller's GPUs
+        r = subprocess.run(argv, env=gpu_env, cwd=self.t, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["cvd=0,1", "lock: held"])
+        # set empty by the caller (tools/test_all.sh): no GPU, no lock
+        calls.unlink()
+        r = subprocess.run(argv, env=dict(env, CUDA_VISIBLE_DEVICES=""), cwd=self.t, capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["cvd=", "lock: free"])
+
     def test_pre_protocol_container_waits_and_protocol_line_releases(self):
         (self.t / "names").write_text("litellm_proxy\nwhite-whale-bench\n")
         self.start()

@@ -25,6 +25,15 @@ It prints a summary with the test counts and exits 1 if any step failed.
 - The cargo steps (6, 7, 9) run through `tools/ww_build.sh`: memory-capped, in the shared target directory ([AGENTS.md, "Build and test"](../AGENTS.md#build-and-test)).
   - Their compile phase is frozen while a benchmark measures.
   - The tests themselves run unfrozen once no GPU session is in progress ([ops review pass 2, N8](notes/code-review-ops-pass2-2026-12-13.md#n8-frozen-test-runs-fail-on-their-own-timeouts); [pass 3, R5](notes/code-review-ops-pass3-2026-12-13.md#r5-the-unfrozen-test-phase-overlaps-later-windows)).
+  - The test phase sees no GPU ([review 2026-12-15, C](notes/review-transient-floor-and-draft-pinned-2026-12-15.md#c-the-gpu-job-lock-gap)):
+
+    | Caller's `CUDA_VISIBLE_DEVICES` | Test phase |
+    |---|---|
+    | unset | runs with `CUDA_VISIBLE_DEVICES=` (no GPU visible) |
+    | empty (`tools/test_all.sh`) | as set: no GPU, no lock |
+    | non-empty | takes the GPU job lock: `WW_BUILD_TEST_LOCK` defaults to `WW_GPU_LOCK`; exit 75 while another job holds it |
+
+  - Unit tests never sample GPUs through `/metrics`: `ApiConfig::default()` has `metrics_gpu` off under `cfg(test)`; the server reads `WW_METRICS_GPU` (default 1).
 - Steps 5 and 8 also wait until no timed window is open (`tools/ww_build.sh --wait-windows`). Run `tools/test_all.sh` directly, not through the wrapper: a wrapped run freezes every step, and a frozen test fails its wall-clock timeouts after the thaw.
 - The feature step needs `WW_FLASHINFER_DIR` (FlashInfer `946200de` checkout, on the workstation `/home/theo/.cache/flashinfer-946200de-handoff`; the wrapper finds it in `deploy/.env` or there when unset) and the model pack's `recipe/` (`WW_RECIPE_DIR`, default `/mnt/models/dsv41-flash-1214-exl3/recipe`).
 - Without them the step is reported SKIP.

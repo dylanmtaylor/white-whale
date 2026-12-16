@@ -82,6 +82,10 @@
 #     tools/test_gpu.sh passes WW_GPU_LOCK (default /tmp/ds4-gpu-job.lock), the GPU job lock every harness boot holds
 #     (lib.sh server_up / stop_production; ops review pass 5, T3 and pass 6, U1 / U2: GPU tests never start while a
 #     harness engine runs or between a session's boots while the session holds it)
+#   CUDA_VISIBLE_DEVICES (two-phase `cargo test` only; review 2026-12-15, C): unset = the test phase runs with
+#     CUDA_VISIBLE_DEVICES= (no GPU visible: a test that would open a CUDA context finds no device); set non-empty and
+#     WW_BUILD_TEST_LOCK unset = WW_BUILD_TEST_LOCK defaults to WW_GPU_LOCK (default /tmp/ds4-gpu-job.lock), so
+#     GPU-visible tests take the GPU job lock (exit 75 while another job holds it). Set empty: the tests run as asked.
 # Exit status: COMMAND's; 130 / 143 when interrupted (the build is stopped first); 2 for a usage error or a wait
 # longer than WW_BUILD_MAX_WAIT_S.
 # A login SHELLOPTS with onecmd / posix would run only the next line: re-exec without it (one command, on purpose).
@@ -155,6 +159,20 @@ test_lock() {
     say "the test lock $f is held by another process (a GPU session or GPU job: $WW_GPU_LOCK_WHY): the tests do not" \
         "start (exit 75)"
     exit 75
+}
+# test_gpus: the test phase's GPU rule (docs/notes/review-transient-floor-and-draft-pinned-2026-12-15.md, C). The plain
+# `tools/ww_build.sh cargo test ...` hides every GPU; a caller that makes GPUs visible takes the GPU job lock, as
+# tools/test_gpu.sh does (hiding rather than locking keeps CPU test runs possible during a session that holds the lock
+# for hours).
+test_gpus() {
+    if [ -z "${CUDA_VISIBLE_DEVICES+set}" ]; then
+        export CUDA_VISIBLE_DEVICES=
+        say "test phase: CUDA_VISIBLE_DEVICES= (no GPU visible to the tests; set it to run them on GPUs under the GPU job lock)"
+    elif [ -n "$CUDA_VISIBLE_DEVICES" ] && [ -z "${WW_BUILD_TEST_LOCK:-}" ]; then
+        WW_BUILD_TEST_LOCK=${WW_GPU_LOCK:-$WW_GPU_LOCK_DEFAULT}
+        say "test phase: CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES: the tests see GPUs, so they take the GPU job lock" \
+            "$WW_BUILD_TEST_LOCK"
+    fi
 }
 # Nested call (a test suite run through this wrapper calls it again per cargo step): the outer build's scope,
 # locks and freezing already cover it.
@@ -469,6 +487,12 @@ if [ $MODE = dry ]; then
     r=$(reason); echo "now: ${r:-may run}$(legacy_held && echo "; old lock $LEGACY_LOCK held")"
     if [ ${#TEST_COMPILE[@]} -gt 0 ]; then
         echo "test run: compile first (frozen in windows), then the tests unfrozen once no GPU session is in progress"
+        if [ -z "${CUDA_VISIBLE_DEVICES+set}" ]; then
+            echo "test GPUs: none (the test phase runs with CUDA_VISIBLE_DEVICES=)"
+        elif [ -n "$CUDA_VISIBLE_DEVICES" ]; then
+            echo "test GPUs: CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES (under the GPU job lock)"
+            [ -n "${WW_BUILD_TEST_LOCK:-}" ] || WW_BUILD_TEST_LOCK=${WW_GPU_LOCK:-$WW_GPU_LOCK_DEFAULT}
+        fi
         [ -z "${WW_BUILD_TEST_LOCK:-}" ] || echo "test lock (after the wait, held during the tests): $WW_BUILD_TEST_LOCK"
         [ -z "${WW_BUILD_TEST_GATE:-}" ] || echo "test gate (after the wait, before the tests): $WW_BUILD_TEST_GATE"
         mk_cmd "${TEST_COMPILE[@]}"; printf '+'; printf ' %q' "${CMD[@]}"; echo
@@ -593,6 +617,7 @@ if [ ${#TEST_COMPILE[@]} -gt 0 ]; then
     UNIT=$UNIT-tests
     set_state waiting
     wait_until_clear tests
+    test_gpus   # CUDA_VISIBLE_DEVICES unset: hide the GPUs; set: WW_BUILD_TEST_LOCK defaults to WW_GPU_LOCK
     test_lock   # WW_BUILD_TEST_LOCK: taken after the wait, held until the tests end
     test_gate   # WW_BUILD_TEST_GATE: after the wait and the lock, right before the tests
     run_phase 0 "$@"; exit $?
