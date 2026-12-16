@@ -26,6 +26,7 @@ fn sample(m: &Value, at: Instant, unix_ms: u128) -> Sample {
             ms: 0.4,
             error: None,
             via_metrics: false,
+            starting: None,
         }),
     }
 }

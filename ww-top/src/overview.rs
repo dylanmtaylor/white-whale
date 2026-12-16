@@ -385,7 +385,13 @@ fn header_text(app: &App, width: usize) -> Vec<Line<'static>> {
     // The model name without a label, so the generation rate still fits beside the whale at 120 columns.
     items.push(vec![Span::styled(model, th.bold())]);
     items.push(item("up", f_dur(app.uptime_s()), Style::new(), th));
+    let starting = app.health().and_then(|h| h.starting.as_ref());
     let health = match (app.status(), app.health()) {
+        // Booting: `starting 35%` (the step is in the status strip).
+        _ if starting.is_some() => Span::styled(
+            fit(&starting.map(|s| s.short()).unwrap_or_default(), HEALTH_W, false),
+            th.warn().add_modifier(Modifier::BOLD),
+        ),
         (crate::client::Status::Ok, Some(h)) if h.ok() => Span::styled(
             fit("healthy", HEALTH_W, false),
             th.ok().add_modifier(Modifier::BOLD),
@@ -1510,7 +1516,8 @@ fn hardware_panel(app: &App, width: usize, tiers: bool) -> Vec<Line<'static>> {
 /// Cells of the status strip's reason field (`first token 180 s +2`); longer reasons are cut.
 pub const REASON_W: usize = 28;
 
-/// Overall state for the status strip, with the reason: `DOWN` (red; not connected or `/health` failing), else
+/// Overall state for the status strip, with the reason: `STARTING` (yellow; `/health` 503 `starting`, the reason is
+/// the boot progress `35% hot set`), else `DOWN` (red; not connected or `/health` failing), else
 /// `DEGRADED` (yellow) when any of these holds, the most severe first and `+N` for the rest: requests waiting,
 /// request slots above 90 %, last first token from 500 ms, a GPU at 75 C or more, a GPU above 90 % of its power
 /// limit; else `OK` (green, no reason).
@@ -1522,6 +1529,9 @@ pub fn overall_state(app: &App) -> (&'static str, String, Style) {
         let e = e.split(" (").next().unwrap_or(e).trim();
         e.to_lowercase()
     };
+    if let Some(s) = app.health().and_then(|h| h.starting.as_ref()) {
+        return ("STARTING", s.detail(), th.warn());
+    }
     let down = match app.status() {
         Status::Ok => match app.health() {
             Some(h) if h.ok() => None,

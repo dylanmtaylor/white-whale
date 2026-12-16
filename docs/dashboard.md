@@ -296,7 +296,7 @@ free), then the request table grows up to 8 rows, then the sparklines grow up to
 | Panel | Answers | Shows | Source |
 |---|---|---|---|
 | Header (3 rows from 20 terminal rows; text only below) | Which engine and model; is it up and healthy | The swimming whale, then image, model, up time, health, base URL ([details](#header-panel)) | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `health` (else `GET /health`) |
-| Status strip (beside the whale on the header's third row, else its own row) | Is anything wrong right now, and why | `━━ OK` (green), `DEGRADED · <reason>` (yellow) or `DOWN     · <reason>` (red); the state word and the reason sit in fixed fields (8 and 28 cells) ([strip rules](#status-strip-rules)) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `health` (else `GET /health`) |
+| Status strip (beside the whale on the header's third row, else its own row) | Is anything wrong right now, and why | `━━ OK` (green), `DEGRADED · <reason>` (yellow), `STARTING · <progress>` (yellow, while the engine boots) or `DOWN     · <reason>` (red); the state word and the reason sit in fixed fields (8 and 28 cells) ([strip rules](#status-strip-rules)) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `health` (else `GET /health`) |
 | Generation (decode) · tok/s (5 rows) | How fast does it generate now | The rate in block digits, trend arrow, per-concurrency maxima and a gauge against the max seen ([details](#generation-panel)) | See [speed fields](#speed-fields) |
 | Prompt processing & first token (5 rows) | How fast are prompts read; how long until the first token | Prompt read rate (block digits while reading), then the first-token gauge ([details](#prompt-processing-and-first-token-panel)) | See [speed fields](#speed-fields) |
 | Generation / First token · last 5 min (5 or 3 rows each) | Was it faster or slower recently | Filled sparklines (generation green, first token magenta), the window maximum bar in cyan / yellow; current value in the title; min, avg, max under each (max in the marker colour) | The history of the speed fields, bucketed to the width |
@@ -591,6 +591,7 @@ strip never shifts.
 
 | State | Condition | Reason text |
 |---|---|---|
+| `STARTING` (yellow) | `GET /health` 503 `starting`: the engine boots (the header's health field shows `starting 35%`) | the boot progress: `35% hot set` ([API.md, Boot progress](../API.md#boot-progress)); the phase for an engine without it |
 | `DOWN` (red) | health (`/metrics` `health`, else `GET /health`) not 200 | `health 503` (`health <error>` when unreachable) |
 | `DOWN` | `/metrics` not reachable, not JSON or not authorized | the error's first part, lower case: `io: connection refused`, `unauthorized` |
 | `DEGRADED` (yellow) 1 | requests waiting (`waiting` > 0) | `2 waiting` |

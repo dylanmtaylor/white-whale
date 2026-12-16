@@ -3,8 +3,9 @@
 //! after a full load (which `restart: always` would turn into a loop of loads).
 //!
 //! Until `serve` installs the real router (`Startup::ready`), `GET /health` answers 503
-//! `{"status":"starting","phase":"loading"|"warming"}` and every other route 503 in its wire's error
-//! shape, both with `retry-after: 5`. No signal handler is installed before `serve`, so SIGTERM during
+//! `{"status":"starting","phase":"loading"|"warming","progress":0-100,"step":"..."}` (the boot
+//! progress of `crate::boot_progress`) and every other route 503 in its wire's error shape, both with
+//! `retry-after: 5`. No signal handler is installed before `serve`, so SIGTERM during
 //! the load stops the process as before.
 
 use super::{Wire, ENGINE_NAME};
@@ -65,15 +66,18 @@ async fn gated(State(gate): State<Arc<Gate>>, req: Request) -> Response {
             Ok(response) => response,
             Err(never) => match never {},
         },
-        None => starting(gate.phase(), req.uri().path()),
+        None => starting(gate.phase(), crate::boot_progress::snapshot(), req.uri().path()),
     }
 }
 
-/// The answer to every request before the engine serves.
-fn starting(phase: StartPhase, path: &str) -> Response {
+/// The answer to every request before the engine serves. `progress`: the boot progress (percent,
+/// step name); a listener whose boot never armed it (tests) reports 0 in the first step.
+fn starting(phase: StartPhase, progress: Option<(u32, &'static str)>, path: &str) -> Response {
     let phase = phase.name();
+    let (percent, step) = progress.unwrap_or((0, crate::boot_progress::Step::Weights.name()));
     let mut response = if path == "/health" {
-        (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"status":"starting","phase":phase}))).into_response()
+        let body = json!({"status":"starting","phase":phase,"progress":percent,"step":step});
+        (StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response()
     } else {
         Wire::of_path(path).error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -162,7 +166,8 @@ mod tests {
         let addr = startup.local;
         let health = get(addr, "/health");
         assert!(health.starts_with("HTTP/1.1 503"), "{health}");
-        assert!(health.contains(r#"{"status":"starting","phase":"loading"}"#), "{health}");
+        assert!(health.contains(r#"{"status":"starting","phase":"loading","progress":"#), "{health}");
+        assert!(health.contains(r#","step":""#), "{health}");
         assert!(health.to_ascii_lowercase().contains("retry-after: 5"), "{health}");
         startup.set_phase(StartPhase::Warming);
         assert!(get(addr, "/health").contains(r#""phase":"warming""#));
@@ -175,5 +180,24 @@ mod tests {
         startup.stop.notify_one();
         let Startup { runtime, server, .. } = startup;
         runtime.block_on(server).unwrap().unwrap();
+    }
+
+    /// `/health` while starting carries the boot progress: `progress` (0-100) and `step`.
+    #[test]
+    fn starting_health_carries_progress_and_step() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let body = |progress| {
+            let response = starting(StartPhase::Loading, progress, "/health");
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let bytes = runtime.block_on(axum::body::to_bytes(response.into_body(), 1 << 16)).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+        };
+        assert_eq!(
+            body(Some((35, "hot set"))),
+            json!({"status":"starting","phase":"loading","progress":35,"step":"hot set"})
+        );
+        assert_eq!(body(None), json!({"status":"starting","phase":"loading","progress":0,"step":"weights"}));
+        let warming = starting(StartPhase::Warming, Some((81, "warm-up prompt")), "/v1/messages");
+        assert_eq!(warming.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }

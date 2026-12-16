@@ -2087,6 +2087,7 @@ impl Runtime {
                 crate::moe::init_cpu_experts()?;
             }
         }
+        crate::boot_progress::begin(crate::boot_progress::Step::Runtime, 0);
         // `WW_CUBLAS_WORKSPACE_MIB`: before the first cublasCreate.
         dense_contexts::configure_cublas_pool()?;
         let workspace = dense_contexts::workspace()?;

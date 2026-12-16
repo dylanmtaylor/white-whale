@@ -1686,6 +1686,7 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, startup: Startup, config: A
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
         let mut interrupt =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        crate::boot_progress::finish();
         gate.ready(app);
         lock_metrics(&bound_metrics).serving_since = Some(Instant::now());
         // Pass 3, Q2: the step watchdog, from serving on (boot and warm-up never trip it); it ends

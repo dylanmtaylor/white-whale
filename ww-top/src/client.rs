@@ -55,6 +55,49 @@ pub struct Health {
     pub error: Option<String>,
     /// From `/metrics` `health` instead of a separate `GET /health`.
     pub via_metrics: bool,
+    /// A 503 `starting` answer: the engine is booting.
+    pub starting: Option<Starting>,
+}
+
+/// `GET /health` 503 `{"status":"starting",...}`: the boot's `progress` (percent) and `step`, or only the `phase`
+/// for an engine without boot progress.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Starting {
+    pub progress: Option<u64>,
+    /// `step`, else `phase`.
+    pub step: String,
+}
+
+impl Starting {
+    /// From a `/health` body; `None` unless its `status` is `starting`.
+    pub fn from_body(v: &Value) -> Option<Starting> {
+        if v.get("status")?.as_str()? != "starting" {
+            return None;
+        }
+        let step = v
+            .get("step")
+            .or_else(|| v.get("phase"))
+            .and_then(Value::as_str)
+            .unwrap_or("loading");
+        Some(Starting {
+            progress: v.get("progress").and_then(Value::as_u64),
+            step: step.to_string(),
+        })
+    }
+    /// `starting 35%`, or `starting` without progress.
+    pub fn short(&self) -> String {
+        match self.progress {
+            Some(p) => format!("starting {p}%"),
+            None => "starting".into(),
+        }
+    }
+    /// `35% hot set`, or the step alone.
+    pub fn detail(&self) -> String {
+        match self.progress {
+            Some(p) => format!("{p}% {}", self.step),
+            None => self.step.clone(),
+        }
+    }
 }
 
 impl Health {
@@ -93,6 +136,7 @@ impl Health {
             ms,
             error: None,
             via_metrics: true,
+            starting: None,
         })
     }
 }
@@ -224,17 +268,29 @@ impl Client {
     fn health(&self) -> Health {
         let t = Instant::now();
         match self.agent.get(format!("{}/health", self.base)).call() {
-            Ok(r) => Health {
-                code: Some(r.status().as_u16()),
-                ms: t.elapsed().as_secs_f64() * 1e3,
-                error: None,
-                via_metrics: false,
-            },
+            Ok(mut r) => {
+                let code = r.status().as_u16();
+                let ms = t.elapsed().as_secs_f64() * 1e3;
+                // A booting engine answers 503 `starting` with its progress.
+                let starting = (code == 503)
+                    .then(|| r.body_mut().read_to_string().ok())
+                    .flatten()
+                    .and_then(|b| serde_json::from_str::<Value>(&b).ok())
+                    .and_then(|v| Starting::from_body(&v));
+                Health {
+                    code: Some(code),
+                    ms,
+                    error: None,
+                    via_metrics: false,
+                    starting,
+                }
+            }
             Err(e) => Health {
                 code: None,
                 ms: t.elapsed().as_secs_f64() * 1e3,
                 error: Some(short(&e.to_string())),
                 via_metrics: false,
+                starting: None,
             },
         }
     }

@@ -7,6 +7,7 @@
 )]
 mod api;
 mod attention;
+mod boot_progress;
 mod chat;
 mod copy_hide;
 mod cuda_fault;
@@ -246,6 +247,10 @@ fn engine_main(args: Args) -> Result<()> {
         Action::Serve { host, port, .. } => Some(api::Startup::bind(&format!("{host}:{port}"))?),
         _ => None,
     };
+    // `boot: N%` lines and `/health` `progress` from here until the engine serves (serve only).
+    if startup.is_some() {
+        boot_progress::start();
+    }
     let tok =
         Tokenizer::from_file(args.model_dir.join("tokenizer.json")).map_err(|e| anyhow!("{e}"))?;
     let t = Instant::now();

@@ -16,6 +16,15 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
+## Unreleased
+
+Not in any image yet; production unchanged.
+
+- **Boot progress:** the boot log shows how far the boot is, one `boot: N% (step, elapsed, about N s left)` line per
+  5 % (at most one every 2 s), and `GET /health` while starting adds `progress` (0–100) and `step`
+  ([API.md, Health](API.md#boot-progress)). `white-whale top` shows it while the engine starts. Boot behaviour
+  unchanged.
+
 ## v1.0.0
 
 First stable release, on the 1214 pack: `ghcr.io/theogravity/white-whale:1.0.0` (also `1.0`, `latest`). Same serving defaults as 0.2.1, plus two operator options and GPU-safe test runs. Measured against vLLM in [session cmp-1214](benchmarks/reports/final-native-vs-vllm-20261215.md); greedy outputs equal the 1214 references on every boot.

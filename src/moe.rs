@@ -3744,6 +3744,13 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
     let weights = rt.weights.clone();
     let devices = rt.devices;
     let mut loaded = 0usize;
+    // Boot progress: every expert outside the cold plan, loaded here or already resident.
+    let hot_total = (0..40usize)
+        .flat_map(|layer| (0..EXPERTS).map(move |e| Key(Layer::Backbone(layer), e, SlotFormat::Full)))
+        .filter(|k| !cold_experts().contains_key(k))
+        .count() as u64;
+    crate::boot_progress::begin(crate::boot_progress::Step::HotSet, hot_total);
+    let mut hot_done = 0u64;
     for layer in 0..40 {
         let owner = if layer < 20 { devices[0] } else { devices[1] };
         let peer = if owner == devices[0] {
@@ -3756,6 +3763,8 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
             if cold_experts().contains_key(&key) {
                 continue;
             }
+            hot_done += 1;
+            crate::boot_progress::set(crate::boot_progress::Step::HotSet, hot_done);
             let device = if on_primary(expert) { owner } else { peer };
             cuda(unsafe { cudaSetDevice(device) })?;
             let cache = rt.moe_cache.device(device)?;
@@ -4746,6 +4755,13 @@ pub(crate) fn load_cold_plan(weights: &Weights, path: &str) -> Result<()> {
         .context("cold plan: missing \"cold\" object")?;
     let draft = draft_pinned::parse(&plan)?;
     let started = std::time::Instant::now();
+    let planned = cold
+        .values()
+        .filter_map(|ids| ids.as_array())
+        .flatten()
+        .filter(|v| v.as_u64().is_some_and(|e| (e as usize) < EXPERTS))
+        .count();
+    crate::boot_progress::begin(crate::boot_progress::Step::ColdPlan, planned as u64);
     let mut table = HashMap::new();
     let mut total = 0usize;
     for (layer_text, ids) in cold {
@@ -4791,6 +4807,7 @@ pub(crate) fn load_cold_plan(weights: &Weights, path: &str) -> Result<()> {
             table.insert(k, base_addr + i * SLOT_BYTES);
         }
         total += ids.len();
+        crate::boot_progress::set(crate::boot_progress::Step::ColdPlan, total as u64);
     }
     eprintln!(
         "cold plan: {total} experts ({:.1} GiB) pinned in {:.0} s from {path}",

@@ -1730,6 +1730,7 @@ impl Model {
         let started = std::time::Instant::now();
         let len = (2 * self.chunk + 200).min(self.max_ctx - 8);
         let ids = warm_up_tokens(0x9e37_79b9, len);
+        crate::boot_progress::begin(crate::boot_progress::Step::WarmPrompt, len as u64);
         self.warming = true;
         let result = if decode {
             self.warm_up_prompt_and_decode(ids)
@@ -1838,10 +1839,14 @@ impl Model {
         let mut session = self.start_request(ids, WARMUP_SINGLE_LIMIT, 0.)?;
         while session.is_prefill() {
             self.step_batch(&mut [&mut session]).pop().unwrap()?;
+            crate::boot_progress::set(crate::boot_progress::Step::WarmPrompt, session.pos.min(session.prompt_len) as u64);
         }
+        // Boot progress: the single-session decode is 1 of 5 parts, the concurrent wave the rest.
+        crate::boot_progress::begin(crate::boot_progress::Step::WarmDecode, 5);
         let started = std::time::Instant::now();
         match self.warm_up_single_decode(&mut session) {
             Ok(steps) => {
+                crate::boot_progress::set(crate::boot_progress::Step::WarmDecode, 1);
                 eprintln!(
                     "warm-up decode: 1 session at {} tokens, {} tokens in {steps} steps, {:.2} s",
                     session.prompt_len,

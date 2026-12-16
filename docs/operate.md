@@ -75,7 +75,8 @@ What `ww up` does beyond the Compose call ([`ww up`](#ww-up)), and the plain-Com
 ### Further operations
 
 - `GET /health` answers 200 once the engine serves ([API.md, Health](../API.md#health)). No key is needed; the Compose healthcheck uses it.
-  - 503 `starting` while the engine loads.
+  - 503 `starting` while the engine loads, with the boot `progress` (percent) and `step`; the log prints a `boot: N%`
+    line per 5 % ([API.md, Boot progress](../API.md#boot-progress)).
   - 503 `down` with the reason after a fault. The process then exits after `WW_FAULT_EXIT_SECONDS` and the restart policy restarts it.
 - `GET /metrics`: JSON engine counters (prefix tiers, runtime flags, the `engine` name); needs the bearer token. Live view: [`ww-top`](dashboard.md).
 - Reasoning style: `WW_THINK_STYLE`. The engine default is `none`, and this installation has used `none` since 2026-12-11. `terse` puts a short bullet-style reasoning instruction in front of the system prompt of thinking requests. Clients opt in per request with `think_style: "terse"` / `thinking.style: "terse"` ([API.md](../API.md#reasoning-style)).
