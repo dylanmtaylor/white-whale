@@ -11,8 +11,11 @@ White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Fla
 
 ## Headline benchmarks
 
-The table compares production White Whale (`white-whale:4c1fe9e`) with the local vLLM recipe for the same checkpoint
-(session V, 2026-12-14). Per-run values, the method and the caveats are in [BENCHMARKS.md](BENCHMARKS.md).
+The table compares production White Whale (`white-whale:4c1fe9e`) with vLLM as served by the author's own stack for
+the same checkpoint, [deepseek-flash-v4.1-dual-rtx-6000](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000)
+(session V, 2026-12-14; its [`1017-pack`](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000/tree/1017-pack) state).
+That stack is Diffbot's vLLM recipe plus its own tuning (Engram tables read from NVMe, LMCache RAM and disk tiers,
+CPU host experts for decode), not stock vLLM. Per-run values, the method and the caveats are in [BENCHMARKS.md](BENCHMARKS.md).
 Both ran the 1017 pack; the engine now serves the 1214 pack, not yet measured ([1214 pack note](docs/notes/pack-1214-2026-12-14.md)).
 
 - Both engines ran on the same two GPUs with the same scripts and prompts, a fresh boot per run.

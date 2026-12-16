@@ -1,6 +1,6 @@
 # White Whale vs vLLM — DeepSeek V4.1 Flash on two RTX PRO 6000
 
-The current comparison of White Whale against the local vLLM recipe for the same checkpoint, on the same two GPUs,
+The current comparison of White Whale against vLLM as served by the author's stack for the same checkpoint ([deepseek-flash-v4.1-dual-rtx-6000](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000): Diffbot's recipe plus its own tuning, not stock vLLM; session V used its [`1017-pack`](https://github.com/theogravity/deepseek-flash-v4.1-dual-rtx-6000/tree/1017-pack) state), on the same two GPUs,
 with the same client scripts, prompts and seeds.
 
 | | |
