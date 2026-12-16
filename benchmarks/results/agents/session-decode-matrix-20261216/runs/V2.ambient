@@ -1,0 +1,18 @@
+timestamp, index, name, power.limit [W], power.draw [W], clocks.current.sm [MHz], clocks.current.memory [MHz], clocks.max.sm [MHz], temperature.gpu, memory.used [MiB], utilization.gpu [%], clocks_event_reasons.active
+2026/12/16 13:14:00.973, 1, NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 600.00 W, 104.37 W, 2872 MHz, 13365 MHz, 3090 MHz, 36, 20 MiB, 0 %, 0x0000000000000400
+2026/12/16 13:14:00.977, 2, NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 600.00 W, 99.16 W, 2887 MHz, 13365 MHz, 3090 MHz, 34, 20 MiB, 0 %, 0x0000000000000400
+uptime:  13:14:00 up  1:25,  1 user,  load average: 1.44, 2.23, 7.39
+               total        used        free      shared  buff/cache   available
+Mem:             246           8         115           0         124         237
+/dev/nvme1n1    1.8T  756G  984G  44% /home
+litellm_proxy ds4-litellm-context:1.109.0 Up About an hour
+litellm_db postgres:16-alpine Up About an hour (healthy)
+winnow winnow-inference:d4631fb Up About an hour (healthy)
+subshell-ssh-demo subshell-ssh-ux-test:local Up About an hour
+searxng-core searxng/searxng:latest Up About an hour
+hmn-caddy caddy:2-alpine Up About an hour
+hmn-pgadmin dpage/pgadmin4 Up About an hour
+hmn-smtp4dev rnwood/smtp4dev:v3 Up About an hour
+hmn-redis redis:7-alpine Up About an hour (healthy)
+hmn-postgres postgres:16-alpine Up About an hour (healthy)
+searxng-valkey valkey/valkey:9-alpine Up About an hour

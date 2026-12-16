@@ -945,6 +945,11 @@ head and width (code head, `K_SOLO` 9 → released head, 6) and the CPU socket c
   308.8–317.9, C6 585–595.7 tok/s) agree with these within their different protocols (harness pins, no own-output
   reuse).
 
+**Decode by concurrency and context, 2026-12-16** ([session decode-matrix](benchmarks/reports/decode-matrix-20261216.md)):
+the 25.6k edit task at five context sizes (~4k to ~400k, a distinct module per client), C1–C6, two boots per engine.
+White Whale (`413f851`) led all 30 cells by 25–118 %; its aggregate stops growing after C5, and vLLM dips at C5
+(likely a missing CUDA graph size, untested).
+
 #### J7. Operational lessons
 
 - **Preserve the old release before changing anything.** The `1017-pack` tag, the retitled releases and the `1017`

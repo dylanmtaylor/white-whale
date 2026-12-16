@@ -1,0 +1,10 @@
+2026-12-16T12:28:55-08:00 matrix.sh 194632: end of run: production DOWN, not restored: NO_RESTORE=1
+2026-12-16T12:28:55-08:00 matrix.sh 194632: post-check production: DOWN
+2026-12-16T12:56:18-08:00 matrix.sh 321912: end of run: production DOWN, not restored: NO_RESTORE=1
+2026-12-16T12:56:18-08:00 matrix.sh 321912: post-check production: DOWN
+2026-12-16T13:14:00-08:00 matrix.sh 507137: end of run: production DOWN, not restored: NO_RESTORE=1
+2026-12-16T13:14:00-08:00 matrix.sh 507137: post-check production: DOWN
+2026-12-16T13:41:54-08:00 matrix.sh 641888: end of run: production DOWN, not restored: NO_RESTORE=1
+2026-12-16T13:41:54-08:00 matrix.sh 641888: post-check production: DOWN
+2026-12-16T14:12:52-08:00 matrix.sh 856443: end of run: production DOWN, not restored: NO_RESTORE=1
+2026-12-16T14:12:52-08:00 matrix.sh 856443: post-check production: DOWN

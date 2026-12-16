@@ -1,0 +1,6 @@
+start 2026-12-16T12:10:43-08:00 label=N1 engine=native
+image=white-whale:latest image_id=sha256:9687c3a088a487926fa12a3a03b4e0627839b4ec6b8423bdd4dcc22847893208 revision=413f85124587779686225b5ab59338312228266b args=native-flags.env(182 production flags) WW_PREFIX_TURN_STEPS=1 WW_IDLE_OWN_OUTPUT=1 WW_DEFAULT_MAX_TOKENS=65536 WW_MOE_STATS=0 WW_STEP_TIMING=1 harness=2b7e89e2
+native_flags=/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/native-flags.env sha256=3217ef2cbabf2146 cold_plan=WW_COLD_PLAN=/plans/cold-planning-1214.json
+contexts=4k:112 32k:894 128k:3360 400k:10080
+xid_before=0
+boot_start 2026-12-16T12:10:43-08:00 home_free=984G

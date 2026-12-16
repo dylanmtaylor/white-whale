@@ -16,6 +16,7 @@ and seeds, on the **1214 pack**.
 | Statistic | run 1 / run 2 and their mean; Δ % = (White Whale − vLLM) ÷ vLLM on the means (time rows: negative = White Whale faster; rate rows: positive = White Whale faster) |
 | [Drafters](docs/glossary.md#drafter) | on for both engines, as served (White Whale: the released [DSpark](docs/glossary.md#dspark) head, solo width 6; vLLM: DSpark k = 5) |
 | Records | [session record](benchmarks/reports/final-native-vs-vllm-20261215.md) · [raw data](benchmarks/results/agents/session-cmp-1214-20261215/cmp/) · [older numbers](docs/notes/benchmark-history.md) (session V on the 1017 pack and earlier) |
+| Decode matrix | C1–C6 at five context sizes, measured 2026-12-16 in session decode-matrix on `white-whale:413f851`: [Decode by concurrency and context](#decode-by-concurrency-and-context) |
 
 **Summary.** White Whale is faster on every decode row, on warm repeats and cached-context restores, and on the last
 first token of a six-client prime. vLLM is faster on cold prefill (single prompts, the second cold six-prompt wave,
@@ -39,9 +40,145 @@ vLLM wins on these ([details](#where-vllm-still-wins)):
 Both engines retrieved 5/5 needles at ~401k tokens in every run. White Whale's outputs were identical across runs on
 every hashed fixture and equal to the frozen references. Neither engine faulted: [Xid](docs/glossary.md#xid) 0 before and after.
 
+## Decode by concurrency and context
+
+Aggregate and per-client decode throughput at C1–C6 and five context sizes, measured 2026-12-16 in session
+decode-matrix, a day after the comparison below ([session record](benchmarks/reports/decode-matrix-20261216.md),
+[raw data](benchmarks/results/agents/session-decode-matrix-20261216/)).
+
+| | |
+|---|---|
+| Measured | 2026-12-16 12:11 – 14:12 PST, runs N1, V1 (replaced by V1b), N2, V2, V1b; two fresh boots per engine |
+| White Whale | `white-whale:latest` = `413f851` (`v1.0.0` code plus boot progress logging), production's own flags |
+| vLLM stack | the repository above at `03ce658b`, compose file unchanged, a fresh LMCache directory per run |
+| Host | CPU socket cap 225 W; both RTX PRO 6000 at stock: no clock offset, no V-F curve (LACT), 600 W power limit; recorded at the start, before every run and at the end, unchanged |
+| Fixture | the 25.6k code-edit task (`tools/edit_scaling.py`) with the module sized per context, every client its own module (no shared prefix), greedy, the server's default thinking, 1,500 output tokens per request (every request stops on length) |
+| Contexts | prompt tokens per client, as both engines reported them: 4,095 / 25,629 / 32,807 / 131,129 / 399,929 |
+| Window | prompts prefilled first (one untimed wave per context), then per client count one warm-up and two measured waves; the window runs from the first client's first token to the last client's last byte |
+| Aggregate tok/s | (generated tokens − one first token per client) ÷ window; per-client tok/s = (1,500 − 1) ÷ that client's first token → last byte |
+| Statistic | mean of the two measured waves per run; run 1 / run 2 and their mean; Δ % = (White Whale − vLLM) ÷ vLLM on the means |
+
+**Summary.** White Whale is faster in all 30 cells: aggregate +25 to +118 %, C1 +51 to +118 %, C6 +25 to +35 %.
+
+- vLLM is slower at C5 than at C4 in every context and run ([below](#vllm-at-c5)).
+- White Whale's aggregate stops growing after C5 (C6 within −4 to +1 % of C5 from ~25k up).
+- White Whale's outputs were identical across its two runs (315 of 315 rows); run-to-run spread ≤ 2.3 % for White
+  Whale, ≤ 11.2 % (mean 3.9 %) for vLLM.
+- No fault: Xid 0 before and after every boot.
+
+### Aggregate decode tok/s, White Whale / vLLM
+
+| Context (prompt tokens per client) | C1 | C2 | C3 | C4 | C5 | C6 |
+|---|---:|---:|---:|---:|---:|---:|
+| ~4k (4,095) | 419 / 278 | 596 / 419 | 722 / 531 | 786 / 606 | 847 / 426 | 896 / 702 |
+| ~25k (25,629) | 450 / 276 | 618 / 422 | 729 / 506 | 815 / 578 | 874 / 405 | 863 / 642 |
+| ~32k (32,807) | 602 / 276 | 634 / 412 | 682 / 478 | 752 / 557 | 806 / 392 | 811 / 648 |
+| ~128k (131,129) | 457 / 261 | 524 / 380 | 633 / 466 | 706 / 519 | 761 / 370 | 730 / 572 |
+| ~400k (399,929) | 424 / 265 | 496 / 341 | 594 / 437 | 663 / 460 | 689 / 331 | 682 / 507 |
+
+### Aggregate decode tok/s per run
+
+| Context | C | White Whale N1 / N2 | White Whale mean | vLLM V1b / V2 | vLLM mean | Δ % |
+|---|---:|---:|---:|---:|---:|---:|
+| ~4k | 1 | 418.9 / 419.4 | **419.2** | 284.8 / 270.6 | **277.7** | +51.0 % |
+| ~4k | 2 | 596.2 / 596.3 | **596.2** | 433.1 / 404.1 | **418.6** | +42.4 % |
+| ~4k | 3 | 723.6 / 721.3 | **722.4** | 552.4 / 510.2 | **531.3** | +36.0 % |
+| ~4k | 4 | 786.8 / 785.7 | **786.2** | 625.9 / 586.1 | **606.0** | +29.7 % |
+| ~4k | 5 | 844.9 / 848.1 | **846.5** | 423.0 / 428.6 | **425.8** | +98.8 % |
+| ~4k | 6 | 899.7 / 891.4 | **895.6** | 708.8 / 696.1 | **702.4** | +27.5 % |
+| ~25k | 1 | 449.6 / 449.6 | **449.6** | 281.6 / 270.3 | **276.0** | +62.9 % |
+| ~25k | 2 | 620.0 / 615.7 | **617.9** | 427.1 / 416.1 | **421.6** | +46.6 % |
+| ~25k | 3 | 728.0 / 729.3 | **728.6** | 490.8 / 521.7 | **506.2** | +43.9 % |
+| ~25k | 4 | 814.2 / 815.8 | **815.0** | 576.9 / 579.1 | **578.0** | +41.0 % |
+| ~25k | 5 | 868.7 / 878.9 | **873.8** | 407.0 / 403.7 | **405.3** | +115.6 % |
+| ~25k | 6 | 858.8 / 867.6 | **863.2** | 639.5 / 643.8 | **641.6** | +34.5 % |
+| ~32k | 1 | 601.3 / 602.8 | **602.1** | 272.5 / 279.4 | **276.0** | +118.1 % |
+| ~32k | 2 | 633.6 / 634.5 | **634.1** | 419.2 / 404.8 | **412.0** | +53.9 % |
+| ~32k | 3 | 682.4 / 682.4 | **682.4** | 497.1 / 458.4 | **477.8** | +42.8 % |
+| ~32k | 4 | 752.0 / 751.2 | **751.6** | 568.5 / 544.6 | **556.6** | +35.0 % |
+| ~32k | 5 | 806.0 / 806.3 | **806.2** | 393.7 / 389.4 | **391.5** | +105.9 % |
+| ~32k | 6 | 809.6 / 812.1 | **810.9** | 650.1 / 645.0 | **647.6** | +25.2 % |
+| ~128k | 1 | 456.7 / 456.4 | **456.5** | 270.0 / 251.9 | **260.9** | +75.0 % |
+| ~128k | 2 | 523.2 / 524.0 | **523.6** | 380.8 / 379.0 | **379.9** | +37.8 % |
+| ~128k | 3 | 633.0 / 632.0 | **632.5** | 440.1 / 492.3 | **466.2** | +35.7 % |
+| ~128k | 4 | 705.7 / 705.4 | **705.6** | 525.4 / 512.2 | **518.8** | +36.0 % |
+| ~128k | 5 | 762.0 / 760.6 | **761.3** | 368.8 / 372.1 | **370.5** | +105.5 % |
+| ~128k | 6 | 729.7 / 729.6 | **729.7** | 587.2 / 557.1 | **572.2** | +27.5 % |
+| ~400k | 1 | 424.1 / 423.2 | **423.7** | 277.6 / 252.9 | **265.3** | +59.7 % |
+| ~400k | 2 | 496.1 / 495.3 | **495.7** | 350.9 / 330.8 | **340.9** | +45.4 % |
+| ~400k | 3 | 594.1 / 593.8 | **594.0** | 438.8 / 435.5 | **437.1** | +35.9 % |
+| ~400k | 4 | 663.2 / 663.2 | **663.2** | 472.9 / 447.5 | **460.2** | +44.1 % |
+| ~400k | 5 | 689.3 / 688.1 | **688.7** | 330.6 / 332.2 | **331.4** | +107.8 % |
+| ~400k | 6 | 689.2 / 673.9 | **681.6** | 495.5 / 518.1 | **506.8** | +34.5 % |
+
+### Per-client decode tok/s
+
+Mean over the clients of a cell and its two measured waves. The slowest client of each wave is in the
+[session record](benchmarks/reports/decode-matrix-20261216.md#slowest-client-per-wave).
+
+| Context | C | White Whale N1 / N2 | White Whale mean | vLLM V1b / V2 | vLLM mean | Δ % |
+|---|---:|---:|---:|---:|---:|---:|
+| ~4k | 1 | 418.9 / 419.4 | **419.2** | 284.8 / 270.6 | **277.7** | +51.0 % |
+| ~4k | 2 | 342.7 / 342.6 | **342.6** | 222.0 / 210.1 | **216.1** | +58.6 % |
+| ~4k | 3 | 328.8 / 329.2 | **329.0** | 186.9 / 178.3 | **182.6** | +80.2 % |
+| ~4k | 4 | 275.8 / 277.8 | **276.8** | 159.9 / 153.2 | **156.6** | +76.8 % |
+| ~4k | 5 | 238.7 / 238.9 | **238.8** | 86.1 / 87.4 | **86.7** | +175.3 % |
+| ~4k | 6 | 209.5 / 209.3 | **209.4** | 121.0 / 119.9 | **120.5** | +73.8 % |
+| ~25k | 1 | 449.6 / 449.6 | **449.6** | 281.6 / 270.3 | **276.0** | +62.9 % |
+| ~25k | 2 | 369.9 / 369.2 | **369.6** | 216.6 / 217.0 | **216.8** | +70.4 % |
+| ~25k | 3 | 296.7 / 296.1 | **296.4** | 178.1 / 178.2 | **178.2** | +66.3 % |
+| ~25k | 4 | 250.4 / 251.1 | **250.8** | 150.1 / 150.7 | **150.4** | +66.7 % |
+| ~25k | 5 | 217.4 / 218.6 | **218.0** | 85.9 / 83.5 | **84.7** | +157.4 % |
+| ~25k | 6 | 183.9 / 184.3 | **184.1** | 113.3 / 113.5 | **113.4** | +62.4 % |
+| ~32k | 1 | 601.3 / 602.8 | **602.1** | 272.5 / 279.4 | **276.0** | +118.1 % |
+| ~32k | 2 | 399.6 / 400.3 | **400.0** | 218.5 / 209.3 | **213.9** | +87.0 % |
+| ~32k | 3 | 314.4 / 312.0 | **313.2** | 175.3 / 164.4 | **169.8** | +84.4 % |
+| ~32k | 4 | 259.9 / 259.8 | **259.8** | 147.7 / 145.8 | **146.8** | +77.0 % |
+| ~32k | 5 | 224.3 / 223.9 | **224.1** | 81.9 / 80.5 | **81.2** | +176.0 % |
+| ~32k | 6 | 189.6 / 189.6 | **189.6** | 114.0 / 112.6 | **113.3** | +67.4 % |
+| ~128k | 1 | 456.7 / 456.4 | **456.5** | 270.0 / 251.9 | **260.9** | +75.0 % |
+| ~128k | 2 | 324.8 / 325.6 | **325.2** | 197.8 / 197.6 | **197.7** | +64.5 % |
+| ~128k | 3 | 263.9 / 263.8 | **263.9** | 166.0 / 170.8 | **168.4** | +56.7 % |
+| ~128k | 4 | 219.7 / 219.7 | **219.7** | 138.1 / 141.5 | **139.8** | +57.1 % |
+| ~128k | 5 | 191.1 / 190.6 | **190.8** | 78.3 / 78.7 | **78.5** | +143.1 % |
+| ~128k | 6 | 165.0 / 164.7 | **164.8** | 105.1 / 103.9 | **104.5** | +57.7 % |
+| ~400k | 1 | 424.1 / 423.2 | **423.7** | 277.6 / 252.9 | **265.3** | +59.7 % |
+| ~400k | 2 | 287.2 / 286.3 | **286.7** | 192.9 / 174.5 | **183.7** | +56.1 % |
+| ~400k | 3 | 243.1 / 243.3 | **243.2** | 159.9 / 152.9 | **156.4** | +55.5 % |
+| ~400k | 4 | 209.6 / 209.7 | **209.7** | 124.4 / 124.0 | **124.2** | +68.8 % |
+| ~400k | 5 | 179.0 / 178.9 | **178.9** | 73.1 / 72.2 | **72.7** | +146.2 % |
+| ~400k | 6 | 156.5 / 154.6 | **155.6** | 91.8 / 91.5 | **91.7** | +69.7 % |
+
+### Notes on the matrix
+
+<a id="vllm-at-c5"></a>**vLLM at C5.**
+
+- Aggregate 331–426 tok/s against 460–606 at C4, per client 73–87 against 124–157; every C5 wave of every vLLM run
+  is below both C4 waves of its run and context.
+- The stack captures CUDA graphs for 1, 2, 4, 6, 8, 12, 16, 24, 32 and 36 tokens per step, and with DSpark k = 5
+  five sequences fill 30 rows, which pads to 32, not a multiple of 6.
+- Likely cause (untested): C5 steps leave the full decode graph. The C4 and C6 cells are the better guide to vLLM's
+  scaling.
+
+**Other notes:**
+
+- **White Whale from C5 to C6:** the aggregate is flat (−4.1 to +0.6 % from ~25k up, +5.8 % at ~4k); per client C6 is
+  12–16 % below C5.
+- **Content:** both engines think on this fixture and write different texts (vLLM's also differ run to run).
+  Reasoning tokens per request are 389–623 on White Whale and 349–606 on vLLM, so part of a cell-to-cell difference
+  within one engine is content: White Whale's ~32k C1 (602 tok/s) is the request with the fewest reasoning tokens.
+- **Warm first token** (median over C1–C6 rows): White Whale 0.14–0.31 s, vLLM 0.31–1.35 s, the module prefix
+  restored on both.
+- **Page cache:** the Engram tables were 87–100 % resident during the White Whale runs and 6–39 % during the vLLM
+  runs; the shard read before each run did not stay resident beside vLLM, as in session cmp-1214
+  ([below](#vllm-prefill-and-the-page-cache)).
+- **Run V1 replaced:** one vLLM reply in V1's ~400k C6 warm-up wave failed the fixture's requested-function check, which
+  then dropped the cell; the check is now recorded instead of enforced, and V1b replaced V1. V1's other 29 cells lie
+  within −6.8 to +5.0 % of the V1b / V2 mean.
+
 ## Results
 
-Rates are aggregate tokens/s.
+Session cmp-1214 (2026-12-15), as in the header table. Rates are aggregate tokens/s.
 
 ### Prefill
 

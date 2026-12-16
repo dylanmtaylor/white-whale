@@ -1,0 +1,41 @@
+start 2026-12-16T12:11:48-08:00 label=N1 engine=native
+image=white-whale:latest image_id=sha256:9687c3a088a487926fa12a3a03b4e0627839b4ec6b8423bdd4dcc22847893208 revision=413f85124587779686225b5ab59338312228266b args=native-flags.env(182 production flags) WW_PREFIX_TURN_STEPS=1 WW_IDLE_OWN_OUTPUT=1 WW_DEFAULT_MAX_TOKENS=65536 WW_MOE_STATS=0 WW_STEP_TIMING=1 harness=2b7e89e2
+native_flags=/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/native-flags.env sha256=3217ef2cbabf2146 cold_plan=WW_COLD_PLAN=/plans/cold-planning-1214.json
+contexts=4k:112 25k:700 32k:894 128k:3360 400k:10080
+xid_before=0
+boot_start 2026-12-16T12:11:48-08:00 home_free=984G
+env_unexpected_diff=> WW_ADAPTIVE_DRAFT_BUDGET=0 > WW_ADAPTIVE_DRAFT_BUDGET_TRACE=0 > WW_BATCH_DRAFT_BUDGET_PER_REQUEST= > WW_DROP_UNSUPPORTED_TOOLS=0 > WW_FAULT_EXIT_SECONDS=30 > WW_HTTP_HEADER_TIMEOUT_S=30 > WW_HTTP_IDLE_TIMEOUT_S=600 > WW_HTTP_MAX_CONNECTIONS=1024 > WW_HTTP_WRITE_TIMEOUT_S=60 > WW_MODEL_ALIASES=deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner > WW_MOE_CUDA_GRAPH=0 > WW_MOE_CUDA_GRAPH_TRACE=0 > WW_PEER_REDUCE=1 > WW_PREFIX_DISK_OPTIONAL= > WW_SHUTDOWN_DRAIN_S=120 > WW_STEP_HANG_S=300 
+serving 2026-12-16T12:13:07-08:00 home_free=984G
+engram_resident_serving=99.7%
+engram_read_s=3.112168236
+engram_resident_warm=100.0%
+vram_after_boot 1, 10414, 86928 2, 7528, 89814 
+phase_boot 2026-12-16T12:13:11-08:00 home_free=984G
+warmup 2026-12-16T12:13:12-08:00 home_free=984G
+ctx_4k_start 2026-12-16T12:13:12-08:00 home_free=984G
+ctx_4k_rc=0 functions=112 2026-12-16T12:15:26-08:00
+phase_ctx-4k 2026-12-16T12:15:26-08:00 home_free=984G
+engram_resident_ctx-4k=100.0%
+ctx_25k_start 2026-12-16T12:15:27-08:00 home_free=984G
+ctx_25k_rc=0 functions=700 2026-12-16T12:17:59-08:00
+phase_ctx-25k 2026-12-16T12:17:59-08:00 home_free=984G
+engram_resident_ctx-25k=100.0%
+ctx_32k_start 2026-12-16T12:17:59-08:00 home_free=984G
+ctx_32k_rc=0 functions=894 2026-12-16T12:20:20-08:00
+phase_ctx-32k 2026-12-16T12:20:20-08:00 home_free=984G
+engram_resident_ctx-32k=100.0%
+ctx_128k_start 2026-12-16T12:20:20-08:00 home_free=984G
+ctx_128k_rc=0 functions=3360 2026-12-16T12:23:44-08:00
+phase_ctx-128k 2026-12-16T12:23:44-08:00 home_free=984G
+engram_resident_ctx-128k=100.0%
+ctx_400k_start 2026-12-16T12:23:44-08:00 home_free=984G
+ctx_400k_rc=0 functions=10080 2026-12-16T12:28:43-08:00
+phase_ctx-400k 2026-12-16T12:28:43-08:00 home_free=984G
+engram_resident_ctx-400k=100.0%
+phase_final 2026-12-16T12:28:44-08:00 home_free=984G
+engram_resident_final=100.0%
+16G	/tmp/ww-dm/benchmarks/results/agents/session-decode-matrix-20261216/runs/prefix-scratch
+cores_copied=0
+fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=12 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=0 hang=0
+xid_after=0
+rc=0 end 2026-12-16T12:28:54-08:00 home_free=984G

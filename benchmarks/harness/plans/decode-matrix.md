@@ -35,9 +35,9 @@ README's first table. One GPU session, the GPU job lock held throughout. Branch 
 
 | Step | Gate |
 |---|---|
-| Start | host settings recorded (CPU cap 225 W, LACT: no clock offsets / V-F curve, 600 W both cards), Xid count, `/home` ≥ 80 GiB; production idle, then `model-cli stop` |
+| Start | host settings recorded (CPU cap 225 W, LACT: no clock offsets / V-F curve, 600 W both cards), Xid count, `/home` ≥ 80 GiB; production idle, then stopped with the workstation's rotation tool |
 | Runs `N1 V1 N2 V2` | before each: Xid, host settings and `/home` unchanged; during: fatal log line, hang watchdog (native), dead container, Xid → stop the session |
 | Page cache | both shards `cat` once after serving (session cmp-1214's procedure, both engines); `fincore` at serving, after the read, after each context |
-| End | production restored with `model-cli switch white-whale`, health 200, chat through LiteLLM; host settings recorded; vLLM down, caches kept |
+| End | production restored with the rotation tool, health 200, chat through LiteLLM; host settings recorded; vLLM down, caches kept |
 
 Time: boots ~1.5 / 5.5 min, primes ~5 min, matrix ~20–25 min per run: ~2–2.5 h for four runs (limit 6 h; 32k would be dropped first).

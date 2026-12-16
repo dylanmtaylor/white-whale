@@ -1,0 +1,2 @@
+2026-12-16T12:11:40-08:00 first start aborted at 12:11 (N1 booting, nothing measured) to add the 25k context (user request); files in aborted-N1-start/
+2026-12-16T13:45:05-08:00 part 2: V1b (a fresh vLLM run replacing V1, whose 400k C6 cell failed the requested-function check in its warm-up wave; the check is record-only since d17c1578)

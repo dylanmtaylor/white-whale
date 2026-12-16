@@ -1,0 +1,44 @@
+## Page cache (share of both Engram shards resident)
+
+| Run | serving | warm | ctx-4k | ctx-25k | ctx-32k | ctx-128k | ctx-400k | final | Shard read (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| N1 | 99.7% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 3.1 |
+| N2 | 87.2% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 22.8 |
+| V1 | 0.0% | 6.5% | 10.9% | 17.6% | 19.9% | 26.9% | 38.2% | 38.2% | 15.9 |
+| V1b | 0.0% | 10.3% | 14.2% | 20.6% | 22.8% | 29.4% | 34.9% | 34.9% | 14.7 |
+| V2 | 0.0% | 7.4% | 11.9% | 18.2% | 20.7% | 27.5% | 38.6% | 38.6% | 17.0 |
+
+## GPUs 1 and 2 (5 s samples)
+
+| Run | Peak power (W) | Median SM clock while utilisation ≥ 50 % (MHz) |
+|---|---:|---:|
+| N1 | 475 | 2730 |
+| N2 | 470 | 2730 |
+| V1 | 540 | 2835 |
+| V1b | 538 | 2835 |
+| V2 | 538 | 2835 |
+
+## Reasoning tokens per request (mean over measured waves, C1–C6) and requested-function check
+
+| Run | 4k | 25k | 32k | 128k | 400k | Rows without the requested function |
+|---|---:|---:|---:|---:|---:|---:|
+| N1 | 397 | 451 | 389 | 623 | 579 | 0 of 315 |
+| N2 | 397 | 451 | 389 | 623 | 579 | 0 of 315 |
+| V1 | 418 | 501 | 463 | 609 | 630 | 0 of 297 |
+| V1b | 349 | 466 | 486 | 600 | 594 | 1 of 315 |
+| V2 | 411 | 474 | 524 | 574 | 606 | 0 of 315 |
+
+## Output identity between runs (content + reasoning hashes, every wave incl. warm-up)
+
+- N1 = N2: 315 of 315 rows identical
+- V1 = V2: 0 of 297 rows identical
+- V1b = V2: 0 of 315 rows identical
+- V1 = V1b: 0 of 297 rows identical
+
+## Fault lines per run
+
+- N1: xid_before 0, xid_after 0, fatal_lines 0, out_of_memory_lines 0, moe_oom_retry_lines 12, exhausted 0, request_error_lines 0, preempt_lines 0, client_failures 0, hang 0
+- N2: xid_before 0, xid_after 0, fatal_lines 0, out_of_memory_lines 0, moe_oom_retry_lines 12, exhausted 0, request_error_lines 0, preempt_lines 0, client_failures 0, hang 0
+- V1: xid_before 0, xid_after 0, fatal_lines 0, out_of_memory_lines 0, moe_oom_retry_lines 0, exhausted 0, request_error_lines 0, preempt_lines 0, client_failures 1, hang 0; incomplete cells ['400k_c6']
+- V1b: xid_before 0, xid_after 0, fatal_lines 0, out_of_memory_lines 0, moe_oom_retry_lines 0, exhausted 0, request_error_lines 0, preempt_lines 0, client_failures 0, hang 0
+- V2: xid_before 0, xid_after 0, fatal_lines 0, out_of_memory_lines 0, moe_oom_retry_lines 0, exhausted 0, request_error_lines 0, preempt_lines 0, client_failures 0, hang 0

@@ -1,0 +1,5 @@
+2026-12-16T12:10:36-08:00 session start (pid 184989); Xid 0; /home free 984G; image sha256:9687c3a088a4
+2026-12-16T12:10:36-08:00 production idle
+2026-12-16T12:10:36-08:00 model-cli stop
+2026-12-16T12:10:43-08:00 model-cli stop rc=0
+2026-12-16T12:10:43-08:00 run N1 (native) begin; /home free 984G

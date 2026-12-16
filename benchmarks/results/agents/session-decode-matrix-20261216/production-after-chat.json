@@ -1,0 +1,21 @@
+{
+ "health": 200,
+ "litellm_models": [
+  "DeepSeek V4.1 Flash",
+  "DeepSeek V4.1 Flash (deepseek)",
+  "DeepSeek V4.1 Flash (openai)",
+  "DeepSeek V4.1 Flash (Rust TP2)",
+  "DeepSeek V4.1 Flash Rust (deepseek)",
+  "DeepSeek V4.1 Flash Rust (openai)"
+ ],
+ "http://127.0.0.1:8001/v1/chat/completions": {
+  "model": "DeepSeek V4.1 Flash",
+  "finish": "stop",
+  "content": "Hello"
+ },
+ "http://127.0.0.1:4000/v1/chat/completions": {
+  "model": "DeepSeek V4.1 Flash",
+  "finish": "stop",
+  "content": "Hello"
+ }
+}
