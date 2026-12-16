@@ -16,14 +16,18 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
-## Unreleased
+## v1.1.0
 
-Not in any image yet; production unchanged.
+Boot progress: `ghcr.io/theogravity/white-whale:1.1.0` (also `1.1`, `latest`). Serving behaviour and defaults unchanged from 1.0.0; in production on the workstation as `white-whale:413f851` since 2026-12-16.
 
 - **Boot progress:** the boot log shows how far the boot is, one `boot: N% (step, elapsed, about N s left)` line per
   5 % (at most one every 2 s), and `GET /health` while starting adds `progress` (0–100) and `step`
   ([API.md, Health](API.md#boot-progress)). `white-whale top` shows it while the engine starts. Boot behaviour
   unchanged.
+- **Third-party notices** cover the 1214 pack: DeepSeek-V4.1-Flash-1214 and Diffbot's 1214 EXL3 pack (both MIT), and the prompt
+  format from the 1214 `encoding.py` ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)); 1.0.0's image shipped without them.
+- **Benchmarks:** decode by concurrency (C1–C6) and context (4k–400k) against the vLLM stack
+  ([report](benchmarks/reports/decode-matrix-20261216.md)); the harness's code-edit fixture takes a context size.
 
 ## v1.0.0
 
