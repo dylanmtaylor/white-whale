@@ -2,10 +2,11 @@
 the r81 OOM reproduction: an HTTP error is recorded and the next prompt still runs (no raise), every line carries the
 request start time and the free VRAM of host GPUs 1 and 2 sampled right before the request (nvidia-smi), exit 1 if any
 request failed. usage: needle_hash.py --seed 3901 --words 32000 [--depths 0.3,0.95] [--max-tokens 400]"""
+# Session cmp-1214: copied one directory deeper (cmp/), so the tools path is parents[5].
 import argparse, hashlib, json, random, subprocess, sys, time
 from datetime import datetime
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "tools"))
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from six_streams import MODEL, api_keys

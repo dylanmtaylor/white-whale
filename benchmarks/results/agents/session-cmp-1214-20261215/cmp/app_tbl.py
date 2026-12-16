@@ -15,8 +15,8 @@ from statistics import mean, median
 
 d = Path(sys.argv[1]).resolve(); args = sys.argv[2:]
 NAT = args[:args.index("--")]; VLL = args[args.index("--") + 1:]
-sys.path.insert(0, str(d.parents[2] / "harness"))
-sys.path.insert(0, str(d.parents[3] / "tools"))
+sys.path.insert(0, str(d.parents[3] / "harness"))  # session cmp-1214: one directory deeper (cmp/)
+sys.path.insert(0, str(d.parents[4] / "tools"))
 import turn_ttft  # noqa: E402
 
 ARMS = ["plan-t0", "plan-t1-s1000", "plan-t1-s20261210", "code-t0", "code-t1-s20261210", "plan-c3-t1-s1000"]

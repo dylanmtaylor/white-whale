@@ -9,9 +9,12 @@ from statistics import median, mean
 d = Path(sys.argv[1]).resolve(); args = sys.argv[2:]
 NAT = args[:args.index("--")]; VLL = args[args.index("--") + 1:]
 PRIME = ["1aaacc0f", "8f09b580", "5d7f1662", "88a83d2a", "5ce94bd7", "a104425f"]
-A1 = ["330a1176", "a11f7946", "8d7f5dee", "1ac08116", "3081156e", "a1b8808e"]  # warm_bracket.py A1_TURN1
-NEEDLE = {0.3: ("e3b0c44298fc", "061524684184"), 0.95: ("4a6fdf5d7a52", "c7a81ed537b4")}
-REF25 = d.parent / "e0-e2-20261205" / "C2-c6-25k-c6.jsonl"
+# Session cmp-1214: the 1214 references (warm_bracket.py A1_TURN1, NEEDLE_REF, REF25); the 1017 values were
+# A1_TURN1 330a1176 a11f7946 8d7f5dee 1ac08116 3081156e a1b8808e, needle e3b0c44298fc / 061524684184 and
+# 4a6fdf5d7a52 / c7a81ed537b4, REF25 e0-e2-20261205/C2-c6-25k-c6.jsonl.
+A1 = ["5371c7ce", "5bf2caa0", "d966ca31", "fc4f4c6d", "f2bb6152", "95a0849b"]  # warm_bracket.py A1_TURN1 (1214)
+NEEDLE = {0.3: ("8cc7e58933b4", "435d90451b4e"), 0.95: ("4a6fdf5d7a52", "99aebefcbe6c")}
+REF25 = d.parents[1] / "session-pack-1214-20261214" / "ref25-1214-I1-prime-25k.jsonl"
 SIZES = {19000: "60k", 62000: "196k", 160000: "505k"}
 
 

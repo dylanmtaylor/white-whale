@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: Audit lever C built (CPU only, GPU validation pending): an optional "draft" object in the cold plan pins drafter experts at boot, and their slot uploads take the existing asynchronous pinned copy instead of two synchronous pageable cudaMemcpy from the checkpoint (same bytes, outputs bit-identical by construction; absent = no change). The recorded 1214 data cannot give the drafter miss rate: WW_EXPERT_STATS counted backbone layers only and expert_cache.misses mixes target and drafter misses (2.9-4.4 per planning step in total, an upper bound). The engine now records drafter misses per expert (WW_EXPERT_STATS draft_misses) and by copy path (/metrics decode_moe.draft_uploads_*); tools/make_plan.py --base ... --draft-budget-mib 1626 builds the draft list (128 experts, 1.70 GB pinned host RAM; the default budget is 0, no draft list, until a GPU bracket promotes the lever). On 1017 the drafter missed 0.08-0.49 times per step (C1 +0.1 to +1 % modelled). Next: one stats boot, then two plan boots (control vs draft).
+<!-- status: rejected
+conclusion: Measured 2026-12-15 (session cmp-1214, section 6): flat, not promoted. On the 1214 pack the drafter missed 0.04-0.10 times per planning C1 T = 1 step, 0.25 per C1 404k step and 1.49 per C6 404k step (stats boot). The draft plan (128 experts, 1.59 GiB pinned) cut pageable drafter uploads by ~95 % in planning and the coding guard and by 63-69 % in the C1 / C6 arm phases, outputs identical, but every step time stayed within 0.04 ms of the two control boots' mean (planning +0.01 / +0.02 ms, C1 404k -0.015, C6 404k -0.04). The default stays cold-planning-1214.json; cold-planning-1214-draft.json is bundled and unused. Reopen if the drafter's miss rate rises (a wider drafter, a smaller cache) or an nsys capture shows the host-sync cudaMemcpy on the critical path.
 link: pcie-nvme-bandwidth-audit-2026-12-13.md
 -->
 # Pinned drafter experts (audit lever C, 2026-12-15)
@@ -128,3 +128,32 @@ plan, on an image built from this branch.
 - **Stop:** any identity difference (the bytes are equal by construction, so a difference is a defect), or a stats
   boot that shows fewer than ~0.05 drafter misses per step on every fixture (below ~0.01 ms per step).
 - Time (estimate): the stats boot ~30 min (boot ST took 27 min), the test ~10 min, the two plan boots ~40 min each with two samples.
+
+## 6. Measured (2026-12-15, session cmp-1214)
+
+Record of the GPU bracket of §5, run in [session cmp-1214](../../benchmarks/reports/final-native-vs-vllm-20261215.md#part-1-pinned-drafter-experts)
+on `white-whale:6e82f9a` (`origin/main` `6e82f9a4`). Stages S, P, T, B1 / B2 as planned, plus a second control boot
+(A/B/A); the nsys capture of B2 was not run.
+
+- **Stage S (stats boot):** drafter misses per batch step (`/metrics` pageable uploads):
+
+  | Fixture | Per step |
+  |---|---:|
+  | Planning C1 T = 1, seed 1000, halves A / B | 0.099 / 0.048 |
+  | Planning C1 T = 1, seed 20261210, halves A / B | 0.063 / 0.043 |
+  | C1 404k (three rounds, the first after a cold 404k prompt) | 0.246 |
+  | C6 404k (four rounds after five cold 404k prompts) | 1.49 |
+
+- **Stage P:** `plans/cold-planning-1214-draft.json` (128 experts: stages 43 / 44 / 41), cold lists equal to the
+  base; covered share of the recorded drafter misses 78.7 % (C6), 100 % (C1), 84.6 / 92.9 % (planning).
+- **Stage T:** `cuda_pinned_draft_experts_match_pageable` passes (94 drafter uploads pageable, then 94 pinned, bit
+  for bit). The test cannot run with the production cold plan through `tools/ww_build.sh`: the 61 GiB of pinned
+  cold experts exceed the wrapper's 32 GiB memory cap (the first try was killed); it ran with `WW_COLD_PLAN` unset.
+- **B1 / B2 (three boots C1 / D1 / C2):** identical outputs; pageable drafter uploads per step 0.083 → 0.003
+  (planning s1000), 0.068 → 0.004 (s20261210), 1.48 → 0.015 (coding guard), 0.167 → 0.052 (C1 arm), 0.65 → 0.24
+  (C6 arm); step times within 0.04 ms of the controls' mean on every fixture (planning +0.01 / +0.02 ms, C1 −0.015, C6 −0.04); 25k and the coding guard inside the control
+  spread.
+- **Decision: not promoted** (flat; the pageable path does not reach ~0 in the C1 / C6 arm phases; 1.59 GiB of pinned
+  host RAM for no measurable gain). The modelled effect of §4 (−0.01 to −0.2 ms per C1 step) is below what three boots
+  resolve.
+

@@ -1,0 +1,78 @@
+start 2026-12-15T20:45:42-08:00 label=N1 engine=native
+image=white-whale:6e82f9a image_id=sha256:86df6216261e8d5cd88666e342bd094405709241d661ba2b1ad98646d9997796 revision=6e82f9a4d1c20df85547b37d2ab801fa6b3a4b1c args=native-flags.env(182 production flags) WW_PREFIX_TURN_STEPS=1 WW_IDLE_OWN_OUTPUT=1 WW_DEFAULT_MAX_TOKENS=65536 WW_MOE_STATS=0 WW_STEP_TIMING=1 harness=4dcddf76
+native_flags=/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/cmp/native-flags.env sha256=3217ef2cbabf2146 cold_plan=WW_COLD_PLAN=/plans/cold-planning-1214.json
+xid_before=0
+boot_start 2026-12-15T20:45:42-08:00 home_free=1000G
+env_unexpected_diff=> WW_ADAPTIVE_DRAFT_BUDGET=0 > WW_ADAPTIVE_DRAFT_BUDGET_TRACE=0 > WW_BATCH_DRAFT_BUDGET_PER_REQUEST= < WW_BUILD_REVISION=0f6b1b3be3b4d27f92fc81b21405def717640d6d > WW_BUILD_REVISION=6e82f9a4d1c20df85547b37d2ab801fa6b3a4b1c > WW_DROP_UNSUPPORTED_TOOLS=0 > WW_FAULT_EXIT_SECONDS=30 > WW_HTTP_HEADER_TIMEOUT_S=30 > WW_HTTP_IDLE_TIMEOUT_S=600 > WW_HTTP_MAX_CONNECTIONS=1024 > WW_HTTP_WRITE_TIMEOUT_S=60 > WW_MODEL_ALIASES=deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner > WW_MOE_CUDA_GRAPH=0 > WW_MOE_CUDA_GRAPH_TRACE=0 > WW_PEER_REDUCE=1 > WW_PREFIX_DISK_OPTIONAL= > WW_SHUTDOWN_DRAIN_S=120 > WW_STEP_HANG_S=300 
+serving 2026-12-15T20:47:01-08:00 home_free=1000G
+engram_resident_serving=99.4%
+engram_read_s=5.021961874
+engram_resident_warm=100.0%
+vram_after_boot 1, 10132, 87210 2, 7272, 90070 
+phase_boot 2026-12-15T20:47:07-08:00 home_free=1000G
+warmup 2026-12-15T20:47:08-08:00 home_free=1000G
+prime_rc=0 2026-12-15T20:50:09-08:00
+prime_wall_s=181.709872115
+phase_prime 2026-12-15T20:50:09-08:00 home_free=1000G
+engram_resident_prime=100.0%
+coding_rc=0 2026-12-15T20:53:42-08:00
+phase_coding 2026-12-15T20:53:42-08:00 home_free=1000G
+c1_rc=0 2026-12-15T20:53:54-08:00
+phase_c1 2026-12-15T20:53:54-08:00 home_free=1000G
+25k_rc=0 2026-12-15T20:54:25-08:00
+phase_final25k 2026-12-15T20:54:25-08:00 home_free=1000G
+nhash_rc=1 2026-12-15T20:54:25-08:00
+phase_nhash 2026-12-15T20:54:25-08:00 home_free=1000G
+pwarm_rc=0 2026-12-15T20:54:27-08:00
+prompt_a_19000_rc=0 2026-12-15T20:54:32-08:00
+prompt_a_62000_rc=0 2026-12-15T20:54:47-08:00
+prompt_a_160000_rc=0 2026-12-15T20:55:27-08:00
+phase_prompts-a 2026-12-15T20:55:27-08:00 home_free=1000G
+prompt_w_19000_rc=0 2026-12-15T20:55:27-08:00
+prompt_w_62000_rc=0 2026-12-15T20:55:28-08:00
+prompt_w_160000_rc=0 2026-12-15T20:55:28-08:00
+phase_prompts-w 2026-12-15T20:55:28-08:00 home_free=1000G
+prompt_b_19000_rc=0 2026-12-15T20:55:33-08:00
+prompt_b_62000_rc=0 2026-12-15T20:55:48-08:00
+prompt_b_160000_rc=0 2026-12-15T20:56:29-08:00
+phase_prompts-b 2026-12-15T20:56:29-08:00 home_free=1000G
+engram_resident_prompts=100.0%
+short_rc=0 2026-12-15T20:59:01-08:00
+phase_short 2026-12-15T20:59:01-08:00 home_free=1000G
+essay_400k_rc=0 2026-12-15T21:02:37-08:00
+phase_essay-400k 2026-12-15T21:02:37-08:00 home_free=1000G
+essay_400k2_rc=0 2026-12-15T21:03:08-08:00
+phase_essay-400k2 2026-12-15T21:03:08-08:00 home_free=1000G
+needles_rc=0 2026-12-15T21:05:41-08:00
+phase_needles 2026-12-15T21:05:41-08:00 home_free=1000G
+phase_app-ud1-before 2026-12-15T21:05:41-08:00 home_free=1000G
+app_ud1_rc=0 2026-12-15T21:09:23-08:00
+phase_app-ud1-after 2026-12-15T21:09:23-08:00 home_free=1000G
+phase_app-ud2-before 2026-12-15T21:09:23-08:00 home_free=1000G
+app_ud2_rc=0 2026-12-15T21:11:46-08:00
+phase_app-ud2-after 2026-12-15T21:11:46-08:00 home_free=1000G
+phase_app-plan-t0-before 2026-12-15T21:11:46-08:00 home_free=1000G
+app_plan-t0_rc=0 2026-12-15T21:17:19-08:00
+phase_app-plan-t0-after 2026-12-15T21:17:19-08:00 home_free=1000G
+phase_app-plan-t1-s1000-before 2026-12-15T21:17:19-08:00 home_free=1000G
+app_plan-t1-s1000_rc=0 2026-12-15T21:24:41-08:00
+phase_app-plan-t1-s1000-after 2026-12-15T21:24:41-08:00 home_free=1000G
+phase_app-plan-t1-s20261210-before 2026-12-15T21:24:41-08:00 home_free=1000G
+app_plan-t1-s20261210_rc=0 2026-12-15T21:31:44-08:00
+phase_app-plan-t1-s20261210-after 2026-12-15T21:31:44-08:00 home_free=1000G
+phase_app-code-t0-before 2026-12-15T21:31:45-08:00 home_free=1000G
+app_code-t0_rc=0 2026-12-15T21:33:44-08:00
+phase_app-code-t0-after 2026-12-15T21:33:44-08:00 home_free=1000G
+phase_app-code-t1-s20261210-before 2026-12-15T21:33:44-08:00 home_free=1000G
+app_code-t1-s20261210_rc=0 2026-12-15T21:40:19-08:00
+phase_app-code-t1-s20261210-after 2026-12-15T21:40:19-08:00 home_free=1000G
+phase_app-plan-c3-t1-s1000-before 2026-12-15T21:40:20-08:00 home_free=1000G
+app_plan-c3-t1-s1000_rc=0 2026-12-15T21:48:34-08:00
+phase_app-plan-c3-t1-s1000-after 2026-12-15T21:48:34-08:00 home_free=1000G
+phase_final 2026-12-15T21:48:34-08:00 home_free=1000G
+engram_resident_final=100.0%
+64G	/tmp/ww-cmp/benchmarks/results/agents/session-cmp-1214-20261215/cmp/prefix-scratch
+cores_copied=0
+fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=109 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=1 hang=0
+xid_after=0
+rc=0 end 2026-12-15T21:48:46-08:00 home_free=1000G

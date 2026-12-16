@@ -1,4 +1,0 @@
-SH:arm.sh V1 vllm WW_IMAGE=white-whale:6e82f9a
-SH:arm.sh N2 native WW_IMAGE=white-whale:6e82f9a QUALITY=1
-SH:arm.sh V2 vllm WW_IMAGE=white-whale:6e82f9a QUALITY=1
-END
