@@ -16,9 +16,9 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
-## Unreleased
+## v0.2.2
 
-Not in any image yet; production unchanged ([session transient-headroom](benchmarks/reports/session-transient-headroom-20261215.md)).
+Options and fixes on the 1214 pack, no change to defaults: `ghcr.io/theogravity/white-whale:0.2.2` (also `latest`). Measured against vLLM in [session cmp-1214](benchmarks/reports/final-native-vs-vllm-20261215.md); greedy outputs equal the 1214 references on every boot.
 
 - **`WW_TRANSIENT_FLOOR_MIB`** (new, default 0 = off, runtime-switchable): an operator option for prompt-phase VRAM
   margin when other work (a desktop) shares the inference GPUs. It raises the reservation, recovery and preflight
@@ -29,6 +29,8 @@ Not in any image yet; production unchanged ([session transient-headroom](benchma
   - Cost: 768 is the cheap setting (+2.4 % cold 404k prime); 2048 keeps ≥ 1.5 GiB but one 714 MiB sample at +21.5 %
     cold prime and +13.8 % coding prime wall time. Decode and greedy outputs unchanged.
 - **Harness:** `production.env` follows production's `WW_MOE_HEADROOM_MIB=1536` (was 1024).
+- **Pinned drafter experts** (new, off unless a plan has a `draft` list): drafter experts listed in the cold plan get a pinned host copy, so their misses take the async full-bandwidth path. Measured on 1214: drafter misses are rare (0.04–1.5 per step), speed flat; `plans/cold-planning-1214-draft.json` is bundled but not the default ([note](docs/notes/pinned-draft-experts-2026-12-15.md)).
+- **Test runs never touch the GPUs unasked:** unit tests no longer sample GPU memory through `/metrics`, and `tools/ww_build.sh` hides the GPUs from test runs unless the caller sets `CUDA_VISIBLE_DEVICES` (then it takes the GPU job lock).
 
 ## v0.2.1
 
