@@ -16,6 +16,7 @@ White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Fla
 - [Run](#run)
   - [Run without cloning](#run-without-cloning)
   - [Run from a clone](#run-from-a-clone)
+  - [Live dashboard](#live-dashboard)
   - [Next steps](#next-steps)
 - [Operate](#operate)
 - [Project guide](#project-guide)
@@ -384,6 +385,21 @@ AUTH=$(mktemp); printf 'Authorization: Bearer %s\n' "$WW_API_KEY" > "$AUTH"   # 
 curl -fsS http://127.0.0.1:8001/v1/models -H @"$AUTH"
 docker exec -it white-whale white-whale top
 ```
+
+### Live dashboard
+
+The engine ships a terminal dashboard, `white-whale top`: the screenshot at the top of this page. It shows generation and prompt speed, every active request, cache and drafter efficiency, and both GPUs, refreshed every second.
+
+```sh
+# Inside the running engine container (finds the API key itself)
+docker exec -it white-whale white-whale top
+# From another machine or terminal, with the published image (key from the environment)
+docker run --rm -it --network host -e WW_API_KEY ghcr.io/theogravity/white-whale:latest top --base http://127.0.0.1:8001
+```
+
+- **Keys:** left / right arrows switch pages, `?` shows help, `q` quits.
+- **Scripts:** `white-whale top --json` prints one snapshot; `--log FILE.csv` records a time series.
+- Every page, field and option: [dashboard guide](docs/dashboard.md).
 
 ### Next steps
 
