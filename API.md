@@ -111,11 +111,36 @@ read it.
 
 | State | Answer | Other routes |
 |---|---|---|
-| Starting: the port is bound before the model loads | 503 `{"status":"starting","phase":"loading"}`, then `"phase":"warming"` during warm-up | 503 in the path's wire shape, `retry-after: 5`, before any key check (nothing is served yet, so a missing key is not a 401 until the engine serves) |
+| Starting: the port is bound before the model loads | 503 `{"status":"starting","phase":"loading","progress":35,"step":"hot set"}`, then `"phase":"warming"` during warm-up; `progress` and `step` [below](#boot-progress) | 503 in the path's wire shape, `retry-after: 5`, before any key check (nothing is served yet, so a missing key is not a 401 until the engine serves) |
 | Serving | 200, empty body | As documented |
 | Down: the inference thread panicked or exited while serving, a lasting GPU fault (a failed [DSpark](docs/glossary.md#dspark) snapshot or restore with a sticky CUDA error), a sticky CUDA error after a failed step, admission or resume, or a step hang (below) | 503 `{"status":"down","reason":"..."}` | Generation routes 503 (`engine is down: <reason>`); requests in flight end with a 500 or the wire's error event |
 
 - A port that is already taken fails the boot at once, before the model loads.
+
+#### Boot progress
+
+While starting, `/health` carries how far the boot is; the boot log prints the same number.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `progress` | integer 0–99 | Percent of the expected boot time done; never moves back. 100 is not reported here: the engine then serves (200) |
+| `step` | string | The current boot step, one of the table below |
+
+| `step` | Work | Weight (share of a production boot) |
+|---|---|---|
+| `weights` | Pack check, tokenizer, weight mapping, settings | 3 % |
+| `cold plan` | `WW_COLD_PLAN`: pinned host copies of the cold experts (counted per expert) | 26 % |
+| `hot set` | `WW_HOT_PIN`: the other experts uploaded to their GPU (counted per expert) | 46 % |
+| `runtime` | Dense contexts, embedding table, prefix tier | 1 % |
+| `warm-up prompt` | `WW_WARMUP`: the synthetic boot prompt (counted per token) | 19 % |
+| `warm-up decode` | `WW_WARMUP_DECODE`: single-session decode, then the concurrent wave | 5 % |
+
+- The weights are the steps' shares of a production boot on the workstation (2026-12-16, 1214 pack, 86 s from the
+  bind to serving), so the percentage moves about linearly in time. A cold page cache makes the expert steps longer.
+- A step the boot does not run (no cold plan, no hot pin, no warm-up) leaves the total; the percentage jumps forward.
+- The log line: `boot: 35% (hot set 3,680/10,460 experts, 41 s, about 70 s left)`, one per 5 %, at most one every 2 s,
+  plus the first line and `boot: 100% (ready, 86 s)` just before `serving ...`. The estimate left is the elapsed
+  time scaled by the remaining share.
 - `WW_FAULT_EXIT_SECONDS` (default 30, [CONFIGURATION.md](CONFIGURATION.md)) after going down, the listener stops
   and the process exits non-zero, so `restart: always` restarts the engine.
   - 0 keeps it up and only reports.

@@ -48,6 +48,7 @@ fn sample(m: &Value, at: Instant, unix_ms: u128, gpu: bool) -> Sample {
             ms: 0.4,
             error: None,
             via_metrics: false,
+            starting: None,
         }),
     }
 }
@@ -894,6 +895,7 @@ fn errors_page_events_and_health() {
         ms: 3000.0,
         error: Some("connection refused".into()),
         via_metrics: false,
+        starting: None,
     });
     app.push(s);
     app.page = Page::Errors;
@@ -2041,6 +2043,7 @@ fn status_strip_says_why() {
             ms: 1.0,
             error: None,
             via_metrics: false,
+            starting: None,
         });
     }
     assert_eq!(reason(&app), ("DOWN", "health 503".to_string()));
@@ -2054,6 +2057,26 @@ fn status_strip_says_why() {
         "{}",
         ui::render_text(&app, 120, 40)
     );
+    // STARTING: `/health` 503 `starting` with the boot progress (the `/metrics` 503 is no DOWN then).
+    let body = serde_json::json!({"status":"starting","phase":"loading","progress":35,"step":"hot set"});
+    let starting = ww_top::client::Starting::from_body(&body).unwrap();
+    assert_eq!((starting.short(), starting.detail()), ("starting 35%".into(), "35% hot set".into()));
+    let old = serde_json::json!({"status":"starting","phase":"warming"});
+    assert_eq!(ww_top::client::Starting::from_body(&old).unwrap().detail(), "warming");
+    assert!(ww_top::client::Starting::from_body(&serde_json::json!({"status":"down"})).is_none());
+    if let Some(s) = app.last.as_mut() {
+        s.status = ww_top::client::Status::Error("/metrics: HTTP 503".into());
+        s.health = Some(ww_top::client::Health {
+            code: Some(503),
+            ms: 1.0,
+            error: None,
+            via_metrics: false,
+            starting: Some(starting),
+        });
+    }
+    assert_eq!(reason(&app), ("STARTING", "35% hot set".to_string()));
+    let t = ui::render_text(&app, 120, 40);
+    assert!(t.contains("━━ STARTING · 35% hot set") && t.contains("starting 35%"), "{t}");
     // Several: the most severe first, +N for the rest.
     let app = set(&|v| {
         v["waiting"] = 2.into();
