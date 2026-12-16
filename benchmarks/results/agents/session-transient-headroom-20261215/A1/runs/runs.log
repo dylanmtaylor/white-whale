@@ -1,0 +1,27 @@
+2026-12-15T12:10:26-08:00 A1 holding; /home free 1002G
+2026-12-15T12:10:26-08:00 start gf
+2026-12-15T12:18:04-08:00 end gf rc=0
+2026-12-15T12:18:04-08:00 A1 planning greedy, turn steps on at boot: 04b240a7b7a0 plan-configurator-state=f8a4e6e89adc plan-dashboard-spec=8b0c2c4a84fa plan-fastapi-review=39f1ac41155e plan-rust-async=43040ccb28b9 :: tok/s 199.36 app_steps 26609 metric_steps 26609 hashes {'plan-configurator-state': 'f8a4e6e89adc', 'plan-fastapi-review': '39f1ac41155e', 'plan-rust-async': '43040ccb28b9', 'plan-dashboard-spec': '8b0c2c4a84fa'} misses 133731 misses/step 5.026 fetch_split/step 4.244 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 2082 resident 12902 capacity 12902
+2026-12-15T12:18:04-08:00 start t1-A-s1000-0-W
+2026-12-15T12:22:11-08:00 end t1-A-s1000-0-W rc=0
+2026-12-15T12:22:11-08:00 A1 t1-A-s1000-0-W tok/s 201.78 app_steps 14319 metric_steps 14319 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 69968 misses/step 4.886 fetch_split/step 4.08 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 2178 resident 12902 capacity 12902
+2026-12-15T12:22:11-08:00 start t1-B-s1000-0-W
+2026-12-15T12:25:25-08:00 end t1-B-s1000-0-W rc=0
+2026-12-15T12:25:25-08:00 A1 t1-B-s1000-0-W tok/s 176.88 app_steps 11457 metric_steps 11457 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 39400 misses/step 3.439 fetch_split/step 2.959 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 3420 resident 12902 capacity 12902
+2026-12-15T12:25:25-08:00 start t1-A-s1000-1-M
+2026-12-15T12:29:25-08:00 end t1-A-s1000-1-M rc=0
+2026-12-15T12:29:25-08:00 A1 t1-A-s1000-1-M tok/s 202.15 app_steps 14304 metric_steps 14304 hashes {'plan-configurator-state': 'fbdca9a1721d', 'plan-rust-async': 'e7442185ebfb'} misses 68453 misses/step 4.786 fetch_split/step 4.021 spec {'steps': 13866, 'proposed': 45175, 'accepted': 29872} cap_free_mib 3182 resident 12902 capacity 12902
+2026-12-15T12:29:25-08:00 start t1-B-s1000-1-M
+2026-12-15T12:32:34-08:00 end t1-B-s1000-1-M rc=0
+2026-12-15T12:32:34-08:00 A1 t1-B-s1000-1-M tok/s 176.57 app_steps 11443 metric_steps 11443 hashes {'plan-fastapi-review': '2350a86a9189', 'plan-dashboard-spec': '3259af1b24ba'} misses 42358 misses/step 3.702 fetch_split/step 3.191 spec {'steps': 11009, 'proposed': 32351, 'accepted': 19769} cap_free_mib 2864 resident 12902 capacity 12902
+2026-12-15T12:32:34-08:00 start t1-A-s20261210-2-M
+2026-12-15T12:35:48-08:00 end t1-A-s20261210-2-M rc=0
+2026-12-15T12:35:48-08:00 A1 t1-A-s20261210-2-M tok/s 190.74 app_steps 11256 metric_steps 11256 hashes {'plan-configurator-state': 'aed12b596d9c', 'plan-rust-async': '373e9c0bde76'} misses 44575 misses/step 3.96 fetch_split/step 3.407 spec {'steps': 10913, 'proposed': 34820, 'accepted': 22565} cap_free_mib 2316 resident 12559 capacity 12902
+2026-12-15T12:35:48-08:00 start t1-B-s20261210-2-M
+2026-12-15T12:39:51-08:00 end t1-B-s20261210-2-M rc=0
+2026-12-15T12:39:51-08:00 A1 t1-B-s20261210-2-M tok/s 174.24 app_steps 14641 metric_steps 14641 hashes {'plan-fastapi-review': 'e478b45f5988', 'plan-dashboard-spec': '58e4007bc79b'} misses 44411 misses/step 3.033 fetch_split/step 2.652 spec {'steps': 14109, 'proposed': 40071, 'accepted': 24595} cap_free_mib 2252 resident 12902 capacity 12902
+2026-12-15T12:39:51-08:00 start cg
+2026-12-15T12:40:43-08:00 end cg rc=0
+2026-12-15T12:40:44-08:00 A1 cg tok/s 561.9524825569852 app_steps None metric_steps 1009 hashes {} misses 43399 misses/step 43.012 fetch_split/step 22.042 spec {'steps': 0, 'proposed': 0, 'accepted': 0} cap_free_mib 5556 resident 12902 capacity 12902
+2026-12-15T12:40:44-08:00 A1 fatal-grep lines: 255; full log: OOM retries 79 (kernel-scratch 29), exhausted 0, floor passes 0, scratch recoveries 175; xid=0
+2026-12-15T12:40:44-08:00 release: all runs done

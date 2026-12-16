@@ -299,6 +299,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_EXPERT_BALANCE_BIAS", &["-8", "-1", "0", "1", "2", "8"]),
         ("WW_MOE_CACHE_MAX_GIB", &["1", "80", "96", "1024"]),
         ("WW_MOE_CACHE_ADAPTIVE_RESERVE_MIB", &["0", "1", "2048", "4097", "65536"]),
+        ("WW_TRANSIENT_FLOOR_MIB", &["0", "1", "768", "1536", "4097", "65536"]),
         ("WW_DECODE_GRAPH", &["0", "1", "2"]),
         ("WW_IDLE_OWN_OUTPUT", &["0", "1", "solo"]),
         ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", &["0", "1", "4096", "4097", "16384", "524288"]),
@@ -557,7 +558,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
         &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK, &PDL, &DECODE_FUSE,
         &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING, &DECODE_GRAPH, &RESIDENT_DISPATCH,
-        &MOE_CACHE_ADAPTIVE, &MOE_CACHE_MAX_GIB, &MOE_CACHE_ADAPTIVE_RESERVE_MIB,
+        &MOE_CACHE_ADAPTIVE, &MOE_CACHE_MAX_GIB, &MOE_CACHE_ADAPTIVE_RESERVE_MIB, &TRANSIENT_FLOOR_MIB,
         &PREFIX_SHARE_EXTENT, &PROMPT_ORDER, &PREFIX_EVICT, &PREFIX_EVICT_BURST_S, &PREFIX_PROTECT_LAST,
         &PREFIX_RESTORE_ASYNC, &PREFIX_RESTORE_READERS, &PREFIX_CHECKSUM, &AGENT_TEXT_CACHE_MIB,
         &PREFIX_RESTORE_DIRECT, &PREFIX_RESTORE_CHUNK_MIB, &PREFIX_RESTORE_HASH_THREADS, &PREFIX_QUEUE_PIN,
@@ -1443,6 +1444,29 @@ fn adaptive_cache_cap_flags_switch_at_runtime() {
     assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!(now(), boot);
     assert_eq!((MOE_CACHE_ADAPTIVE.get(), MOE_CACHE_MAX_GIB.get(), MOE_CACHE_ADAPTIVE_RESERVE_MIB.get()), (None, None, None));
+}
+
+/// `WW_TRANSIENT_FLOOR_MIB` reaches the transient allocation paths' reader
+/// (src/moe/transient_floor.rs `bytes`) as the boot parse would, with sessions
+/// resident (not idle-only); unset = off; a reset returns to the boot value;
+/// invalid values are refused.
+#[test]
+fn transient_floor_switches_at_runtime() {
+    use crate::moe::transient_floor::bytes as now;
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = now();
+    assert!(matches!(adopt_global(&[("WW_TRANSIENT_FLOOR_MIB", "1536")], true), Outcome::Applied { .. }), "not idle-only");
+    assert_eq!(now(), 1536 << 20);
+    assert_eq!(TRANSIENT_FLOOR_MIB.get(), Some(1536));
+    assert!(matches!(adopt_global(&[("WW_TRANSIENT_FLOOR_MIB", "")], false), Outcome::Applied { .. }));
+    assert_eq!(now(), 0, "unset = off");
+    for bad in ["-1", "1.5", "1G", "01", "65537"] {
+        let e = global().parse(&set(&[("WW_TRANSIENT_FLOOR_MIB", bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("WW_TRANSIENT_FLOOR_MIB={bad:?} is invalid")), "{e}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(now(), boot);
+    assert_eq!(TRANSIENT_FLOOR_MIB.get(), None);
 }
 
 // ---- docs/notes/burst-ttft-and-share-extents-2026-12-13.md ----------------

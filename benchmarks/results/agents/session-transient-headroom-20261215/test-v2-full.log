@@ -1,0 +1,1207 @@
+ww_build: 14:21:06 waiting 0 min: another build uses the target directory /home/theo/.cache/white-whale-target
+ww_build: 14:21:08 starting after 2 s of waiting
+ww_build: 14:21:08 test run: compiling first (frozen in windows), then the tests unfrozen once no GPU session is in progress (WW_BUILD_NO_FREEZE_TESTS=1)
+ww_build: 14:21:08 running in scope ww-build-2472498-1797373266.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target
+   Compiling white-whale v0.1.0 (/tmp/ww-hr)
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: variable does not need to be mutable
+    --> src/chat.rs:1408:13
+     |
+1408 |         let mut feed = |events: Vec<Delta>, out: &mut Parsed| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+warning: `white-whale` (bin "white-whale" test) generated 1 warning (run `cargo fix --bin "white-whale" -p white-whale --tests` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 35.33s
+  Executable unittests src/main.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/e19cfc8a03f4a595/out/white_whale-e19cfc8a03f4a595)
+  Executable tests/engine_top.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/dd9d756805cc1daf/out/engine_top-dd9d756805cc1daf)
+  Executable tests/hop_fusion_stage0.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/ed45cfe792232730/out/hop_fusion_stage0-ed45cfe792232730)
+  Executable tests/nvcc_cache.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/efa84d5e0bc9c750/out/nvcc_cache-efa84d5e0bc9c750)
+ww_build: 14:21:45 running in scope ww-build-2472498-1797373266-tests.scope (MemoryHigh 24G, MemoryMax 32G) target /home/theo/.cache/white-whale-target, not frozen (test run)
+warning: variable does not need to be mutable
+    --> src/chat.rs:1408:13
+     |
+1408 |         let mut feed = |events: Vec<Delta>, out: &mut Parsed| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `encode` is never used
+   --> src/chat.rs:179:12
+    |
+137 | impl Prompt {
+    | ----------- method in this implementation
+...
+179 |     pub fn encode(
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: constant `RUNTIME_PROMPT_NUMERICS` is never used
+   --> src/prefix.rs:243:18
+    |
+243 | pub(crate) const RUNTIME_PROMPT_NUMERICS: &[&str] = &[
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale" test) generated 1 warning (run `cargo fix --bin "white-whale" -p white-whale --tests` to apply 1 suggestion)
+warning: `white-whale` (bin "white-whale") generated 5 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running unittests src/main.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/e19cfc8a03f4a595/out/white_whale-e19cfc8a03f4a595)
+
+running 1037 tests
+test api::conformance_tests::capture_api_fixtures ... ignored, fixture capture: writes tests/fixtures/api
+test api::conformance_tests::capture_legacy_shapes ... ignored, golden capture: run on the pre-change tree only
+test api::conformance_tests::api_md_lists_every_route ... ok
+test api::conformance_tests::model_aliases_parse_star_and_skip_the_canonical_id ... ok
+test api::conformance_tests::model_entries_carry_the_pack_without_changing_the_id ... ok
+test api::context_tests::client_tag_default_follows_the_key ... ok
+test api::conformance_tests::anthropic_stream_pings_after_message_start_and_reports_cache_reads ... ok
+test api::conformance_tests::forced_tool_choice_is_refused_with_an_explanation ... ok
+test api::conformance_tests::deepseek_chat_defaults_to_no_thinking_and_reasoner_always_thinks ... ok
+test api::conformance_tests::anthropic_input_plus_cache_read_is_the_whole_prompt ... ok
+test api::conformance_tests::dropped_tools_header_is_absent_when_nothing_was_dropped ... ok
+test api::conformance_tests::deepseek_style_paths_serve_the_same_wires ... ok
+test api::conformance_tests::media_blocks_become_placeholders_and_server_tool_history_is_skipped ... ok
+test api::conformance_tests::canonical_id_openai_and_anthropic_shapes_match_the_legacy_golden ... ok
+test api::conformance_tests::models_list_satisfies_openai_and_anthropic_clients ... ok
+test api::context_tests::overflow_is_json_before_streaming_or_admission_and_count_still_works ... ok
+test api::context_tests::text_cache_matches_full_encoding_across_edits_and_template_controls ... ok
+test api::context_tests::full_window_fits_and_shortened_output_limits_reach_worker_and_client ... ok
+test api::conformance_tests::codex_0_173_request_is_accepted_with_namespace_tools ... ok
+test api::context_tests::write_ww_top_engine_fixture ... ignored, fixture writer: run after a /metrics shape change
+test api::context_tests::thinking_temperature_fields_are_read_per_wire_and_range_checked ... ok
+test api::conformance_tests::context_overflow_per_wire_including_the_responses_stream_failure ... ok
+test api::http_server::tests::a_stalled_write_expires_in_flight_too ... ok
+test api::conformance_tests::responses_non_stream_returns_reasoning_message_and_function_call_items ... ok
+test api::conformance_tests::responses_stream_events_follow_the_codex_order_with_sequence_numbers ... ok
+test api::http_server::tests::deadlines_never_apply_while_a_request_is_in_flight ... ok
+test api::conformance_tests::unknown_paths_and_methods_answer_json_in_the_path_wire ... ok
+test api::conformance_tests::openai_wires_default_to_the_window_and_honour_ww_default_max_tokens ... ok
+test api::conformance_tests::namespaced_calls_carry_their_namespace ... ok
+test api::http_server::tests::limits_parse_defaults_off_and_bad_values ... ok
+test api::live::tests::client_tag_from_metadata_or_user ... ok
+test api::live::tests::decode_ms_counts_resident_time_from_the_first_token ... ok
+test api::live::tests::ewma_tracks_a_steady_rate_and_decays_when_idle ... ok
+test api::conformance_tests::openai_chat_non_stream_and_stream_carry_usage_details_and_cached_tokens ... ok
+test api::live::tests::histogram_buckets_by_upper_bound ... ok
+test api::live::tests::ring_percentiles_nearest_rank_and_wrap ... ok
+test api::live::tests::table_lifecycle_and_finished_bound ... ok
+test api::liveness::tests::fault_exit_parses_default_zero_and_rejects_garbage ... ok
+test api::conformance_tests::server_tools_are_rejected_by_default_and_dropped_on_request ... ok
+test api::liveness::tests::first_reason_wins_and_health_turns_503 ... ok
+test api::conformance_tests::committed_api_fixtures_match_fresh_captures ... ok
+test api::conformance_tests::requested_alias_is_echoed_and_unknown_ids_are_404_in_each_wire_shape ... ok
+test api::liveness_tests::a_disconnect_before_admission_is_a_cancellation ... ok
+test api::liveness_tests::a_disconnect_between_steps_is_a_cancellation ... ok
+test api::liveness_tests::a_disconnect_during_a_step_is_a_cancellation ... ok
+test api::liveness_tests::a_gpu_fault_refuses_queued_requests_with_engine_down ... ok
+test api::liveness_tests::a_non_sticky_admission_error_fails_only_its_request ... ok
+test api::liveness_tests::a_panicking_handler_answers_a_json_500 ... ok
+test api::liveness_tests::a_panicking_worker_turns_health_503_and_answers_every_request ... ok
+test api::liveness_tests::a_poisoned_metrics_lock_does_not_break_later_requests ... ok
+test api::conformance_tests::oversized_bodies_get_413 ... ok
+test api::liveness_tests::a_sticky_cuda_error_marks_the_engine_down ... ok
+test api::liveness_tests::a_sticky_error_at_admission_marks_the_engine_down ... ok
+test api::live::tests::snapshot_cost ... ok
+test api::liveness_tests::a_stop_with_a_healthy_inference_thread_joins_with_status_0 ... ok
+test api::liveness_tests::a_capture_pause_suspends_the_step_watchdog ... ok
+test api::liveness_tests::a_fault_during_the_drain_takes_the_fault_exit ... ok
+test api::liveness_tests::key_compare_matches_only_the_exact_key ... ok
+test api::http_server::tests::a_client_that_stops_reading_is_closed_by_the_write_deadline ... ok
+test api::liveness_tests::the_stuck_fault_exit_reports_the_prefix_flush ... ok
+test api::request_errors::tests::classifies_out_of_memory_and_counts_by_class ... ok
+test api::request_errors::tests::line_carries_id_phase_class_and_text ... ok
+test api::scheduler::prefix_overlap_tests::overlap_counts_unrestored_rows_once_and_requires_compatible_pending_points ... ok
+test api::semantics_tests::a_malformed_or_unterminated_tool_call_is_answer_text_on_every_wire ... ok
+test api::semantics_tests::a_stop_held_back_at_the_output_limit_ends_the_answer_on_every_wire ... ok
+test api::semantics_tests::a_stop_in_the_answer_ends_it_with_the_reasoning_complete_on_every_wire ... ok
+test api::semantics_tests::a_stop_inside_a_malformed_tool_call_ends_the_answer_on_every_wire ... ok
+test api::semantics_tests::a_stop_inside_a_tool_call_is_not_triggered_on_any_wire ... ok
+test api::semantics_tests::a_stop_inside_the_reasoning_is_not_triggered_on_any_wire ... ok
+test api::semantics_tests::responses_honours_seed_stop_n_and_chat_template_kwargs ... ok
+test api::semantics_tests::the_open_server_warning_names_the_output_cap ... ok
+test api::liveness::tests::fault_shutdown_fires_after_the_grace_and_only_when_enabled ... ok
+test api::liveness_tests::a_stop_with_a_stuck_inference_thread_hard_exits_with_status_0 ... ok
+test api::shutdown::tests::drain_parses_default_zero_and_rejects_garbage ... ok
+test api::liveness_tests::a_stalled_step_with_pending_work_marks_the_engine_down_at_the_bound ... ok
+test api::startup::tests::a_taken_port_fails_the_bind_before_loading ... ok
+test api::startup::tests::starting_answers_503_until_ready ... ok
+test api::http_server::tests::a_slow_header_client_is_dropped ... ok
+test api::context_tests::metrics_client_tag_is_null_when_disabled ... ok
+test api::context_tests::metrics_dashboard_fields_have_the_documented_types ... ok
+test api::tests::a_panicking_worker_answers_queued_flag_requests ... ok
+test api::conformance_tests::every_listed_route_is_served ... ok
+test api::tests::a_queue_pin_is_held_until_admission_and_released_with_the_job ... ok
+test api::tests::backed_up_stream_expires_without_waiting_on_the_compute_thread ... ok
+test api::tests::continuous_admission_bounds_slots_and_isolates_a_failing_row ... ok
+test api::tests::foreground_arrivals_and_shutdown_preempt_idle_prefill ... ok
+test api::tests::admin_routes_are_absent_when_disabled ... ok
+test api::tests::metrics_carry_the_runtime_flag_generation_and_block ... ok
+test api::context_tests::metrics_row_reports_the_thinking_temperature ... ok
+test api::tests::full_backing_keeps_residents_runnable_and_bounds_failed_eviction_attempts ... ok
+test api::tests::prefix_wait_admits_unrelated_arrivals_past_held_requests_and_releases_on_decode ... ok
+test api::context_tests::think_style_fields_are_read_per_wire_and_validated ... ok
+test api::tests::prefix_wait_holds_high_budget_tools_through_completion_once_per_follower ... ok
+test api::tests::prefix_wait_releases_in_same_admission_pass_as_unrelated_decoder_resume ... ok
+test api::context_tests::metrics_spec_split_adds_up_to_the_draft_totals ... ok
+test api::context_tests::think_style_matches_the_client_side_spelling ... ok
+test api::tests::prefix_wait_releases_backpressured_and_suspended_donors ... ok
+test api::tests::spec_accept_metrics_are_absent_unless_counted ... ok
+test api::tests::spec_width_metrics_are_absent_unless_the_solo_width_is_on ... ok
+test api::tests::releasing_small_tickets_does_not_retry_an_oversized_resident_every_round ... ok
+test api::tests::slow_stream_pauses_only_its_own_session ... ok
+test api::context_tests::metrics_row_reports_the_think_style ... ok
+test api::tests::unreadable_and_cancelled_swap_handles_release_and_leave_peers_running ... ok
+test api::context_tests::metrics_show_a_request_row_during_a_streamed_response ... ok
+test api::tests::prefix_wait_skips_independent_warm_and_long_prose ... ok
+test api::thinking_temperature_tests::a_runtime_change_applies_from_the_next_step ... ok
+test api::tests::twelve_live_requests_take_fair_prefill_and_decode_quanta_across_both_tiers ... ok
+test api::thinking_temperature_tests::a_tiny_temperature_is_greedy_on_every_wire ... ok
+test api::tests::prefix_wait_releases_on_timeout_and_cancellation ... ok
+test api::thinking_temperature_tests::an_unclosed_thinking_segment_samples_everything_at_the_thinking_value ... ok
+test api::http_server::tests::idle_keep_alive_and_stalled_bodies_are_closed ... ok
+test attention::cp_index::tests::block_geometry_keeps_pairs_and_candidate_blocks_whole ... ok
+test attention::cp_index::tests::candidate_blocks_merge_equals_unsharded_block_ranking ... ok
+test api::thinking_temperature_tests::history_containing_the_boundary_does_not_end_the_segment ... ok
+test attention::cp_index::tests::cuda_cp_index_matches_the_unsharded_scan ... ignored, needs two peer-accessible GPUs (CUDA devices 0 and 1)
+test attention::cp_index::tests::descriptors_match_the_native_layout ... ok
+test attention::cp_index::tests::first_shard_allocation_leaves_room_for_the_next_block ... ok
+test attention::cp_index::tests::only_the_width_independent_scorer_splits ... ok
+test attention::cp_index::tests::order_key_matches_total_cmp_then_earlier_position ... ok
+test attention::cp_index::tests::candidate_merge_equals_unsharded_selection_with_ties ... ok
+test attention::cp_index::tests::protocol_joins_the_peer_on_every_failure ... ok
+test attention::cp_index::tests::protocol_model_detects_a_shard_write_without_the_drain - should panic ... ok
+test attention::cp_index::tests::protocol_model_detects_a_missing_join - should panic ... ok
+test attention::cp_index::tests::block_ownership_partitions_every_history ... ok
+test attention::cp_index::tests::shard_truncate_rolls_back_mid_block_and_resyncs ... ok
+test attention::cp_index::tests::protocol_orders_peer_reads_candidate_writes_reallocs_and_reclaims ... ok
+test attention::cp_index::tests::side_tiles_cover_the_batch_within_the_key_budget ... ok
+test attention::dense_group_tests::decode_dense_groups_follow_the_data_dependencies ... ok
+test attention::index_batch::gpu_tests::cuda_index_select_batch_matches ... ignored, requires WW_TEST_DEVICE
+test attention::dense_group_tests::dense_groups_reject_dependent_projections ... ok
+test attention::index_batch::gpu_tests::cuda_index_select_radix_matches ... ignored, requires WW_TEST_DEVICE
+test attention::index_batch::tests::budget_parses_mib ... ok
+test attention::index_batch::tests::fp8_scorers_are_not_batched ... ok
+test attention::index_batch::tests::groups_respect_budget_and_job_cap ... ok
+test attention::index_batch::tests::job_layout_matches_native ... ok
+test attention::dense_group_tests::grouped_call_sites_match_the_analysis ... ok
+test attention::index_batch::tests::rank_keys_are_unique_and_nonzero_when_visible ... ok
+test attention::index_batch::tests::rescue_buffers_hold_every_pass ... ok
+test attention::index_batch::tests::session_jobs_pack_the_device_select_tiles ... ok
+test attention::index_batch::tests::workspace_bytes_cover_the_scorer_and_selection ... ok
+test attention::prompt_index::tests::cuda_prompt_index_v2_matches ... ignored, requires WW_TEST_DEVICE(S) on RTX PRO 6000s; ~10 GB per GPU
+test attention::prompt_index::tests::flag_values ... ok
+test attention::prompt_index::tests::plan_switches_only_dense_tiles ... ok
+test attention::prompt_index::tests::rows_fill_the_budget ... ok
+test attention::prompt_index::tests::tile_bytes_match_native ... ok
+test attention::snapshot::tests::cuda_prefix_then_live_rotation_round_trip_wrapped_rings_and_compressed_rows ... ignored, set WW_TEST_DEVICE to a visible inference GPU
+test attention::snapshot::tests::cuda_restore_profile_completes_once_after_the_last_successful_install ... ignored, requires both inference GPUs
+test api::conformance_tests::auth_is_open_without_a_key_and_enforced_per_wire_with_one ... ok
+test attention::index_batch::tests::radix_model_selects_the_exact_candidate_blocks ... ok
+test api::thinking_temperature_tests::off_is_the_request_temperature_on_every_step ... ok
+test attention::snapshot::tests::prefix_rows_share_the_image_until_mutated_or_released ... ok
+test attention::snapshot::tests::snapshot_round_trip_checks_position_sizes_and_order ... ok
+test attention::snapshot::tests::restore_profile_counts_only_initialized_gpu_payloads ... ok
+test attention::tests::batched_mqa_selects_large_contiguous_scans ... ok
+test attention::tests::attention_growth_retries_only_failed_malloc ... ok
+test attention::tests::cuda_checkpoint_compressor_matches_across_split_pairs ... ignored, requires WW_TEST_PACK and both inference GPUs
+test attention::tests::cuda_checkpoint_prefill_pool_pairs_preserves_cache_and_orphans ... ignored, requires WW_TEST_PACK and both inference GPUs
+test attention::tests::cuda_fast_attn_v2_matches_v1 ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test attention::tests::cuda_fast_attn_v3_matches_v1 ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test attention::tests::cuda_fast_attn_v3_matches_v2 ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test attention::tests::cuda_flash_head_parallel_lse_leaves_window_indices_intact ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_flash_mla_matches_cpu_mean_and_scalar_attention ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_flash_pair_error_drains_submitted_owner_and_peer_work ... ignored, requires two CUDA devices
+test attention::tests::cuda_grouped_attention_matches_live_spans_and_retires_only_failed_state ... ignored, requires WW_TEST_PACK and both inference GPUs
+test attention::tests::cuda_grouped_sparse_fast_matches_per_session ... ignored, requires WW_TEST_DEVICE
+test attention::tests::cuda_index_512k_timing_and_parity ... ignored, compares full 512k index selection timing on WW_TEST_DEVICE
+test attention::tests::changed_key_history_receives_a_new_peer_identity ... ok
+test attention::tests::cuda_index_fp8_preserves_query_exponent_and_mixed_fallback_rows ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_index_matches_cpu_ranking_across_causal_thresholds ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_index_mma_matches_quantized_scores ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_index_packed_scores_match_scalar_bits ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_index_score_epilogue_matches_mode3 ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_index_signed_heads_resolve_close_cutoff_and_exact_ties ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_markov_tree_matches_host_chain_and_runner_up ... ignored, requires WW_TEST_DEVICE
+test attention::tests::cuda_multirow_index_scores_match_mode2_bit_for_bit ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_normalization_rope_and_quantization_match_reference ... ignored, set WW_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal
+test attention::tests::cuda_peer_index_matches_local_tiles_and_handles_changed_history ... ignored, needs WW_TEST_PACK and two peer-accessible inference GPUs
+test attention::tests::cuda_peer_index_stage_timing ... ignored, times real prompt index scans on both inference GPUs
+test attention::tests::cuda_pool_pairs_matches_cpu_weighted_values_and_packed_bytes ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_qkv_prep_fuse_matches ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_resident_compressor_bytes_match_restored_and_rejected_prefixes ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_sparse_fast_split_kv_merge_matches_single_pass ... ignored, requires WW_TEST_DEVICE
+test attention::tests::cuda_sparse_fast_tree_matches_host_mean ... ignored, requires WW_TEST_DEVICE
+test attention::tests::cuda_sparse_places_compressed_values_after_masked_window_columns ... ignored, set WW_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal
+test attention::tests::cuda_tensor_core_sparse_matches_scalar_and_rowwise_verification ... ignored, set WW_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal
+test attention::tests::cuda_tp_head_split_attention_matches_single_gpu ... ignored, requires WW_TEST_DEVICE (and optionally WW_TEST_PEER) on inference GPUs
+test attention::tests::cuda_tree_attention_matches_the_chain_layout_and_the_masked_mean ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test attention::tests::cuda_tree_copy_and_pick_remap ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test attention::tests::cuda_upload_stream_matches_legacy ... ignored, requires WW_TEST_PACK, both inference GPUs and the production grouping flags
+test attention::tests::cuda_window_wrap_snapshot_and_speculative_rewind ... ignored, set WW_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal
+test api::thinking_temperature_tests::the_boundary_cut_is_set_only_while_the_values_differ ... ok
+test attention::tests::fast_attn_v2_flag_accepts_only_one ... ok
+test attention::tests::fast_attn_v3_flag_accepts_only_one ... ok
+test attention::tests::fast_attn_v2_plan_matches_v1_grids_and_fits_sm120 ... ok
+test attention::tests::fast_attn_v3_min_rows_parse_matches_the_flag_encoding ... ok
+test attention::tests::fast_attn_v3_row_threshold_dispatch ... ok
+test attention::tests::fast_attn_v3_plan_shares_head_groups_and_fits_sm120 ... ok
+test attention::tests::fast_attn_version_resolution ... ok
+test attention::tests::fast_group_scratch_layout_is_ordered ... ok
+test attention::tests::flash_pair_retires_partial_submissions_before_reusing_page_state ... ok
+test attention::tests::flash_prefill_workspace_bounds_query_tiles_and_repacked_history ... ok
+test attention::tests::fp_quant_rounding_and_packed_scales ... ok
+test attention::tests::graph_freqs_rows_and_padding ... ok
+test attention::tests::graph_table_layout ... ok
+test attention::tests::host_snapshot_branches_from_an_unfinished_pair ... ok
+test attention::tests::multirow_index_mode_needs_a_shared_dense_scan ... ok
+test attention::tests::only_state_continuity_and_session_memory_errors_are_request_local ... ok
+test attention::tests::pair_plan_honors_the_saved_orphan ... ok
+test attention::tests::prefill_column_layout_is_independent_of_chunk_size ... ok
+test attention::tests::pooling_across_unaligned_chunks_is_identical_to_prefill ... ok
+test attention::tests::qkv_prep_dispatch_launches_and_plan ... ok
+test attention::tests::qkv_prep_fuse_flag_accepts_only_one ... ok
+test attention::tests::score_epilogue_flag_selects_the_relay_only_for_mode5 ... ok
+test attention::tests::six_full_sessions_reserve_only_their_live_compressed_bytes ... ok
+test attention::tests::source_ratios_cover_every_source ... ok
+test attention::tests::tree_pending_row_and_move_row_bounds ... ok
+test attention::tests::tree_position_predicate_floor_and_parity ... ok
+test attention::tests::two_stage_index_keeps_newest_partial_block ... ok
+test attention::tests::verification_restores_compressed_bytes_and_each_possible_pending_pair ... ok
+test chat::tests::a_resent_response_renders_as_own_output_reuse_assumes ... ok
+test attention::snapshot::tests::rotation_preserves_prefill_span_capacity_and_committed_pairs ... ok
+test chat::tests::a_stop_that_may_open_a_calls_block_is_held_back ... ok
+test attention::index_batch::tests::radix_model_selects_the_exact_top_512 ... ok
+test chat::tests::disabled_tools_cannot_emit_an_executable_call ... ok
+test chat::tests::finishes_partial_literal_without_losing_characters ... ok
+test attention::tests::flash_lse_writes_stay_below_window_indices ... ok
+test chat::tests::codex_0_173_request_flattens_namespace_tools_into_the_prompt ... ok
+test chat::tests::grounding_markers_are_split_only_in_assistant_text ... ok
+test chat::tests::main_regressions_stop_in_reasoning_and_malformed_call_error ... ok
+test chat::tests::malformed_or_unterminated_tool_calls_are_returned_as_text ... ok
+test chat::tests::media_placeholders_reach_the_rendered_prompt ... ok
+test chat::tests::recipe_effort_aliases ... ok
+test chat::tests::render_requests_for_replay ... ignored, offline helper: needs WW_RENDER_IN, WW_RENDER_OUT and WW_TEST_PACK
+test chat::tests::responses_carries_the_common_fields ... ok
+test chat::tests::responses_input_folds_reasoning_and_calls_into_one_assistant_turn ... ok
+test chat::tests::responses_refuses_stored_state_and_unknown_items ... ok
+test chat::tests::screen_tools_keeps_function_tools_per_wire ... ok
+test chat::tests::split_markers_unicode_and_tool_json ... ok
+test chat::tests::grounding_markers_follow_the_1214_reference_segments ... ok
+test chat::tests::stop_sequences_apply_to_the_answer_only ... ok
+test chat::tests::the_own_output_prompt_proof_reads_the_rendered_template ... ok
+test chat::tests::thinking_defaults_follow_the_requested_alias ... ok
+test chat::tests::tool_results_are_rendered_in_call_order ... ok
+test chat::tests::whitespace_reasoning_renders_as_empty_with_own_output_on ... ok
+test api::thinking_temperature_tests::the_request_field_wins_over_the_flag ... ok
+test chat::text_cache_tests::concurrent_inserts_share_the_same_retained_entry ... ok
+test api::thinking_temperature_tests::thinking_disabled_on_the_wire_makes_the_flag_inert ... ok
+test chat::text_cache_tests::text_cache_budget_parses_like_the_flag ... ok
+test chat::text_cache_tests::tokenize_speed ... ignored
+test chat::think_style_tests::multi_turn_with_tool_calls ... ok
+test chat::think_style_tests::no_double_injection ... ok
+test chat::think_style_tests::no_injection_without_thinking ... ok
+test chat::think_style_tests::none_renders_the_plain_template ... ok
+test chat::think_style_tests::responses_instructions_get_the_text ... ok
+test chat::think_style_tests::system_prompt_spellings ... ok
+test chat::think_style_tests::terse_prepends_the_text_to_the_system_prompt_of_a_thinking_request ... ok
+test chat::think_style_tests::terse_with_tools_matches_a_client_sent_system_prompt ... ok
+test cli_tests::engine_cli_unchanged_and_top_listed ... ok
+test cli_tests::own_name_is_dropped_once ... ok
+test copy_hide::tests::cuda_prefill_copy_hide_copies_match ... ignored, requires two peer-capable CUDA devices
+test copy_hide::tests::flag_parsing_is_strict_and_slices_are_bounded ... ok
+test copy_hide::tests::handoff_rows_use_256_byte_granules ... ok
+test attention::tests::tree_commit_plan_moves_the_winner_and_discards_the_losers ... ok
+test copy_hide::tests::picks_copy_needed_only_after_a_selection_or_a_key_change ... ok
+test copy_hide::tests::stats_map_every_native_counter ... ok
+test cuda_fault::tests::a_sticky_stream_query_latches_not_ready_does_not ... ok
+test copy_hide::tests::x_slice_plan_partitions_rows_in_order_and_matches_native ... ok
+test cuda_fault::tests::sticky_codes_and_unreset_errors_latch_transient_ones_do_not ... ok
+test decode_fuse::tests::cuda_decode_fuse_kernels ... ignored, requires an RTX PRO 6000
+test decode_fuse::tests::counted_pairs_match_the_built_sites ... ok
+test decode_fuse::tests::entry_last_cta_schedule_matches_the_separate_launches ... ok
+test decode_fuse::tests::entry_router_rows_are_verbatim_copies_of_the_kernels ... ok
+test decode_fuse::tests::hop_spin_and_publish_are_the_poller_and_push_protocols ... ok
+test api::thinking_temperature_tests::thinking_steps_sample_at_the_thinking_value_and_visible_steps_at_the_request_temperature ... ok
+test decode_fuse::tests::parse_accepts_comma_lists_of_the_three_groups_only ... ok
+test decode_fuse::tests::prep_b_operand_words_match_the_stored_copy ... ok
+test decode_fuse::tests::fused_kernels_run_the_separate_kernels_bodies ... ok
+test decode_graph::tests::arena_holds_the_largest_bucket ... ok
+test decode_graph::tests::attention_version_threshold_is_a_switch ... ok
+test decode_graph::tests::bucket_spec_is_validated ... ok
+test decode_graph::tests::buckets_pad_without_crossing_a_tile_switch ... ok
+test chat::text_cache_tests::hits_promote_entries_and_inserts_obey_both_limits ... ok
+test decode_graph::tests::fallback_reasons_have_unique_names ... ok
+test decode_graph::tests::host_syncs_are_refused_inside_a_recording ... ok
+test decode_graph::tests::inject_point_is_inert_outside_a_recording ... ok
+test decode_graph::tests::lru_picks_the_least_recently_launched_graph ... ok
+test decode_graph::tests::mode_parsing ... ok
+test decode_graph::tests::regions_report_outputs_as_offsets ... ok
+test decode_graph::tests::runtime_mode_is_off_or_the_boot_mode ... ok
+test decode_graph::tests::segment_state_machine ... ok
+test decode_graph::tests::stage_bc_regions_hold_every_bucket ... ok
+test decode_graph::tests::stage_bc_table_layout ... ok
+test decode_graph::tests::steps_roll_and_flag_changes_invalidate ... ok
+test decode_graph::tests::test_module_lines_resume_after_a_test_module ... ok
+test decode_graph::tests::verify_single_tile_limit_adds_its_own_switch ... ok
+test draft::confidence::policy::tests::env_values_define_sides_and_name ... ok
+test draft::confidence::policy::tests::evaluator_edge_cases ... ok
+test draft::confidence::policy::tests::matches_the_python_replay_fixture ... ok
+test draft::confidence::policy::tests::names_round_trip_through_the_parser ... ok
+test draft::confidence::policy::tests::parser_accepts_the_replay_grammar ... ok
+test draft::confidence::policy::tests::traced_scores_are_the_printed_decimal ... ok
+test chat::tests::stop_and_tool_parsing_do_not_depend_on_chunk_boundaries ... ok
+test draft::confidence::tests::a_policy_side_replaces_the_threshold ... ok
+test draft::confidence::tests::batch_budget_allocates_by_cumulative_survival_and_keeps_prefixes ... ok
+test api::tests::idle_scheduler_adopts_flag_changes_and_busy_one_refuses_idle_only_flags ... ok
+test draft::confidence::tests::confidence_uses_raw_collapse_and_previous_markov_embedding ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs
+test draft::confidence::tests::cost_aware_budget_prices_draft_yield_against_measured_step_cost ... ok
+test draft::confidence::tests::cost_profile_waits_for_repeated_draft_and_multiple_verify_shapes ... ok
+test draft::confidence::tests::confidence_threshold_rises_only_for_batched_decode ... ok
+test chat::text_cache_tests::a_128_mib_budget_keeps_the_six_primes_through_two_waves ... ok
+test draft::confidence::tests::learned_gate_keeps_contiguous_verified_candidates ... ok
+test draft::confidence::tests::min_chain_floors_only_gate_emptied_rounds ... ok
+test draft::confidence::tests::min_chain_never_meets_a_batch_allocator ... ok
+test draft::confidence::tests::min_chain_yields_only_to_a_tree_that_fires ... ok
+test draft::confidence::tests::shared_budget_requires_a_real_grouped_draft_batch ... ok
+test draft::tests::batched_selection_fails_on_the_same_invalid_values ... ok
+test draft::confidence::tests::default_gate_keeps_the_old_rule ... ok
+test draft::tests::cuda_batched_selection_matches_per_request_kernels ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs
+test draft::tests::cuda_draft_expert_group_matches ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs
+test draft::tests::cuda_markov_row_top1_is_the_chain_head ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs
+test draft::tests::cuda_tree_lowconf_candidates_follow_the_markov_chain ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs
+test draft::tests::selection_layout_and_read_back_size ... ok
+test draft_attention::rotation::tests::cuda_live_draft_rotation_keeps_only_observed_rows_and_their_physical_slots ... ignored, requires WW_TEST_PACK and both inference GPUs
+test draft_attention::rotation::tests::live_draft_header_bounds_and_wrap_ranges ... ok
+test draft_attention::tests::cuda_draft_attention_reads_wrapped_target_and_all_proposal_rows ... ignored, set WW_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal
+test draft_attention::tests::draft_prefix_round_trips_packed_words_across_window_wrap ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test draft_attention::tests::draft_snapshot_checks_position_and_window_layout ... ok
+test engram::tests::cuda_engram_matches_signed_nibbles_scales_and_scalar_update ... ignored, set WW_TEST_DEVICE to an inference GPU ordinal
+test engram::tests::overlapping_engram_gathers_preserve_order_and_join_on_failures ... ok
+test env::tests::getters_never_fall_back_on_garbage ... ok
+test env::tests::integers_are_strict ... ok
+test env::tests::switches_accept_only_zero_and_one ... ok
+test env::tests::the_retired_prefix_is_not_read ... ok
+test api::tests::runtime_flags_never_change_inside_a_step ... ok
+test api::context_tests::metrics_rows_carry_each_restore_kind ... ok
+test env_registry::tests::configuration_metadata_matches_the_cli ... ok
+test env_registry::tests::deploy_values_pass_the_boot_check ... ok
+test env_registry::tests::documented_and_harness_values_pass_the_boot_check ... ok
+test draft::tests::batched_selection_matches_per_request_selection ... ok
+test env_registry::tests::every_flag_named_in_the_sources_is_registered ... ok
+test env_registry::tests::every_route_is_documented ... ok
+test env_registry::tests::garbage_values_fail_the_boot ... ok
+test env_registry::tests::hot_paths_read_no_environment ... ok
+test attention::snapshot::tests::delta_snapshot_spliced_onto_its_parent_is_the_full_image ... ok
+test env_registry::tests::native_table_mirrors_the_registry ... ok
+test api::tests::a_request_being_prepared_preempts_the_next_replay_step ... ok
+test env_registry::tests::registry_is_sorted_unique_and_disjoint ... ok
+test env_registry::tests::serve_settings_fail_before_the_load ... ok
+test env_registry::tests::silent_word_settings_fail_the_boot ... ok
+test env_registry::tests::switchable_flags_use_their_strict_validator_at_boot ... ok
+test env_registry::tests::every_integer_setting_is_checked_before_the_load ... ok
+test hop::tests::cuda_hop_timeout_aborts_the_step ... ignored, requires two peer-accessible inference GPUs (tools/test_gpu.sh)
+test hop::tests::hop_fusion_abort_word_ends_a_failed_step_within_one_poll ... ok
+test hop::tests::hop_fusion_aborts_never_fail_the_next_step ... ok
+test hop::tests::hop_fusion_capacity_fallback_decision ... ok
+test hop::tests::hop_fusion_collect_decision_and_done_pairs ... ok
+test hop::tests::hop_fusion_collect_mode_parses ... ok
+test hop::tests::hop_fusion_direct_producer_modes_parse ... ok
+test hop::tests::hop_fusion_direct_staging_targets_and_records ... ok
+test hop::tests::hop_fusion_flag_parses_lists_and_rejects_others ... ok
+test env_registry::tests::bool01_and_ints_match_the_configuration_kinds ... ok
+test hop::tests::hop_fusion_landings_are_sized_for_the_row_bound ... ok
+test api::tests::a_job_whose_restore_read_is_in_flight_is_admitted_only_after_it_lands ... ok
+test draft::confidence::tests::a_policy_side_ignores_the_threshold_override ... ok
+test draft::confidence::tests::fixed_policy_on_traced_scores_equals_the_f32_threshold ... ok
+test env_registry::tests::unknown_names_are_reported ... ok
+test hop::tests::hop_fusion_mode_timeout_and_rows_parse ... ok
+test hop::tests::hop_fusion_row_bound_matches_the_design ... ok
+test hop::tests::hop_fusion_sequence_numbers_are_monotonic_and_waits_follow_producers ... ok
+test model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test model::batch::tests::cuda_prefill_copy_hide_matches ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test model::batch::tests::cuda_prompt_rebalance_matches ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test hop::tests::hop_fusion_refuses_unaudited_paths ... ok
+test model::batch::tests::target_input_checks_engram_history_and_token_bounds ... ok
+test hop::tests::hop_fusion_tp_input_record_never_outlives_its_call ... ok
+test model::gate_levers::tests::gated_action_is_exclusive_between_tree_and_min_chain ... ok
+test model::gate_levers::tests::parsers_accept_the_documented_values_only ... ok
+test model::gate_levers::tests::switching_skip_off_forgets_the_state_and_parameters_apply_live ... ok
+test model::gate_levers::tests::skip_starts_after_k_empty_solo_rounds_and_probes_every_m ... ok
+test model::gate_levers::tests::counters_suffix_and_trace_fields ... ok
+test model::own_output::tests::a_client_that_never_links_gets_one_hinted_replay ... ok
+test model::own_output::tests::a_newer_rendering_or_prompt_of_the_same_conversation_supersedes_a_replay ... ok
+test model::own_output::tests::a_replay_runs_only_on_the_expert_path_of_its_next_prompts ... ok
+test model::own_output::tests::an_admission_tells_handoffs_from_preemptions ... ok
+test model::gate_levers::tests::levers_keep_committed_tokens_identical_over_random_steps ... ok
+test model::gate_levers::tests::skip_recovers_on_lookup_hits_and_any_accepted_learned_round ... ok
+test env_registry::tests::reads_go_through_the_env_helpers ... ok
+test model::own_output::tests::an_exact_resend_of_an_empty_reasoning_turn_is_neutral ... ok
+test model::own_output::tests::conversation_identity_is_the_prefix_key_chain ... ok
+test model::own_output::tests::conversations_prove_their_clients_at_admission ... ok
+test model::own_output::tests::conversations_sharing_an_anchor_keep_their_own_predictions ... ok
+test model::own_output::tests::only_a_non_empty_reasoning_is_reasoned ... ok
+test model::own_output::tests::only_responses_the_template_re_sends_whole_are_reused ... ok
+test model::own_output::tests::own_output_images_round_trip_and_refuse_bad_layouts ... ok
+test model::own_output::tests::end_clip_stores_count_end_clips_only ... ok
+test model::own_output::tests::replay_wait_is_the_overlap_with_the_step_in_flight ... ok
+test model::own_output::tests::end_clips_are_found_at_the_block_after_an_end_of_sentence ... ok
+test model::own_output::tests::idle_slot_queues_supersedes_and_interrupts ... ok
+test model::own_output::tests::the_ram_budget_skips_replays_over_the_watermark ... ok
+test model::own_output::tests::the_prompt_proof_credits_a_conversations_first_finish_only ... ok
+test model::own_output::tests::the_prompt_proof_reads_a_resent_reasoning_in_a_tool_call_turn ... ok
+test model::own_output::tests::the_restore_after_a_length_stop_is_the_chunk_grid ... ok
+test model::own_output::tests::end_clips_are_store_points_of_the_cold_schedule_and_restorable ... ok
+test model::own_output::tests::eligibility_follows_the_proof_and_the_first_turn_policy ... ok
+test model::own_output::tests::flags_parse_strictly ... ok
+test env_registry::tests::reads_are_strict ... ok
+test model::prefix_share::tests::a_cancelled_waiting_follower_closes_its_wait_and_leaves_no_state_behind ... ok
+test model::own_output::tests::virtual_next_renders_the_template ... ok
+test model::own_output::tests::yields_are_counted_only_with_own_output_on ... ok
+test decode_graph::tests::every_blocking_call_is_behind_its_host_sync_guard ... ok
+test model::own_output::tests::the_step_bound_uses_the_cold_steps_and_never_splits_them ... ok
+test model::prefix_share::tests::a_partial_prefix_shares_only_its_full_chunks ... ok
+test model::prefix_share::tests::parse_defaults_bounds_and_inert_reasons ... ok
+test model::prefix_share::tests::a_stalled_leader_releases_its_follower_after_the_window_and_it_never_waits_again ... ok
+test model::prefix_share::tests::record_folds_outcomes_into_the_counters ... ok
+test model::prefix_share::tests::share_valid_at_accepts_last_prefix_and_clips_above_the_last_full_chunk ... ok
+test model::prefix_share::tests::share_valid_keeps_chunk_multiples_at_or_below_the_last_full_chunk_and_the_cold_expert_path ... ok
+test model::prefix_share::tests::many_share_points_on_a_small_chunk_match_cold_and_need_the_inserted_points ... ok
+test model::prefix_share::tests::pins_name_the_highest_published_point_while_followers_wait ... ok
+test model::prefix_share::tests::shared_extent_takes_the_largest_common_step_end_with_equal_steps_below ... ok
+test model::prefix_share::tests::no_sharing_below_one_chunk_or_below_min_tokens ... ok
+test model::prefix_share::tests::a_leader_that_leaves_the_step_releases_its_followers_at_once ... ok
+test model::prefix_share::tests::a_masked_leader_does_not_age_the_window_and_its_followers_keep_the_dedup ... ok
+test model::prefix_share::tests::step_extents_need_the_same_steps_below_the_extent ... ok
+test model::prefix_share::tests::a_chain_resolves_to_the_running_root_and_never_times_out ... ok
+test model::prefix_share::tests::the_leader_order_is_strict_and_a_chain_resolves_to_its_head ... ok
+test model::prefix_turn::planner_tests::pins_rank_the_final_checkpoint_first_under_turn_steps ... ok
+test model::prefix_share::tests::superseded_share_points_leave_the_tier_and_at_most_four_are_held ... ok
+test model::prefix_share::tests::step_extents_restore_at_a_common_turn_clip_and_match_the_cold_plan ... ok
+test model::prefix_turn::planner_tests::runtime_switch_is_idle_only_and_reaches_the_reader ... ok
+test model::prefix_share::tests::step_extents_ignore_a_clip_only_the_leader_has ... ok
+test model::prefix_turn::tests::clips_are_assistant_starts_between_last_compute_and_last_prefix ... ok
+test model::prefix_share::tests::late_arrivals_beyond_the_resident_cap_restore_the_shared_prefix_at_admission ... ok
+test model::prefix_turn::tests::namespace_includes_the_gap ... ok
+test model::prefix_turn::planner_tests::restore_at_a_clip_runs_the_cold_plans ... ok
+test model::prefix_turn::tests::previous_last_prefix_is_a_clip_of_the_next_prompt ... ok
+test model::prompt_lanes::tests::a_session_finishing_mid_pair_hands_its_lane_to_the_next ... ok
+test model::prompt_lanes::tests::admission_reserves_only_what_lane_b_lacks ... ok
+test model::prefix_turn::tests::parse_values ... ok
+test model::prompt_lanes::tests::arrival_with_two_lanes_runs_the_two_earliest ... ok
+test model::prefix_turn::tests::clips_are_prefix_stable ... ok
+test model::prompt_lanes::tests::lane_scheduling_keeps_every_output_and_pairs_as_expected ... ok
+test model::prompt_lanes::tests::pairs_in_issue_order_with_an_odd_one_out ... ok
+test model::prompt_lanes::tests::parses_strictly ... ok
+test model::prompt_lanes::tests::refuses_unaudited_settings_only_when_on ... ok
+test model::prompt_lanes::tests::run_order_is_slot_order_for_rr_and_arrival_order_for_arrival ... ok
+test model::prompt_lanes::tests::unpairable_chunks_run_alone_and_the_rest_still_pair ... ok
+test model::prompt_lanes_forward::tests::cuda_prompt_lanes_matches_serial ... ignored, requires WW_TEST_PACK, WW_PROMPT_LANES=2 and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test model::prompt_lookup::tests::concurrent_repetition_preserves_single_client_policy_and_learned_fallback ... ok
+test model::prompt_lookup::tests::consensus_can_extend_a_verified_decimal_progression ... ok
+test model::prompt_lookup::tests::consensus_drafts_from_short_suffixes_with_two_agreeing_continuations ... ok
+test model::prompt_lookup::tests::consensus_respects_client_count_and_preserves_strong_single_matches ... ok
+test model::prompt_lookup::tests::extended_repetition_uses_committed_witnesses_and_stops_at_the_budget ... ok
+test model::prompt_lookup::tests::generated_lookup_requires_a_previous_matching_suffix_and_reads_only_committed_ids ... ok
+test model::prompt_lookup::tests::longest_source_suffix_wins_and_never_crosses_prompt_end ... ok
+test model::prompt_lanes::tests::issue_plan_skews_lane_b_by_half_a_layer ... ok
+test model::prompt_lookup::tests::lookup_width_tracks_the_contiguous_source_match ... ok
+test model::prompt_lookup::tests::runtime_lookup_overrides_equal_a_boot_with_the_same_values ... ok
+test model::prompt_lookup::tests::single_client_lookup_leaves_concurrent_output_to_the_learned_drafter ... ok
+test model::prompt_order::tests::a_runtime_order_flip_applies_at_the_next_step_and_keeps_every_output ... ok
+test model::prompt_order::tests::a_session_finishing_mid_step_leaves_the_candidates ... ok
+test model::prompt_order::tests::arrival_order_serves_fifo_decodes_early_and_keeps_every_output ... ok
+test model::prompt_order::tests::arrival_runs_the_earliest_prefilling_session_whatever_its_slot ... ok
+test model::prompt_order::tests::burst_bound_gives_the_oldest_prompt_one_chunk_in_k_plus_one ... ok
+test model::prompt_order::tests::guard_yields_one_chunk_after_n_consecutive ... ok
+test model::prompt_order::tests::lanes_take_short_first_then_arrival ... ok
+test model::prompt_order::tests::outputs_do_not_depend_on_order_slots_or_guard ... ok
+test model::prompt_order::tests::parses_orders_and_the_mixed_gate ... ok
+test model::prompt_order::tests::parses_short_orders_labels_and_the_pin_default ... ok
+test model::prompt_order::tests::pin_events_pin_ended_prompts_and_release_when_no_prompt_is_left ... ok
+test model::prompt_lanes::tests::boot_lines ... ok
+test model::prompt_order::tests::pin_lifecycle_has_no_leak_across_errors_drops_and_restores ... ok
+test model::prompt_order::tests::remaining_counts_drive_the_class_and_the_bound_follows_the_oldest ... ok
+test model::prompt_order::tests::round_robin_selects_nothing_and_keeps_no_state ... ok
+test model::prompt_order::tests::runtime_order_values_use_the_boot_grammar ... ok
+test model::prompt_order::tests::scheduler_matches_the_simulator_fixture ... ok
+test model::prompt_order::tests::short_order_serves_a_late_short_prompt_without_waiting_for_the_long_one ... ok
+test model::residual::tests::cuda_expand_prepare_v2_matches_v1 ... ignored, requires an RTX PRO 6000
+test model::residual::tests::cuda_hc_side_stream_matches_legacy ... ignored, requires an RTX PRO 6000
+test model::prompt_order::tests::short_prompts_run_first_fewest_remaining_then_arrival ... ok
+test model::prompt_order::tests::two_lanes_are_refused_with_a_short_order ... ok
+test model::residual::tests::expand_prepare_v2_flag_and_kernel_table ... ok
+test model::residual::tests::hc_join_without_a_pending_tail_issues_nothing ... ok
+test model::residual::tests::resident_branches_match_scalar_mixing_and_final_readout ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test model::residual::tests::hc_side_only_on_plain_fp32_decode_boundaries ... ok
+test model::residual::tests::hc_side_parses_only_zero_and_one ... ok
+test model::round_trace::tests::counters_stay_at_zero_when_off ... ok
+test model::round_trace::tests::line_keeps_the_legacy_prefix_and_appends_attribution ... ok
+test model::round_trace::tests::policy_name_follows_committed ... ok
+test model::spec_accept::tests::counts_parse_and_metrics_shape ... ok
+test model::spec_accept::tests::entropy_and_threshold_arithmetic ... ok
+test model::spec_accept::tests::exact_mode_never_reaches_the_kernel ... ok
+test model::spec_accept::tests::high_entropy_row_accepts_a_plausible_draft ... ok
+test model::spec_accept::tests::peaked_row_rejects_a_wrong_draft ... ok
+test model::spec_accept::tests::runtime_switch_reads_the_cells_and_falls_back_to_boot ... ok
+test model::spec_accept::tests::scan_commits_the_accepted_prefix_and_the_own_token ... ok
+test model::prefix_turn::planner_tests::idle_replay_runs_the_next_prompts_cold_steps ... ok
+test model::spec_feed::tests::engram_window_equals_the_patched_history ... ok
+test model::spec_feed::tests::feed_ids_match_the_read_back_conversion ... ok
+test model::spec_feed::tests::pairs_map_each_drawn_row_to_its_step_row ... ok
+test model::spec_probe::tests::classification_and_counter_arithmetic ... ok
+test model::spec_probe::tests::confidence_buckets ... ok
+test model::spec_probe::tests::top_k_orders_by_value_then_smaller_id ... ok
+test model::prefix_share::tests::step_extents_share_the_six_edits_at_their_common_last_prefix_and_match_cold ... ok
+test model::spec_probe::tests::totals_reset ... ok
+test model::spec_sampling::tests::a_flag_flip_between_steps_follows_the_stored_round ... ok
+test model::spec_sampling::tests::a_tiny_request_temperature_is_greedy ... ok
+test model::prefix_share::tests::six_concurrent_edits_compute_the_shared_prefix_once_and_match_cold ... ok
+test model::spec_probe::tests::top_k_matches_a_full_sort ... ok
+test model::spec_accept::tests::typical_accepts_a_superset_of_exact ... ok
+test model::spec_sampling::tests::adaptive_greedy_sessions_and_failed_rows_are_untouched ... ok
+test model::spec_sampling::tests::adaptive_one_hot_row_is_exactly_one_hot_in_the_verification ... ok
+test model::spec_feed::tests::rng_consumption_and_rounds_do_not_depend_on_the_feed ... ok
+test model::spec_sampling::tests::adaptive_tau_one_is_the_pure_sampled_draft ... ok
+test model::spec_sampling::tests::adaptive_threshold_switches_at_runtime ... ok
+test chat::tests::grounding_goldens_match_the_1214_reference_ids ... ok
+test model::spec_sampling::tests::counts_and_parse ... ok
+test env_registry::tests::configuration_metadata_covers_every_flag ... ok
+test model::prefix_turn::planner_tests::the_previous_last_prefix_is_restorable_and_identical_to_cold ... ok
+test chat::tests::checkpoint_goldens_and_plain_control_spelling ... ok
+test model::spec_sampling::tests::greedy_sessions_never_sample_and_keep_their_random_stream ... ok
+test model::spec_sampling::tests::philox_matches_the_random123_known_answers ... ok
+test model::spec_sampling::tests::scan_commits_the_accepted_prefix_and_the_first_rejection ... ok
+test model::spec_sampling::tests::the_same_seed_reproduces_the_round ... ok
+test model::spec_tree::tests::ancestor_masks_see_the_anchor_and_their_own_branch_only ... ok
+test model::spec_tree::tests::chain_mask_equals_the_one_branch_tree_and_the_old_implicit_mask ... ok
+test model::spec_tree::tests::compressed_rows_follow_the_branch_and_the_pair_parity ... ok
+test model::spec_tree::tests::counters_suffix_merge_and_skips ... ok
+test model::spec_tree::tests::layout_rejects_bad_shapes_and_duplicate_candidates ... ok
+test model::spec_tree::tests::layout_rows_levels_and_shifts_for_every_shape ... ok
+test model::spec_tree::tests::parsers_and_config_overrides ... ok
+test model::spec_tree::tests::plan_decides_before_the_gate ... ok
+test model::spec_tree::tests::tree_on_and_off_commit_the_same_tokens_over_1000_random_steps ... ok
+test model::spec_tree::tests::tree_rounds_update_the_skip_state ... ok
+test api::shutdown::tests::a_busy_worker_after_the_fault_wait_chooses_the_hard_exit ... ok
+test model::spec_tree::tests::walk_outcomes ... ok
+test model::spec_verify_split::tests::a_tiny_temperature_rejects_the_draft_and_commits_the_target_token ... ok
+test model::spec_verify_split::tests::normaliser_flags_parse_and_encode ... ok
+test model::spec_verify_split::tests::parse_encode_and_runtime_switch ... ok
+test model::spec_verify_split::tests::prefetch_lane_visits_the_plain_ids_in_order ... ok
+test model::spec_sampling::tests::a_nonfinite_drafter_entry_is_never_drawn ... ok
+test model::own_output::tests::own_output_replay_runs_the_next_prompts_cold_steps ... ok
+test model::spec_sampling::tests::fallback_variant_is_biased_towards_the_draft ... ok
+test model::spec_width::tests::boot_line_names_both_widths ... ok
+test model::spec_width::tests::no_learned_drafter_ignores_the_solo_width ... ok
+test model::spec_width::tests::one_verifying_session_gets_the_solo_width ... ok
+test model::spec_width::tests::parser_rejects_bad_values ... ok
+test model::spec_width::tests::sizing_covers_the_wider_of_the_two_widths ... ok
+test model::spec_width::tests::the_rule_follows_the_current_spec_k ... ok
+test model::spec_width::tests::unset_or_zero_keeps_k_for_every_step ... ok
+test model::tests::an_accepted_chain_is_cut_right_after_the_thinking_boundary ... ok
+test model::tests::cuda_decode_fuse_identity ... ignored, requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, decode-fuse section)
+test model::tests::cuda_e2e_decode_graph_identity ... ignored, requires WW_TEST_PACK, both inference GPUs, WW_DECODE_GRAPH=2 and the production decode flags (tools/test_gpu.sh, decode graph section)
+test model::tests::cuda_e2e_tree_lowconf_identity ... ignored, requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, tree section)
+test model::tests::cuda_expert_balance_identity ... ignored, requires WW_TEST_PACK, both inference GPUs, WW_HOT_PIN=1 + WW_COLD_PLAN + WW_BALANCE_PLAN and the production decode flags (tools/test_gpu.sh, balance section)
+test model::tests::cuda_first_forward_matches_the_warm_forward ... ignored, requires WW_TEST_PACK, both inference GPUs and WW_FUSE_RESIDUAL=1 WW_HC_SIDE_STREAM=1 (production.env)
+test model::tests::cuda_hop_late_timeout_fails_its_own_step ... ignored, requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, decode-fuse section)
+test model::tests::cuda_live_session_rotates_before_prefill_mid_prompt_and_during_sampled_decode ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test model::tests::cuda_pdl_decode_identity ... ignored, requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, PDL section)
+test model::tests::cuda_resident_dispatch_identity ... ignored, requires WW_TEST_PACK, both inference GPUs, WW_HOT_PIN=1 + WW_COLD_PLAN and the production decode flags (tools/test_gpu.sh, resident dispatch section)
+test model::tests::cuda_spec_sampling_verify_split_matches ... ignored, requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, spec sampling section)
+test model::tests::decode_warm_up_wave_respects_the_resident_limit ... ok
+test model::tests::decoder_history_rounds_every_local_dependency_to_a_clean_chunk ... ok
+test model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint ... ignored, requires WW_TEST_PACK, a drafter (WW_DRAFTER=released), independent prefix tiers and both inference GPUs
+test model::tests::hop_timeout_in_a_last_poller_fails_its_own_step ... ok
+test model::tests::idle_checkpoints_are_aligned_bounded_and_include_the_last_reusable_token_block ... ok
+test model::tests::independent_sessions_emit_verified_tokens_and_count_eos_once ... ok
+test model::tests::learned_attempt_with_zero_confident_rows_counts_as_a_draft_round ... ok
+test model::tests::live_payload_checks_trailer_and_lengths ... ok
+test model::spec_sampling::tests::draft_draws_follow_q ... ok
+test model::tests::pin_targets_take_last_compute_and_the_final_checkpoint ... ok
+test model::tests::prefix_boundaries_and_draft_observations_cover_each_live_window ... ok
+test model::tests::prefix_grid_classifies_restore_points ... ok
+test model::tests::prefix_grid_drops_points_that_change_the_expert_path ... ok
+test model::tests::prefix_grid_idle_keeps_the_same_block_restore_for_short_tool_results ... ok
+test model::tests::prefix_grid_points_are_cold_step_ends_and_resume_replays_the_cold_split ... ok
+test model::tests::prefix_grid_restore_points_at_example_lengths ... ok
+test model::tests::prefix_grid_restricts_idle_checkpoints_to_chunk_multiples ... ok
+test model::tests::prefix_grid_resume_leaves_the_cold_drafter_window ... ok
+test api::http_server::tests::connections_over_the_cap_wait_to_be_accepted ... ok
+test model::tests::prefix_grid_rows_saved_for_a_turn_crossing_a_chunk_boundary ... ok
+test model::tests::prefix_share_session_bookkeeping_inserts_extents_stores_once_and_resumes_past_points ... ok
+test model::tests::prefix_share_waiting_followers_are_not_prompt_order_candidates ... ok
+test model::tests::replay_prefix_matches_independent_physical_chunks ... ignored, requires both inference GPUs, bounded replay and a private RAM prefix tier
+test model::tests::replay_preserves_encoder_chunks_and_short_final_dependencies ... ok
+test model::tests::prefix_wait_requires_a_pending_publishable_target_and_draft_boundary ... ok
+test model::spec_verify_split::tests::the_normaliser_needs_the_thread_order_not_two_partial_sums ... ok
+test model::tests::set_temperature_switches_the_step_value_and_creates_the_stream_lazily ... ok
+test model::tests::spec_accept_verify_chain_dispatch_exact_matches_before ... ok
+test api::http_server::tests::the_close_trigger_ends_a_stop_that_a_stalled_client_holds ... ok
+test model::tests::speculative_acceptance_draws_once_per_position_until_mismatch_or_eos ... ok
+test model::tests::speculative_line_gets_the_tree_suffix_only_when_used ... ok
+test model::tests::spec_probe_keeps_committed_tokens_and_counts_the_script ... ok
+test model::tests::the_step_value_reaches_the_spec_sampling_gate ... ok
+test model::tests::typical_acceptance_at_a_greedy_thinking_step_and_the_boundary_cut ... ok
+test model::tests::speculative_line_is_unchanged_without_the_solo_width ... ok
+test moe::adaptive_cap::tests::off_adds_nothing ... ok
+test model::tests::warm_up_prompt_matches_the_prompt_only_generator ... ok
+test moe::adaptive_cap::tests::parsers_match_the_documented_values ... ok
+test moe::adaptive_cap::tests::grows_only_into_vram_beyond_headroom_and_reserve ... ok
+test moe::adaptive_cap::tests::invariant_over_a_grid ... ok
+test moe::balance::tests::fixed_experts_keep_their_device ... ok
+test moe::balance::tests::bias_values_round_trip ... ok
+test moe::adaptive_cap::tests::retreats_when_free_vram_shrinks ... ok
+test moe::adaptive_cap::tests::respects_the_max ... ok
+test moe::balance::tests::plan_rejects_bad_files ... ok
+test moe::cold_resident_first_tests::boot_parse_accepts_the_documented_values_only ... ok
+test moe::cold_resident_first_tests::borrowed_slots_are_not_evictable_and_peek_changes_no_lfu_state ... ok
+test moe::cold_resident_first_tests::compact_outputs_follow_route_order_in_both_lists ... ok
+test moe::cold_resident_first_tests::narrow_groups_use_the_slot_path_under_every_mode ... ok
+test moe::cold_resident_first_tests::wide_groups_take_the_ring_unless_on_finds_a_resident_copy ... ok
+test moe::balance::tests::plan_parses_layers_and_experts ... ok
+test moe::dispatch::tests::cuda_resident_dispatch_kernels ... ignored, requires one or two RTX PRO 6000 (tools/test_gpu.sh, resident dispatch section)
+test moe::dispatch::tests::cuda_resident_dispatch_padding_cost ... ignored, requires an RTX PRO 6000 (tools/test_gpu.sh, resident dispatch section)
+test moe::balance::tests::side_mask_follows_roles ... ok
+test moe::dispatch::tests::decision_declines_in_order ... ok
+test moe::dispatch::tests::dispatch_builder_is_the_fast_builder_plus_marked_lines ... ok
+test moe::dispatch::tests::promotions_never_evict_the_layer_they_serve ... ok
+test moe::balance::tests::rule_balances_synthetic_loads ... ok
+test moe::dispatch::tests::report_layout_matches_the_native_one ... ok
+test moe::dispatch::tests::ring_full_counts_the_distance_to_the_oldest_unread_report ... ok
+test moe::dispatch::tests::sequence_numbers_skip_zero_and_reports_need_their_word ... ok
+test moe::dispatch::tests::side_experts_are_unique_and_ascending_per_side ... ok
+test moe::meminfo::tests::anchored_resync_rules ... ok
+test moe::meminfo::tests::parse_defaults_and_refusals ... ok
+test moe::meminfo::tests::pool_trim_and_growth_are_followed ... ok
+test moe::meminfo::tests::resync_triggers ... ok
+test moe::meminfo::tests::servable_matches_decide ... ok
+test moe::meminfo::tests::session_free_with_late_driver_visibility_is_not_credited ... ok
+test moe::meminfo::tests::tracked_churn_is_exact ... ok
+test moe::dispatch::tests::bookkeeping_matches_the_waiting_touches ... ok
+test moe::meminfo::tests::untracked_allocation_is_bounded_by_the_resync_rules_and_measured ... ok
+test moe::meminfo::tests::anchored_estimate_never_exceeds_the_driver ... ok
+test moe::meminfo::tests::verify_mode_keeps_the_anchor_and_measures_drift ... ok
+test moe::meminfo::tests::untracked_library_allocation_drops_the_anchor ... ok
+test moe::peer_ring::tests::cuda_peer_output_ring_orders_reuse_after_the_combine ... ignored, requires two peer-capable GPUs (WW_TEST_DEVICE, WW_TEST_PEER)
+test moe::peer_ring::tests::oversize_requests_stay_pooled_and_do_not_advance ... ok
+test moe::peer_ring::tests::one_slot_serves_every_layer ... ok
+test moe::peer_ring::tests::cross_stream_reuse_requires_the_consumed_join ... ok
+test moe::peer_ring::tests::refusal_list ... ok
+test moe::peer_ring::tests::parity_slots_alternate_and_grow_only ... ok
+test moe::peer_ring::tests::parse_defaults_and_validation ... ok
+test moe::scratch_preflight::tests::insufficient_physical_bytes_and_cuda_failures_prevent_malloc ... ok
+test moe::scratch_preflight::tests::initial_check_at_target_skips_pressure_and_malloc_failure_forces_a_drain ... ok
+test moe::peer_ring::tests::release_forgets_size_and_reader ... ok
+test moe::scratch_preflight::tests::scratch_reclamation_is_measured_before_any_slot_eviction ... ok
+test moe::tests::allocation_retry_only_handles_oom_once ... ok
+test moe::scratch_preflight::tests::target_exceeding_physical_total_skips_pressure_and_malloc_on_initial_and_retry ... ok
+test moe::tests::cache_capacity_reclaims_headroom_and_honors_the_user_limit ... ok
+test moe::tests::cached_capacity_needs_both_resident_experts_and_sufficient_scratch ... ok
+test moe::tests::cold_resident_first_matches_ring ... ignored, requires WW_TEST_PACK, WW_COLD_PLAN, WW_COLD_PROMPT=1, WW_RECIPE_PREFILL=1 and both inference GPUs
+test moe::tests::cached_hits_protect_their_slot_during_eviction ... ok
+test moe::tests::correction_bias_selects_experts_but_does_not_weight_them ... ok
+test moe::tests::cuda_draft_expert_group_dev_matches ... ignored, requires a CUDA device
+test moe::tests::cuda_early_staging_copies_match_legacy ... ignored, requires two peer-capable CUDA devices
+test moe::tests::cuda_expert_epilogue_fuse_matches ... ignored, requires a CUDA device
+test moe::tests::cuda_expert_flat_matches ... ignored, requires a CUDA device
+test moe::tests::cuda_expert_grid_fit_matches ... ignored, requires a CUDA device
+test moe::tests::cuda_fetch_early_late_one_match ... ignored, requires a CUDA device
+test moe::tests::cuda_fetch_split_matches_single_pass ... ignored, requires a CUDA device
+test moe::tests::cuda_hop_fusion_collect_matches_copy ... ignored, requires two peer-capable CUDA devices
+test moe::tests::cuda_hop_fusion_staging_direct_matches_copy ... ignored, requires two peer-capable CUDA devices
+test moe::tests::cuda_hop_fusion_staging_matches_copy ... ignored, requires two peer-capable CUDA devices
+test moe::tests::cuda_route_topk_v2_matches ... ignored, requires a CUDA device
+test moe::tests::cuda_slot_table_batch_matches_host_map ... ignored, requires a CUDA device and WW_GPU_SLOT_TABLE=1
+test moe::tests::cuda_slow_builder_counts_every_missing_route ... ignored, requires a CUDA device
+test moe::tests::decode_misses_evict_prompt_shards_before_full_slots ... ok
+test moe::tests::decode_moe_path_names_the_branch_and_its_vetoes ... ok
+test moe::tests::derived_cpu_pool_matches_the_9965wx_layout ... ok
+test moe::tests::draft_routes_keep_expert_major_sums_for_each_token ... ok
+test moe::tests::early_staging_moves_only_the_staging_ahead_of_the_shared_expert ... ok
+test moe::tests::early_staging_parses_its_values_and_rejects_others ... ok
+test moe::tests::encoder_preload_validates_bounds_and_tp2 ... ok
+test moe::tests::counting_sort_matches_expert_token_order ... ok
+test moe::tests::expert_epilogue_launch_accounting ... ok
+test moe::tests::expert_balance_keeps_the_rank_slot_combine ... ok
+test moe::tests::expert_flat_grid_rule ... ok
+test moe::tests::expert_grid_fit_grid_rule ... ok
+test moe::tests::expert_pass_plan_sequences ... ok
+test moe::tests::failed_pressure_drain_suppresses_allocation_retry ... ok
+test moe::tests::failed_promotion_publication_retains_slot_until_retry ... ok
+test moe::tests::failed_slot_publication_does_not_create_a_hit ... ok
+test moe::tests::fetch_split_halves_cover_the_single_pass ... ok
+test moe::tests::fetch_split_hits_keep_their_slots_through_the_group ... ok
+test moe::tests::fetch_split_plan_partitions_routes ... ok
+test moe::tests::gather_map_reproduces_the_scatter ... ok
+test moe::tests::late_one_descriptors_match_the_builder ... ok
+test moe::dispatch::tests::dispatch_builder_decides_residency_like_the_waiting_path ... ok
+test moe::tests::lfu_preserves_group_slots_and_breaks_frequency_ties_by_recency ... ok
+test moe::tests::logical_job_count_survives_smaller_physical_cache_groups ... ok
+test moe::tests::lfu_eviction_sequence_matches_reference_model ... ok
+test moe::tests::only_proven_malloc_exhaustion_can_end_preload_early ... ok
+test moe::tests::parallel_prefill_router_preserves_every_assignment ... ok
+test moe::tests::peer_experts_match_single_device_in_both_directions ... ignored, requires WW_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES
+test moe::tests::peer_staging_boundary_preserves_expert_outputs ... ignored, requires WW_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES
+test moe::tests::plain_scratch_oom_retries_on_clean_exhaustion_but_preserves_eviction_errors ... ok
+test moe::tests::plain_scratch_reservation_uses_the_requested_recovery_target ... ok
+test moe::tests::pool_growth_requires_margin_and_more_physical_bytes_after_rejected_retry ... ok
+test moe::tests::pooled_preallocation_uses_available_slack_without_a_physical_margin ... ok
+test moe::tests::pressure_candidates_preserve_snapshot_pins_and_current_group ... ok
+test moe::tests::pressure_releases_the_decode_arena_only_after_expert_slots_run_out ... ok
+test moe::tests::pressure_remeasures_without_retrimming_replenished_idle_sources ... ok
+test moe::tests::prompt_release_frees_only_prompt_sized_kernel_scratch ... ok
+test moe::tests::prompt_shards_displace_full_slots_below_their_share ... ok
+test moe::tests::published_cpu_job_is_discarded_on_promotion_oom ... ok
+test moe::tests::rank_budget_only_limits_prefill_and_never_exceeds_the_shared_cap ... ok
+test moe::tests::ranked_eviction_matches_reference_with_shared_expert_formats ... ok
+test moe::tests::real_checkpoint_eviction_and_reload ... ignored, needs WW_TEST_CUDA_DEVICE and the EXL3 checkpoint
+test moe::tests::scratch_trace_counts_only_evictable_resident_experts_on_the_target_device ... ok
+test moe::tests::slot_oom_reuses_only_a_fenced_matching_eligible_victim ... ok
+test moe::tests::slot_table_batch_launches_queued_updates_in_order ... ok
+test moe::tests::slot_table_batch_retries_a_failed_launch_once ... ok
+test moe::tests::slot_table_batch_second_failure_is_fatal ... ok
+test model::spec_sampling::tests::acceptance_matches_the_distribution_overlap ... ok
+test moe::tests::nowait_residency_bookkeeping_matches_waiting_path ... ok
+test moe::tests::wide_router_upper_bounds_preserve_every_expert_and_weight ... ok
+test moe::tp2::tests::failed_rank_allocation_leaves_next_cuda_launch_clean ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test moe::tp2::tests::peer_thread_exhaustion_fails_only_this_dispatch ... ok
+test moe::tp2::tests::prompt_release_frees_rank_io_above_the_floor ... ok
+test moe::tp2::tests::startup_preload_preserves_resident_bytes_and_headroom ... ok
+test moe::tp2::tests::startup_preload_reuses_exact_shards_without_routed_accesses ... ignored, requires WW_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES
+test moe::tp2::tests::tp2_grouping_respects_slot_capacity_and_job_boundaries ... ok
+test moe::tp2::tests::tp2_only_runs_for_wide_target_prefill ... ok
+test moe::tp2::tests::tp2_prefill_matches_rank_reference ... ignored, requires WW_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES
+test moe::transient_floor::tests::floor_values_parse_strictly ... ok
+test moe::transient_floor::tests::pending_evictions_are_not_evicted_twice ... ok
+test moe::transient_floor::tests::release_evicts_only_until_the_floor_is_met ... ok
+test moe::transient_floor::tests::shortfall_is_zero_when_off_or_met ... ok
+test pack::tests::a_code_drafter_needs_its_overlay ... ok
+test pack::tests::the_1017_pack_is_refused_with_the_way_to_serve_it ... ok
+test pack::tests::the_1214_pack_is_identified ... ok
+test pack::tests::the_fingerprint_covers_config_and_index ... ok
+test pack::tests::unknown_checkpoints_are_refused ... ok
+test pdl::tests::arming_is_per_thread_and_per_step ... ok
+test pdl::tests::check_mode_only_in_pdl_check_builds ... ok
+test pdl::tests::cuda_pdl_probe ... ignored, requires one CUDA GPU (tools/test_gpu.sh, PDL section)
+test pdl::tests::graph_boots_refuse_pdl ... ok
+test pdl::tests::launch_selects_the_instantiation ... ok
+test pdl::tests::parse_is_strict_and_matches_the_registry_encoding ... ok
+test pdl::tests::pdl_static_check_early_trigger_annotation ... ok
+test pdl::tests::pdl_static_check_rejects_misplaced_waits ... ok
+test moe::tests::expert_grid_fit_counts_match_the_builder ... ok
+test pdl::tests::preload_slots_follow_the_selected_kernel ... ok
+test prefix::evict::tests::parses_modes_and_burst_limits ... ok
+test pdl::tests::pdl_wait_placement_static_check ... ok
+test prefix::persist::tests::persist_flags_parse_strictly ... ok
+test prefix::persist::tests::the_persist_queue_and_budget_are_bounded_and_released ... ok
+test prefix::persist::tests::a_large_image_alone_is_accepted_and_a_panic_releases_its_slot ... ok
+test api::shutdown::tests::a_client_that_stops_reading_cannot_hold_the_stop_and_the_worker_is_joined ... ok
+test prefix::restore_pool::tests::a_failed_read_lands_as_an_error_and_unblocks_its_job ... ok
+test model::spec_sampling::tests::chained_rounds_commit_the_target_joint_distribution ... ok
+test moe::tests::touch_lite_matches_touch ... ok
+test prefix::restore_pool::tests::a_panicking_read_lands_as_a_failure_and_releases_its_slot ... ok
+test prefix::restore_pool::tests::a_panicking_reader_falls_back_to_the_synchronous_restore ... ok
+test prefix::restore_pool::tests::a_direct_read_piece_failure_ends_the_read_cleanly ... ok
+test prefix::restore_pool::tests::an_async_restore_matches_the_synchronous_one_and_failures_fall_back ... ok
+test prefix::restore_pool::tests::queue_pins_are_released_shared_and_capped ... ok
+test prefix::restore_pool::tests::a_ticket_is_ready_only_after_its_read_lands ... ok
+test prefix::restore_pool::tests::queue_pins_on_in_flight_stores_count_toward_the_cap ... ok
+test prefix::restore_pool::tests::restore_flags_parse_strictly ... ok
+test prefix::restore_pool::tests::the_pool_holds_at_most_its_limit_of_reads_and_staged_images ... ok
+test prefix::restore_pool::tests::a_re_read_after_a_cancelled_read_lands_its_own_bytes_and_leaks_no_slot ... ok
+test moe::tests::acquire_host_bench ... ok
+test decode_fuse::tests::hop_spin_model_every_thread_reads_the_published_payload ... ok
+test prefix::tests::a_disk_write_that_keeps_failing_is_given_up_after_max_attempts ... ok
+test prefix::tests::a_durable_store_of_a_ram_only_key_is_written_and_survives_forget ... ok
+test prefix::tests::a_failed_disk_write_is_counted_kept_in_ram_and_retried ... ok
+test prefix::tests::a_durable_store_over_an_in_flight_share_point_makes_it_durable ... ok
+test prefix::tests::a_full_persist_pool_keeps_the_store_in_ram_only ... ok
+test prefix::tests::a_refused_persist_is_retried_from_ram_and_kept_from_share_point_forgets ... ok
+test model::spec_sampling::tests::adaptive_chained_rounds_commit_the_target_joint_distribution ... ok
+test prefix::tests::a_refused_persist_without_ram_goes_to_the_overflow_budget ... ok
+test prefix::tests::an_undecodable_ram_entry_leaves_ram_with_its_bytes_and_its_pin ... ok
+test prefix::tests::a_refused_persist_is_written_at_exit ... ok
+test prefix::tests::at_the_cap_final_pins_go_first_and_compute_pins_stay ... ok
+test prefix::tests::a_ram_hot_snapshot_survives_the_disk_trim ... ok
+test prefix::tests::burst_eviction_keeps_every_last_prefix_of_an_arrival_order_burst ... ok
+test prefix::tests::burst_eviction_keeps_the_round_robin_victims ... ok
+test prefix::tests::burst_eviction_never_keeps_out_an_awaited_share_extent ... ok
+test prefix::tests::an_unremovable_oldest_file_does_not_stop_later_writes ... ok
+test prefix::tests::burst_eviction_orders_earlier_bursts_newcomers_and_pins ... ok
+test prefix::tests::burst_eviction_without_an_open_burst_is_the_lru ... ok
+test prefix::tests::bursts_open_close_and_restart_after_their_limit ... ok
+test moe::tests::touch_lite_matches_touch_lru ... ok
+test prefix::tests::chain_eviction_keeps_pins_share_points_and_own_output ... ok
+test prefix::tests::chain_eviction_under_lockstep_round_robin_keeps_the_lru_set ... ok
+test prefix::tests::checkpoint_and_tokenizer_bind_prefixes_to_their_target ... ok
+test prefix::tests::deferred_persists_are_written_on_the_idle_tick ... ok
+test prefix::tests::concurrent_writers_and_lru_keep_the_disk_budget ... ok
+test prefix::tests::opening_the_tier_removes_temp_files_of_interrupted_stores ... ok
+test prefix::tests::disk_lru_corruption_and_cross_branch_restore ... ok
+test prefix::tests::own_output_keys_live_in_their_own_namespaces ... ok
+test prefix::tests::async_store_lands_in_order_when_its_bytes_arrive ... ok
+test prefix::tests::pending_pins_survive_other_stores_and_end_at_release_or_restore ... ok
+test prefix::tests::chain_eviction_keeps_every_last_prefix_of_the_session_w_replay ... ok
+test prefix::tests::pins_hold_at_most_three_quarters_and_never_block_forever ... ok
+test prefix::restore_pool::tests::queue_pins_keep_queued_ram_hits_through_other_admissions ... ok
+test prefix::tests::pins_of_every_kind_share_one_cap_and_a_refused_persist_reaches_disk ... ok
+test prefix::tests::prefix_grid_inert_on_the_effective_settings ... ok
+test prefix::tests::prefix_grid_has_its_own_namespace ... ok
+test prefix::tests::prompt_numerics_flags_are_registered_and_the_runtime_ones_listed ... ok
+test prefix::tests::prefix_grid_parses_zero_one_only ... ok
+test prefix::tests::prompt_numerics_gates_partition_the_tier ... ok
+test prefix::tests::protect_last_keeps_one_checkpoint_per_prompt_without_sidecars ... ok
+test prefix::tests::prompt_path_epoch_and_flags_partition_the_tier ... ok
+test prefix::tests::protect_last_moves_to_the_idle_replay_image ... ok
+test prefix::tests::protect_last_stops_a_warm_wave_cascade ... ok
+test prefix::tests::replay_store_is_inert_without_protect_last ... ok
+test prefix::restore_pool::tests::every_checksum_verifies_plain_and_pipelined_and_refuses_a_flipped_byte ... ok
+test prefix::tests::sparse_prefix_lookup_keys_match_the_full_block_key_stream ... ok
+test prefix::tests::share_pins_hold_the_named_points_until_unnamed_and_stay_within_half_the_tier ... ok
+test prefix::tests::turn_steps_key_snapshots_in_their_own_namespace ... ok
+test prefix::tests::two_landed_stores_of_one_key_keep_one_ram_entry ... ok
+test prefix::tests::unusable_disk_tier_fails_the_boot_unless_optional ... ok
+test prefix_store::tests::pieces_tile_each_range_in_order ... ok
+test prefix_store::tests::plan_tiles_the_image_and_schedules_windows_before_ranges_per_device ... ok
+test prefix_store::tests::slot_capacity_grows_geometrically_and_never_shrinks ... ok
+test prefix::tests::the_pack_fingerprint_partitions_the_tier ... ok
+test prompt_rebalance::tests::engram_bounds_tile_tokens_in_order ... ok
+test prompt_rebalance::tests::engram_sliced_only_on_wide_tp_prompt_calls ... ok
+test prompt_rebalance::tests::flags_parse_strictly ... ok
+test prompt_rebalance::tests::hc_tail_dispatch ... ok
+test prompt_rebalance::tests::stats_absent_unless_a_flag_is_on ... ok
+test restore_timing::tests::completed_record_sums_its_own_device_installs ... ok
+test restore_timing::tests::no_components_complete_immediately_and_abandoned_probes_release ... ok
+test runtime::decode_arena::tests::arena_is_refused_without_lifetime_tracking_or_with_async_transients ... ok
+test runtime::decode_arena::tests::cap_evicts_the_oldest_unfitting_idle_buffers_or_falls_back ... ok
+test runtime::decode_arena::tests::classes_are_aligned_bounded_and_monotonic ... ok
+test runtime::decode_arena::tests::config_is_off_by_default_and_validates_cap_and_aging ... ok
+test runtime::decode_arena::tests::idle_buffers_age_out_after_the_configured_steps ... ok
+test runtime::decode_arena::tests::per_device_stats_are_published_at_creation ... ok
+test runtime::decode_arena::tests::release_idle_keeps_live_buffers_accounted ... ok
+test runtime::decode_arena::tests::reuse_waits_for_the_reader_generation_and_prefers_best_fit ... ok
+test runtime::decode_arena_v2::tests::a_request_no_chunk_can_hold_consolidates_the_chunks_at_the_reset ... ok
+test runtime::decode_arena_v2::tests::class_accounting_per_step_and_device ... ok
+test runtime::decode_arena_v2::tests::config_is_v2_only_with_a_256_mib_default ... ok
+test runtime::decode_arena_v2::tests::cp_index_runs_with_the_arena ... ok
+test runtime::decode_arena_v2::tests::enabled_only_with_every_allow_listed_flag_at_its_audited_value ... ok
+test runtime::decode_arena_v2::tests::fake_steps_reset_at_the_scope_boundary_and_size_the_high_water ... ok
+test runtime::decode_arena_v2::tests::fetch_split_runs_with_the_arena ... ok
+test runtime::decode_arena_v2::tests::freed_ranges_are_reused_at_once_and_coalesce_back_to_empty ... ok
+test runtime::decode_arena_v2::tests::growth_is_capped_and_over_the_cap_falls_back ... ok
+test runtime::decode_arena_v2::tests::hc_side_stream_runs_with_the_arena ... ok
+test runtime::decode_arena_v2::tests::last_resort_release_frees_idle_chunks_and_retires_live_ones ... ok
+test runtime::decode_arena_v2::tests::only_the_thread_that_opened_the_step_allocates ... ok
+test runtime::decode_arena_v2::tests::poison_records_tails_and_finds_an_overrun ... ok
+test runtime::decode_arena_v2::tests::requests_above_the_slice_limit_never_grow_or_consolidate ... ok
+test runtime::decode_arena_v2::tests::resident_nowait_runs_with_the_arena ... ok
+test runtime::decode_arena_v2::tests::slices_are_256_byte_aligned_and_disjoint ... ok
+test runtime::decode_arena_v2::tests::step_reset_empties_idle_chunks_and_keeps_survivors_occupied ... ok
+test runtime::decode_arena_v2::tests::upload_stream_runs_with_the_arena ... ok
+test runtime::dense_contexts::tests::creation_lines_name_the_untracked_bytes ... ok
+test runtime::dense_contexts::tests::default_pool_is_shrunk_only_when_the_engine_owns_the_workspace ... ok
+test runtime::dense_contexts::tests::side_contexts_are_created_eagerly_exactly_when_the_lazy_path_could_fire ... ok
+test runtime::dense_contexts::tests::workspace_setting_parses_strictly ... ok
+test runtime::lanes::tests::cuda_prompt_lanes_streams_ordering ... ignored, requires two GPUs (CUDA_VISIBLE_DEVICES) and WW_FREE_ALL_DEVICES=1
+test runtime::lanes::tests::tags_and_publish_are_inert_without_lanes ... ok
+test runtime::parallel_dense::tests::cuda_hop_fusion_tp_input_direct_matches_copy ... ignored, requires WW_TEST_PACK and two peer-accessible inference GPUs
+test runtime::parallel_dense::tests::cuda_hop_fusion_tp_wire_matches_copy ... ignored, requires WW_TEST_PACK and two peer-accessible inference GPUs
+test runtime::parallel_dense::tests::cuda_tp_wo_b_halves_match_gathered_projection ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two peer-accessible inference GPUs
+test runtime::parallel_dense::tests::peer_dense_preserves_shard_order_and_split_k_in_both_directions ... ignored, requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two peer-accessible inference GPUs
+test runtime::parallel_dense::tests::prompt_release_frees_only_buffers_above_the_floor_and_moves_the_epoch ... ok
+test runtime::parallel_dense::tests::tp_staging_growth_recovers_only_malloc_failure_before_replacing_storage ... ok
+test runtime::parallel_dense::tests::wide_bf16_wire_matches_f32_transport_with_both_return_formats ... ignored, requires WW_TEST_PACK and two peer-accessible inference GPUs
+test runtime::prompt_release::tests::flag_and_floor_parse ... ok
+test runtime::prompt_release::tests::floor_keeps_decode_sized_buffers ... ok
+test runtime::prompt_release::tests::idle_steps_need_an_unbroken_run_without_prompts ... ok
+test runtime::prompt_release::tests::refuses_outside_the_audited_flags ... ok
+test runtime::prompt_release::tests::release_waits_for_every_prompt_and_a_dirty_mark ... ok
+test runtime::prompt_release::tests::released_totals_and_display ... ok
+test runtime::scratch_epoch::tests::batches_retirements_and_excludes_later_drops ... ok
+test runtime::scratch_epoch::tests::sparse_progress_and_errors_do_not_publish ... ok
+test runtime::split_argmax::tests::batch_groups_keep_order_and_split_only_at_the_bounds ... ok
+test prefix::tests::prefix_grid_files_share_the_disk_tier_and_count_apart ... ok
+test runtime::split_argmax::tests::best_is_an_order_on_finite_scores_with_an_absorbing_invalid_id ... ok
+test runtime::split_argmax::tests::parse_accepts_off_on_and_greedy_only ... ok
+test runtime::split_argmax::tests::path_is_decided_per_session_by_temperature ... ok
+test prefix::tests::own_output_snapshots_restore_over_their_parent ... ok
+test prefix_store::tests::slots_are_reused_only_after_their_worker_finished ... ok
+test runtime::split_argmax::tests::wrong_tie_break_merge_differs_on_cross_half_ties ... ok
+test prefix::tests::chain_supersedes_at_every_key_block ... ok
+test runtime::tests::borrowed_dev_drop_neither_pools_nor_frees ... ok
+test runtime::tests::batched_reclaim_frees_the_same_buffers_behind_one_fence ... ok
+test runtime::tests::cuda_batched_reclaim_waits_for_peer_side_stream ... ignored, requires WW_FREE_ALL_DEVICES=1 and two CUDA devices
+test runtime::tests::cuda_decode_arena_does_not_reuse_while_peer_side_stream_reads ... ignored, requires WW_FREE_ALL_DEVICES=1 and two CUDA devices
+test runtime::tests::cuda_decode_arena_v2_peer_read_needs_a_join_before_drop ... ignored, requires two CUDA devices with peer access
+test runtime::tests::cuda_dense_grouped_matches ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test runtime::tests::cuda_head_token_tiles_matches ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test runtime::tests::cuda_plain_scratch_pool_does_not_reuse_while_peer_side_stream_reads ... ignored, requires WW_FREE_ALL_DEVICES=1 and two CUDA devices
+test runtime::tests::cuda_scratch_oom_waits_for_peer_before_reusing_retired_buffer ... ignored, requires WW_ASYNC_TRANSIENTS=1 and two CUDA devices
+test runtime::tests::cuda_split_argmax_matches_full ... ignored, requires WW_TEST_DEVICE (and optionally WW_TEST_PEER) on an RTX PRO 6000
+test runtime::tests::cuda_stable_dot_ws_matches ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test runtime::tests::cuda_stable_dot_ws_tiles_match ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test runtime::tests::cuda_tp_wo_a_halves_match_full_matrix ... ignored, requires WW_TEST_DEVICE (and optionally WW_TEST_PEER) on inference GPUs
+test runtime::tests::cuda_verification_tiles_are_bit_identical_on_decode_shapes ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test runtime::tests::cached_scratch_lifetime_fence_follows_native_cross_device_tracking ... ok
+test runtime::tests::decode_arena_cap_falls_back_to_the_pool_or_evicts_unfitting_idle ... ok
+test runtime::tests::decode_arena_reuse_needs_a_completed_fence_covering_the_return ... ok
+test runtime::tests::decode_arena_scope_and_bypasses_route_buffers ... ok
+test runtime::tests::decode_arena_survives_reclaim_and_trim_and_waits_for_readers ... ok
+test runtime::tests::decode_arena_v2_over_the_cap_falls_back_to_the_pool ... ok
+test runtime::tests::decode_arena_v2_scope_bypasses_and_fence_free_reuse ... ok
+test runtime::tests::dense_contexts_get_their_roles_workspace ... ok
+test model::prefix_turn::planner_tests::without_clips_the_plans_are_the_pre_flag_plans ... ok
+test runtime::tests::dense_job_mirrors_the_native_layout_and_split_rules ... ok
+test runtime::tests::failed_request_allocation_leaves_next_cuda_launch_clean ... ignored, requires WW_TEST_DEVICE on an inference GPU
+test runtime::tests::dense_tile_selection_wiring ... ok
+test runtime::tests::dense_group_knobs_are_parsed_strictly ... ok
+test runtime::tests::grouped_half_launch_keeps_the_full_matrix_split_count ... ok
+test runtime::tests::markov_chain_and_greedy_reductions ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test runtime::tests::head_token_tiles_cover_the_rows_up_to_the_limit ... ok
+test runtime::tests::packed_dense_matches_mxfp8_and_is_batch_invariant ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test runtime::tests::packed_head_uses_independent_bf16_to_e4m3_group_scales ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test runtime::tests::peer_boundary_copies_residual_bits_before_source_pool_reuse ... ignored, requires WW_TEST_PACK and both inference GPUs
+test runtime::tests::hoisted_norm_dropped_during_a_graph_recording_joins_after_it ... ok
+test runtime::tests::mx_splits_mirrors_the_native_formula_and_full_rows_argument ... ok
+test runtime::tests::plain_scratch_margin_checks_units_and_target ... ok
+test runtime::tests::rank_headroom_reclaims_idle_device_allocations ... ignored, requires WW_TEST_DEVICE
+test runtime::tests::plain_scratch_recovery_retries_only_malloc_oom ... ok
+test runtime::tests::scratch_growth_covers_grouped_inputs_and_large_batch_head ... ignored, requires WW_TEST_DEVICE on an RTX PRO 6000
+test runtime::tests::pooled_drops_during_a_graph_recording_wait_for_its_end ... ok
+test runtime::tests::repeated_scratch_checkout_shares_a_single_reader_snapshot ... ok
+test runtime::tests::scratch_oom_preserves_singleton_retirement_error_and_transfers_ownership_once ... ok
+test runtime::tests::scratch_oom_reuses_retired_and_oversize_only_after_successful_fence ... ok
+test runtime::tests::scratch_oom_wait_covers_siblings_but_excludes_new_returns ... ok
+test runtime::tests::scratch_preflight_gate_uses_rounded_capacity_and_skips_async_or_disabled ... ok
+test runtime::tests::spec_accept_kernel_matches_the_cpu_reference ... ignored, requires WW_TEST_DEVICE
+test runtime::tests::spec_sampling_device_kernels_match_the_read_back ... ignored, requires WW_TEST_DEVICE (and WW_TEST_PEER for the peer path)
+test runtime::tests::spec_sampling_kernels_match_the_cpu_reference ... ignored, requires WW_TEST_DEVICE
+test runtime::tests::spec_verify_split_kernel_matches_the_single_block ... ignored, requires WW_TEST_DEVICE
+test runtime::tests::scratch_preflight_reclaims_a_fitting_idle_buffer_and_does_not_retry_a_failed_free ... ok
+test runtime::tests::side_contexts_exist_before_the_first_decode_step ... ok
+test runtime::tests::validates_transient_limit_in_bytes ... ok
+test runtime::tests::verification_tile_limit_is_parsed_strictly ... ok
+test runtime::tests::wide_blas_controls_match_grouped_dyadic_reference ... ignored, requires WW_PREFILL_BLAS=1 and WW_TEST_DEVICE
+test runtime::tests::wide_mxfp8_checks_groups_scales_and_workspace_reuse ... ignored, requires WW_PREFILL_LT=1 and WW_TEST_DEVICE on an RTX PRO 6000
+test runtime::tests::verification_tile_limit_warns_when_inert ... ok
+test runtime::split_argmax::tests::split_merge_is_partition_invariant_on_small_rows ... ok
+test runtime_flags::tests::a_disabled_store_never_arms ... ok
+test runtime_flags::tests::a_guard_refuses_every_change ... ok
+test runtime::tests::verification_tile_policy_keeps_configured_tiles_above_the_limit ... ok
+test runtime_flags::tests::a_request_with_one_bad_flag_applies_nothing ... ok
+test runtime_flags::tests::a_stopped_worker_answers_stopped ... ok
+test runtime_flags::tests::adaptive_cache_cap_flags_switch_at_runtime ... ok
+test runtime_flags::tests::admin_flags_parse ... ok
+test runtime_flags::tests::class_b_flags_are_refused ... ok
+test runtime_flags::tests::cold_resident_first_switches_at_runtime_on_an_idle_engine ... ok
+test runtime_flags::tests::conditions_refuse_unreachable_combinations ... ok
+test runtime_flags::tests::confidence_policy_switches_at_runtime_as_a_boot_would_parse_it ... ok
+test runtime_flags::tests::decode_fuse_switches_at_runtime_and_is_read_per_step ... ok
+test runtime_flags::tests::draft_batch_select_switches_at_runtime_and_resets ... ok
+test runtime_flags::tests::encodings_match_the_boot_readers ... ok
+test runtime_flags::tests::decode_graph_switches_off_and_back_at_runtime ... ok
+test runtime_flags::tests::direct_restore_and_queue_pin_flags_switch_at_runtime_and_reset ... ok
+test runtime_flags::tests::eviction_and_share_extent_flags_switch_at_runtime_and_reset ... ok
+test runtime_flags::tests::every_flag_accepts_unset_and_its_documented_values_only ... ok
+test runtime_flags::tests::expert_row_cost_flags_switch_at_runtime ... ok
+test model::spec_sampling::tests::adaptive_acceptance_beats_sampling_on_a_peaked_q_and_equals_it_on_a_flat_one ... ok
+test runtime_flags::tests::get_lists_every_flag_at_its_boot_value_and_generation_zero ... ok
+test runtime_flags::tests::idle_only_flags_answer_busy_on_a_busy_engine_and_apply_nothing ... ok
+test runtime_flags::tests::expert_balance_flags_switch_at_runtime ... ok
+test runtime_flags::tests::gate_levers_switch_at_runtime_and_reset ... ok
+test runtime_flags::tests::own_output_flags_switch_at_runtime ... ok
+test runtime_flags::tests::pdl_switches_at_runtime_and_is_read_per_step ... ok
+test runtime_flags::tests::persist_and_disk_touch_flags_switch_at_runtime_and_reset ... ok
+test runtime_flags::tests::prefix_share_settings_merge_at_runtime ... ok
+test runtime_flags::tests::process_store_reaches_the_readers_and_resets ... ok
+test runtime_flags::tests::prompt_order_flips_are_refused_where_another_default_would_move ... ok
+test runtime_flags::tests::prompt_order_is_read_per_step_as_the_boot_parses_it ... ok
+test runtime_flags::tests::queued_changes_adopt_in_order_with_one_generation_each ... ok
+test runtime_flags::tests::head_parallel_gates_switch_at_runtime ... ok
+test runtime_flags::tests::idle_tool_prefill_limit_switches_at_runtime ... ok
+test runtime_flags::tests::native_setters_override_and_restore ... ok
+test runtime_flags::tests::resident_dispatch_switches_at_runtime_on_an_idle_engine ... ok
+test runtime_flags::tests::retired_prefix_names_in_a_post_are_unknown_flags ... ok
+test runtime_flags::tests::spec_verify_normaliser_flags_switch_at_runtime_and_reset ... ok
+test runtime_flags::tests::restore_checksum_and_text_cache_flags_switch_at_runtime_and_reset ... ok
+test runtime_flags::tests::reset_restores_the_boot_values_and_clears_every_override ... ok
+test runtime_flags::tests::spec_sampling_device_switches_at_runtime_and_resets ... ok
+test prefix::tests::protect_last_survives_the_replay_restore_and_moves_to_the_image ... ok
+test runtime_flags::tests::step_timing_block_accumulates_multi_session_steps ... ok
+test runtime_flags::tests::spec_verify_split_switches_at_runtime_and_resets ... ok
+test runtime_flags::tests::tokenizer_switches_at_runtime_and_is_refused_without_the_fast_path ... ok
+test runtime_flags::tests::tree_lowconf_flags_switch_at_runtime ... ok
+test runtime_flags::tests::trace_and_share_switches_are_idle_only ... ok
+test runtime_flags::tests::transient_floor_switches_at_runtime ... ok
+test runtime_flags::tests::the_arena_audit_refuses_values_outside_its_allow_list ... ok
+test scratch_recovery::tests::log_line_names_buffer_size_and_evictions ... ok
+test scratch_recovery::tests::retries_once_only_after_a_refused_malloc_and_counts ... ok
+test runtime_flags::tests::values_publish_only_at_the_boundary_and_all_together ... ok
+test runtime_flags::tests::without_changes_the_effective_values_are_the_environment ... ok
+test runtime_flags::tests::unknown_boot_only_and_invalid_values_are_refused_with_nothing_queued ... ok
+test scratch_recovery::tests::note_counts_by_outcome ... ok
+test step_watch::tests::step_hang_parses_default_zero_and_rejects_garbage ... ok
+test swap::tests::full_store_leaves_target_on_device_and_snapshot_errors_return_the_reservation ... ok
+test runtime_flags::tests::registry_names_are_unique_and_read_somewhere_in_the_engine ... ok
+test think_style::tests::parse_accepts_unset_empty_none_and_terse_only ... ok
+test swap::tests::write_failure_releases_budget_and_damaged_images_fail_closed ... ok
+test swap::tests::live_images_spill_into_private_files_and_hold_capacity_until_release ... ok
+test think_style::tests::apply_prepends_once ... ok
+test think_style::tests::request_fields_per_wire ... ok
+test think_style::tests::runtime_override_and_request_precedence ... ok
+test thinking_temperature::tests::spec_sampling_is_gated_on_the_effective_temperature ... ok
+test thinking_temperature::tests::the_thinking_value_applies_only_inside_the_reasoning_segment ... ok
+test thinking_temperature::tests::encoding_round_trips_and_off_is_distinct_from_zero ... ok
+test thinking_temperature::tests::parse_accepts_off_and_numbers_in_range_only ... ok
+test swap::tests::every_checksum_kind_guards_a_disk_image ... ok
+test tokenizer_fast::tests::decode_matches_std ... ok
+test tokenizer_fast::tests::byte_chars_are_gpt2_bytes_to_unicode ... ok
+test tokenizer_mode::tests::parse_is_strict ... ok
+test upload_stream::tests::upload_stream_fallback_stage_attempts_no_release ... ok
+test model::spec_sampling::tests::adaptive_rule_commits_tokens_distributed_as_p ... ok
+test upload_stream::tests::upload_stream_refuses_unaudited_paths ... ok
+test upload_stream::tests::upload_stream_parses_only_attn_and_attn_route ... ok
+test runtime::split_argmax::tests::batched_selection_equals_per_session_on_multi_session_row_ranges ... ok
+test upload_stream::tests::upload_stream_ring_bookkeeping_model ... ok
+test upload_stream::tests::upload_stream_slot_holds_a_128_row_layer ... ok
+test prefix::restore_pool::tests::a_direct_read_equals_the_buffered_read_and_refuses_what_it_refuses ... ok
+test think_style::tests::the_text_is_the_file_the_python_tool_reads ... ok
+test step_watch::tests::the_gap_counts_only_with_pending_work_and_not_while_paused ... ok
+test model::spec_sampling::tests::exact_rule_commits_tokens_distributed_as_p ... ok
+test model::tests::pending_pins_serve_an_agents_growing_next_turn ... ok
+test model::spec_verify_split::tests::split_matches_the_single_block_bit_for_bit ... ok
+test prefix::tests::a_fault_exit_writes_parked_persists_without_the_inference_thread ... ok
+test runtime::split_argmax::tests::split_merge_equals_the_full_argmax_on_random_rows ... ok
+test decode_fuse::tests::prep_rounding_is_bit_identical_for_every_f32 ... ok
+test api::http_server::tests::a_stream_and_a_long_first_byte_outlive_the_idle_timeout ... ok
+test prefix::tests::own_output_images_stay_resident_with_protect_last ... ok
+test model::spec_verify_split::tests::split_with_normaliser_levers_matches_the_single_block ... ok
+test model::spec_verify_split::tests::hoisted_and_prefetched_normalisers_match_the_plain_launch_bit_for_bit ... ok
+test tokenizer_mode::tests::class_table_matches_oniguruma_for_every_scalar_value ... ok
+test api::http_server::tests::idle_connections_below_the_cap_stay_open ... ok
+test api::liveness_tests::a_stream_not_read_for_the_write_timeout_is_a_cancellation ... ok
+test api::liveness_tests::idle_time_and_slow_steps_never_trip_the_watchdog ... ok
+test api::liveness_tests::the_idle_scheduler_ticks_the_prefix_tier_while_it_has_work ... ok
+test tokenizer_mode::tests::fast_and_parallel_ids_equal_hf ... ok
+test api::shutdown::tests::the_drain_ends_early_when_idle_and_a_second_signal_shortens_it ... ok
+
+test result: ok. 906 passed; 0 failed; 131 ignored; 0 measured; 0 filtered out; finished in 10.48s
+
+     Running tests/engine_top.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/dd9d756805cc1daf/out/engine_top-dd9d756805cc1daf)
+
+running 6 tests
+test engine_help_lists_top_and_engine_errors_unchanged ... ok
+test top_help_and_errors_use_the_subcommand_name ... ok
+test top_json_snapshot ... ok
+test top_without_terminal_prints_one_frame ... ok
+test top_screen_frame ... ok
+test top_through_the_image_entrypoint_and_global_flags ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+     Running tests/hop_fusion_stage0.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/ed45cfe792232730/out/hop_fusion_stage0-ed45cfe792232730)
+
+running 15 tests
+test cuda_hop_fusion_stage0_latency_and_ordering ... ignored, requires two peer-capable GPUs (WW_TEST_DEVICE, WW_TEST_PEER); see the file header
+test every_fused_and_reference_mode_is_race_and_deadlock_free_in_the_model ... ok
+test sizes_parse_and_validate ... ok
+test the_model_rejects_an_unjoined_copy_and_a_missing_event ... ok
+test the_model_rejects_a_poller_enqueued_before_its_producer ... ok
+test ww_env::tests::switches_accept_only_zero_and_one ... ok
+test the_model_sees_the_negative_controls_race ... ok
+test ww_env::tests::integers_are_strict ... ok
+test stamps_differ_between_sequence_numbers_and_words ... ok
+test ww_env::tests::getters_never_fall_back_on_garbage ... ok
+test plan_alternates_devices_and_numbers_each_channel_monotonically ... ok
+test ww_env::tests::the_retired_prefix_is_not_read ... ok
+test the_model_catches_engine_protocol_defects ... ok
+test engine_protocol_is_race_and_deadlock_free_in_the_model ... ok
+test kernels_compile_with_nvrtc ... ok
+
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/nvcc_cache.rs (/home/theo/.cache/white-whale-target/release/build/white-whale/efa84d5e0bc9c750/out/nvcc_cache-efa84d5e0bc9c750)
+
+running 9 tests
+test path_embedding_inputs_keep_out_dir_literal ... ok
+test out_dir_is_a_placeholder_only_when_asked ... ok
+test every_input_changes_the_key ... ok
+test settings_parse ... ok
+test make_deps_are_parsed_with_continuations_and_escaped_spaces ... ok
+test tmpxft_process_ids_are_zeroed_in_place ... ok
+test trim_evicts_least_recently_used_objects ... ok
+--- nvcc /tmp/.tmpfy9kv3/bad.cu ---
+/tmp/.tmpfy9kv3/bad.cu(1): error: expected a declaration
+  this is not C++
+  ^
+
+1 error detected in the compilation of "/tmp/.tmpfy9kv3/bad.cu".
+test a_failing_unit_is_an_error ... ok
+test cached_objects_equal_fresh_compiles ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.66s
+

@@ -1,0 +1,4 @@
+2026-12-15T14:20:25-08:00 v2 stub test run
+2026-12-15T14:21:06-08:00 v2 stub tests rc=101 (expected nonzero): test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 1032 filtered out; finished in 0.00s; failed: 3
+2026-12-15T14:22:01-08:00 v2 full tests rc=0: test result: ok. 906 passed; 0 failed; 131 ignored; 0 measured; 0 filtered out; finished in 10.48s test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.16s test result:
+2026-12-15T14:22:20-08:00 v2 image rc=0: build-image: tagged white-whale:989e5c0

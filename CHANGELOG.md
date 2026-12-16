@@ -16,6 +16,17 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
+## Unreleased
+
+Not in any image yet; production unchanged ([session transient-headroom](benchmarks/reports/session-transient-headroom-20261215.md)).
+
+- **`WW_TRANSIENT_FLOOR_MIB`** (new, default 0 = off, runtime-switchable): free VRAM every transient prompt buffer
+  allocation leaves, by raising its reservation, recovery and preflight targets to the floor
+  ([note](docs/notes/transient-headroom-2026-12-15.md)). Measured, not promoted: 2048 keeps ≥ 1.5 GiB in every phase
+  but one 714 MiB sample and costs +21.5 % cold 404k prime and +13.8 % coding prime wall time; decode and greedy
+  outputs unchanged.
+- **Harness:** `production.env` follows production's `WW_MOE_HEADROOM_MIB=1536` (was 1024).
+
 ## v0.2.1
 
 Fixes on the 1214 pack: `ghcr.io/theogravity/white-whale:0.2.1` (also `latest`) ([session pack-1214-inv](benchmarks/reports/session-pack-1214-inv-20261215.md)).

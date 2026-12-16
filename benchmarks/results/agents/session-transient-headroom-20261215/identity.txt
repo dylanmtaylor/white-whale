@@ -1,0 +1,7 @@
+P1: prime {'prime': True, 'prime-coding': True, 'prime-25k': True}; arm {'c6': '18/18', 'c1': '3/3', '25k': '2/2'}; planning greedy 04b240a7b7a0 (ok); T=1 halves 6 reference
+A1: prime {'prime': True, 'prime-coding': True, 'prime-25k': True}; arm {'c6': '18/18', 'c1': '3/3', '25k': '2/2'}; planning greedy 04b240a7b7a0 (ok); T=1 halves 6 equal
+F1: prime {'prime': True, 'prime-coding': True, 'prime-25k': True}; arm {'c6': '18/18', 'c1': '3/3', '25k': '2/2'}; planning greedy 04b240a7b7a0 (ok); T=1 halves 6 equal
+G1: prime {'prime': True, 'prime-coding': True, 'prime-25k': True}; arm {'c6': '18/18', 'c1': '3/3', '25k': '2/2'}; planning greedy 04b240a7b7a0 (ok); T=1 halves 6 equal
+P2: prime {'prime': True, 'prime-coding': True, 'prime-25k': True}; arm {'c6': '18/18', 'c1': '3/3', '25k': '2/2'}; planning greedy 04b240a7b7a0 (ok); T=1 halves 6 equal
+H1: prime {'prime': True, 'prime-coding': True, 'prime-25k': True}; arm {'c6': '18/18', 'c1': '3/3', '25k': '2/2'}; planning greedy 04b240a7b7a0 (ok); T=1 halves 6 equal
+M1: prime {'prime': True, 'prime-coding': True, 'prime-25k': True}; arm {'c6': '18/18', 'c1': '3/3', '25k': '2/2'}; planning greedy 04b240a7b7a0 (ok); T=1 halves 6 equal
