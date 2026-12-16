@@ -14,6 +14,12 @@
 //! Residency only: the pressure pass evicts LFU expert slots (after idle
 //! pooled buffers), which changes which experts sit in VRAM, not how any is
 //! computed. Runtime-switchable: read at each allocation and prompt chunk.
+//!
+//! Measured 2026-12-15 (note sections 4–6): most of the gain comes from the
+//! drains the raised targets trigger (deferred frees, pool slack), not from
+//! evictions; 1536–2048 cost +21 % cold-prime wall time. A non-blocking variant
+//! (evict to the floor after growth, never drain) found almost nothing
+//! evictable in prompt phases and was reverted.
 use std::sync::OnceLock;
 
 /// Upper bound accepted (MiB).

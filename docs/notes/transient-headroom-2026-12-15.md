@@ -1,11 +1,13 @@
-<!-- status: open
-conclusion: Proposal. Prompt phases dip to 4–978 MiB free because transient prompt buffers (TP staging, peer staging, kernel and pooled scratch) are allocated into the expert cache's headroom: most allocations reserve nothing (optimistic) or only 64 MiB (`TRANSIENT_MARGIN`), and the OOM recovery of kernel scratch and peer buffers evicts to exactly the request. `WW_MOE_HEADROOM_MIB` only bounds the cache's own growth. Proposed: `WW_TRANSIENT_FLOOR_MIB` (runtime flag, default 0 = today's behaviour): every transient reservation, recovery and preflight targets request + max(its margin, floor), the optimistic sites reserve first, peer buffers and each prompt chunk top up afterwards. Residency only; outputs unchanged by construction.
-link: ../../benchmarks/reports/session-pack-1214-inv-20261215.md#why-the-prompt-phases-do-not-move
+<!-- status: measured
+conclusion: Prompt phases dip below WW_MOE_HEADROOM_MIB because transient prompt buffers are allocated into it, and the expert cache has almost nothing evictable there (about 5,250 of ~6,450 slots per GPU are the pinned hot set; during the six cold 404k prime the cache is not even full): the short memory sits in live and idle transients and in-flight deferred frees, which only a drain returns. Built WW_TRANSIENT_FLOOR_MIB (runtime flag, default 0 = off). v1 (every transient reservation, recovery and preflight targets request + max(margin, floor)) lifts the floor at the cost of drains: 1536 -> 1.0-1.6 GiB in every phase, 2048 -> >= 1.5 GiB except one 714 MiB sample, both +21 % cold 404k prime and +9-14 % coding prime, decode and identity unchanged; 768 costs +2 % and barely moves the floor (342 MiB). v2 (non-blocking LFU top-up) measured ineffective and reverted. Not promoted: no setting reaches 1.4 GiB in every phase, and those that come close cost a fifth of cold-prime throughput.
+link: ../../benchmarks/reports/session-transient-headroom-20261215.md
 -->
 # Transient VRAM headroom in prompt phases (2026-12-15)
 
-Why prompt phases leave less free VRAM than `WW_MOE_HEADROOM_MIB`, and the proposed fix. For whoever changes the
-expert cache's memory accounting or brackets the floor. Line numbers are `origin/main` `0f6b1b3b`.
+Why prompt phases leave less free VRAM than `WW_MOE_HEADROOM_MIB`, the fix built for it and what it measured. For
+whoever changes the expert cache's memory accounting or brackets the floor. Line numbers in sections 1–2 are
+`origin/main` `0f6b1b3b`; section 3 names the branch's functions. Sections 1–3 are the proposal as written before the
+GPU session; sections 4–6 were added after it ([session transient-headroom](../../benchmarks/reports/session-transient-headroom-20261215.md)).
 
 Background: [session pack-1214-inv](../../benchmarks/reports/session-pack-1214-inv-20261215.md#2-vram-headroom-bracket)
 measured 4–978 MiB free per GPU in prompt phases at every headroom and cache size, and 1.50–1.55 GiB in decode at
@@ -74,7 +76,43 @@ Runtime-switchable: read at each allocation and chunk boundary, no memory is siz
 - Expected cost: more expert misses right after prompt phases, refilled once the prompt buffers are released. The
   bracket measures misses per step, decode tok/s, prime wall time and the 25k TTFT.
 
-## 4. Bracket
+## 4. What the session measured
 
-Plan: [transient-floor](../../benchmarks/harness/plans/transient-floor.md). Arms are boots (the prime phases need a
-cold tier), with the flag set at boot: control (0), 1536 (the decode headroom), and 768 if 1536 costs.
+Plan: [transient-floor](../../benchmarks/harness/plans/transient-floor.md). Boots with the flag set at boot (the prime
+phases need a cold tier), production settings incl. `WW_MOE_HEADROOM_MIB=1536`, 1 s `memory.free` per GPU. Full
+tables: [report](../../benchmarks/reports/session-transient-headroom-20261215.md#2-results).
+
+| Arm | Lowest free per phase (MiB, worst GPU) | Cold 404k prime | Coding prime | Decode, 25k, identity |
+|---|---|---:|---:|---|
+| Controls P1, P2 | 20–44 in planning, 280–618 in primes; decode 1,542–1,644 | 181.5 / 180.5 s | 204.2 / 204.1 s | reference |
+| v1, floor 768 (M1) | 342 (planning T = 1), 574–864 in primes | +2.4 % | +1.7 % | flat, identical; planning greedy misses +5 % |
+| v1, floor 1536 (F1) | 1,018 (planning greedy); every phase ≥ 1,018 | +20.7 % | +9.1 % | flat, identical; planning greedy misses +10 % |
+| v1, floor 2048 (H1) | 714 (one sample in planning greedy); every other phase ≥ 1,530 | +21.5 % | +13.8 % | flat, identical; planning greedy misses +6 % |
+| v2, floor 1536 (G1) | 42 (planning T = 1), 128 (25k prime) | flat | flat | 25k −2.7 %, identical |
+
+- **v1 pays in drains.** Raising the large-scratch preflight target (request + 512 MiB in production) to the floor
+  makes most preflights find less than the target and drain both GPUs: meminfo invalidations after the cold prime
+  1,047 → 10,895. Its 344 (1536) and 391 (2048) logged floor passes mostly evicted nothing: the drain itself returned
+  the memory (deferred frees, pool slack). OOM retries 47–48 → 0.
+- **The cost has a threshold.** At 768 the targets stay near the free VRAM prompts already run at (+2 %, and the
+  floor barely moves: 342 MiB); from 1536 on they sit above it and nearly every large preflight drains (+21 %).
+- **v2 finds nothing to evict.** In the cold primes 92 % of its top-ups found no evictable slot: the pinned hot set
+  fills ~5,250 of ~6,450 slots per GPU and the cache holds 11.5–12.2k of 12.9k slots, so the shortfall is not in the
+  cache. Over the boot it evicted 47,215 slots for nothing. Reverted on the branch.
+
+## 5. Conclusion
+
+- The prompt-phase floor is not an expert-cache setting: the memory sits in transients and in-flight frees. Waiting
+  for them (v1) works but costs a fifth of cold-prime throughput above ~1 GiB.
+- Not promoted: no arm keeps ≥ 1.4 GiB in every phase (2048 misses by one 714 MiB sample), and the arms that come
+  close cost +21 % cold-prime and +9–14 % coding-prime wall time.
+- The flag stays on the branch, default off, runtime-switchable: an operator who needs the margin (a desktop on the
+  inference GPUs) can set 2048 and accept the prime cost.
+
+## 6. Follow-ups (not built)
+
+| Idea | Why it might work | Reopen trigger |
+|---|---|---|
+| Wait only for the pending frees of the short device (`ds_free_collect(device, 1)`) instead of draining both GPUs | v1's passes mostly needed the deferred frees, not the drain of both devices | a floor ≥ 1.4 GiB is required in prompt phases |
+| A smaller pinned hot set during prompts (or unpin a share while a prompt runs) | gives the cache something to evict, so a non-blocking top-up (v2) has slots | same |
+| Smaller prompt transients (staging, scratch) or `WW_TRANSIENT_POOL_MIB` below 12288 | less memory in live and idle transients | a prefill-throughput budget is available |
