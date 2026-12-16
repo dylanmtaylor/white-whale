@@ -105,6 +105,7 @@ class MakePlan(unittest.TestCase):
             self.assertEqual(set(json.loads(out.read_text())), {"source", "cold"})
 
     def test_draft_budget_counts_whole_slots(self):
+        self.assertEqual(mp.DRAFT_BUDGET_DEFAULT_MIB, 0)   # no draft list unless asked (review 2026-12-15, B1)
         self.assertEqual(mp.SLOT_BYTES, 13_315_584)
         self.assertEqual(mp.draft_experts_for_budget(mp.DRAFT_BUDGET_MIB), 128)   # the audit's 1.7 GB
         self.assertEqual(mp.draft_experts_for_budget(0), 0)
@@ -146,8 +147,14 @@ class MakePlan(unittest.TestCase):
             path = Path(d) / "stats.json"
             path.write_text(json.dumps(st))
             out = Path(d) / "plan.json"
+            # Default budget 0 (review 2026-12-15, B1): no draft list unless asked, the pre-existing shape.
             with contextlib.redirect_stdout(io.StringIO()) as text:
                 self.assertEqual(mp.main([str(path), "100", "--out", str(out)]), 0)
+            self.assertIn("draft list: none (budget 0)", text.getvalue())
+            self.assertEqual(set(json.loads(out.read_text())), {"source", "cold"})
+            with contextlib.redirect_stdout(io.StringIO()) as text:
+                self.assertEqual(mp.main([str(path), "100", "--draft-budget-mib", str(mp.DRAFT_BUDGET_MIB),
+                                          "--out", str(out)]), 0)
             self.assertIn("draft list: 128 drafter experts", text.getvalue())
             plan = json.loads(out.read_text())
             listed = [(int(k), e) for k, ids in plan["draft"].items() for e in ids]
@@ -170,11 +177,14 @@ class MakePlan(unittest.TestCase):
             plan2 = json.loads(text2)
             self.assertEqual({k: plan2[k] for k in base_doc}, base_doc)
             self.assertEqual(sum(map(len, plan2["draft"].values())), 10)              # 130 MiB = 10 slots
-            # --base without draft_misses refuses (it would only copy the base).
+            # --base without a budget refuses (default 0: it would only copy the base) ...
+            with self.assertRaises(ValueError):
+                mp.main(["--base", str(base), str(path), "--out", str(out2)])
+            # ... and so does --base without draft_misses.
             old = Path(d) / "old.json"
             old.write_text(json.dumps(stats()))
             with self.assertRaises(ValueError):
-                mp.main(["--base", str(base), str(old), "--out", str(out2)])
+                mp.main(["--base", str(base), str(old), "--draft-budget-mib", "130", "--out", str(out2)])
             # Budget 0: no draft key, the pre-existing shape.
             with contextlib.redirect_stdout(io.StringIO()):
                 mp.main([str(path), "100", "--draft-budget-mib", "0", "--out", str(out)])

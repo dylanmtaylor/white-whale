@@ -23,7 +23,8 @@ the shape the engine loads, {"cold": {"<layer>": [expert ids]}}, plus "source", 
 Draft list (optional, docs/notes/pinned-draft-experts-2026-12-15.md): stats files written since
 2026-12-15 also hold "draft_misses", the drafter slot uploads per (drafter stage, expert). The
 most-missed drafter experts, as many as fit in --draft-budget-mib of pinned host RAM (13,315,584
-bytes each; default 1626 MiB = 128 experts; 0 = none), become {"draft": {"<stage>": [ids]}};
+bytes each; default 0 = no draft list; 1626 MiB = 128 experts is the measured lever's size),
+become {"draft": {"<stage>": [ids]}};
 only experts with at least one miss are listed. Several files are normalised and weighted as
 above. Inputs without "draft_misses" give no draft list (the plan is as before).
 
@@ -41,6 +42,9 @@ DRAFT_STAGES = 3
 DRAFT_EXPERTS = 128
 SLOT_BYTES = 3 * (5120 * 2304 * 3 // 8 + 2 * (5120 + 2304))  # src/moe.rs SLOT_BYTES
 DRAFT_BUDGET_MIB = 1626  # 128 drafter experts (lever C, docs/notes/pcie-nvme-bandwidth-audit-2026-12-13.md)
+# The default --draft-budget-mib: no draft list unless asked, until a GPU bracket promotes the lever
+# (review 2026-12-15, B1: docs/notes/review-transient-floor-and-draft-pinned-2026-12-15.md).
+DRAFT_BUDGET_DEFAULT_MIB = 0
 
 
 def device(layer, expert):
@@ -183,9 +187,10 @@ def main(argv=None):
                     help="one decode routing counts this many prompt routings (default 50)")
     ap.add_argument("--base", metavar="plan.json",
                     help="keep this plan's cold lists verbatim and only add the draft list")
-    ap.add_argument("--draft-budget-mib", type=float, default=DRAFT_BUDGET_MIB,
-                    help=f"pinned host RAM for the draft list (default {DRAFT_BUDGET_MIB} MiB = "
-                         f"{draft_experts_for_budget(DRAFT_BUDGET_MIB)} drafter experts; 0 = no draft list)")
+    ap.add_argument("--draft-budget-mib", type=float, default=DRAFT_BUDGET_DEFAULT_MIB,
+                    help=f"pinned host RAM for the draft list (default {DRAFT_BUDGET_DEFAULT_MIB} = no draft list; "
+                         f"{DRAFT_BUDGET_MIB} MiB = {draft_experts_for_budget(DRAFT_BUDGET_MIB)} drafter experts, "
+                         "the lever's size, until a GPU bracket promotes it)")
     ap.add_argument("--out", default="plans/cold-local.json")
     ap.add_argument("--json", action="store_true", help="print the summary as JSON")
     ap.add_argument("--report", action="append", default=[], metavar="stats",
@@ -219,7 +224,8 @@ def main(argv=None):
         if not isinstance(doc.get("cold"), dict):
             raise ValueError(f"{a.base}: no \"cold\" object")
         if draft is None:
-            raise ValueError("--base: no draft list (the stats files hold no draft_misses, or the budget is 0)")
+            raise ValueError("--base: no draft list (the stats files hold no draft_misses, or the budget is 0: "
+                             f"pass --draft-budget-mib, e.g. {DRAFT_BUDGET_MIB} = 128 experts)")
         cold = {(int(l), e) for l, ids in doc["cold"].items() for e in ids}
         cold_n = len(cold)
         doc.pop("draft", None)

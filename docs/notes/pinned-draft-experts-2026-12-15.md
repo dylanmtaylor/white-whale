@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Audit lever C built (CPU only, GPU validation pending): an optional "draft" object in the cold plan pins drafter experts at boot, and their slot uploads take the existing asynchronous pinned copy instead of two synchronous pageable cudaMemcpy from the checkpoint (same bytes, outputs bit-identical by construction; absent = no change). The recorded 1214 data cannot give the drafter miss rate: WW_EXPERT_STATS counted backbone layers only and expert_cache.misses mixes target and drafter misses (2.9-4.4 per planning step in total, an upper bound). The engine now records drafter misses per expert (WW_EXPERT_STATS draft_misses) and by copy path (/metrics decode_moe.draft_uploads_*); tools/make_plan.py --base builds the draft list (default 128 experts, 1.70 GB pinned host RAM). On 1017 the drafter missed 0.08-0.49 times per step (C1 +0.1 to +1 % modelled). Next: one stats boot, then two plan boots (control vs draft).
+conclusion: Audit lever C built (CPU only, GPU validation pending): an optional "draft" object in the cold plan pins drafter experts at boot, and their slot uploads take the existing asynchronous pinned copy instead of two synchronous pageable cudaMemcpy from the checkpoint (same bytes, outputs bit-identical by construction; absent = no change). The recorded 1214 data cannot give the drafter miss rate: WW_EXPERT_STATS counted backbone layers only and expert_cache.misses mixes target and drafter misses (2.9-4.4 per planning step in total, an upper bound). The engine now records drafter misses per expert (WW_EXPERT_STATS draft_misses) and by copy path (/metrics decode_moe.draft_uploads_*); tools/make_plan.py --base ... --draft-budget-mib 1626 builds the draft list (128 experts, 1.70 GB pinned host RAM; the default budget is 0, no draft list, until a GPU bracket promotes the lever). On 1017 the drafter missed 0.08-0.49 times per step (C1 +0.1 to +1 % modelled). Next: one stats boot, then two plan boots (control vs draft).
 link: pcie-nvme-bandwidth-audit-2026-12-13.md
 -->
 # Pinned drafter experts (audit lever C, 2026-12-15)
@@ -11,6 +11,9 @@ lever.
 - Branch `feature/pinned-draft-experts` from `main` `23c09607`. Nothing ran on a GPU; no engine was booted.
 - Status: **built, GPU validation pending.** The production default (`WW_COLD_PLAN=/plans/cold-planning-1214.json`)
   is unchanged.
+- 2026-12-15 (review B1): `tools/make_plan.py --draft-budget-mib` defaults to 0, so a plan built from new stats
+  files carries no draft list unless asked; pass `--draft-budget-mib 1626` (128 experts) for the bracket
+  ([review](review-transient-floor-and-draft-pinned-2026-12-15.md#b1-medium-make_planpy-adds-a-draft-list-by-default)).
 
 ## 1. Mechanism
 
@@ -50,7 +53,7 @@ lever.
 | `/metrics` `decode_moe` | `draft_uploads_pinned`, `draft_uploads_pageable` | Drafter slot uploads by source (every phase) |
 | `WW_EXPERT_STATS` file | `draft_stages`, `draft_experts`, `draft_misses` | Drafter slot uploads per (stage, expert): the input of the draft list |
 
-- `tools/make_plan.py` reads `draft_misses`: the `--draft-budget-mib` (default 1626 MiB = 128 experts) most-missed
+- `tools/make_plan.py` reads `draft_misses`: the `--draft-budget-mib` (default 0 = no draft list; 1626 MiB = 128 experts, passed explicitly) most-missed
   drafter experts with at least one miss become the `draft` list. Several stats files are normalised and weighted as
   for the cold list.
 - `--base PLAN` keeps a plan's `cold` lists and other fields verbatim and adds only the draft list (with
@@ -114,7 +117,7 @@ plan, on an image built from this branch.
 | Stage | What | Gate |
 |---|---|---|
 | S. Stats | One boot, production settings + `WW_EXPERT_STATS=/prefix/expert-stats.json`, `PRIME=none` (the [g1 recipe](planning-gap-round2-2026-12-13.md#g1-and-g2-built-2026-12-13), as boot ST): planning C1 T = 1 seeds 1000 and 20261210, C6 coding; snapshot the stats file after each | `draft_misses` non-zero; `/metrics` `draft_uploads_pageable` per step per fixture: **this is the 1214 opportunity** |
-| P. Plan | `python3 tools/make_plan.py --base plans/cold-planning-1214.json <coding>:1 <planning-s1000>:0.5 <planning-s20261210>:0.5 --out plans/cold-planning-1214-draft.json`; add it to the [bundled plans](../setup.md#bundled-plans) table | `cold` lists equal to the base; covered share reported |
+| P. Plan | `python3 tools/make_plan.py --base plans/cold-planning-1214.json <coding>:1 <planning-s1000>:0.5 <planning-s20261210>:0.5 --draft-budget-mib 1626 --out plans/cold-planning-1214-draft.json`; add it to the [bundled plans](../setup.md#bundled-plans) table | `cold` lists equal to the base; covered share reported |
 | T. Test | `tools/test_gpu.sh cuda_pinned_draft_experts_match_pageable` (production stopped, `WW_COLD_PLAN` without a draft list) | 0 differing elements; counters as asserted |
 | B1. Control boot | `WW_COLD_PLAN=/plans/cold-planning-1214.json`: C1 404k, planning C1 T = 1 seeds 1000 and 20261210, C6; two samples each | Identity: planning greedy `61da3309f2d4` and the `warm_bracket.py` references |
 | B2. Draft boot | `WW_COLD_PLAN=/plans/cold-planning-1214-draft.json`: the same fixtures and samples; one nsys capture of planning C1 T = 1 through `nsys_idle_ledger.py` and `nsys_memcpy.py` | Same identity references; `draft_uploads_pageable` per step ≪ control; idle ledger `b4 host sync cudaMemcpy` on GPU B ~0 |
