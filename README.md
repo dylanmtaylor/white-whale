@@ -1,5 +1,8 @@
 # White Whale
 
+> **Thelio Mira AI fork** · [Start here for the experimental 192 GiB host profile](deploy/thelio-192.md).
+> The upstream benchmarks refer to the original Threadripper workstation. The Thelio configuration awaits hardware testing.
+
 ![white-whale top: the live dashboard overview, generation and prompt-processing rates, active requests, efficiency gauges and both GPUs](docs/images/dashboard-overview.png)
 
 White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash 1214, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-1214-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs.

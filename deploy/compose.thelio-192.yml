@@ -1,0 +1,24 @@
+# Experimental 192 GiB host profile. Run this file on its own. See deploy/thelio-192.md.
+name: white-whale-thelio
+services:
+  white-whale:
+    extends:
+      file: ./compose.published.yml
+      service: white-whale
+    image: ghcr.io/theogravity/white-whale:${WW_VERSION:-1.2.0}
+    container_name: white-whale-thelio
+    restart: "no"
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:${WW_PORT:-8001}:${WW_PORT:-8001}"
+    environment:
+      LITELLM_MASTER_KEY: "${WW_API_KEY:?Set a nonempty WW_API_KEY for this trial}"
+      NVIDIA_VISIBLE_DEVICES: "${WW_GPUS:-0,1}"
+      RAYON_NUM_THREADS: "${RAYON_NUM_THREADS:-16}"
+      WW_CPU_EXPERTS: "0"
+      WW_ENGRAM_MLOCK: "0"
+      # Retain the six GPU slots. Limit additional waiting and swapped-out sessions.
+      WW_MAX_SEQS: "${WW_MAX_SEQS:-6}"
+      WW_MAX_LIVE_SEQS: "${WW_MAX_LIVE_SEQS:-6}"
+      WW_SWAP_RAM_MIB: "${WW_SWAP_RAM_MIB:-2048}"
+      WW_PREFIX_RAM_MIB: "${WW_PREFIX_RAM_MIB:-6144}"

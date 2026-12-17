@@ -6,6 +6,7 @@ Long-lived references (kept current):
 
 | Document | What it covers |
 |---|---|
+| [thelio-192.md](../deploy/thelio-192.md) | Experimental 192 GiB host profile, preflight and first inference on a Thelio Mira AI |
 | [requirements.md](requirements.md) | Hardware, software, fixed sizing, memory and storage budget, platform caveats |
 | [setup.md](setup.md) | Install on a new host: run the published image with `deploy/compose.published.yml`, or build the image and use `tools/ww` |
 | [operate.md](operate.md) | The `tools/ww` commands, metrics, runtime flags, upgrade, rollback, prefix tier and live swap |
