@@ -16,9 +16,9 @@ Outputs at temperature 0 are bit-identical across all images, except for multi-t
 
 Each row of the table leads with the promoted flag or the change; the lines after it give the effect, the identity checks, what else the image brings and the rollback.
 
-## Unreleased
+## v1.2.0
 
-Not in any image yet; production unchanged.
+Tool calls: `ghcr.io/theogravity/white-whale:1.2.0` (also `1.2`, `latest`). In production on the workstation as `white-whale:cca4636` since 2026-12-16; verified live on every wire (parallel calls, `parallel_tool_calls: false`, forced named / any / required, unknown forced tool). Agent harnesses such as omp no longer lose a turn to a repeated tool parameter, and their forced-tool features (structured completions, job widgets, memory extraction) now work.
 
 - **Repeated tool-call parameters:** an invoke that repeats a parameter with the same value and `string` flag is
   parsed, the value used once (counted in `/metrics` `tool_call_duplicate_params_merged`); a repeat with another
