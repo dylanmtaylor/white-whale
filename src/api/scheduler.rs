@@ -365,7 +365,7 @@ fn admit<'t, E: BatchEngine>(
             Some(Box::new(Active {
                 session,
                 decoder: tokenizer.decode_stream(false),
-                parser: Parser::new(input.thinking, input.tools, input.stops),
+                parser: Parser::new(input.thinking, input.tools, input.stops).single_call(input.tool_rules.single_call),
                 output,
                 reply,
                 count: 0,

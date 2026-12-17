@@ -36,6 +36,7 @@ fn prepared(thinking: bool, temperature: f32, thinking_temperature: Option<f32>)
         dropped: vec![],
         namespaces: vec![],
         client_tag: None,
+        tool_rules: Default::default(),
     }
 }
 fn job_from(input: Prepared) -> (Job, oneshot::Receiver<Result<Value>>) {

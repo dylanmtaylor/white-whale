@@ -23,6 +23,8 @@ pub use startup::{StartPhase, Startup};
 mod semantics_tests;
 #[cfg(test)]
 mod thinking_temperature_tests;
+#[cfg(test)]
+mod tool_call_tests;
 use request_errors::{Class as ErrorClass, Phase as ErrorPhase};
 use crate::swap::{SwapStats, SwapStore};
 use anyhow::{anyhow, ensure, Context, Result};
@@ -435,6 +437,8 @@ struct Prepared {
     namespaces: Vec<(String, String)>,
     /// `metadata.user_id` / `user` (`/metrics` `requests[].client_tag`).
     client_tag: Option<String>,
+    /// What the request asks of the answer's tool calls (`chat::ToolRules`).
+    tool_rules: chat::ToolRules,
 }
 fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Result<Prepared> {
     let config = &state.config;
@@ -458,6 +462,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
     // Reasoning style (API.md "Reasoning style"): the request's field, else WW_THINK_STYLE;
     // validated even when the request does not think, applied only when it does.
     let style = crate::think_style::resolve(&req, wire == Wire::Anthropic)?;
+    let tool_rules = chat::tool_rules(&req)?;
     let (prompt, thinking, tools) =
         chat::render_with(&req, chat::ThinkingDefault::for_model(&model), style)?;
     if !count {
@@ -598,6 +603,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
         dropped,
         namespaces,
         client_tag,
+        tool_rules,
     })
 }
 
@@ -1171,6 +1177,9 @@ struct Metrics {
     /// Parameters an invoke repeated with the same value and string flag,
     /// used once (`chat::parse_invoke`); counted in blocks that parsed.
     tool_call_duplicate_params_merged: u64,
+    /// Calls after the first of an answer whose request turned parallel
+    /// tool calls off (`chat::ToolRules::single_call`), dropped.
+    tool_calls_dropped_parallel_off: u64,
     /// The HTTP connection layer: open connections, the cap, and the
     /// connections each deadline closed (src/api/http_server.rs, review M4).
     http: http_server::Stats,
@@ -1371,6 +1380,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.health = s.liveness.health();
     sample.tool_call_parse_failures = chat::tool_call_parse_failures();
     sample.tool_call_duplicate_params_merged = chat::tool_call_duplicate_params_merged();
+    sample.tool_calls_dropped_parallel_off = chat::tool_calls_dropped_parallel_off();
     sample.http = http_server::stats();
     sample.scratch_recovery = crate::scratch_recovery::stats();
     let store = crate::runtime_flags::global();
@@ -2253,6 +2263,12 @@ impl<S> Active<'_, S> {
                 self.output.append(delta, stream)?;
             }
         }
+        if self.parser.dropped_calls > 0 {
+            eprintln!(
+                "note: request {}: parallel tool calls are off, kept the first call and dropped {} later call(s)",
+                self.output.id, self.parser.dropped_calls
+            );
+        }
         if let Some(error) = &self.parser.malformed_error {
             let error: String = error.chars().take(200).collect();
             eprintln!(
@@ -2611,6 +2627,7 @@ mod tests {
             dropped: vec![],
             namespaces: vec![],
             client_tag: None,
+            tool_rules: Default::default(),
         };
         (
             Job {

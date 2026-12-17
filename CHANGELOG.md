@@ -24,6 +24,11 @@ Not in any image yet; production unchanged.
   parsed, the value used once (counted in `/metrics` `tool_call_duplicate_params_merged`); a repeat with another
   value or flag still returns the block as text, and the warning names the failing invoke
   ([API.md, Tools](API.md#tools)). Before, one such repeat turned a whole block of parallel calls into text.
+- **Parallel tool calls:** `parallel_tool_calls: false` (OpenAI, Responses) and Anthropic
+  `disable_parallel_tool_use` are honoured: the first call is returned, later calls are dropped (`/metrics`
+  `tool_calls_dropped_parallel_off`), as vLLM does; before, both were ignored. Several calls in one block are
+  verified on every wire, streamed and not, and re-sent calls and results against new reference goldens
+  ([API.md, Parallel calls](API.md#parallel-calls)).
 
 ## v1.1.0
 

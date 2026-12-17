@@ -412,6 +412,8 @@ The fallback after a `failed` read:
 
 **`tool_call_parse_failures`** (u64, C, top level): tool-call blocks the model wrote malformed or left open, returned as answer text ([Tools](#tools)); not part of `request_errors`.
 
+**`tool_calls_dropped_parallel_off`** (u64, C, top level): calls after the first of an answer whose request turned parallel calls off, dropped ([Parallel calls](#parallel-calls)).
+
 **`tool_call_duplicate_params_merged`** (u64, C, top level): parameters an invoke repeated with the same value and `string` flag, used once ([Tools](#tools)); counted only in blocks that parsed.
 
 **`http`** (the connection layer, [Limits](#limits)):
@@ -458,6 +460,7 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 | `n` | honoured | `1` | Only `1` |
 | `tools` | honoured | none | Function tools only, see [Tools](#tools) |
 | `tool_choice` | honoured | `auto` | `auto` / `none` only |
+| `parallel_tool_calls` (OpenAI, Responses) / `tool_choice.disable_parallel_tool_use` (Anthropic) | honoured | parallel | Boolean (else 400); off keeps the first call of the answer, see [Parallel calls](#parallel-calls) |
 | `response_format` | honoured | text | `json_object`, or `json_schema` (`json_schema.schema` added to the system prompt; not enforced by a grammar) |
 | `chat_template_kwargs` | honoured | none | `thinking` / `enable_thinking` (bool), `reasoning_effort`, `drop_thinking` |
 | `reasoning_effort`, `output_config.effort` | honoured | `75` budget | See [Thinking and effort](#thinking-and-effort) |
@@ -505,7 +508,7 @@ The request is converted to the chat form above (`chat::responses_request`); not
 | `tool_choice` | honoured | `auto` | `auto` / `none` only |
 | `text.format` | honoured | text | `json_object`, `json_schema` (`schema`) |
 | `previous_response_id` | rejected | | 400: the server stores no responses |
-| `store`, `include`, `prompt_cache_key`, `text.verbosity`, `metadata`, `truncation`, `parallel_tool_calls`, `background` | ignored | | |
+| `store`, `include`, `prompt_cache_key`, `text.verbosity`, `metadata`, `truncation`, `background` | ignored | | |
 
 Input items:
 
@@ -677,6 +680,33 @@ A request that thinks can get a short instruction in front of its system prompt 
   - A repeat with another value or another `string` flag fails the block: it is returned as answer text like any malformed block.
 - A calls block cut by the output limit is dropped; the answer ends with the length reason.
 - Tool results are rendered in the order of the assistant's calls, matched by id.
+
+### Parallel calls
+
+The model writes parallel calls as several `invoke`s in one calls block (the reference format). Verified on every
+wire, streamed and not, by `src/api/tool_call_tests.rs`:
+
+| Wire | Several calls come back as |
+|---|---|
+| OpenAI chat, DeepSeek route | `message.tool_calls`, one entry per invoke in order; streamed, one chunk per call with `index` 0, 1, 2, … |
+| Anthropic | One `tool_use` block per invoke; streamed, each block's `content_block_start`, `input_json_delta` and `content_block_stop` come before the next block opens |
+| Responses | One `function_call` item per invoke; streamed, each item's events carry its own `output_index` |
+
+- Each call has its own id (`call-<response id>-<n>`); its arguments arrive whole in one delta, never interleaved.
+- Re-sent in the next request (the calls in the assistant turn, the results in any order), the calls render as the
+  1214 reference encoder renders them, results sorted into call order: goldens `three_parallel_calls_*` in
+  `tests/fixtures/encoding/pack-1214-grounding.json`, checked on the OpenAI, Anthropic and Responses shapes.
+- One malformed invoke fails its whole block: all its calls come back as text, valid ones included. The warning
+  names the invoke that failed (`invoke 3 (bash): …`).
+  - Why: the model wrote the calls to run together. Running only the valid ones would hand the harness a partial
+    set it takes for the whole turn; as text, the harness and the model see that the turn did not go through.
+- `parallel_tool_calls: false` (OpenAI chat, the DeepSeek route, Responses) or Anthropic
+  `tool_choice.disable_parallel_tool_use: true`: the first call of the answer is returned and every later call
+  (in the same block or a later one) is dropped.
+  - The prompt does not change: the reference encoder has no instruction for it, and a different system prompt
+    would miss the prefix cache of the conversation. vLLM does the same (`maybe_filter_parallel_tool_calls`).
+  - Dropped calls are counted in `/metrics` `tool_calls_dropped_parallel_off`, and the server logs one note line
+    per request.
 - Grounding markers (`<｜ref｜>`, `<｜box｜>`, `<｜point｜>`, `<｜polygon｜>` and their closing forms) in assistant content, reasoning and tool-call argument names and values are prompt control tokens, as the 1214 reference encoder renders them; in user text, system prompts and tool results they stay ordinary text ([1214 pack note](docs/notes/pack-1214-2026-12-14.md#prompt-encoding)).
 
 ## Streaming events

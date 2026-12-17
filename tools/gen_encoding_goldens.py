@@ -8,6 +8,8 @@ The DeepSeek V4.1 Flash 1214 reference encoder (`<pack>/encoding/encoding.py`) r
 its control-token spans: template markers, plus the eight grounding markers (`<｜ref｜>`, `<｜/ref｜>`, `<｜box｜>`,
 `<｜/box｜>`, `<｜point｜>`, `<｜/point｜>`, `<｜polygon｜>`, `<｜/polygon｜>`) inside assistant content, reasoning and
 tool-call argument names and values. The same spellings in user text and tool results stay ordinary text.
+Further cases cover parallel tool calls: one assistant turn with three calls, their results re-sent in another order
+(the encoder sorts them into call order).
 
 For every case below the fixture records:
 
@@ -126,6 +128,51 @@ CASES = [
             {"role": "assistant", "reasoning_content": "Simple.", "content": "",
              "tool_calls": [call("c1", "lookup", {"target": "2+2", "limit": 1})]},
             {"role": "tool", "tool_call_id": "c1", "content": "4"},
+        ],
+    },
+    # Parallel tool calls (API.md "Tools"): one assistant turn with three calls, the three results
+    # re-sent in another order (the encoder sorts them by call order), then the generation prompt.
+    {
+        "name": "three_parallel_calls_and_results",
+        "thinking_mode": "thinking",
+        "tools": [LOOKUP, LOCATE],
+        "messages": [
+            {"role": "system", "content": "You are a coding agent."},
+            {"role": "user", "content": "Find a, b and the cat."},
+            {
+                "role": "assistant",
+                "reasoning_content": "Three independent lookups.",
+                "content": "Looking all three up.",
+                "tool_calls": [
+                    call("p1", "lookup", {"target": "a", "limit": 1}),
+                    call("p2", "locate", {"query": "cat", "boxes": [1, 2], "meta": {"k": True}}),
+                    call("p3", "lookup", {"target": "b"}),
+                ],
+            },
+            {"role": "tool", "tool_call_id": "p3", "content": "b = 2"},
+            {"role": "tool", "tool_call_id": "p1", "content": "a = 1"},
+            {"role": "tool", "tool_call_id": "p2", "content": "cat at (3,4)"},
+        ],
+    },
+    # The same turn in chat mode, followed by an answer and a new user message.
+    {
+        "name": "three_parallel_calls_then_user_chat",
+        "thinking_mode": "chat",
+        "tools": [LOOKUP],
+        "messages": [
+            {"role": "system", "content": ""},
+            {"role": "user", "content": "q"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [call("p1", "lookup", {"target": "x"}), call("p2", "lookup", {"target": "y", "limit": 3}),
+                               call("p3", "lookup", {"limit": 0})],
+            },
+            {"role": "tool", "tool_call_id": "p2", "content": "y"},
+            {"role": "tool", "tool_call_id": "p3", "content": ""},
+            {"role": "tool", "tool_call_id": "p1", "content": "x"},
+            {"role": "assistant", "content": "x, y and nothing."},
+            {"role": "user", "content": "thanks"},
         ],
     },
 ]

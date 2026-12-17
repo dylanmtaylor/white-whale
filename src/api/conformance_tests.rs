@@ -27,7 +27,12 @@ const PIECES: &[&str] = &[
     TRUNCATED_CALL,
     // A trailing blank line (`Script::TrailingBlankLine`).
     "\n\n",
+    // One calls block with three invokes, the third repeating a parameter (`Script::Parallel`).
+    PARALLEL_CALLS,
 ];
+/// Three invokes in one calls block (parallel tool calls); the third writes `city` twice with
+/// the same value, as the 2026-12-16 production block did (src/api/tool_call_tests.rs).
+pub(super) const PARALLEL_CALLS: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Paris</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"get_time\">\n<｜DSML｜ parameter name=\"zone\" string=\"true\">UTC</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"hours\" string=\"false\">24</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Rome</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"city\" string=\"true\">Rome</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
 pub(super) const BAD_CALL: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"false\">{Paris</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
 pub(super) const TRUNCATED_CALL: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Par";
 const SPECIAL: &[&str] = &[
@@ -80,6 +85,8 @@ pub(super) enum Script {
     /// Reasoning, text and a final blank line (the possible start of a calls
     /// marker, so a `"\n\n"` stop is held back until the output ends).
     TrailingBlankLine,
+    /// Reasoning, text and one calls block with three invokes (`PARALLEL_CALLS`).
+    Parallel,
 }
 pub(super) struct Engine {
     pub script: Script,
@@ -182,6 +189,7 @@ pub(super) async fn call_with(
         Script::BadTool => PIECES[..6].iter().chain([&BAD_CALL]).map(|p| piece(&tok, p)).collect(),
         Script::TruncatedTool => PIECES[..6].iter().chain([&TRUNCATED_CALL]).map(|p| piece(&tok, p)).collect(),
         Script::TrailingBlankLine => PIECES[..6].iter().chain([&"\n\n"]).map(|p| piece(&tok, p)).collect(),
+        Script::Parallel => PIECES[..6].iter().chain([&PARALLEL_CALLS]).map(|p| piece(&tok, p)).collect(),
     };
     let handle = tokio::runtime::Handle::current();
     let metrics = Arc::new(Mutex::new(Metrics::default()));

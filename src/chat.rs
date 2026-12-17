@@ -623,7 +623,7 @@ pub fn responses_request(req: &Value) -> Result<Value> {
     for key in [
         "model", "stream", "temperature", "thinking_temperature", "think_style", "max_output_tokens", "tools",
         "tool_choice", "seed", "stop", "stop_sequences", "n", "chat_template_kwargs", "reasoning_effort", "thinking",
-        "response_format",
+        "response_format", "parallel_tool_calls",
     ] {
         if let Some(v) = req.get(key) {
             out.insert(key.into(), v.clone());
@@ -997,6 +997,10 @@ pub struct Parser {
     /// text, and the first one's error (review M3).
     pub malformed: usize,
     pub malformed_error: Option<String>,
+    /// `single_call`: calls returned so far, and later calls dropped.
+    single_call: bool,
+    calls: usize,
+    pub dropped_calls: usize,
 }
 
 /// `/metrics` `tool_call_parse_failures`: calls blocks the model wrote that
@@ -1010,6 +1014,41 @@ pub fn tool_call_parse_failures() -> u64 {
 static TOOL_CALL_DUPLICATE_PARAMS_MERGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub fn tool_call_duplicate_params_merged() -> u64 {
     TOOL_CALL_DUPLICATE_PARAMS_MERGED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `/metrics` `tool_calls_dropped_parallel_off`: calls after the first of an answer whose request
+/// turned parallel tool calls off (`ToolRules::single_call`), dropped.
+static TOOL_CALLS_DROPPED_PARALLEL_OFF: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn tool_calls_dropped_parallel_off() -> u64 {
+    TOOL_CALLS_DROPPED_PARALLEL_OFF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What a request asks of the tool calls in its answer, besides the schemas (API.md "Tools").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolRules {
+    /// At most one call per answer: OpenAI and Responses `parallel_tool_calls: false`, Anthropic
+    /// `tool_choice.disable_parallel_tool_use: true`. The prompt is unchanged (the reference
+    /// encoder has no such instruction); the parser keeps the first call and drops the rest, as
+    /// vLLM does (`maybe_filter_parallel_tool_calls`).
+    pub single_call: bool,
+}
+
+/// The request's `ToolRules`; a field of the wrong type is a 400.
+pub fn tool_rules(req: &Value) -> Result<ToolRules> {
+    let flag = |v: Option<&Value>, field: &str, default: bool| -> Result<bool> {
+        match v {
+            None | Some(Value::Null) => Ok(default),
+            Some(Value::Bool(b)) => Ok(*b),
+            Some(other) => bail!("{field} must be a boolean, got {other}"),
+        }
+    };
+    let parallel = flag(req.get("parallel_tool_calls"), "parallel_tool_calls", true)?;
+    let disable = flag(
+        req["tool_choice"].as_object().and_then(|c| c.get("disable_parallel_tool_use")),
+        "tool_choice.disable_parallel_tool_use",
+        false,
+    )?;
+    Ok(ToolRules { single_call: !parallel || disable })
 }
 
 /// The earliest stop sequence in `text` (the shortest at a tie, as a
@@ -1114,7 +1153,16 @@ impl Parser {
             stops,
             malformed: 0,
             malformed_error: None,
+            single_call: false,
+            calls: 0,
+            dropped_calls: 0,
         }
+    }
+    /// Keep only the first call of the answer (`ToolRules::single_call`); later calls are dropped
+    /// and counted (`dropped_calls`, `/metrics` `tool_calls_dropped_parallel_off`).
+    pub fn single_call(mut self, on: bool) -> Self {
+        self.single_call = on;
+        self
     }
     /// Records one calls block that did not parse and returns its raw text
     /// (opening marker, body, closing marker if any) as answer text.
@@ -1223,7 +1271,15 @@ impl Parser {
                 // A block that does not parse is returned as text (review M3).
                 match parse_calls(&self.tool_body) {
                     Ok(calls) => {
-                        events.extend(calls);
+                        for call in calls {
+                            if self.single_call && self.calls > 0 {
+                                self.dropped_calls += 1;
+                                TOOL_CALLS_DROPPED_PARALLEL_OFF.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            } else {
+                                self.calls += 1;
+                                events.push(call);
+                            }
+                        }
                         self.tool_body.clear();
                         self.tool_open.clear();
                     }
@@ -1474,6 +1530,50 @@ mod tests {
             let error = p.malformed_error.clone().unwrap();
             assert!(error.contains("duplicate DSML parameter timeout"), "{why}: {error}");
             assert!(error.contains("invoke 3 (bash)"), "{why}: {error}");
+        }
+    }
+
+    /// `parallel_tool_calls: false` (and Anthropic `disable_parallel_tool_use`): the first call
+    /// of the answer is kept, every later one (the same block or a later block) is dropped and
+    /// counted; the text around them is unchanged. Off: every call.
+    #[test]
+    fn single_call_keeps_the_first_call_of_the_answer() {
+        let block = |names: &[&str]| {
+            let invokes: Vec<String> =
+                names.iter().map(|n| format!("<｜DSML｜ invoke name=\"{n}\">\n</｜DSML｜ invoke>")).collect();
+            format!("\n\n<｜DSML｜ calls>\n{}\n</｜DSML｜ calls>", invokes.join("\n"))
+        };
+        let output = format!("A{}B{}", block(&["f", "g", "h"]), block(&["k"]));
+        for chunked in [false, true] {
+            let before = tool_calls_dropped_parallel_off();
+            let mut p = Parser::new(false, true, vec![]).single_call(true);
+            let (_, text, calls) = parse_all(&mut p, &output, chunked);
+            assert_eq!(calls, [Call { name: "f".into(), args: json!({}) }], "chunked {chunked}");
+            assert_eq!((text.as_str(), p.dropped_calls, p.malformed), ("AB", 3, 0));
+            assert!(tool_calls_dropped_parallel_off() >= before + 3);
+            let mut p = Parser::new(false, true, vec![]).single_call(false);
+            let (_, _, calls) = parse_all(&mut p, &output, chunked);
+            assert_eq!(calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["f", "g", "h", "k"]);
+            assert_eq!(p.dropped_calls, 0);
+        }
+    }
+
+    /// The request fields that limit an answer to one call, per wire spelling.
+    #[test]
+    fn tool_rules_read_parallel_tool_calls_and_disable_parallel_tool_use() {
+        for (req, single) in [
+            (json!({}), false),
+            (json!({"parallel_tool_calls": true}), false),
+            (json!({"parallel_tool_calls": null}), false),
+            (json!({"parallel_tool_calls": false}), true),
+            (json!({"tool_choice": {"type":"auto","disable_parallel_tool_use":true}}), true),
+            (json!({"tool_choice": {"type":"auto","disable_parallel_tool_use":false}}), false),
+            (json!({"tool_choice": "auto", "parallel_tool_calls": false}), true),
+        ] {
+            assert_eq!(tool_rules(&req).unwrap().single_call, single, "{req}");
+        }
+        for req in [json!({"parallel_tool_calls": "no"}), json!({"tool_choice": {"type":"auto","disable_parallel_tool_use":1}})] {
+            assert!(tool_rules(&req).is_err(), "{req}");
         }
     }
 
@@ -2137,11 +2237,113 @@ mod tests {
     #[test]
     fn grounding_markers_follow_the_1214_reference_segments() {
         let cases = grounding_goldens();
-        assert_eq!(cases.len(), 5);
+        assert_eq!(cases.len(), 7);
         for case in cases {
             let (p, _, _) = render(&case["request"]).unwrap();
             let want: Vec<(String, bool)> = serde_json::from_value(case["segments"].clone()).unwrap();
             assert_eq!(p.0, want, "{}", case["name"]);
+        }
+    }
+
+    /// A golden's OpenAI-shape request (`messages` with `tool_calls` and `tool` messages) in the
+    /// Anthropic shape: `system` top-level, assistant content blocks (`thinking`, `text`,
+    /// `tool_use`), consecutive tool results as `tool_result` blocks of one user message.
+    fn as_anthropic(req: &Value) -> Value {
+        let mut out = json!({"messages": []});
+        for key in ["tools", "thinking", "tool_choice"] {
+            if let Some(v) = req.get(key) {
+                out[key] = v.clone();
+            }
+        }
+        if let Some(tools) = out["tools"].as_array_mut() {
+            for t in tools.iter_mut() {
+                let f = &t["function"];
+                *t = json!({"name": f["name"], "description": f["description"], "input_schema": f["parameters"]});
+            }
+        }
+        let mut messages: Vec<Value> = vec![];
+        for m in req["messages"].as_array().unwrap() {
+            match m["role"].as_str().unwrap() {
+                "system" if messages.is_empty() => out["system"] = m["content"].clone(),
+                "assistant" => {
+                    let mut blocks = vec![];
+                    if let Some(r) = m["reasoning_content"].as_str() {
+                        blocks.push(json!({"type":"thinking","thinking":r}));
+                    }
+                    if let Some(t) = m["content"].as_str().filter(|t| !t.is_empty()) {
+                        blocks.push(json!({"type":"text","text":t}));
+                    }
+                    for c in m["tool_calls"].as_array().into_iter().flatten() {
+                        let input: Value = serde_json::from_str(c["function"]["arguments"].as_str().unwrap()).unwrap();
+                        blocks.push(json!({"type":"tool_use","id":c["id"],"name":c["function"]["name"],"input":input}));
+                    }
+                    messages.push(json!({"role":"assistant","content":blocks}));
+                }
+                "tool" => {
+                    let block = json!({"type":"tool_result","tool_use_id":m["tool_call_id"],"content":m["content"]});
+                    match messages.last_mut() {
+                        Some(last) if last["role"] == "user" && last["content"].is_array() => {
+                            last["content"].as_array_mut().unwrap().push(block)
+                        }
+                        _ => messages.push(json!({"role":"user","content":[block]})),
+                    }
+                }
+                _ => messages.push(m.clone()),
+            }
+        }
+        out["messages"] = json!(messages);
+        out
+    }
+
+    /// The same request as a Responses `input` list (converted by `responses_request`).
+    fn as_responses(req: &Value) -> Value {
+        let mut out = json!({"model":"m","input":[]});
+        for key in ["thinking", "tool_choice", "parallel_tool_calls"] {
+            if let Some(v) = req.get(key) {
+                out[key] = v.clone();
+            }
+        }
+        if let Some(tools) = req["tools"].as_array() {
+            out["tools"] = json!(tools.iter().map(|t| {
+                let f = &t["function"];
+                json!({"type":"function","name":f["name"],"description":f["description"],"parameters":f["parameters"]})
+            }).collect::<Vec<_>>());
+        }
+        let input = out["input"].as_array_mut().unwrap();
+        for m in req["messages"].as_array().unwrap() {
+            match m["role"].as_str().unwrap() {
+                "assistant" => {
+                    if let Some(r) = m["reasoning_content"].as_str() {
+                        input.push(json!({"type":"reasoning","content":[{"type":"reasoning_text","text":r}]}));
+                    }
+                    input.push(json!({"type":"message","role":"assistant","content":m["content"]}));
+                    for c in m["tool_calls"].as_array().into_iter().flatten() {
+                        input.push(json!({"type":"function_call","call_id":c["id"],"name":c["function"]["name"],
+                            "arguments":c["function"]["arguments"]}));
+                    }
+                }
+                "tool" => input.push(json!({"type":"function_call_output","call_id":m["tool_call_id"],"output":m["content"]})),
+                role => input.push(json!({"type":"message","role":role,"content":m["content"]})),
+            }
+        }
+        responses_request(&out).unwrap()
+    }
+
+    /// Parallel tool calls re-sent (API.md "Tools"): an assistant turn with three calls and the
+    /// three results in another order render exactly as the 1214 reference encoder renders them
+    /// (`three_parallel_calls_*` goldens), on the OpenAI, Anthropic and Responses wires.
+    #[test]
+    fn three_parallel_calls_and_results_render_as_the_reference_on_every_wire() {
+        let cases: Vec<Value> =
+            grounding_goldens().into_iter().filter(|c| c["name"].as_str().unwrap().starts_with("three_parallel")).collect();
+        assert_eq!(cases.len(), 2);
+        for case in cases {
+            let want: Vec<(String, bool)> = serde_json::from_value(case["segments"].clone()).unwrap();
+            let openai = &case["request"];
+            for (wire, req) in [("openai", openai.clone()), ("anthropic", as_anthropic(openai)), ("responses", as_responses(openai))] {
+                let (p, _, _) = render(&req).unwrap();
+                assert_eq!(p.0, want, "{} on {wire}", case["name"]);
+            }
         }
     }
 
