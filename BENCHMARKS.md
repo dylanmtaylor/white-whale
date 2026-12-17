@@ -184,6 +184,9 @@ Session cmp-1214 (2026-12-15), as in the header table. Rates are aggregate token
 
 | Fixture | White Whale N1 / N2 | White Whale mean | vLLM V1 / V2 | vLLM mean | Δ % |
 |---|---:|---:|---:|---:|---:|
+| Cold prefill rate 60k (tok/s, prompt tokens / TTFT, mean of sets a and b) | 13,148 / 13,131 | **13,140** | 15,477 / 15,525 | **15,501** | -15.2 % |
+| Cold prefill rate 196k (tok/s) | 13,247 / 13,372 | **13,309** | 15,056 / 15,320 | **15,188** | -12.4 % |
+| Cold prefill rate 505k (tok/s) | 12,683 / 12,839 | **12,761** | 13,855 / 14,172 | **14,013** | -8.9 % |
 | Cold TTFT 60k (s, mean of seed sets a and b) | 4.57 / 4.58 | **4.57** | 3.88 / 3.87 | **3.88** | +18.0 % |
 | Cold TTFT 196k (s) | 14.77 / 14.64 | **14.71** | 13.00 / 12.77 | **12.89** | +14.1 % |
 | Cold TTFT 505k (s) | 39.83 / 39.35 | **39.59** | 36.47 / 35.65 | **36.06** | +9.8 % |

@@ -84,6 +84,8 @@ sizes (untested; [details](BENCHMARKS.md#vllm-at-c5)).
 
 | Measure | White Whale | vLLM | Δ |
 |---|---:|---:|---:|
+| Cold single-prompt prefill rate, 60k / 196k / 505k tokens\* | 13.1k / 13.3k / 12.8k tok/s | 15.5k / 15.2k / 14.0k tok/s | −15 / −12 / −9 % |
+| Six-client 404k cold prime, aggregate prefill rate | 13.5k tok/s | 13.0k tok/s | +3 % |
 | Cold single-prompt TTFT, 60k / 196k / 505k tokens\* | 4.57 / 14.71 / 39.59 s | 3.88 / 12.89 / 36.06 s | +18 / +14 / +10 % |
 | Cold six-client 404k prime, to the last first token† | 180.2 s | 186.3 s | −3 % |
 | Cold six-client 404k prime, first client's first token† | 180.0 s | 37.7 s | +378 % |
