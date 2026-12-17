@@ -135,7 +135,7 @@ def main(argv=None):
     check = Check(live)
     user = [{"role": "user", "content": "x x" if a.base is None else
              "What is the weather in Paris right now? Call the get_weather tool with city Paris."}]
-    # live: thinking off so a tool call fits in 64 tokens (`tool_choice` naming a tool is not supported here)
+    # live: thinking off so a tool call fits in 64 tokens (a forced `tool_choice` would skip the reasoning anyway)
     off = {"thinking": {"type": "disabled"}} if a.base is not None else None
 
     def weather(name, args):
