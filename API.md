@@ -459,7 +459,7 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 | `stop` / `stop_sequences` | honoured | none | String or array; up to 16, each 1-1024 bytes. Applies to the visible answer only, see [Stop sequences](#stop-sequences) |
 | `n` | honoured | `1` | Only `1` |
 | `tools` | honoured | none | Function tools only, see [Tools](#tools) |
-| `tool_choice` | honoured | `auto` | `auto` / `none` only |
+| `tool_choice` | honoured | `auto` | `auto`, `none`, `required` / `any`, a named tool (every wire's spelling); see [Forced tool choice](#forced-tool-choice) |
 | `parallel_tool_calls` (OpenAI, Responses) / `tool_choice.disable_parallel_tool_use` (Anthropic) | honoured | parallel | Boolean (else 400); off keeps the first call of the answer, see [Parallel calls](#parallel-calls) |
 | `response_format` | honoured | text | `json_object`, or `json_schema` (`json_schema.schema` added to the system prompt; not enforced by a grammar) |
 | `chat_template_kwargs` | honoured | none | `thinking` / `enable_thinking` (bool), `reasoning_effort`, `drop_thinking` |
@@ -505,7 +505,8 @@ The request is converted to the chat form above (`chat::responses_request`); not
 | `reasoning.effort` | honoured | `75` budget | Same mapping as `reasoning_effort` |
 | `reasoning.summary` | ignored | | Summaries are always empty |
 | `tools[type=function]` | honoured | | `name`, `description`, `parameters`; `strict` ignored |
-| `tool_choice` | honoured | `auto` | `auto` / `none` only |
+| `tool_choice` | honoured | `auto` | As on chat completions, plus `{"type":"function","name":...}`; `allowed_tools` and hosted-tool choices get a 400 |
+| `parallel_tool_calls` | honoured | `true` | See [Parallel calls](#parallel-calls) |
 | `text.format` | honoured | text | `json_object`, `json_schema` (`schema`) |
 | `previous_response_id` | rejected | | 400: the server stores no responses |
 | `store`, `include`, `prompt_cache_key`, `text.verbosity`, `metadata`, `truncation`, `background` | ignored | | |
@@ -663,7 +664,7 @@ A request that thinks can get a short instruction in front of its system prompt 
 
 - Schemas: OpenAI `{"type":"function","function":{name, description, parameters}}`, Anthropic `{name, description, input_schema}` (`type` absent or `custom`), Responses `{"type":"function", name, description, parameters}`.
 - The schemas go into the system prompt; the model answers in DSML, which the server parses into calls.
-- `tool_choice`: `auto` (default) and `none` (tools are then not rendered). `required`, `any` and named tools get HTTP 400: there is no constrained tool sampler, so a call cannot be forced.
+- `tool_choice`: `auto` (default), `none` (tools are then not rendered), and the forced choices `required` / `any` and a named tool ([Forced tool choice](#forced-tool-choice)).
 - Unsupported tool types get HTTP 400 naming the type: Anthropic server tools (`web_search_20250305`, `bash_*`, `text_editor_*`, `code_execution_*`, ...), OpenAI/Responses `web_search`, `custom`, `mcp`, `file_search` and other built-ins.
 - `WW_DROP_UNSUPPORTED_TOOLS=1` drops those tools instead; the response then carries `x-ww-dropped-tools: <types>` (absent when nothing was dropped).
 - Responses `namespace` tools (Codex 0.173 always sends `multi_agent_v1`) are supported: their nested function tools are rendered under their own names, and a call to one of them comes back as a `function_call` item with `namespace: "<namespace name>"`. They are never dropped.
@@ -707,6 +708,40 @@ wire, streamed and not, by `src/api/tool_call_tests.rs`:
     would miss the prefix cache of the conversation. vLLM does the same (`maybe_filter_parallel_tool_calls`).
   - Dropped calls are counted in `/metrics` `tool_calls_dropped_parallel_off`, and the server logs one note line
     per request.
+
+### Forced tool choice
+
+Since 2026-12-16 a forced `tool_choice` is served by seeding the answer: the prompt's assistant turn already starts
+with the calls block, and the model continues it. There is no constrained sampler; the seed is plain prompt text.
+Before, these choices got a 400.
+
+| Choice | Spellings | The prompt ends in |
+|---|---|---|
+| Required | `"required"` (OpenAI, Responses), `"any"`, `{"type":"any"}` (Anthropic) | `\n\n<｜DSML｜ calls>\n` |
+| Named tool | `{"type":"function","function":{"name":X}}` (OpenAI), `{"type":"function","name":X}` (Responses), `{"type":"tool","name":X}` (Anthropic) | `\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="X">\n` |
+
+- Every spelling is accepted on every wire. The seed is exactly the start of the assistant turn the 1214 reference
+  encoder renders for an empty reasoning and one call (goldens `forced_*` in
+  `tests/fixtures/encoding/pack-1214-grounding.json`, token ids included).
+- Thinking on: the reasoning is closed empty before the seed (`<｜Assistant｜><think></think>` then the calls
+  opener), as the reference renders an assistant turn with an empty reasoning. The model does not reason first.
+  - Why: the seed is prompt text, so it cannot wait for a reasoning the model has not written yet.
+  - The thinking setting still applies to the rest of the prompt (effort line, kept reasoning of earlier turns), so
+    the conversation's prefix cache is shared with its unforced requests.
+  - Anthropic's own API refuses a forced tool choice with extended thinking; this server serves it without the
+    reasoning.
+- Thinking off: `<｜Assistant｜></think>` then the calls opener.
+- The answer is parsed with the seed as the block's start and returned as usual: calls only, no reasoning, nothing
+  of the seed streamed or counted as output.
+  - A named tool returns one call, the forced one (later calls are dropped, as with `parallel_tool_calls: false`).
+  - Required returns every call the model writes, unless parallel calls are off.
+  - A block the model gets wrong is returned as text, seed included ([malformed blocks](#tools)).
+- Errors (400): a named tool that is not in `tools`; a forced choice without tools; any other shape
+  (`allowed_tools`, hosted-tool choices).
+- `none`: tools are not rendered and DSML in the answer stays text, as before.
+- Prefix cache: the seed is part of the prompt tokens, so the snapshot keys cover it like any other prompt text; the
+  conversation's prefix up to the generation prompt is shared with its other requests. Own-output reuse
+  (`WW_IDLE_OWN_OUTPUT`) predicts nothing for a seeded prompt, since it does not end in a generation prompt.
 - Grounding markers (`<｜ref｜>`, `<｜box｜>`, `<｜point｜>`, `<｜polygon｜>` and their closing forms) in assistant content, reasoning and tool-call argument names and values are prompt control tokens, as the 1214 reference encoder renders them; in user text, system prompts and tool results they stay ordinary text ([1214 pack note](docs/notes/pack-1214-2026-12-14.md#prompt-encoding)).
 
 ## Streaming events
@@ -940,6 +975,9 @@ codex -c model='"deepseek-flash"' -c model_provider='"whitewhale"' \
   - OpenAI chat completions on `<base>/v1`, DeepSeek reasoning fields, model `deepseek-flash` (else `WW_MODEL_ID`).
   - The provider settings are those validated on 2026-12-09 with the workstation's launcher. The `tools/ww` lines themselves have not had a live run yet.
 - Any other OpenAI chat provider: base `http://127.0.0.1:8001/v1`, model `deepseek-flash`.
+- omp forces tool calls in some features ([Forced tool choice](#forced-tool-choice)): a named `respond` call for job
+  widget specs and for the eval `completion()` helper with a `schema`, `required` for its memory extraction, a named
+  `yield` on a structured subagent's last reminder (omp 18.21.0, read from its sources on 2026-12-16).
 
 ### DeepSeek and OpenAI SDKs
 
@@ -983,7 +1021,7 @@ Going direct skips the `~/llm` LiteLLM proxy (`lite-llm/litellm_config.yaml`, `l
 
 | Feature | Behaviour |
 |---|---|
-| `tool_choice` `required` / `any` / named tool | 400 |
+| `tool_choice` `allowed_tools`, hosted-tool choices | 400 (`auto`, `none`, `required` / `any` and named tools are served: [Forced tool choice](#forced-tool-choice)) |
 | `n` > 1 | 400 |
 | `logprobs`, `top_logprobs` | Ignored |
 | `top_p`, `top_k`, `presence_penalty`, `frequency_penalty` | Ignored |

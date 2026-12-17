@@ -462,9 +462,10 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
     // Reasoning style (API.md "Reasoning style"): the request's field, else WW_THINK_STYLE;
     // validated even when the request does not think, applied only when it does.
     let style = crate::think_style::resolve(&req, wire == Wire::Anthropic)?;
-    let tool_rules = chat::tool_rules(&req)?;
-    let (prompt, thinking, tools) =
-        chat::render_with(&req, chat::ThinkingDefault::for_model(&model), style)?;
+    let mut tool_rules = chat::tool_rules(&req)?;
+    let (prompt, thinking, tools, seed) =
+        chat::render_seeded(&req, chat::ThinkingDefault::for_model(&model), style)?;
+    tool_rules.seed = seed;
     if !count {
         let last = req["messages"]
             .as_array()

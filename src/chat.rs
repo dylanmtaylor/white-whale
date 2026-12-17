@@ -476,19 +476,76 @@ fn normalize(req: &Value) -> Result<Vec<Message>> {
     );
     Ok(messages)
 }
-fn tool_schemas(req: &Value) -> Result<Vec<String>> {
+/// `tool_choice`, in every wire's spelling (API.md "Forced tool choice").
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToolChoice {
+    /// The model decides (`auto`, absent).
+    Auto,
+    /// No tools: they are not rendered, and DSML in the answer is text (`none`).
+    None,
+    /// At least one call (OpenAI and Responses `required`, Anthropic `any`).
+    Required,
+    /// A call of this tool (OpenAI `{"type":"function","function":{"name":X}}`, Responses
+    /// `{"type":"function","name":X}`, Anthropic `{"type":"tool","name":X}`).
+    Named(String),
+}
+
+/// The request's `tool_choice`. Every spelling is accepted on every wire; other shapes
+/// (`allowed_tools`, hosted-tool choices) are a 400.
+pub fn tool_choice(req: &Value) -> Result<ToolChoice> {
     let choice = &req["tool_choice"];
-    if req["tools"].is_null() || choice == "none" || choice["type"] == "none" {
-        return Ok(vec![]);
+    let named = |v: &Value| -> Result<ToolChoice> {
+        let name = v.as_str().filter(|n| !n.is_empty()).with_context(|| format!("tool_choice {choice} names no tool"))?;
+        Ok(ToolChoice::Named(name.into()))
+    };
+    Ok(match choice {
+        Value::Null => ToolChoice::Auto,
+        Value::String(s) => match s.as_str() {
+            "auto" => ToolChoice::Auto,
+            "none" => ToolChoice::None,
+            "required" | "any" => ToolChoice::Required,
+            _ => bail!("tool_choice {choice} is not supported: use \"auto\", \"none\", \"required\" or a named tool"),
+        },
+        Value::Object(_) => match choice["type"].as_str() {
+            Some("auto") => ToolChoice::Auto,
+            Some("none") => ToolChoice::None,
+            Some("any" | "required") => ToolChoice::Required,
+            Some("tool") => named(&choice["name"])?,
+            Some("function") if choice["function"].is_object() => named(&choice["function"]["name"])?,
+            Some("function") => named(&choice["name"])?,
+            _ => bail!(
+                "tool_choice {choice} is not supported: use \"auto\", \"none\", \"required\" / {{\"type\":\"any\"}}, \
+                 or a named function / tool"
+            ),
+        },
+        _ => bail!("tool_choice must be a string or an object, got {choice}"),
+    })
+}
+
+/// The rendered tool schemas (empty: no tools section) and the tool choice. A forced choice
+/// (`Required`, `Named`) needs tools, and a named tool must be one of them.
+fn tool_schemas(req: &Value) -> Result<(Vec<String>, ToolChoice)> {
+    let choice = tool_choice(req)?;
+    let tools = match &req["tools"] {
+        Value::Null => &[][..],
+        tools => array(tools, "tools")?,
+    };
+    if matches!(choice, ToolChoice::Required | ToolChoice::Named(_)) {
+        ensure!(!tools.is_empty(), "tool_choice {} forces a tool call but the request has no tools", req["tool_choice"]);
     }
-    // The backend has no constrained tool sampler. Refuse forced selection
-    // instead of silently returning unconstrained text or a different call.
-    ensure!(
-        choice.is_null() || choice == "auto" || choice["type"] == "auto",
-        "tool_choice {choice} is not supported: this server has no constrained tool sampler, so it \
-         cannot force a tool call (required/any/a named tool); use \"auto\" (the model decides) or \"none\""
-    );
-    array(&req["tools"], "tools")?
+    if let ToolChoice::Named(name) = &choice {
+        let names: Vec<&str> =
+            tools.iter().filter_map(|t| t.get("function").unwrap_or(t)["name"].as_str()).collect();
+        ensure!(
+            names.contains(&name.as_str()),
+            "tool_choice names tool {name:?}, which is not in tools ({})",
+            names.join(", ")
+        );
+    }
+    if choice == ToolChoice::None {
+        return Ok((vec![], choice));
+    }
+    let schemas = tools
         .iter()
         .map(|tool| {
             let fun = tool.get("function").unwrap_or(tool);
@@ -504,7 +561,8 @@ fn tool_schemas(req: &Value) -> Result<Vec<String>> {
                 &json!({"name":name,"description":desc,"parameters":params}),
             ))
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok((schemas, choice))
 }
 
 /// The request shape a tools list follows.
@@ -769,6 +827,16 @@ pub fn render(req: &Value) -> Result<(Prompt, bool, bool)> {
 /// `style`: the request's reasoning style (src/think_style.rs), applied only
 /// when the request thinks; `Style::None` renders exactly as before the style existed.
 pub fn render_with(req: &Value, mode: ThinkingDefault, style: crate::think_style::Style) -> Result<(Prompt, bool, bool)> {
+    render_seeded(req, mode, style).map(|(p, thinking, tools, _)| (p, thinking, tools))
+}
+
+/// `render_with`, and the seed a forced tool choice put at the end of the prompt (`ToolSeed`; the
+/// parser starts inside that calls block, `Parser::seeded`).
+pub fn render_seeded(
+    req: &Value,
+    mode: ThinkingDefault,
+    style: crate::think_style::Style,
+) -> Result<(Prompt, bool, bool, ToolSeed)> {
     use crate::model::own_output::{replay_mode, Replay};
     render_blank(req, mode, style, replay_mode() != Replay::Off)
 }
@@ -797,7 +865,7 @@ fn render_blank(
     mode: ThinkingDefault,
     style: crate::think_style::Style,
     blank: bool,
-) -> Result<(Prompt, bool, bool)> {
+) -> Result<(Prompt, bool, bool, ToolSeed)> {
     let args = &req["chat_template_kwargs"];
     let toggle = args
         .get("thinking")
@@ -829,7 +897,7 @@ fn render_blank(
                 .context("unsupported reasoning effort")?,
         },
     };
-    let tools = tool_schemas(req)?;
+    let (tools, choice) = tool_schemas(req)?;
     let response_format = match req["response_format"]["type"].as_str() {
         Some("json_object") => Some(json!({"type":"json_object"})),
         Some("json_schema") => Some(
@@ -880,6 +948,8 @@ fn render_blank(
     let mut p = Prompt::default();
     p.control(BOS);
     let mut call_ids: Vec<&str> = vec![];
+    // The prompt ends in a generation prompt (`<｜Assistant｜>` + `<think>` or `</think>`).
+    let mut generation = false;
     for (i, m) in messages.iter().enumerate() {
         if i == 0 && (thinking || matches!(m, Message::System(_))) {
             p.control(SYSTEM)
@@ -964,11 +1034,36 @@ fn render_blank(
         {
             p.control(ASSISTANT);
             p.control(if keep { OPEN } else { CLOSE });
+            generation = i + 1 == messages.len();
+        }
+    }
+    // Forced tool choice (API.md "Forced tool choice"): the assistant turn starts with the calls
+    // block, as the reference encoder renders an assistant message with an empty reasoning and
+    // a call (`{reasoning}</think>{content}\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="X">\n...`),
+    // cut after the calls opener (`Required`) or the named invoke's opener (`Named`). Thinking on:
+    // the reasoning is closed empty first (the seed cannot wait for a reasoning the model has
+    // not written). Goldens: the `forced_*` cases of tests/fixtures/encoding/pack-1214-grounding.json.
+    let seed = match (&choice, generation) {
+        (ToolChoice::Required, true) => ToolSeed::Calls,
+        (ToolChoice::Named(name), true) => ToolSeed::Invoke(name.clone()),
+        _ => ToolSeed::None,
+    };
+    if seed != ToolSeed::None {
+        if thinking {
+            p.control(CLOSE);
+        }
+        p.text("\n\n");
+        p.template(CALLS);
+        p.text("\n");
+        if let ToolSeed::Invoke(name) = &seed {
+            p.template(INVOKE);
+            p.text(name);
+            p.text("\">\n");
         }
     }
     // Assistant-prefill continuations are unsupported. An ordinary completed
     // history still renders faithfully for token counting and golden checks.
-    Ok((p, thinking, !tools.is_empty()))
+    Ok((p, thinking, !tools.is_empty(), seed))
 }
 
 #[derive(Debug, PartialEq)]
@@ -1031,9 +1126,27 @@ pub struct ToolRules {
     /// encoder has no such instruction); the parser keeps the first call and drops the rest, as
     /// vLLM does (`maybe_filter_parallel_tool_calls`).
     pub single_call: bool,
+    /// A forced tool choice's seed at the end of the prompt (`render_seeded`): the parser starts
+    /// inside that calls block.
+    pub seed: ToolSeed,
 }
 
-/// The request's `ToolRules`; a field of the wrong type is a 400.
+/// The start of a calls block a forced tool choice puts at the end of the prompt
+/// (`render_seeded`, API.md "Forced tool choice").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ToolSeed {
+    /// No seed (`auto`, `none`, or the prompt does not end in a generation prompt).
+    #[default]
+    None,
+    /// `required` / `any`: `\n\n<｜DSML｜ calls>\n`.
+    Calls,
+    /// A named tool: the calls opener and `<｜DSML｜ invoke name="X">\n`.
+    Invoke(String),
+}
+
+/// The request's `ToolRules` (the seed is set from `render_seeded`); a field of the wrong type is
+/// a 400. A named tool choice returns one call: the forced one (as OpenAI's and vLLM's
+/// constrained named choice do).
 pub fn tool_rules(req: &Value) -> Result<ToolRules> {
     let flag = |v: Option<&Value>, field: &str, default: bool| -> Result<bool> {
         match v {
@@ -1048,7 +1161,8 @@ pub fn tool_rules(req: &Value) -> Result<ToolRules> {
         "tool_choice.disable_parallel_tool_use",
         false,
     )?;
-    Ok(ToolRules { single_call: !parallel || disable })
+    let named = matches!(tool_choice(req)?, ToolChoice::Named(_));
+    Ok(ToolRules { single_call: !parallel || disable || named, seed: ToolSeed::None })
 }
 
 /// The earliest stop sequence in `text` (the shortest at a tie, as a
@@ -1157,6 +1271,21 @@ impl Parser {
             calls: 0,
             dropped_calls: 0,
         }
+    }
+    /// The prompt ended in a forced tool choice's seed (`ToolSeed`): the output continues that
+    /// calls block. The parser starts inside it with the seed as the block's opening text, so the
+    /// block parses with the seed, a malformed or unterminated block is returned as text with the
+    /// seed in front, and nothing of the seed is streamed (it is prompt, not output).
+    pub fn seeded(mut self, seed: &ToolSeed) -> Self {
+        let invoke = match seed {
+            ToolSeed::None => return self,
+            ToolSeed::Calls => String::new(),
+            ToolSeed::Invoke(name) => format!("{INVOKE}{name}\">\n"),
+        };
+        self.phase = Phase::Tools;
+        self.tool_open = format!("\n\n{CALLS}");
+        self.tool_body = format!("\n{invoke}");
+        self
     }
     /// Keep only the first call of the answer (`ToolRules::single_call`); later calls are dropped
     /// and counted (`dropped_calls`, `/metrics` `tool_calls_dropped_parallel_off`).
@@ -1577,6 +1706,147 @@ mod tests {
         }
     }
 
+    /// Every wire's spelling of `tool_choice`; other shapes are refused.
+    #[test]
+    fn tool_choice_spellings() {
+        for (choice, want) in [
+            (json!(null), ToolChoice::Auto),
+            (json!("auto"), ToolChoice::Auto),
+            (json!({"type":"auto","disable_parallel_tool_use":true}), ToolChoice::Auto),
+            (json!("none"), ToolChoice::None),
+            (json!({"type":"none"}), ToolChoice::None),
+            (json!("required"), ToolChoice::Required),
+            (json!("any"), ToolChoice::Required),
+            (json!({"type":"any"}), ToolChoice::Required),
+            (json!({"type":"tool","name":"f"}), ToolChoice::Named("f".into())),
+            (json!({"type":"function","function":{"name":"f"}}), ToolChoice::Named("f".into())),
+            (json!({"type":"function","name":"f"}), ToolChoice::Named("f".into())),
+        ] {
+            assert_eq!(tool_choice(&json!({"tool_choice": choice})).unwrap(), want, "{choice}");
+        }
+        for choice in [json!("sometimes"), json!({"type":"allowed_tools","tools":[]}), json!({"type":"tool"}),
+            json!({"type":"function","function":{}}), json!(3)]
+        {
+            assert!(tool_choice(&json!({"tool_choice": choice})).is_err(), "{choice}");
+        }
+        // A named choice returns one call.
+        assert!(tool_rules(&json!({"tool_choice":{"type":"tool","name":"f"}})).unwrap().single_call);
+        assert!(!tool_rules(&json!({"tool_choice":"required"})).unwrap().single_call);
+    }
+
+    /// The seed of a forced choice ends the prompt, after the generation prompt (and an empty,
+    /// closed reasoning when thinking); `auto`, `none`, and a prompt without a generation prompt
+    /// (an assistant-last history, counted by count_tokens) get none.
+    #[test]
+    fn forced_choice_seeds_the_assistant_turn() {
+        let tools = json!([{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}]);
+        let ends = |choice: Value, thinking: bool| -> (String, ToolSeed) {
+            let mut req = json!({"tools":tools,"tool_choice":choice,"messages":[{"role":"user","content":"q"}]});
+            if !thinking {
+                req["thinking"] = json!({"type":"disabled"});
+            }
+            let (p, _, _, seed) = render_blank(&req, ThinkingDefault::On, crate::think_style::Style::None, false).unwrap();
+            let text: String = p.0.iter().map(|(s, _)| s.as_str()).collect();
+            (text.rsplit_once("<｜User｜>q").unwrap().1.to_owned(), seed)
+        };
+        let calls = "\n\n<｜DSML｜ calls>\n";
+        let invoke = "<｜DSML｜ invoke name=\"f\">\n";
+        assert_eq!(ends(json!("auto"), true), ("<｜Assistant｜><think>".into(), ToolSeed::None));
+        assert_eq!(ends(json!("required"), true), (format!("<｜Assistant｜><think></think>{calls}"), ToolSeed::Calls));
+        assert_eq!(ends(json!("required"), false), (format!("<｜Assistant｜></think>{calls}"), ToolSeed::Calls));
+        assert_eq!(
+            ends(json!({"type":"tool","name":"f"}), true),
+            (format!("<｜Assistant｜><think></think>{calls}{invoke}"), ToolSeed::Invoke("f".into()))
+        );
+        assert_eq!(
+            ends(json!({"type":"function","function":{"name":"f"}}), false),
+            (format!("<｜Assistant｜></think>{calls}{invoke}"), ToolSeed::Invoke("f".into()))
+        );
+        let assistant_last = json!({"tools":tools,"tool_choice":"required","messages":[{"role":"user","content":"q"},
+            {"role":"assistant","content":"a"}]});
+        assert_eq!(render_blank(&assistant_last, ThinkingDefault::On, crate::think_style::Style::None, false).unwrap().3, ToolSeed::None);
+        // Named tool must exist; forced needs tools.
+        for (req, needle) in [
+            (json!({"tools":tools,"tool_choice":{"type":"tool","name":"g"},"messages":[{"role":"user","content":"q"}]}), "\"g\""),
+            (json!({"tool_choice":"required","messages":[{"role":"user","content":"q"}]}), "no tools"),
+            (json!({"tools":[],"tool_choice":{"type":"any"},"messages":[{"role":"user","content":"q"}]}), "no tools"),
+        ] {
+            let err = format!("{:#}", render(&req).err().unwrap());
+            assert!(err.contains(needle), "{err}");
+        }
+    }
+
+    /// The parser of a seeded prompt starts inside the calls block: the seed belongs to the
+    /// block (it parses with it, and a malformed or unterminated block comes back as text with
+    /// the seed in front), nothing is reasoning, and nothing before the block closes is streamed.
+    #[test]
+    fn a_seeded_parser_continues_the_calls_block() {
+        let named = ToolSeed::Invoke("f".into());
+        let rest = "<｜DSML｜ parameter name=\"a\" string=\"false\">1</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        for chunked in [false, true] {
+            for thinking in [false, true] {
+                let mut p = Parser::new(thinking, true, vec!["STOP".into()]).seeded(&named);
+                assert!(!p.reasoning());
+                let (reason, text, calls) = parse_all(&mut p, &format!("{rest} done"), chunked);
+                assert_eq!((reason.as_str(), text.as_str()), ("", " done"), "chunked {chunked}");
+                assert_eq!(calls, [Call { name: "f".into(), args: json!({"a":1}) }]);
+            }
+            // Required: the model writes the invokes, several allowed.
+            let mut p = Parser::new(true, true, vec![]).seeded(&ToolSeed::Calls);
+            let two = "<｜DSML｜ invoke name=\"f\">\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"g\">\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+            let (_, text, calls) = parse_all(&mut p, two, chunked);
+            assert_eq!((text.as_str(), calls.len()), ("", 2));
+            // Malformed: the block, seed included, is text.
+            let bad = "<｜DSML｜ parameter name=\"a\" string=\"false\">{x</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+            let mut p = Parser::new(false, true, vec![]).seeded(&named);
+            let (_, text, calls) = parse_all(&mut p, bad, chunked);
+            assert!(calls.is_empty());
+            assert_eq!(text, format!("\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n{bad}"));
+            assert!(p.malformed_error.as_deref().unwrap().contains("invoke 1 (f)"), "{:?}", p.malformed_error);
+        }
+        // Unterminated at the end of the output: abandoned as text, seed included.
+        let mut p = Parser::new(false, true, vec![]).seeded(&named);
+        assert!(p.push("<｜DSML｜ parameter name=\"a\"", false).unwrap().is_empty());
+        assert!(p.push("", true).unwrap().is_empty());
+        assert_eq!(
+            p.abandon_call(),
+            Some(Delta::Text("\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"f\">\n<｜DSML｜ parameter name=\"a\"".into()))
+        );
+        // No seed: unchanged.
+        let p = Parser::new(true, true, vec![]).seeded(&ToolSeed::None);
+        assert!(p.reasoning());
+    }
+
+    /// A seeded prompt does not end in a generation prompt, so own-output reuse
+    /// (`virtual_next`) predicts nothing for it, and the seed's empty reasoning is not taken for
+    /// a re-sent one (`resent_reasoning_in_tool_turn`).
+    #[test]
+    fn own_output_reuse_skips_a_seeded_prompt() {
+        use crate::model::own_output::{resent_reasoning_in_tool_turn, virtual_next, Tokens};
+        let t = Tokens { assistant: Some(7), eos: Some(1), user: Some(3), open: Some(4), close: Some(5), dsml: Some(8) };
+        let tools = json!([{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}]);
+        for choice in [json!("required"), json!({"type":"tool","name":"f"})] {
+            let req = json!({"tools":tools,"tool_choice":choice,"messages":[{"role":"user","content":"q"}]});
+            let (p, _, _, _) = render_blank(&req, ThinkingDefault::On, crate::think_style::Style::None, true).unwrap();
+            let ids: Vec<u32> = p
+                .0
+                .iter()
+                .map(|(s, control)| match (s.as_str(), control) {
+                    (_, false) => 1000,
+                    (ASSISTANT, true) => 7,
+                    (EOS, true) => 1,
+                    (USER, true) => 3,
+                    (OPEN, true) => 4,
+                    (CLOSE, true) => 5,
+                    (DSML, true) => 8,
+                    _ => 9,
+                })
+                .collect();
+            assert_eq!(virtual_next(&ids, &[1000, 5], t), None, "{choice}");
+            assert!(!resent_reasoning_in_tool_turn(&ids, t), "{choice}");
+        }
+    }
+
     /// What one output parses to, fed as `Active::consume` feeds it.
     #[derive(Debug, PartialEq)]
     struct Parsed {
@@ -1921,7 +2191,7 @@ mod tests {
         use crate::model::own_output::{resent_reasoning_in_tool_turn, Tokens};
         let t = Tokens { assistant: Some(7), eos: Some(1), user: Some(3), open: Some(4), close: Some(5), dsml: Some(8) };
         let ids = |req: &Value, blank: bool| -> Vec<u32> {
-            let (p, _, _) = render_blank(req, ThinkingDefault::On, crate::think_style::Style::None, blank).unwrap();
+            let (p, _, _, _) = render_blank(req, ThinkingDefault::On, crate::think_style::Style::None, blank).unwrap();
             p.0.iter()
                 .map(|(s, control)| match (s.as_str(), control) {
                     (_, false) => 1000,
@@ -2237,7 +2507,7 @@ mod tests {
     #[test]
     fn grounding_markers_follow_the_1214_reference_segments() {
         let cases = grounding_goldens();
-        assert_eq!(cases.len(), 7);
+        assert_eq!(cases.len(), 12);
         for case in cases {
             let (p, _, _) = render(&case["request"]).unwrap();
             let want: Vec<(String, bool)> = serde_json::from_value(case["segments"].clone()).unwrap();

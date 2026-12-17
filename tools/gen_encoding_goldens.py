@@ -9,7 +9,10 @@ its control-token spans: template markers, plus the eight grounding markers (`<�
 `<｜/box｜>`, `<｜point｜>`, `<｜/point｜>`, `<｜polygon｜>`, `<｜/polygon｜>`) inside assistant content, reasoning and
 tool-call argument names and values. The same spellings in user text and tool results stay ordinary text.
 Further cases cover parallel tool calls: one assistant turn with three calls, their results re-sent in another order
-(the encoder sorts them into call order).
+(the encoder sorts them into call order). The `forced_*` cases are a forced `tool_choice` (API.md "Forced tool
+choice"): the engine seeds the assistant turn with the start of a calls block, so their golden is the reference
+rendering of an assistant turn (no end token) with an empty reasoning and one call, cut right after the calls opener
+(`required` / `any`) or after the named invoke's opener.
 
 For every case below the fixture records:
 
@@ -175,6 +178,65 @@ CASES = [
             {"role": "user", "content": "thanks"},
         ],
     },
+    # Forced tool choice: `seed` is the tool the seeded invoke names, or None for required / any.
+    {
+        "name": "forced_required_thinking",
+        "thinking_mode": "thinking",
+        "tools": [LOOKUP, LOCATE],
+        "tool_choice": "required",
+        "seed": None,
+        "messages": [
+            {"role": "system", "content": "You are a coding agent."},
+            {"role": "user", "content": "Find a."},
+        ],
+    },
+    {
+        "name": "forced_named_thinking_after_a_tool_turn",
+        "thinking_mode": "thinking",
+        "tools": [LOOKUP, LOCATE],
+        "tool_choice": {"type": "tool", "name": "locate"},
+        "seed": "locate",
+        "messages": [
+            {"role": "system", "content": ""},
+            {"role": "user", "content": "Find a, then the cat."},
+            {"role": "assistant", "reasoning_content": "First a.", "content": "",
+             "tool_calls": [call("c1", "lookup", {"target": "a"})]},
+            {"role": "tool", "tool_call_id": "c1", "content": "a = 1"},
+        ],
+    },
+    {
+        "name": "forced_named_chat",
+        "thinking_mode": "chat",
+        "tools": [LOOKUP],
+        "tool_choice": {"type": "function", "function": {"name": "lookup"}},
+        "seed": "lookup",
+        "messages": [
+            {"role": "system", "content": "Answer with the lookup tool."},
+            {"role": "user", "content": "What is x?"},
+        ],
+    },
+    {
+        "name": "forced_any_chat",
+        "thinking_mode": "chat",
+        "tools": [LOOKUP, LOCATE],
+        "tool_choice": {"type": "any"},
+        "seed": None,
+        "messages": [
+            {"role": "system", "content": ""},
+            {"role": "user", "content": "q"},
+        ],
+    },
+    {
+        "name": "forced_named_responses_shape_thinking",
+        "thinking_mode": "thinking",
+        "tools": [LOOKUP],
+        "tool_choice": {"type": "function", "name": "lookup"},
+        "seed": "lookup",
+        "messages": [
+            {"role": "system", "content": ""},
+            {"role": "user", "content": "q"},
+        ],
+    },
 ]
 
 
@@ -202,6 +264,8 @@ def engine_request(case):
     req = {"messages": case["messages"]}
     if case.get("tools"):
         req["tools"] = case["tools"]
+    if "tool_choice" in case:
+        req["tool_choice"] = case["tool_choice"]
     if case["thinking_mode"] != "thinking":
         req["thinking"] = {"type": "disabled"}
     return req
@@ -224,7 +288,18 @@ def main(argv=None):
             # The reference renders tools on a leading system message only; the engine adds an empty one.
             assert messages[0]["role"] == "system", case["name"]
             messages[0]["tools"] = case["tools"]
+        if "seed" in case:
+            # The assistant turn the engine seeds: empty reasoning, no content, one call, no end token.
+            name = case["seed"] or case["tools"][0]["function"]["name"]
+            messages.append({"role": "assistant", "reasoning_content": "", "content": "",
+                             "tool_calls": [call("seed", name, {})], "wo_eos": True})
         prompt = enc.encode_messages(messages, thinking_mode=case["thinking_mode"])
+        if "seed" in case:
+            text = str(prompt)
+            opener = f'<｜DSML｜ invoke name="{case["seed"]}">\n' if case["seed"] else "<｜DSML｜ calls>\n"
+            cut = text.rindex(opener) + len(opener)
+            assert all(end <= cut or start >= cut for start, end in prompt.special_spans), case["name"]
+            prompt = enc._Prompt(text[:cut], tuple(sp for sp in prompt.special_spans if sp[1] <= cut))
         ids = enc.tokenize_prompt(prompt, tokenizer)
         segs = segments(prompt)
         assert "".join(s for s, _ in segs) == str(prompt)

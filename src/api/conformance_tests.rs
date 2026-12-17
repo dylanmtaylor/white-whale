@@ -29,7 +29,15 @@ const PIECES: &[&str] = &[
     "\n\n",
     // One calls block with three invokes, the third repeating a parameter (`Script::Parallel`).
     PARALLEL_CALLS,
+    // What the model writes after a forced tool choice's seed (`Script::ForcedNamed`, `ForcedRequired`).
+    FORCED_NAMED_REST,
+    FORCED_REQUIRED_REST,
 ];
+/// The model's continuation after the seed of a tool choice naming `get_weather` (the prompt ends
+/// in `<｜DSML｜ invoke name="get_weather">\n`, src/chat.rs `ToolSeed`).
+pub(super) const FORCED_NAMED_REST: &str = "<｜DSML｜ parameter name=\"city\" string=\"true\">Paris</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+/// The continuation after the seed of `required` / `any` (the prompt ends in `<｜DSML｜ calls>\n`).
+pub(super) const FORCED_REQUIRED_REST: &str = "<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Paris</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
 /// Three invokes in one calls block (parallel tool calls); the third writes `city` twice with
 /// the same value, as the 2026-12-16 production block did (src/api/tool_call_tests.rs).
 pub(super) const PARALLEL_CALLS: &str = "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Paris</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"get_time\">\n<｜DSML｜ parameter name=\"zone\" string=\"true\">UTC</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"hours\" string=\"false\">24</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Rome</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"city\" string=\"true\">Rome</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
@@ -87,6 +95,10 @@ pub(super) enum Script {
     TrailingBlankLine,
     /// Reasoning, text and one calls block with three invokes (`PARALLEL_CALLS`).
     Parallel,
+    /// The rest of a call after a named tool choice's seed (`FORCED_NAMED_REST`).
+    ForcedNamed,
+    /// The rest of a calls block after a `required` / `any` seed (`FORCED_REQUIRED_REST`).
+    ForcedRequired,
 }
 pub(super) struct Engine {
     pub script: Script,
@@ -190,6 +202,8 @@ pub(super) async fn call_with(
         Script::TruncatedTool => PIECES[..6].iter().chain([&TRUNCATED_CALL]).map(|p| piece(&tok, p)).collect(),
         Script::TrailingBlankLine => PIECES[..6].iter().chain([&"\n\n"]).map(|p| piece(&tok, p)).collect(),
         Script::Parallel => PIECES[..6].iter().chain([&PARALLEL_CALLS]).map(|p| piece(&tok, p)).collect(),
+        Script::ForcedNamed => vec![piece(&tok, FORCED_NAMED_REST)],
+        Script::ForcedRequired => vec![piece(&tok, FORCED_REQUIRED_REST)],
     };
     let handle = tokio::runtime::Handle::current();
     let metrics = Arc::new(Mutex::new(Metrics::default()));
@@ -666,14 +680,17 @@ async fn server_tools_are_rejected_by_default_and_dropped_on_request() {
     }
 }
 
+/// Until 2026-12-16 a forced tool choice got a 400 ("no constrained tool sampler"); it is served
+/// now by seeding the assistant turn (src/api/tool_call_tests.rs). A tool choice the server cannot
+/// serve still gets a 400 with an explanation.
 #[tokio::test(flavor = "multi_thread")]
-async fn forced_tool_choice_is_refused_with_an_explanation() {
+async fn unsupported_tool_choice_is_refused_with_an_explanation() {
     let mut body = openai_body(DEFAULT_MODEL_ID, false);
-    body["tool_choice"] = json!("required");
+    body["tool_choice"] = json!({"type":"allowed_tools","mode":"auto","tools":[]});
     let reply = call(Engine::default(), "POST", "/v1/chat/completions", Some(body), true).await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
     let message = reply.json()["error"]["message"].as_str().unwrap().to_owned();
-    assert!(message.contains("no constrained tool sampler") && message.contains("\"auto\""), "{message}");
+    assert!(message.contains("tool_choice") && message.contains("\"auto\""), "{message}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
