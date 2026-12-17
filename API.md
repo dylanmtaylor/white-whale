@@ -736,6 +736,8 @@ Before, these choices got a 400.
   - A named tool returns one call, the forced one (later calls are dropped, as with `parallel_tool_calls: false`).
   - Required returns every call the model writes, unless parallel calls are off.
   - A block the model gets wrong is returned as text, seed included ([malformed blocks](#tools)).
+  - A forced call cut off by `max_tokens` returns no call and no text (finish reason `length` / `max_tokens`, Responses
+    `incomplete`), the same as an unforced call cut off mid-block: give forced calls room for their arguments.
 - Errors (400): a named tool that is not in `tools`; a forced choice without tools; any other shape
   (`allowed_tools`, hosted-tool choices).
 - `none`: tools are not rendered and DSML in the answer stays text, as before.

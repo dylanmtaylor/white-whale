@@ -32,7 +32,8 @@ Not in any image yet; production unchanged.
 - **Forced tool choice:** `tool_choice` `required` / `any` and a named tool are served on every wire instead of a
   400: the prompt's assistant turn starts with the calls block (and the named invoke), as the reference encoder
   renders it, and the model continues it. With thinking on, the reasoning is closed empty first. Unknown tool
-  names and forced choices without tools are a 400 ([API.md, Forced tool choice](API.md#forced-tool-choice)).
+  names are a 400. A forced choice without tools is now a 400 too (before, the choice was ignored)
+  ([API.md, Forced tool choice](API.md#forced-tool-choice)).
 
 ## v1.1.0
 
