@@ -526,6 +526,9 @@ pub fn tool_choice(req: &Value) -> Result<ToolChoice> {
 /// (`Required`, `Named`) needs tools, and a named tool must be one of them.
 fn tool_schemas(req: &Value) -> Result<(Vec<String>, ToolChoice)> {
     let choice = tool_choice(req)?;
+    if choice == ToolChoice::None {
+        return Ok((vec![], choice));
+    }
     let tools = match &req["tools"] {
         Value::Null => &[][..],
         tools => array(tools, "tools")?,
@@ -541,9 +544,6 @@ fn tool_schemas(req: &Value) -> Result<(Vec<String>, ToolChoice)> {
             "tool_choice names tool {name:?}, which is not in tools ({})",
             names.join(", ")
         );
-    }
-    if choice == ToolChoice::None {
-        return Ok((vec![], choice));
     }
     let schemas = tools
         .iter()
